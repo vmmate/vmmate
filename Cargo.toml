@@ -1,0 +1,143 @@
+[workspace]
+resolver = "3"
+exclude = ["third_party"]
+members = ["crates/vmmate", "crates/vmmate-helper", "crates/vmmate-filewire", "crates/vmmate-comdlg32", "crates/vmmate-filepanel", "crates/vmmate-fixture", "crates/vmmate-capture", "crates/vmmate-display", "crates/vmmate-d3d", "crates/vmmate-d3d-w64abi", "crates/vmmate-d3d-ndll", "crates/vmmate-d3d12", "crates/vmmate-upscale", "crates/vmmate-perfmode", "crates/vmmate-d3d9", "crates/vmmate-dxbc", "crates/vmmate-dxil", "crates/vmmate-metal", "crates/vmmate-gpucmd", "crates/vmmate-gpu", "crates/vmmate-xlate", "crates/vmmate-7z", "crates/vmmate-pe", "crates/vmmate-peimage", "crates/vmmate-svchost", "crates/vmmate-desktop", "crates/vmmate-ntmem", "crates/vmmate-nt", "crates/vmmate-server", "crates/vmmate-warm", "crates/vmmate-statusbar", "crates/vmmate-present", "crates/vmmate-x86", "crates/vmmate-xtajit", "crates/vmmate-ndll-wine", "crates/vmmate-brand", "crates/vmmate-media", "crates/vmmate-gpulock", "crates/vmmate-mci", "crates/vmmate-coremsg", "crates/vmmate-uianimation", "crates/vmmate-dcomp", "crates/vmmate-update", "crates/vmmate-ntlm", "crates/vmmate-d2dfx", "crates/vmmate-d2dgeom", "crates/vmmate-modrt", "crates/vmmate-version", "crates/vmmate-text", "crates/vmmate-gdi32", "crates/vmmate-crt", "crates/vmmate-ucrtbase", "crates/vmmate-msvcrt", "crates/vmmate-gdi", "crates/vmmate-audio", "crates/vmmate-input", "crates/vmmate-padtable", "crates/vmmate-xinput", "crates/vmmate-dsmix", "crates/vmmate-dsound", "crates/vmmate-hostcaps", "crates/vmmate-playinput", "crates/vmmate-crypto", "crates/vmmate-bcrypt", "crates/vmmate-wic", "crates/vmmate-compatdb", "crates/vmmate-snmpapi", "crates/vmmate-iccvid", "crates/vmmate-lz32", "crates/vmmate-difffuzz", "crates/vmmate-offreg", "crates/vmmate-regf", "crates/vmmate-sppc", "crates/vmmate-appx", "crates/vmmate-dockicon", "crates/vmmate-vorbishdr", "crates/vmmate-urlbroker", "crates/vmmate-bstats", "crates/vmmate-iconsheet", "crates/vmmate-crashsig", "crates/vmmate-mcplaunch", "crates/vmmate-d3dcompiler", "crates/vmmate-cputopo", "crates/vmmate-rtlsync", "crates/vmmate-dnsapi", "crates/vmmate-msvcr1x0", "crates/vmmate-cabinet", "crates/vmmate-vkrec", "crates/vmmate-ndrtl", "crates/vmmate-marta", "crates/vmmate-fscopy", "crates/vmmate-presentlink", "crates/vmmate-storestate", "crates/vmmate-cosec", "crates/vmmate-macsteam", "crates/vmmate-store", "crates/vmmate-authenticode", "crates/vmmate-storeguard", "crates/vmmate-omaha", "crates/vmmate-msiref", "crates/vmmate-envscrub", "crates/vmmate-xvol", "crates/vmmate-regscan", "crates/vmmate-winclasses", "crates/vmmate-fontidx", "crates/vmmate-fontmetrics", "crates/vmmate-inputpane", "crates/vmmate-speech", "crates/vmmate-vkdrv", "crates/vmmate-gpuso", "crates/vmmate-gpuwait", "crates/vmmate-gpuclear", "crates/vmmate-gamemode", "crates/vmmate-faudio", "crates/vmmate-air", "crates/vmmate-x86-funcdisc", "crates/vmmate-heap", "crates/vmmate-carrier", "crates/vmmate-carrier-tool", "crates/vmmate-switches", "crates/vmmate-key"]
+
+[workspace.package]
+edition = "2024"
+license = "GPL-3.0-or-later"  # own class (LICENSING.md section 1); engine crates set LGPL-2.1-or-later themselves (docs/licensing/provenance.md)
+rust-version = "1.89"
+
+# Workspace lints (lints lane, 2026-10-26). Every member opts in with `[lints] workspace = true`;
+# the crates with their own `[lints]` table (VMMate, vmmate-7z, vmmate-xtajit) repeat this list
+# next to their extra lints, since Cargo cannot merge the two. Deny, so the clippy `-D warnings`
+# gates of scripts/check.sh enforce them on the host and on every PE target.
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+# test-only loom model checks (`--cfg loom`, e.g. vmmate-d3d's unlocked_wait_loom),
+# cargo-fuzz builds (`--cfg fuzzing`, e.g. vmmate-gpu's fuzz/ harness hooks) and
+# instrumented PGO builds (`--cfg vmmate_pgo_gen`, scripts/pgo.sh gen: vmmate-xtajit's pgodump.rs)
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)", "cfg(fuzzing)", "cfg(vmmate_pgo_gen)", "cfg(crossover_compare)"] }
+
+[workspace.lints.clippy]
+# every `unsafe {}` carries a `// SAFETY:` comment that states the invariant it relies on
+undocumented_unsafe_blocks = "deny"
+# every `#[allow(...)]` says why: `#[allow(lint, reason = "...")]`
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+todo = "deny"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+panic = "abort"
+# speed-infra 2026-11-03: line tables keep backtraces and lldb file:line but drop most DWARF that rustc emits
+# and ld-prime processes; third-party crates carry no debug info at all (split-debuginfo is already
+# "unpacked" on macOS). Test builds inherit this.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Symbols for profiling our hottest shipped code, kept apart from the shipped files:
+# line tables for the x86 emulator (vmmate-x86 inside vmmate-xtajit), the display and GPU executor
+# (vmmate-display, vmmate-gpu, vmmate-metal) and the Direct3D face (vmmate-d3d). The packed split puts them
+# in a .dSYM beside each macOS artifact and in the PDB beside each ARM64EC DLL. Each table repeats strip = true:
+# a package table that sets debug without it drops the release profile's -C strip for that crate
+# (scripts/check-build-flags.py). LLVM generates the same code with and without debug info. scripts/package.sh
+# archives them as <dist>/vmmate-<version>-symbols.tar.gz. Other crates stay without debug info (build time).
+[profile.release.package.vmmate-x86]
+debug = "line-tables-only"
+strip = true
+
+[profile.release.package.vmmate-xtajit]
+debug = "line-tables-only"
+strip = true
+split-debuginfo = "packed"
+
+[profile.release.package.vmmate-display]
+debug = "line-tables-only"
+strip = true
+split-debuginfo = "packed"
+
+[profile.release.package.vmmate-gpu]
+debug = "line-tables-only"
+strip = true
+
+[profile.release.package.vmmate-metal]
+debug = "line-tables-only"
+strip = true
+
+[profile.release.package.vmmate-d3d]
+debug = "line-tables-only"
+strip = true
+split-debuginfo = "packed"
+
+# dSYMs for the remaining shipped Rust dylibs (scripts/keep-dsyms.sh keeps them by UUID); the shipped file stays stripped.
+[profile.release.package.vmmate-gdi]
+debug = "line-tables-only"
+strip = true
+split-debuginfo = "packed"
+
+[profile.release.package.vmmate-media]
+debug = "line-tables-only"
+strip = true
+split-debuginfo = "packed"
+
+[profile.release.package.vmmate-vkdrv]
+debug = "line-tables-only"
+strip = true
+split-debuginfo = "packed"
+
+# Compile-check profile (check.sh --fast build gates; never shipped, never measured for FPS): release
+# optimisations without fat LTO and with parallel codegen. The train's full check.sh still links every
+# target with the real release profile.
+[profile.gate]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = false
+
+# The 7z decoder is hot (LZMA): optimize it even in dev/test builds.
+[profile.dev.package.vmmate-7z]
+opt-level = 3
+
+# The crypto primitives' tests hash megabytes and run PBKDF2 at 80k iterations.
+[profile.dev.package.vmmate-crypto]
+opt-level = 3
+
+# vmmate-crypto's RSA test oracle generates keys (dev-dependency only).
+[profile.dev.package.num-bigint-dig]
+opt-level = 3
+
+# The PE parser/planner runs over hundreds of real DLLs and fuzz mutations in tests.
+[profile.dev.package.vmmate-pe]
+opt-level = 3
+
+# The DXIL bitcode reader's no-panic tests parse many mutated shaders.
+[profile.dev.package.vmmate-dxil]
+opt-level = 3
+
+# The geometry-boolean fuzz tests run thousands of overlays.
+[profile.dev.package.vmmate-d2dgeom]
+opt-level = 3
+
+[profile.dev.package.i_overlay]
+opt-level = 3
+
+# The mixer's fx tests run hundreds of seeded mix runs through the fuzz body: 22 s unoptimized on
+# x86_64, 266 s under qemu-aarch64, which a loaded pregate pushed past a64-tests' 300 s per-executable
+# limit (the "dsmix hang"). Debug assertions and overflow checks stay on.
+[profile.dev.package.vmmate-dsmix]
+opt-level = 3
+
+# lewton 0.10.2 and ogg 0.8.0 with wrapping arithmetic where hostile streams overflowed under debug
+# assertions (third_party/*/VMMATE-PATCH.md). Release behaviour unchanged.
+[patch.crates-io]
+lewton = { path = "third_party/lewton-0.10.2" }
+ogg = { path = "third_party/ogg-0.8.0" }

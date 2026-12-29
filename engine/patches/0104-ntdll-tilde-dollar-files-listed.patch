@@ -1,0 +1,15 @@
+vmmate engine patch 0104: files whose name starts with "~$" are listed again, as on Windows.
+CodeWeavers' hack 15207 hid them from every directory listing of every process (is_hidden_file). Windows lists them;
+Office marks its own lock files hidden with the hidden attribute, which Wine keeps. Upstream Wine's behaviour. Glue.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -1495,8 +1495,6 @@
+     p = name + strlen( name );
+     while (p > name && p[-1] == '/') p--;
+     while (p > name && p[-1] != '/') p--;
+-    /* CrossOver Hack for bug 15207 - hide files starting in ~$ */
+-    if (p[0] == '~' && p[1] == '$') return TRUE;
+     if (*p++ != '.') return FALSE;
+     if (!*p || *p == '/') return FALSE;  /* "." directory */
+     if (*p++ != '.') return TRUE;

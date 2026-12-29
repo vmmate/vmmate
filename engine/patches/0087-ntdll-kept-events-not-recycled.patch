@@ -1,0 +1,45 @@
+vmmate engine patch 0087: an event the system still holds is never recycled (fixes patch 0051).
+Patch 0051 keeps a closed unnamed event open and hands it to the next CreateEvent of the same type. When the
+program closed the event while something still held it (a pending overlapped I/O's async, a socket's
+WSAEventSelect, a registry notification), that later signaled the recycled event, which now belonged to a
+new owner: a wait returned early (engine probe evrecycle "kept by a read" / "kept by a socket": the next
+event signaled; on Windows it is a new object). Every path that gives an event to the server to keep now
+forgets it for recycling: server_async() (all file, socket, ioctl and directory-change asyncs),
+NtNotifyChangeMultipleKeys (also its own internal event) and IOCTL_AFD_EVENT_SELECT's in-buffer event.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -517,6 +517,7 @@
+     async.user        = wine_server_client_ptr( user );
+     async.iosb        = iosb;
+     async.event       = wine_server_obj_handle( event );
++    if (event) vmm_event_forget( event );  /* VMMate: the async keeps the event: never recycle it (patch 0051) */
+     async.apc         = wine_server_client_ptr( apc );
+     async.apc_context = wine_server_client_ptr( apc_context );
+     return async;
+--- a/dlls/ntdll/unix/registry.c
++++ b/dlls/ntdll/unix/registry.c
+@@ -642,6 +642,8 @@
+         if (ret) return ret;
+     }
+ 
++    /* VMMate: the notification keeps the event: never recycle it (patch 0051) */
++    if (event) vmm_event_forget( event );
+     SERVER_START_REQ( set_registry_notification )
+     {
+         req->hkey    = wine_server_obj_handle( key );
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -7424,6 +7424,11 @@
+          * is promoted and a copy of the buffer is sent, the caller's stays as it was. */
+         if (code == VMM_IOCTL_AFD_EVENT_SELECT && in_buffer)
+         {
++            /* the socket keeps the event: never recycle it (patch 0051) */
++            if (is_wow64() && in_size >= sizeof(ULONG))
++                vmm_event_forget( ULongToHandle( *(const ULONG *)in_buffer ) );
++            else if (!is_wow64() && in_size >= sizeof(ULONGLONG))
++                vmm_event_forget( (HANDLE)(ULONG_PTR)*(const ULONGLONG *)in_buffer );
+             if (is_wow64() && in_size >= 2 * sizeof(ULONG))
+             {
+                 struct { ULONG event; int mask; } copy32;

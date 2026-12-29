@@ -1,0 +1,487 @@
+VMMate engine patch: outlined text wraps where it was measured to.
+Licence: LGPL-2.1-or-later, as Wine. Applies after patch 0278. Our own change, not upstream.
+OBS Studio draws a text source with an outline through GdipAddPathString, in a box GdipMeasureString sized. Measuring
+uses hinted advances (whole pixels at the real size), the path unhinted ones (the font at its em height), so the
+path's line could be up to about 2.5 % wider than its box and its last word wrapped below the picture: 45 of 120
+font and size pairs, up to 7 px. Windows uses one nominal width for both.
+
+1. gdip_format_string takes hinted_scale (0 for every caller but GdipAddPathString). A line that fits when measured
+   with the hinted font at the real size now fits, if its unhinted width is over the box by at most 5 % or, from
+   8 px up, half a pixel per character plus one (at whole sizes rounding cannot
+   cost more, fractional sizes can still wrap; at tiny sizes hinted widths mean nothing). Its advances are squeezed into the box; glyph shapes are not changed.
+2. A line break after spaces that did not fit ends the same line: "ab \ncd" in a box as wide as "ab" lost "cd" with
+   NoWrap and got an extra blank line without it. The trailing-space loop no longer reads before the
+   string on a line of spaces only.
+New tests: test_addpathstring_fit (graphicspath), two blocks in test_string_functions (graphics); not yet run on
+Windows. Reproduction: tests/engine/gdiplus_lastword.cpp, which exits 0 with both patches.
+
+diff -urN a/dlls/gdiplus/gdiplus_private.h b/dlls/gdiplus/gdiplus_private.h
+--- a/dlls/gdiplus/gdiplus_private.h
++++ b/dlls/gdiplus/gdiplus_private.h
+@@ -673,6 +673,7 @@
+     GDIPCONST GpStringFormat *format;
+     INT lineno;
+     const RectF *bounds;
++    REAL squeeze;
+     INT *underlined_indexes;
+     INT underlined_index_count;
+     void *user_data;
+@@ -683,7 +684,7 @@
+ GpStatus gdip_format_string(GpGraphics *graphics, HDC hdc,
+     GDIPCONST WCHAR *string, INT length, GDIPCONST GpFont *font,
+     GDIPCONST RectF *rect, GDIPCONST GpStringFormat *format, int ignore_empty_clip,
+-    gdip_format_string_callback callback, void *user_data);
++    REAL hinted_scale, gdip_format_string_callback callback, void *user_data);
+ 
+ void get_log_fontW(const GpFont *, GpGraphics *, LOGFONTW *);
+ 
+diff -urN a/dlls/gdiplus/graphics.c b/dlls/gdiplus/graphics.c
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -5516,13 +5516,16 @@
+ }
+ 
+ static void font_link_get_text_extent_point(struct gdip_format_string_info *info,
+-                                            INT index, int length, int max_ext, LPINT fit, SIZE *size)
++                                            INT index, int length, int max_ext, LPINT fit, SIZE *size,
++                                            REAL font_scale)
+ {
+     DWORD to_measure_length;
+     HFONT hfont, oldhfont;
+     SIZE sizeaux = { 0 };
+     int i = index, fitaux = 0;
+     struct gdip_font_link_section *section;
++    GDIPCONST GpFont *font;
++    GpFont scaled_font;
+ 
+     size->cx = 0;
+     size->cy = 0;
+@@ -5536,7 +5539,15 @@
+ 
+         to_measure_length = min(length - (i - index), section->end - i);
+ 
+-        get_font_hfont(info->graphics, section->font, NULL, &hfont, NULL, NULL);
++        font = section->font;
++        if (font_scale != 1.0f)
++        {
++            scaled_font = *font;
++            scaled_font.emSize *= font_scale;
++            font = &scaled_font;
++        }
++
++        get_font_hfont(info->graphics, font, NULL, &hfont, NULL, NULL);
+         oldhfont = SelectObject(info->hdc, hfont);
+         GetTextExtentExPointW(info->hdc, &info->string[i], to_measure_length, max_ext, &fitaux, NULL, &sizeaux);
+         SelectObject(info->hdc, oldhfont);
+@@ -5570,10 +5581,10 @@
+ GpStatus gdip_format_string(GpGraphics *graphics, HDC hdc,
+     GDIPCONST WCHAR *string, INT length, GDIPCONST GpFont *font,
+     GDIPCONST RectF *rect, GDIPCONST GpStringFormat *format, int ignore_empty_clip,
+-    gdip_format_string_callback callback, void *user_data)
++    REAL hinted_scale, gdip_format_string_callback callback, void *user_data)
+ {
+     WCHAR* stringdup;
+-    int sum = 0, height = 0, fit, fitcpy, i, j, lret, nwidth,
++    int sum = 0, height = 0, fit, fitcpy, native_fit, i, j, lret, nwidth,
+         nheight, lineend, lineno = 0;
+     RectF bounds;
+     StringAlignment halign;
+@@ -5590,6 +5601,7 @@
+     info.hdc = hdc;
+     info.rect = rect;
+     info.bounds = &bounds;
++    info.squeeze = 1.0f;
+     info.user_data = user_data;
+ 
+     if(length == -1) length = lstrlenW(string);
+@@ -5662,7 +5674,45 @@
+     generate_font_link_info(&info, length, font);
+ 
+     while(sum < length){
+-        font_link_get_text_extent_point(&info, sum, length - sum, nwidth, &fit, &size);
++        font_link_get_text_extent_point(&info, sum, length - sum, nwidth, &fit, &size, 1.0f);
++        native_fit = fit;
++
++        /* A line measured with hinted advances has to fit here too, although the
++         * unhinted ones are up to half a pixel per character wider. */
++        if (hinted_scale > 0.0f && fit < length - sum && nwidth > 0 && nwidth < (1 << 23) &&
++            rect->Width * hinted_scale < (1 << 23))
++        {
++            int hinted_fit, line_end;
++            REAL slack;
++
++            font_link_get_text_extent_point(&info, sum, length - sum, (int)(rect->Width * hinted_scale + 0.005f),
++                                            &hinted_fit, &size, hinted_scale);
++
++            /* the characters that would stay on the line */
++            for (line_end = 0; line_end < hinted_fit; line_end++)
++                if (stringdup[sum + line_end] == '\n' || stringdup[sum + line_end] == '\r')
++                    break;
++            if (line_end == hinted_fit && sum + line_end < length && stringdup[sum + line_end] != '\n' &&
++                stringdup[sum + line_end] != '\r' && !(format->attr & StringFormatFlagsNoWrap))
++            {
++                while (line_end > 0 && stringdup[sum + line_end] != ' ') line_end--;
++                if (!line_end) line_end = hinted_fit;
++            }
++            while (line_end > 0 && stringdup[sum + line_end - 1] == ' ') line_end--;
++
++            if (hinted_fit > fit)
++            {
++                /* hinted advances of tiny fonts mean nothing */
++                slack = nwidth * 0.05f;
++                if (font->emSize * hinted_scale >= 8.0f)
++                    slack = max(slack, (line_end * 0.5f + 1.0f) / hinted_scale);
++
++                font_link_get_text_extent_point(&info, sum, line_end, INT_MAX, NULL, &size, 1.0f);
++                if (size.cx <= nwidth + slack)
++                    fit = hinted_fit;
++            }
++        }
++
+         fitcpy = fit;
+ 
+         for(lret = 0; lret < fit; lret++) {
+@@ -5712,8 +5762,22 @@
+             lineend = fit = lret;    /* this is not an off-by-one error */
+         else if(fit < (length - sum)){
+             if(*(stringdup + sum + fit) == ' ')
++            {
+                 while(*(stringdup + sum + fit) == ' ')
+                     fit++;
++
++                /* A line break after the skipped spaces ends this line (lret < fitcpy). */
++                if (*(stringdup + sum + fit) == '\n')
++                {
++                    unixstyle_newline = TRUE;
++                    lret = 0;
++                }
++                else if (*(stringdup + sum + fit) == '\r' && *(stringdup + sum + fit + 1) == '\n')
++                {
++                    unixstyle_newline = FALSE;
++                    lret = 0;
++                }
++            }
+             else if (!(format->attr & StringFormatFlagsNoWrap))
+                 while(*(stringdup + sum + fit - 1) != ' '){
+                     fit--;
+@@ -5727,16 +5791,23 @@
+                     }
+                 }
+             lineend = fit;
+-            while(*(stringdup + sum + lineend - 1) == ' ' ||
+-                  *(stringdup + sum + lineend - 1) == '\t')
++            while(lineend > 0 && (*(stringdup + sum + lineend - 1) == ' ' ||
++                  *(stringdup + sum + lineend - 1) == '\t'))
+                 lineend--;
+         }
+         else
+             lineend = fit;
+ 
+-        font_link_get_text_extent_point(&info, sum, lineend, nwidth, &j, &size);
++        font_link_get_text_extent_point(&info, sum, lineend, hinted_scale > 0.0f ? INT_MAX : nwidth, &j, &size, 1.0f);
+ 
+-        bounds.Width = size.cx;
++        info.squeeze = 1.0f;
++        if (hinted_scale > 0.0f && lineend > native_fit && size.cx > nwidth)
++        {
++            info.squeeze = (REAL)nwidth / size.cx;
++            bounds.Width = nwidth;
++        }
++        else
++            bounds.Width = size.cx;
+ 
+         if(height + size.cy > nheight)
+         {
+@@ -5856,10 +5927,10 @@
+             range_rect.Y = info->bounds->Y / args->rel_height;
+             range_rect.Height = info->bounds->Height / args->rel_height;
+ 
+-            font_link_get_text_extent_point(info, info->index, range_start - info->index, INT_MAX, NULL, &range_size);
++            font_link_get_text_extent_point(info, info->index, range_start - info->index, INT_MAX, NULL, &range_size, 1.0f);
+             range_rect.X = (info->bounds->X + range_size.cx) / args->rel_width;
+ 
+-            font_link_get_text_extent_point(info, info->index, range_end - info->index, INT_MAX, NULL, &range_size);
++            font_link_get_text_extent_point(info, info->index, range_end - info->index, INT_MAX, NULL, &range_size, 1.0f);
+             range_rect.Width = (info->bounds->X + range_size.cx) / args->rel_width - range_rect.X;
+ 
+             stat = GdipCombineRegionRect(args->regions[i], &range_rect, CombineModeUnion);
+@@ -5951,7 +6022,7 @@
+     }
+ 
+     stat = gdip_format_string(graphics, hdc, string, length, font, &scaled_rect, stringFormat,
+-        (stringFormat->attr & StringFormatFlagsNoClip) != 0, measure_ranges_callback, &args);
++        (stringFormat->attr & StringFormatFlagsNoClip) != 0, 0.0f, measure_ranges_callback, &args);
+ 
+     gdi_transform_release(graphics);
+ 
+@@ -6082,7 +6153,7 @@
+     gdi_transform_acquire(graphics);
+ 
+     gdip_format_string(graphics, hdc, string, length, font, &scaled_rect, format, TRUE,
+-        measure_string_callback, &args);
++        0.0f, measure_string_callback, &args);
+ 
+     gdi_transform_release(graphics);
+ 
+@@ -6127,7 +6198,7 @@
+ 
+         to_draw_length = min(info->length - (i - info->index), section->end - i);
+         TRACE("index %d, todraw %ld, used %s\n", i, to_draw_length, section->font == info->font_link_info.base_font ? "base font" : "map");
+-        font_link_get_text_extent_point(info, i, to_draw_length, 0, NULL, &size);
++        font_link_get_text_extent_point(info, i, to_draw_length, 0, NULL, &size, 1.0f);
+         stat = draw_driver_string(info->graphics, &info->string[i], to_draw_length,
+             section->font, info->format, args->brush, &position,
+             DriverStringOptionsCmapLookup|DriverStringOptionsRealizedAdvance, NULL);
+@@ -6154,10 +6225,10 @@
+             SIZE text_size;
+             INT ofs = info->underlined_indexes[i] - info->index;
+ 
+-            font_link_get_text_extent_point(info, info->index, ofs, INT_MAX, NULL, &text_size);
++            font_link_get_text_extent_point(info, info->index, ofs, INT_MAX, NULL, &text_size, 1.0f);
+             start_x = text_size.cx / args->rel_width;
+ 
+-            font_link_get_text_extent_point(info, info->index, ofs+1, INT_MAX, NULL, &text_size);
++            font_link_get_text_extent_point(info, info->index, ofs+1, INT_MAX, NULL, &text_size, 1.0f);
+             end_x = text_size.cx / args->rel_width;
+ 
+             GdipFillRectangle(info->graphics, (GpBrush*)args->brush, position.X+start_x, underline_y, end_x-start_x, underline_height);
+@@ -6279,7 +6350,7 @@
+     args.ascent = textmetric.tmAscent / rel_height;
+ 
+     gdip_format_string(graphics, hdc, string, length, font, &scaled_rect, format, TRUE,
+-        draw_string_callback, &args);
++        0.0f, draw_string_callback, &args);
+ 
+     gdi_transform_release(graphics);
+ 
+diff -urN a/dlls/gdiplus/graphicspath.c b/dlls/gdiplus/graphicspath.c
+--- a/dlls/gdiplus/graphicspath.c
++++ b/dlls/gdiplus/graphicspath.c
+@@ -1113,7 +1113,7 @@
+             path->pathdata.Types[path->pathdata.Count - 1] |= PathPointTypeCloseSubpath;
+         }
+         path->newfigure = TRUE;
+-        x += gm.gmCellIncX * args->scale;
++        x += gm.gmCellIncX * args->scale * info->squeeze;
+         y += gm.gmCellIncY * args->scale;
+ 
+         free(origph);
+@@ -1203,7 +1203,7 @@
+     args.scale = emSize / native_height;
+     args.ascent = textmetric.tmAscent * args.scale;
+     status = gdip_format_string(graphics, dc, string, length, font, &scaled_layout_rect,
+-                                format, TRUE, format_string_callback, &args);
++                                format, TRUE, args.scale, format_string_callback, &args);
+ 
+     DeleteDC(dc);
+     DeleteObject(hfont);
+diff -urN a/dlls/gdiplus/tests/graphics.c b/dlls/gdiplus/tests/graphics.c
+--- a/dlls/gdiplus/tests/graphics.c
++++ b/dlls/gdiplus/tests/graphics.c
+@@ -3426,6 +3426,30 @@
+         }
+     }
+ 
++    /* Nor do spaces before it, and the text after it is kept. */
++    {
++        static const WCHAR *const strings[] = { L"M \nM", L"M  \r\nM" };
++        static const INT flags[] = { 0, StringFormatFlagsNoWrap };
++        unsigned int j, k;
++
++        for (k = 0; k < ARRAY_SIZE(flags); k++)
++        {
++            status = GdipSetStringFormatFlags(format, flags[k]);
++            expect(Ok, status);
++            for (j = 0; j < ARRAY_SIZE(strings); j++)
++            {
++                const WCHAR *s = strings[j];
++
++                status = GdipMeasureString(graphics, s, -1, font, &rc, format, &bounds, &codepointsfitted, &linesfilled);
++                expect(Ok, status);
++                expect(lstrlenW(s), codepointsfitted);
++                expect(2, linesfilled);
++            }
++        }
++        status = GdipSetStringFormatFlags(format, 0);
++        expect(Ok, status);
++    }
++
+     /* Cut off everything after the first space. */
+     rc.Width = char_bounds.Width + char_width * 2.1;
+ 
+diff -urN a/dlls/gdiplus/tests/graphicspath.c b/dlls/gdiplus/tests/graphicspath.c
+--- a/dlls/gdiplus/tests/graphicspath.c
++++ b/dlls/gdiplus/tests/graphicspath.c
+@@ -2326,6 +2326,164 @@
+     GdipDeletePath(path);
+ }
+ 
++static void test_addpathstring_fit(void)
++{
++    static const WCHAR *const strings[] = { L"MM lll MM iii Wa", L"ill", L"1", L"ill " };
++    const WCHAR *str;
++    static const INT styles[] = { FontStyleRegular, FontStyleBold };
++    HDC hdc;
++    GpGraphics *graphics;
++    GpFontFamily *family;
++    GpStringFormat *generic_fmt, *format;
++    GpFont *font;
++    GpPath *path1, *path2;
++    GpStatus status;
++    RectF empty_rect, bounds, box, wide, wb1, wb2;
++    INT count1, count2;
++    unsigned int s, n;
++    int size;
++
++    hdc = CreateCompatibleDC(0);
++    ok(hdc != NULL, "CreateCompatibleDC failed\n");
++    status = GdipCreateFromHDC(hdc, &graphics);
++    expect(Ok, status);
++
++    status = GdipCreateFontFamilyFromName(L"Tahoma", NULL, &family);
++    if (status == FontFamilyNotFound)
++    {
++        skip("Tahoma not installed\n");
++        GdipDeleteGraphics(graphics);
++        DeleteDC(hdc);
++        return;
++    }
++    expect(Ok, status);
++
++    status = GdipStringFormatGetGenericTypographic(&generic_fmt);
++    expect(Ok, status);
++    status = GdipCloneStringFormat(generic_fmt, &format);
++    expect(Ok, status);
++    GdipDeleteStringFormat(generic_fmt);
++    status = GdipSetStringFormatFlags(format,
++        StringFormatFlagsNoFitBlackBox | StringFormatFlagsMeasureTrailingSpaces);
++    expect(Ok, status);
++
++    empty_rect.X = empty_rect.Y = empty_rect.Width = empty_rect.Height = 0.0f;
++    wide.X = wide.Y = 0.0f;
++    wide.Width = wide.Height = 32000.0f;
++
++    for (n = 0; n < ARRAY_SIZE(strings); n++)
++    for (s = 0; s < ARRAY_SIZE(styles); s++)
++    {
++        INT style = styles[s];
++
++        str = strings[n];
++
++        for (size = 10; size <= 60; size++)
++        {
++            status = GdipCreateFont(family, (REAL)size, style, UnitPixel, &font);
++            ok(status == Ok, "%s size %d style %d: GdipCreateFont failed: %d\n", wine_dbgstr_w(str), size, style, status);
++
++            bounds = empty_rect;
++            status = GdipMeasureString(graphics, str, -1, font, &empty_rect, format, &bounds, NULL, NULL);
++            ok(status == Ok, "%s size %d style %d: GdipMeasureString failed: %d\n", wine_dbgstr_w(str), size, style, status);
++
++            box.X = box.Y = 0.0f;
++            box.Width = bounds.Width;
++            box.Height = 32000.0f;
++
++            status = GdipCreatePath(FillModeAlternate, &path1);
++            expect(Ok, status);
++            status = GdipCreatePath(FillModeAlternate, &path2);
++            expect(Ok, status);
++
++            status = GdipAddPathString(path1, str, -1, family, style, (REAL)size, &box, format);
++            ok(status == Ok, "%s size %d style %d: GdipAddPathString(box) failed: %d\n", wine_dbgstr_w(str), size, style, status);
++            status = GdipAddPathString(path2, str, -1, family, style, (REAL)size, &wide, format);
++            ok(status == Ok, "%s size %d style %d: GdipAddPathString(wide) failed: %d\n", wine_dbgstr_w(str), size, style, status);
++
++            status = GdipGetPointCount(path1, &count1);
++            expect(Ok, status);
++            status = GdipGetPointCount(path2, &count2);
++            expect(Ok, status);
++            ok(count1 == count2 && count1 > 0,
++               "%s size %d style %d: point count %d != %d\n", wine_dbgstr_w(str), size, style, count1, count2);
++
++            status = GdipGetPathWorldBounds(path1, &wb1, NULL, NULL);
++            expect(Ok, status);
++            status = GdipGetPathWorldBounds(path2, &wb2, NULL, NULL);
++            expect(Ok, status);
++            ok(fabs(wb1.Height - wb2.Height) <= 0.5,
++               "%s size %d style %d: height %.2f vs %.2f\n", wine_dbgstr_w(str), size, style, wb1.Height, wb2.Height);
++            ok(wb1.X + wb1.Width <= bounds.Width + 1.0f,
++               "%s size %d style %d: right edge %.2f > %.2f + 1.0\n",
++               wine_dbgstr_w(str), size, style, wb1.X + wb1.Width, bounds.Width);
++
++            GdipDeletePath(path1);
++            GdipDeletePath(path2);
++            GdipDeleteFont(font);
++        }
++    }
++
++    str = strings[0];
++
++    /* Still wraps when box is clearly narrower (0.7 * measured width at emSize 40) */
++    status = GdipCreateFont(family, 40.0f, FontStyleRegular, UnitPixel, &font);
++    expect(Ok, status);
++    bounds = empty_rect;
++    status = GdipMeasureString(graphics, str, -1, font, &empty_rect, format, &bounds, NULL, NULL);
++    expect(Ok, status);
++    GdipDeleteFont(font);
++
++    box.X = box.Y = 0.0f;
++    box.Width = 0.7f * bounds.Width;
++    box.Height = 32000.0f;
++
++    status = GdipCreatePath(FillModeAlternate, &path1);
++    expect(Ok, status);
++    status = GdipCreatePath(FillModeAlternate, &path2);
++    expect(Ok, status);
++    status = GdipAddPathString(path1, str, -1, family, FontStyleRegular, 40.0f, &box, format);
++    expect(Ok, status);
++    status = GdipAddPathString(path2, str, -1, family, FontStyleRegular, 40.0f, &wide, format);
++    expect(Ok, status);
++    status = GdipGetPathWorldBounds(path1, &wb1, NULL, NULL);
++    expect(Ok, status);
++    status = GdipGetPathWorldBounds(path2, &wb2, NULL, NULL);
++    expect(Ok, status);
++    ok(wb1.Height > wb2.Height * 1.5f,
++       "size 40 wrap: expected height > %.2f, got %.2f\n", wb2.Height * 1.5f, wb1.Height);
++    GdipDeletePath(path1);
++    GdipDeletePath(path2);
++
++    /* Tiny emSize 1.0 still wraps when box is 0.7 * one-line path width */
++    status = GdipCreatePath(FillModeAlternate, &path2);
++    expect(Ok, status);
++    status = GdipAddPathString(path2, str, -1, family, FontStyleRegular, 1.0f, &wide, format);
++    expect(Ok, status);
++    status = GdipGetPathWorldBounds(path2, &wb2, NULL, NULL);
++    expect(Ok, status);
++
++    box.X = box.Y = 0.0f;
++    box.Width = 0.7f * wb2.Width;
++    box.Height = 32000.0f;
++
++    status = GdipCreatePath(FillModeAlternate, &path1);
++    expect(Ok, status);
++    status = GdipAddPathString(path1, str, -1, family, FontStyleRegular, 1.0f, &box, format);
++    expect(Ok, status);
++    status = GdipGetPathWorldBounds(path1, &wb1, NULL, NULL);
++    expect(Ok, status);
++    ok(wb1.Height > wb2.Height * 1.5f,
++       "size 1 wrap: expected height > %.2f, got %.2f\n", wb2.Height * 1.5f, wb1.Height);
++    GdipDeletePath(path1);
++    GdipDeletePath(path2);
++
++    GdipDeleteStringFormat(format);
++    GdipDeleteFontFamily(family);
++    GdipDeleteGraphics(graphics);
++    DeleteDC(hdc);
++}
++
+ START_TEST(graphicspath)
+ {
+     struct GdiplusStartupInput gdiplusStartupInput;
+@@ -2370,6 +2528,7 @@
+     test_is_outline_visible_path_point();
+     test_empty_rect();
+     test_rect_line();
++    test_addpathstring_fit();
+ 
+     GdiplusShutdown(gdiplusToken);
+ }

@@ -1,0 +1,43 @@
+[package]
+name = "vmmate-server"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "vmmate-server: the wineserver's replacement, request family by request family. the registry read mirror (shared memory, served in-process), the shared-memory request rings and the native server process owning the registry family"
+publish = false
+
+[lib]
+# rlib only: vmmate-ntmem depends on it, so its staticlib (linked into ntdll.so and, from patch
+# 0040, into wineserver) carries these exports. no_std: no allocation, signal-safe readers.
+crate-type = ["rlib"]
+doctest = false
+
+[[bin]]
+# The native server (phase 2): arm64, one per environment, started by the wineserver.
+name = "vmmate-server"
+path = "src/bin/vmmate-server.rs"
+
+[[bin]]
+# Transport benchmark (docs/designs/vmmate-server.md): shared-memory ring vs Wine's pipes,
+# built for aarch64 (server) and x86_64 (client under Rosetta).
+name = "ringbench"
+path = "src/bin/ringbench.rs"
+
+[dependencies]
+libc = { version = "=0.2.177", default-features = false }
+# regf hive files of NtLoadKey/NtSaveKey/NtRestoreKey (server/reg/hivefile.rs; LGPL-2.1-or-later);
+# only the server binary names it (the no_std rlib that vmmate-ntmem links does not)
+vmmate-regf = { path = "../vmmate-regf" }
+# boundary counters (VMMATE_BOUNDARY_STATS=1, client::call; LGPL-2.1-or-later)
+vmmate-bstats = { path = "../vmmate-bstats" }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "wine-linked"
+wine-sources = ["server/window.c", "server/registry.c", "server/unicode.c", "server/hook.c", "server/atom.c", "server/user.c", "dlls/ntdll/unix/server.c (Wine server protocol)"]
+wine-modules = ["wineserver and ntdll.so (rlib in libvmmate_ntmem.a, patches 0040/0046)", "native vmmate-server binary (engine/build-arm64.sh:190)"]
+evidence = "Implements wineserver request families and Wine's descriptor layout (reg/hivefile.rs:89-104); LICENSE names patch 0040."

@@ -1,0 +1,385 @@
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -46,6 +46,7 @@
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(font);
++WINE_DECLARE_DEBUG_CHANNEL(fontsnap);
+ 
+ static HKEY wine_fonts_key;
+ static HKEY wine_fonts_cache_key;
+@@ -6745,7 +6746,51 @@
+     NtClose( hkey );
+ }
+ 
+-static void load_registry_fonts(void)
++/* VMMate: the font files load_registry_fonts added, in order (see the snapshot below). */
++struct regfont_calls
++{
++    char *buf;
++    UINT  size;
++    UINT  capacity;
++    UINT  count;
++    BOOL  failed;
++};
++
++#define REGFONT_ADD_RESOURCE  1  /* add_font_resource( path, ADDFONT_ALLOW_BITMAP ) */
++#define REGFONT_ADD_SYSTEM    2  /* add_system_font_resource( path, ADDFONT_ALLOW_BITMAP ) */
++#define REGFONT_SNAPSHOT_MAX  (64 * 1024)
++
++static void regfont_record( struct regfont_calls *rec, UINT kind, const WCHAR *path )
++{
++    UINT bytes = (lstrlenW( path ) + 1) * sizeof(WCHAR), need;
++    char *buf;
++
++    if (!rec || rec->failed) return;
++    need = rec->size + 2 * sizeof(UINT) + bytes;
++    if (need > REGFONT_SNAPSHOT_MAX)
++    {
++        rec->failed = TRUE;
++        return;
++    }
++    if (need > rec->capacity)
++    {
++        UINT capacity = max( need, max( 2 * rec->capacity, 1024 ) );
++        if (!(buf = realloc( rec->buf, capacity )))
++        {
++            rec->failed = TRUE;
++            return;
++        }
++        rec->buf = buf;
++        rec->capacity = capacity;
++    }
++    memcpy( rec->buf + rec->size, &kind, sizeof(UINT) );
++    memcpy( rec->buf + rec->size + sizeof(UINT), &bytes, sizeof(UINT) );
++    memcpy( rec->buf + rec->size + 2 * sizeof(UINT), path, bytes );
++    rec->size = need;
++    rec->count++;
++}
++
++static void load_registry_fonts( struct regfont_calls *rec )
+ {
+     char value_buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[MAX_PATH * sizeof(WCHAR)])];
+     KEY_VALUE_PARTIAL_INFORMATION *info = (void *)value_buffer;
+@@ -6783,12 +6828,301 @@
+         path = get_nt_path( (WCHAR *)info->Data );
+         dlen = wcslen( path );
+         if (*path == '\\')
++        {
++            regfont_record( rec, REGFONT_ADD_RESOURCE, path );
+             add_font_resource( path, ADDFONT_ALLOW_BITMAP );
++        }
+         else if (dlen >= 5 && !wcsicmp( path + dlen - 4, dot_fonW ))
++        {
++            regfont_record( rec, REGFONT_ADD_SYSTEM, path );
+             add_system_font_resource( path, ADDFONT_ALLOW_BITMAP );
++        }
+         free( path );
+     }
+     NtClose( hkey );
++}
++
++/* VMMate: registry font snapshot. load_registry_fonts enumerates the ~725
++ * values of HKLM\...\Windows NT\CurrentVersion\Fonts (one wineserver round trip each, ~8 ms) in
++ * every GUI process only to find the few whose face is not loaded yet, and the first process of
++ * every session then rewrites the ~150 external-font values win32u never matches by full name
++ * (~450 more round trips, ~8 ms) with the data they already have. Both results are a function of
++ * the face set and of three registry keys. The first process records them once, in a steady
++ * state (its external-font update changed nothing), in a REG_BINARY value next to the external
++ * font list: the face set's hash before and after the registry fonts, the three keys' state
++ * (last write time, value and subkey counts, longest value name and data) and the font files
++ * load_registry_fonts added. A process whose face set and keys are in that state makes the same
++ * add calls in the same order and skips the enumeration (and, in the first process, the no-op
++ * update); anything different, a malformed value or a win9x process runs Wine's code as before
++ * (and may record a new snapshot). Every change to a key moves its last write time (wineserver,
++ * patch 0021: strictly, even within one server tick); VMMate's offline edits of these keys set
++ * it too (fontpaths.rs). Deleting the value turns the snapshot off until the next steady session.
++ * Rust destination: VMMate's font provider (native track), which will own both lists. */
++
++#define REGFONT_SNAPSHOT_MAGIC 0x3153464d /* "MFS1" */
++
++static const WCHAR regfont_snapshotW[] =
++    {'V','m','m','a','t','e',' ','R','e','g','i','s','t','r','y',' ','F','o','n','t','s',0};
++
++struct regfont_key_state
++{
++    LONGLONG modif;
++    UINT     values;
++    UINT     subkeys;
++    UINT     max_value_name;
++    UINT     max_value_data;
++};
++
++enum { REGFONT_KEY_WINNT, REGFONT_KEY_WIN9X, REGFONT_KEY_EXTERNAL, REGFONT_KEY_COUNT };
++
++struct regfont_snapshot
++{
++    UINT                     magic;
++    UINT                     size;          /* of the whole value */
++    UINT64                   faces_before;  /* face set before load_registry_fonts */
++    UINT64                   faces_after;   /* and after it */
++    struct regfont_key_state keys[REGFONT_KEY_COUNT];
++    UINT                     count;         /* add calls that follow: UINT kind, UINT bytes, path */
++    UINT                     reserved;
++};
++
++static UINT64 regfont_hash( UINT64 hash, const void *data, SIZE_T len )
++{
++    const unsigned char *ptr = data;
++    while (len--)
++    {
++        hash ^= *ptr++;
++        hash *= 0x100000001b3ull;
++    }
++    return hash;
++}
++
++static UINT64 regfont_hash_str( UINT64 hash, const WCHAR *str )
++{
++    UINT len = str ? (lstrlenW( str ) + 1) * sizeof(WCHAR) : 0;
++    hash = regfont_hash( hash, &len, sizeof(len) );
++    return regfont_hash( hash, str, len );
++}
++
++/* everything about the loaded faces that load_registry_fonts and update_external_font_keys
++ * read (full names, files, flags), plus the rest of each face for good measure */
++static UINT64 regfont_hash_faces(void)
++{
++    struct gdi_font_family *family;
++    struct gdi_font_face *face;
++    UINT64 hash = 0xcbf29ce484222325ull;
++    UINT flags;
++
++    WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
++    {
++        hash = regfont_hash_str( hash, family->family_name );
++        hash = regfont_hash_str( hash, family->second_name );
++        LIST_FOR_EACH_ENTRY( face, &family->faces, struct gdi_font_face, entry )
++        {
++            flags = face->flags & ~ADDFONT_EXTERNAL_FOUND;
++            hash = regfont_hash_str( hash, face->style_name );
++            hash = regfont_hash_str( hash, face->full_name );
++            hash = regfont_hash_str( hash, face->file );
++            hash = regfont_hash( hash, &face->data_size, sizeof(face->data_size) );
++            hash = regfont_hash( hash, &face->face_index, sizeof(face->face_index) );
++            hash = regfont_hash( hash, &face->fs, sizeof(face->fs) );
++            hash = regfont_hash( hash, &face->ntmFlags, sizeof(face->ntmFlags) );
++            hash = regfont_hash( hash, &face->weight, sizeof(face->weight) );
++            hash = regfont_hash( hash, &face->version, sizeof(face->version) );
++            hash = regfont_hash( hash, &flags, sizeof(flags) );
++            hash = regfont_hash( hash, &face->scalable, sizeof(face->scalable) );
++            hash = regfont_hash( hash, &face->size, sizeof(face->size) );
++        }
++    }
++    return hash;
++}
++
++static BOOL regfont_key_state( HKEY root, const WCHAR *name, ULONG name_len, struct regfont_key_state *state )
++{
++    char buffer[sizeof(KEY_FULL_INFORMATION) + 256 * sizeof(WCHAR)];
++    KEY_FULL_INFORMATION *info = (KEY_FULL_INFORMATION *)buffer;
++    ULONG len;
++    NTSTATUS status;
++    HKEY hkey;
++
++    if (!(hkey = reg_open_key( root, name, name_len ))) return FALSE;
++    status = NtQueryKey( hkey, KeyFullInformation, info, sizeof(buffer), &len );
++    NtClose( hkey );
++    if (status) return FALSE;
++    memset( state, 0, sizeof(*state) );
++    state->modif          = info->LastWriteTime.QuadPart;
++    state->values         = info->Values;
++    state->subkeys        = info->SubKeys;
++    state->max_value_name = info->MaxValueNameLen;
++    state->max_value_data = info->MaxValueDataLen;
++    return TRUE;
++}
++
++static BOOL regfont_key_states( struct regfont_key_state *states )
++{
++    static const WCHAR external_fontsW[] = {'E','x','t','e','r','n','a','l',' ','F','o','n','t','s'};
++
++    return regfont_key_state( NULL, fonts_winnt_config_keyW, sizeof(fonts_winnt_config_keyW),
++                              &states[REGFONT_KEY_WINNT] ) &&
++           regfont_key_state( NULL, fonts_win9x_config_keyW, sizeof(fonts_win9x_config_keyW),
++                              &states[REGFONT_KEY_WIN9X] ) &&
++           regfont_key_state( wine_fonts_key, external_fontsW, sizeof(external_fontsW),
++                              &states[REGFONT_KEY_EXTERNAL] );
++}
++
++static BOOL regfont_same_states( const struct regfont_key_state *a, const struct regfont_key_state *b )
++{
++    UINT i;
++
++    for (i = 0; i < REGFONT_KEY_COUNT; i++)
++    {
++        if (a[i].modif != b[i].modif || a[i].values != b[i].values || a[i].subkeys != b[i].subkeys ||
++            a[i].max_value_name != b[i].max_value_name || a[i].max_value_data != b[i].max_value_data)
++            return FALSE;
++    }
++    return TRUE;
++}
++
++/* the snapshot if the value is well-formed; every call is bounded and its path zero-terminated */
++static struct regfont_snapshot *regfont_read_snapshot(void)
++{
++    ULONG size = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[REGFONT_SNAPSHOT_MAX]);
++    KEY_VALUE_PARTIAL_INFORMATION *info;
++    struct regfont_snapshot *snap = NULL;
++    UINT len, pos, i, kind, bytes;
++    const char *data;
++    const WCHAR *path;
++
++    if (!wine_fonts_key || !(info = malloc( size ))) return NULL;
++    len = query_reg_value( wine_fonts_key, regfont_snapshotW, info, size );
++    if (len < sizeof(*snap) || len > REGFONT_SNAPSHOT_MAX || info->Type != REG_BINARY) goto done;
++    data = (const char *)info->Data;
++    snap = (struct regfont_snapshot *)data;
++    if (snap->magic != REGFONT_SNAPSHOT_MAGIC || snap->size != len || snap->reserved) goto bad;
++    for (i = 0, pos = sizeof(*snap); i < snap->count; i++)
++    {
++        if (len - pos < 2 * sizeof(UINT)) goto bad;
++        memcpy( &kind, data + pos, sizeof(UINT) );
++        memcpy( &bytes, data + pos + sizeof(UINT), sizeof(UINT) );
++        pos += 2 * sizeof(UINT);
++        if (kind != REGFONT_ADD_RESOURCE && kind != REGFONT_ADD_SYSTEM) goto bad;
++        if (bytes < 2 * sizeof(WCHAR) || bytes % sizeof(WCHAR) || bytes > len - pos) goto bad;
++        path = (const WCHAR *)(data + pos);
++        if ((lstrlenW( path ) + 1) * sizeof(WCHAR) != bytes) goto bad;
++        if (kind == REGFONT_ADD_RESOURCE ? path[0] != '\\' : path[0] == '\\') goto bad;
++        pos += bytes;
++    }
++    if (pos != len) goto bad;
++    if (!(snap = malloc( len ))) goto done;
++    memcpy( snap, data, len );
++    free( info );
++    return snap;
++
++bad:
++    WARN_(fontsnap)( "malformed snapshot ignored\n" );
++done:
++    free( info );
++    return NULL;
++}
++
++/* the same calls as load_registry_fonts made, in the same order */
++static void regfont_replay( const struct regfont_snapshot *snap )
++{
++    const char *data = (const char *)snap;
++    UINT i, pos = sizeof(*snap), kind, bytes;
++
++    for (i = 0; i < snap->count; i++)
++    {
++        memcpy( &kind, data + pos, sizeof(UINT) );
++        memcpy( &bytes, data + pos + sizeof(UINT), sizeof(UINT) );
++        pos += 2 * sizeof(UINT);
++        if (kind == REGFONT_ADD_RESOURCE) add_font_resource( (const WCHAR *)(data + pos), ADDFONT_ALLOW_BITMAP );
++        else add_system_font_resource( (const WCHAR *)(data + pos), ADDFONT_ALLOW_BITMAP );
++        pos += bytes;
++    }
++}
++
++static void regfont_write_snapshot( UINT64 before, UINT64 after, const struct regfont_key_state *states,
++                                    const struct regfont_calls *rec )
++{
++    struct regfont_snapshot *snap;
++    UINT size = sizeof(*snap) + rec->size;
++
++    if (rec->failed || size > REGFONT_SNAPSHOT_MAX || !(snap = calloc( 1, size ))) return;
++    snap->magic = REGFONT_SNAPSHOT_MAGIC;
++    snap->size = size;
++    snap->faces_before = before;
++    snap->faces_after = after;
++    memcpy( snap->keys, states, sizeof(snap->keys) );
++    snap->count = rec->count;
++    if (rec->size) memcpy( snap + 1, rec->buf, rec->size );
++    set_reg_value( wine_fonts_key, regfont_snapshotW, REG_BINARY, snap, size );
++    free( snap );
++}
++
++/* load_registry_fonts, plus update_external_font_keys in the session's first process */
++static void load_registry_fonts_with_snapshot( BOOL first )
++{
++    struct regfont_key_state states[REGFONT_KEY_COUNT], after[REGFONT_KEY_COUNT];
++    struct regfont_calls rec = { 0 };
++    struct regfont_snapshot *snap;
++    UINT64 before, faces;
++    BOOL have_states;
++
++    if (is_win9x() || !wine_fonts_key)
++    {
++        load_registry_fonts( NULL );
++        if (first) update_external_font_keys();
++        return;
++    }
++
++    before = regfont_hash_faces();
++    have_states = regfont_key_states( states );
++    if (have_states && (snap = regfont_read_snapshot()))
++    {
++        BOOL hit = snap->faces_before == before && regfont_same_states( snap->keys, states );
++
++        if (hit)
++        {
++            regfont_replay( snap );
++            faces = regfont_hash_faces();
++            if (faces == snap->faces_after)
++            {
++                TRACE_(fontsnap)( "hit: %u files%s\n", snap->count, first ? ", external font keys unchanged" : "" );
++                free( snap );
++                return;
++            }
++            /* a listed file changed since the snapshot: Wine's pass on top adds what is missing */
++            TRACE_(fontsnap)( "font files changed since the snapshot\n" );
++            free( snap );
++            load_registry_fonts( NULL );
++            if (first)
++            {
++                update_external_font_keys();
++                /* the next session's first process records a fresh one */
++                reg_delete_value( wine_fonts_key, regfont_snapshotW );
++            }
++            return;
++        }
++        TRACE_(fontsnap)( "miss\n" );
++        free( snap );
++    }
++    else TRACE_(fontsnap)( "none\n" );
++
++    load_registry_fonts( first ? &rec : NULL );
++    if (first)
++    {
++        faces = regfont_hash_faces();
++        update_external_font_keys();
++        /* only a steady state is recorded: the update changed none of the keys, so the next
++         * session's processes see the keys exactly as this enumeration did */
++        if (have_states && regfont_key_states( after ) && regfont_same_states( states, after ))
++        {
++            regfont_write_snapshot( before, faces, after, &rec );
++            TRACE_(fontsnap)( "recorded: %u files\n", rec.count );
++        }
++    }
++    free( rec.buf );
+ }
+ 
+ static HKEY open_hkcu(void)
+@@ -6855,17 +7189,13 @@
+     wine_fonts_cache_key = reg_create_key( wine_fonts_key, cacheW, sizeof(cacheW),
+                                            REG_OPTION_VOLATILE, &disposition );
+ 
+-    if (disposition == REG_CREATED_NEW_KEY)
+-    {
+-        load_registry_fonts();
+-        update_external_font_keys();
+-    }
++    if (disposition == REG_CREATED_NEW_KEY) load_registry_fonts_with_snapshot( TRUE );
+ 
+     NtReleaseMutant( mutex, NULL );
+ 
+     if (disposition != REG_CREATED_NEW_KEY)
+     {
+-        load_registry_fonts();
++        load_registry_fonts_with_snapshot( FALSE );
+         load_font_list_from_cache();
+     }
+ 

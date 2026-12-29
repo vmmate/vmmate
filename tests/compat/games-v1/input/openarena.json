@@ -1,0 +1,104 @@
+{
+ "title": "openarena",
+ "note": "OpenArena deathmatch, already in game: arrows move/turn (default binds), left click fires, space jumps, Escape opens/closes the in-game menu.",
+ "validated": false,
+ "steps": [
+  {
+   "at": 0,
+   "phase": "play"
+  },
+  {
+   "at": 2,
+   "key": "up",
+   "hold_ms": 1500,
+   "probe": true
+  },
+  {
+   "at": 5,
+   "key": "left",
+   "hold_ms": 600
+  },
+  {
+   "at": 7,
+   "click": [
+    640,
+    360
+   ]
+  },
+  {
+   "at": 8,
+   "click": [
+    640,
+    360
+   ]
+  },
+  {
+   "at": 9,
+   "key": "space"
+  },
+  {
+   "at": 11,
+   "key": "right",
+   "hold_ms": 900,
+   "probe": true
+  },
+  {
+   "at": 14,
+   "key": "up",
+   "hold_ms": 2500
+  },
+  {
+   "at": 18,
+   "key": "escape",
+   "phase": "menu"
+  },
+  {
+   "at": 22,
+   "key": "escape",
+   "phase": "play"
+  },
+  {
+   "at": 24,
+   "key": "up",
+   "hold_ms": 2000
+  },
+  {
+   "at": 27,
+   "click": [
+    640,
+    360
+   ]
+  },
+  {
+   "at": 29,
+   "key": "left",
+   "hold_ms": 1000
+  },
+  {
+   "at": 32,
+   "key": "up",
+   "hold_ms": 3000
+  },
+  {
+   "at": 37,
+   "key": "space"
+  },
+  {
+   "at": 40,
+   "key": "right",
+   "hold_ms": 1000
+  },
+  {
+   "at": 43,
+   "key": "up",
+   "hold_ms": 3000
+  },
+  {
+   "at": 48,
+   "click": [
+    640,
+    360
+   ]
+  }
+ ]
+}

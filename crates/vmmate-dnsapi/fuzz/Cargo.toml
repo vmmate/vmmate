@@ -1,0 +1,44 @@
+# cargo-fuzz targets for vmmate-dnsapi (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). The bytes are network data (DNS answers) and
+# the resolver configuration file. Host-side code (the engine's dnsapi.so is LP64 only): x86_64, and
+# aarch64 under qemu.
+#   cd crates/vmmate-dnsapi/fuzz && cargo +nightly fuzz run -a answer -- -max_total_time=300
+# Targets: answer (wire::header, wire::answers against a fixed query, wire::walk, wire::read_name at
+# every offset), conf (conf::parse of any file, and its invariants), name (wire::encode_name of any
+# bytes; an encoded name reads back to itself).
+[package]
+name = "vmmate-dnsapi-fuzz"
+license = "LGPL-2.1-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-dnsapi = { path = ".." }
+
+[workspace]
+
+[[bin]]
+name = "answer"
+path = "fuzz_targets/answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "conf"
+path = "fuzz_targets/conf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "name"
+path = "fuzz_targets/name.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,82 @@
+vmmate engine patch 0144 (steam lane patch 0001 before the merge; docs/designs/steam.md "Native
+engine (2026-10-19)"): kernelbase/kernel32 GetMachineTypeAttributes, the Windows 11 API that says which machine types
+run on this computer. Wine had none, so GetProcAddress returned NULL. Steam's tier0 Is64BitOS() asks IsWow64Process2
+first; on an ARM64 native machine it asks GetMachineTypeAttributes(IMAGE_FILE_MACHINE_AMD64) and, without that API,
+decides the OS is 32-bit: the client then looks for its 32-bit CEF (bin/cef/cef.win7, no longer shipped) and its
+updater stays on the 32-bit package. The API reports the server's supported machines (UserEnabled, KernelEnabled,
+Wow64Container from SystemSupportedProcessorArchitectures, as GetProcessInformation(ProcessMachineTypeInfo) does) and,
+on an ARM64 native machine, AMD64 as UserEnabled, as Windows 11 on ARM does (x64 user code runs through ARM64EC
+emulation here too; the server lists only the WoW64 guests). On x86_64 engines nothing is added. With it, Steam
+installs and runs its 64-bit client (build 1791918634) on wine-arm64x-wow. LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -1065,6 +1065,37 @@
+ 
+ 
+ /**********************************************************************
++ *           GetMachineTypeAttributes   (kernelbase.@)
++ */
++HRESULT WINAPI GetMachineTypeAttributes( USHORT machine, MACHINE_ATTRIBUTES *attributes )
++{
++    SYSTEM_SUPPORTED_PROCESSOR_ARCHITECTURES_INFORMATION machines[8];
++    HANDLE process = 0;
++    USHORT native = 0;
++    NTSTATUS status;
++    ULONG i;
++
++    if (!attributes) return E_INVALIDARG;
++    *attributes = 0;
++    status = NtQuerySystemInformationEx( SystemSupportedProcessorArchitectures, &process, sizeof(process),
++                                         machines, sizeof(machines), NULL );
++    if (status) return HRESULT_FROM_NT( status );
++    for (i = 0; i < ARRAY_SIZE(machines) && machines[i].Machine; i++)
++    {
++        if (machines[i].Native) native = machines[i].Machine;
++        if (machines[i].Machine != machine) continue;
++        if (machines[i].UserMode) *attributes |= UserEnabled;
++        if (machines[i].KernelMode) *attributes |= KernelEnabled;
++        if (machines[i].WoW64Container) *attributes |= Wow64Container;
++    }
++    /* vmmate (patch 0144): ARM64 Windows runs x64 user-mode code (ARM64EC emulation), and so does this engine; the
++     * server lists only the WoW64 guests (i386, ARM), so x64 is reported here as on Windows 11 ARM64. */
++    if (native == IMAGE_FILE_MACHINE_ARM64 && machine == IMAGE_FILE_MACHINE_AMD64) *attributes |= UserEnabled;
++    return S_OK;
++}
++
++
++/**********************************************************************
+  *           IsWow64Process   (kernelbase.@)
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH IsWow64Process( HANDLE process, PBOOL wow64 )
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -587,6 +587,7 @@
+ @ stdcall GetLogicalProcessorInformationEx(long ptr ptr)
+ @ stdcall GetLongPathNameA(str ptr long)
+ @ stdcall GetLongPathNameW(wstr ptr long)
++@ stdcall GetMachineTypeAttributes(long ptr)
+ @ stdcall GetMappedFileNameA(long ptr ptr long)
+ @ stdcall GetMappedFileNameW(long ptr ptr long)
+ # @ stub GetMemoryErrorHandlingCapabilities
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -732,6 +732,7 @@
+ # @ stub GetLongPathNameTransactedA
+ # @ stub GetLongPathNameTransactedW
+ @ stdcall -import GetLongPathNameW(wstr ptr long)
++@ stdcall -import GetMachineTypeAttributes(long ptr)
+ @ stdcall GetMailslotInfo(long ptr ptr ptr ptr)
+ @ stdcall GetMaximumProcessorCount(long)
+ @ stdcall GetMaximumProcessorGroupCount()
+--- a/include/winbase.h
++++ b/include/winbase.h
+@@ -1437,6 +1437,8 @@
+     KernelEnabled  = 0x00000002,
+     Wow64Container = 0x00000004,
+ } MACHINE_ATTRIBUTES;
++
++WINBASEAPI HRESULT WINAPI GetMachineTypeAttributes(USHORT,MACHINE_ATTRIBUTES*);
+ 
+ typedef struct _PROCESS_MACHINE_INFORMATION
+ {

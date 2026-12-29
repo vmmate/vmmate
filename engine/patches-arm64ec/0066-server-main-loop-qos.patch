@@ -1,0 +1,23 @@
+From: VMMate
+Subject: server: the main loop asks for QOS_CLASS_USER_INTERACTIVE
+
+Wine'\''s server never sets a QoS class on its own thread, so the request loop runs at whatever it
+inherits from the process that started it while every client thread waiting on a reply runs at the
+class arm64ec/0034 maps from its Windows priority. Glue only: main_loop calls vmm_server_qos (Rust,
+vmmate-server srvqos.rs) once, on the main-loop thread, after open_master_socket'\''s fork() (the daemon
+child) and before the first kevent; it starts no thread. Rust decides: VMMATE_WINESERVER_QOS,
+default on, =0 keeps the inherited class; one stderr line names the class
+qos_class_self() reads afterwards.
+engine/patches-arm64ec 0066.
+Licence: LGPL-2.1-or-later (Wine code; the Rust module is LGPL-2.1-or-later too).
+
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -1122,6 +1122,7 @@
+     set_current_time();
+     server_start_time = current_time;
+     vmm_srv_shm_mark( server_start_time );  /* VMMate: CON4 §9, the marker switch-off processes read */
++    vmm_server_qos();  /* vmmate: the main loop at QOS_CLASS_USER_INTERACTIVE (srvqos.rs) */
+     init_registry_mirror();  /* VMMate: patch 0040 */
+     init_user_mirror();      /* VMMate: patch 0049 */
+     init_handle_mirror();    /* VMMate: patch 0065 */

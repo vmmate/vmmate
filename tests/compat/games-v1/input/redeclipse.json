@@ -1,0 +1,41 @@
+{
+ "title": "redeclipse",
+ "note": "Red Eclipse: main menu over the background map; arrows/Enter navigate the menu (no level start yet: menu numbers only).",
+ "validated": false,
+ "steps": [
+  {
+   "at": 0,
+   "phase": "menu"
+  },
+  {
+   "at": 2,
+   "key": "down",
+   "probe": true
+  },
+  {
+   "at": 5,
+   "key": "down"
+  },
+  {
+   "at": 8,
+   "key": "up",
+   "probe": true
+  },
+  {
+   "at": 11,
+   "key": "enter"
+  },
+  {
+   "at": 14,
+   "key": "escape"
+  },
+  {
+   "at": 17,
+   "key": "down"
+  },
+  {
+   "at": 20,
+   "key": "up"
+  }
+ ]
+}

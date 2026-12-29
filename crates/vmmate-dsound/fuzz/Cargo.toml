@@ -1,0 +1,42 @@
+# cargo-fuzz targets for vmmate-dsound (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). WAVEFORMATEX(TENSIBLE), speaker
+# configurations, 3D parameters and notification offsets come from the app, and the DLL is
+# panic=abort: a panic or hang here is a crash in the user's game. Only the portable model
+# (src/logic.rs) runs here: nothing needs mmdevapi. LGPL like the crate (it never links an
+# own GPL crate).
+#   cd crates/vmmate-dsound/fuzz && cargo +nightly fuzz run -a wfx -- -rss_limit_mb=2048 -timeout=10
+# Targets: wfx (format read, copy, checks, the derived device format), logic (speakers, volume,
+# gains, 3D, timing, notifications). Seeds: ./seeds.py. The bodies are tests/fuzz_bodies/*.rs,
+# which tests/fuzz32.rs also runs on i686 under wine32.
+[package]
+name = "vmmate-dsound-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "LGPL-2.1-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-dsound = { path = ".." }
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "logic"
+path = "fuzz_targets/logic.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wfx"
+path = "fuzz_targets/wfx.rs"
+test = false
+doc = false
+bench = false

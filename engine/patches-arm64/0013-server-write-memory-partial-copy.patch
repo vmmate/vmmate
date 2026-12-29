@@ -1,0 +1,24 @@
+From: vmmate lane A (arm64 Wine phase 7)
+Subject: server: WriteProcessMemory into a page without write access is STATUS_PARTIAL_COPY
+
+On a native arm64 host the wineserver's Mach write path stops at a page without VM_PROT_WRITE with
+KERN_PROTECTION_FAILURE, which mach_set_error() turned into STATUS_ACCESS_DENIED (c0000022).
+Windows stops the copy there with STATUS_PARTIAL_COPY and the count of bytes written before it
+(Wine's kernel32:virtual 214-254). Under Rosetta the server writes through the protection, so
+the Rosetta engines are unchanged.
+
+--- a/server/mach.c
++++ b/server/mach.c
+@@ -544,7 +544,11 @@
+ 
+ out:
+     free( (void *)data );
+-    mach_set_error( ret );
++    /* VMMate: a page without write access stops the copy the way Windows does: STATUS_PARTIAL_COPY
++     * with the bytes written before it, not STATUS_ACCESS_DENIED (Rosetta never gets here: it
++     * writes through the protection, see above) */
++    if (ret == KERN_PROTECTION_FAILURE) set_error( STATUS_PARTIAL_COPY );
++    else mach_set_error( ret );
+     if (ret == KERN_SUCCESS && written) *written = size;
+     return (ret == KERN_SUCCESS);
+ }

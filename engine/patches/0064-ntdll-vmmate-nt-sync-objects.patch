@@ -1,0 +1,634 @@
+vmmate engine patch 0064 (own runtime K3, docs/designs/k3-sync.md): the C side of
+vmmate-nt's in-process sync objects. Unnamed private events, semaphores, mutants and timers that the PE
+side creates live in crates/vmmate-nt/src/sync with handles in their own range; every ntdll function that
+takes a sync handle starts with a hook that serves a local handle or forwards a promoted one; ntdll's
+wine_server_obj_handle() promotes a local handle the server must see; NtDuplicateObject duplicates local
+handles in process (and sends another process's local values to it as APC_DUP_HANDLE); NtDelayExecution
+sleeps in vmmate-nt; a host table (thread id, kept-request flush, promotion objects, msync's per-thread
+word, alert record, pump registration and non-blocking acquire, the in-process sync cache, APC delivery,
+timer resolution) is registered in start_main_thread. Switches: VMMATE_NT_SYNC=0, VMMATE_NT_WAIT=0,
+VMMATE_NT=0. Header engine/nt/vmmate_nt.h (copied next to ntdll's sources by the build scripts).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -28,7 +28,23 @@
+ #include "wine/server.h"
+ #include "wine/list.h"
+ #include "wine/debug.h"
++#include "vmmate_nt.h"
+ 
++/* VMMate: patch 0064 (K3, docs/designs/k3-sync.md). A sync handle in vmmate-nt's local range
++ * that ntdll sends to the server (an overlapped I/O event, a query, a duplicate into another
++ * process) is promoted to a server object first, and the server sees that object's handle.
++ * vmm_raw_obj_handle is Wine's plain conversion, for values that belong to another process. */
++static inline obj_handle_t vmm_raw_obj_handle( HANDLE handle )
++{
++    return wine_server_obj_handle( handle );
++}
++static inline obj_handle_t vmm_obj_handle( HANDLE handle )
++{
++    if (vmm_sync_is_local( handle )) return (obj_handle_t)vmm_sync_server_handle( (ULONG_PTR)handle );
++    return wine_server_obj_handle( handle );
++}
++#define wine_server_obj_handle vmm_obj_handle
++
+ struct msghdr;
+ 
+ typedef struct
+@@ -337,6 +353,7 @@
+ extern int vmm_event_close( HANDLE handle );  /* VMMate patch 0051 */
+ extern void vmm_event_forget( HANDLE handle );  /* VMMate patch 0051 */
+ extern unsigned int vmm_ev_stats[3];  /* VMMate patch 0051 */
++extern void vmm_sync_host_init(void);  /* VMMate patch 0064 */
+ extern void DECLSPEC_NORETURN signal_start_thread( PRTL_THREAD_START_ROUTINE entry, void *arg,
+                                                    BOOL suspend, TEB *teb );
+ extern SYSTEM_SERVICE_TABLE KeServiceDescriptorTable[4];
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -2453,6 +2453,7 @@
+     startup_info_size = server_init_process();
+     hacks_init();
+     msync_init();
++    vmm_sync_host_init();  /* VMMate: patch 0064, vmmate-nt's sync objects (needs msync) */
+     virtual_map_user_shared_data();
+     init_cpu_info();
+     init_files();
+--- a/dlls/ntdll/unix/msync.h
++++ b/dlls/ntdll/unix/msync.h
+@@ -21,6 +21,11 @@
+ 
+ extern int do_msync(void);
+ extern void msync_init(void);
++/* VMMate: patch 0064, msync's own functions for vmmate-nt's waits */
++extern unsigned int *vmm_msync_tid_word(void);
++extern void *vmm_msync_shm( int idx );
++extern void vmm_msync_register( const int *idx, unsigned int n, int alert, unsigned int on );
++extern unsigned int vmm_msync_try( int idx );
+ extern void msync_close( int obj );
+ 
+ #ifdef __APPLE__
+--- a/dlls/ntdll/unix/msync.c
++++ b/dlls/ntdll/unix/msync.c
+@@ -1142,8 +1142,40 @@
+      * right thing to do seems to be to return STATUS_USER_APC anyway. */
+     if (ret == STATUS_TIMEOUT) ret = STATUS_USER_APC;
+     return ret;
++}
++
++/* VMMate: patch 0064 (K3, docs/designs/k3-sync.md). vmmate-nt's waits that include server
++ * objects or the thread's APC alert record use msync's own pieces: the thread's wake word, the
++ * pump registration and a non-blocking acquire. */
++unsigned int *vmm_msync_tid_word(void)
++{
++    if (!shm_tid_map) return NULL;
++    return (unsigned int *)(shm_tid_map + GetCurrentThreadId());
++}
++
++void *vmm_msync_shm( int idx )
++{
++    return get_shm( idx );
++}
++
++void vmm_msync_register( const int *idx, unsigned int n, int alert, unsigned int on )
++{
++    void *shm[MAXIMUM_WAIT_OBJECTS];
++    unsigned int i, tid = GetCurrentThreadId();
++    unsigned int msgh_id = (tid << 8) | (n + (alert ? 1 : 0));
++
++    if (n > MAXIMUM_WAIT_OBJECTS) return;
++    for (i = 0; i < n; i++) shm[i] = get_shm( idx[i] );
++    if (on) server_register_wait( msgh_id, idx, shm, alert, alert ? get_shm( alert ) : NULL, n );
++    else server_remove_wait( msgh_id, idx, shm, alert, alert ? get_shm( alert ) : NULL, n );
+ }
+ 
++unsigned int vmm_msync_try( int idx )
++{
++    static const LARGE_INTEGER zero;
++    return msync_wait_objs( 1, &idx, TRUE, 0, &zero );
++}
++
+ #else /* __APPLE__ */
+ 
+ int do_msync(void)
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -1028,10 +1028,166 @@
+     release_inproc_sync( wait_sync );
+ done:
+     release_inproc_sync( signal_sync );
++    return ret;
++}
++
++/* VMMate: patch 0064 (K3, docs/designs/k3-sync.md): what vmmate-nt's in-process sync objects
++ * need from Wine while Wine owns the server objects, the thread identity and the APC path. */
++static uint32_t vmm_host_tid(void)
++{
++    return GetCurrentThreadId();
++}
++
++static void vmm_host_flush(void)
++{
++    vmm_server_flush();
++}
++
++/* the server object a local one is promoted to, with its state (kinds as in sync/mod.rs) */
++static uint32_t vmm_host_create( uint32_t kind, uint32_t access, int32_t a, int32_t b, int64_t due,
++                                 uint32_t period, uint64_t *out )
++{
++    unsigned int ret = STATUS_INVALID_PARAMETER;
++    HANDLE handle = 0;
++    int i;
++
++    *out = 0;
++    switch (kind)
++    {
++    case 1: case 2:
++        SERVER_START_REQ( create_event )
++        {
++            req->access = access;
++            req->manual_reset = (kind == 1);
++            req->initial_state = (a != 0);
++            ret = wine_server_call( req );
++            handle = wine_server_ptr_handle( reply->handle );
++        }
++        SERVER_END_REQ;
++        break;
++    case 3:
++        SERVER_START_REQ( create_semaphore )
++        {
++            req->access  = access;
++            req->initial = a;
++            req->max     = b;
++            ret = wine_server_call( req );
++            handle = wine_server_ptr_handle( reply->handle );
++        }
++        SERVER_END_REQ;
++        break;
++    case 4:
++        SERVER_START_REQ( create_mutex )
++        {
++            req->access = access;
++            req->owned  = (a > 0);
++            ret = wine_server_call( req );
++            handle = wine_server_ptr_handle( reply->handle );
++        }
++        SERVER_END_REQ;
++        for (i = 1; !ret && i < a; i++) NtWaitForSingleObject( handle, FALSE, NULL );
++        break;
++    case 5: case 6:
++        SERVER_START_REQ( create_timer )
++        {
++            req->access = access;
++            req->manual = (kind == 5);
++            ret = wine_server_call( req );
++            handle = wine_server_ptr_handle( reply->handle );
++        }
++        SERVER_END_REQ;
++        if (!ret && (due || a))
++        {
++            LARGE_INTEGER when;
++            when.QuadPart = due ? due : -1;
++            ret = NtSetTimer( handle, &when, NULL, NULL, FALSE, period, NULL );
++            if (ret)
++            {
++                NtClose( handle );
++                handle = 0;
++            }
++        }
++        break;
++    }
++    *out = (ULONG_PTR)handle;
++    return ret;
++}
++
++static uint32_t vmm_host_close( uint64_t h )
++{
++    return NtClose( (HANDLE)(ULONG_PTR)h );
++}
++
++static uint32_t *vmm_host_alert_word( int32_t *idx )
++{
++    int fd;
++
++    *idx = 0;
++    if (!do_msync() || inproc_device_fd < 0) return NULL;
++    if ((fd = get_inproc_alert_fd()) <= 0) return NULL;
++    *idx = fd;
++    return vmm_msync_shm( fd );
++}
++
++/* a server handle's msync record, referenced like inproc_wait does; an object Wine cannot cache
++ * (a pseudo handle, a reused value) is left to Wine's own wait (STATUS_NOT_IMPLEMENTED) */
++static uint32_t vmm_host_sync_ref( uint64_t h, uint32_t access, int32_t *idx, uint32_t *type, void **ref )
++{
++    struct inproc_sync stack, *sync;
++    NTSTATUS ret;
++
++    *ref = NULL;
++    if (inproc_device_fd < 0) return STATUS_NOT_IMPLEMENTED;
++    if ((ret = get_inproc_sync( (HANDLE)(ULONG_PTR)h, INPROC_SYNC_UNKNOWN, access, &stack, &sync ))) return ret;
++    if (sync == &stack)
++    {
++        release_inproc_sync( sync );
++        return STATUS_NOT_IMPLEMENTED;
++    }
++    *idx = sync->fd;
++    *type = sync->type;
++    *ref = sync;
++    return STATUS_SUCCESS;
++}
++
++static void vmm_host_sync_unref( void *ref )
++{
++    if (ref) release_inproc_sync( ref );
++}
++
++static uint32_t vmm_host_run_apcs(void)
++{
++    static const LARGE_INTEGER zero;
++    NTSTATUS ret = server_wait( NULL, 0, SELECT_INTERRUPTIBLE | SELECT_ALERTABLE, &zero );
++    /* as msync: the alert record was set, so an APC was queued (a system APC may have run it) */
++    if (ret == STATUS_TIMEOUT) ret = STATUS_USER_APC;
+     return ret;
+ }
+ 
++static uint32_t vmm_host_timeres(void)
++{
++    return vmm_timeres_current();
++}
+ 
++static uint32_t vmm_host_wait_single( uint64_t h, uint32_t alertable, const int64_t *timeout )
++{
++    return NtWaitForSingleObject( (HANDLE)(ULONG_PTR)h, alertable, (const LARGE_INTEGER *)timeout );
++}
++
++void vmm_sync_host_init(void)
++{
++    static struct vmm_sync_host host =
++    {
++        sizeof(struct vmm_sync_host), 0, vmm_host_tid, vmm_host_flush, vmm_host_create, vmm_host_close,
++        vmm_msync_tid_word, vmm_host_alert_word, vmm_msync_register, vmm_host_sync_ref,
++        vmm_host_sync_unref, vmm_msync_try, vmm_host_run_apcs, vmm_host_timeres, vmm_host_wait_single,
++    };
++    host.msync = do_msync() && inproc_device_fd >= 0;
++    vmm_sync_init( &host );
++}
++
++
++
+ /******************************************************************************
+  *              NtCreateSemaphore (NTDLL.@)
+  */
+@@ -1122,6 +1278,12 @@
+     }
+ 
+     if (len != sizeof(SEMAPHORE_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
++    if (vmm_sync_is_local( handle ))  /* VMMate: patch 0064 */
++    {
++        uint64_t vmm_fwd;
++        if ((ret = vmm_sync_query_semaphore( (ULONG_PTR)handle, (int32_t *)out, (uint32_t *)ret_len, &vmm_fwd )) != VMM_SYNC_FORWARD) return ret;
++        handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++    }
+ 
+     if ((ret = inproc_query_semaphore( handle, out )) != STATUS_NOT_IMPLEMENTED)
+     {
+@@ -1153,6 +1315,12 @@
+ 
+     TRACE( "handle %p, count %u, prev_count %p\n", handle, count, previous );
+     vmm_server_flush();  /* VMMate: patch 0052, kept requests go before another thread can see this */
++    if (vmm_sync_is_local( handle ))  /* VMMate: patch 0064 */
++    {
++        uint64_t vmm_fwd;
++        if ((ret = vmm_sync_release_semaphore( (ULONG_PTR)handle, count, (int32_t *)previous, &vmm_fwd )) != VMM_SYNC_FORWARD) return ret;
++        handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++    }
+ 
+     if ((ret = inproc_release_semaphore( handle, count, previous )) != STATUS_NOT_IMPLEMENTED)
+         return ret;
+@@ -1441,6 +1609,12 @@
+ 
+     TRACE( "handle %p, prev_state %p\n", handle, prev_state );
+     vmm_server_flush();  /* VMMate: patch 0052, kept requests go before another thread can see this */
++    if (vmm_sync_is_local( handle ))  /* VMMate: patch 0064 */
++    {
++        uint64_t vmm_fwd;
++        if ((ret = vmm_sync_set_event( (ULONG_PTR)handle, (int32_t *)prev_state, &vmm_fwd )) != VMM_SYNC_FORWARD) return ret;
++        handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++    }
+ 
+     if ((ret = inproc_set_event( handle, prev_state )) != STATUS_NOT_IMPLEMENTED)
+         return ret;
+@@ -1486,6 +1660,12 @@
+     unsigned int ret;
+ 
+     TRACE( "handle %p, prev_state %p\n", handle, prev_state );
++    if (vmm_sync_is_local( handle ))  /* VMMate: patch 0064 */
++    {
++        uint64_t vmm_fwd;
++        if ((ret = vmm_sync_reset_event( (ULONG_PTR)handle, (int32_t *)prev_state, &vmm_fwd )) != VMM_SYNC_FORWARD) return ret;
++        handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++    }
+ 
+     if ((ret = inproc_reset_event( handle, prev_state )) != STATUS_NOT_IMPLEMENTED)
+         return ret;
+@@ -1544,6 +1724,12 @@
+ 
+     TRACE( "handle %p, prev_state %p\n", handle, prev_state );
+     vmm_server_flush();  /* VMMate: patch 0052, kept requests go before another thread can see this */
++    if (vmm_sync_is_local( handle ))  /* VMMate: patch 0064 */
++    {
++        uint64_t vmm_fwd;
++        if ((ret = vmm_sync_pulse_event( (ULONG_PTR)handle, (int32_t *)prev_state, &vmm_fwd )) != VMM_SYNC_FORWARD) return ret;
++        handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++    }
+ 
+     if ((ret = inproc_pulse_event( handle, prev_state )) != STATUS_NOT_IMPLEMENTED)
+         return ret;
+@@ -1589,6 +1775,12 @@
+     }
+ 
+     if (len != sizeof(EVENT_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
++    if (vmm_sync_is_local( handle ))  /* VMMate: patch 0064 */
++    {
++        uint64_t vmm_fwd;
++        if ((ret = vmm_sync_query_event( (ULONG_PTR)handle, (uint32_t *)out, (uint32_t *)ret_len, &vmm_fwd )) != VMM_SYNC_FORWARD) return ret;
++        handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++    }
+ 
+     if ((ret = inproc_query_event( handle, out )) != STATUS_NOT_IMPLEMENTED)
+     {
+@@ -1678,6 +1870,12 @@
+ 
+     TRACE( "handle %p, prev_count %p\n", handle, prev_count );
+     vmm_server_flush();  /* VMMate: patch 0052, kept requests go before another thread can see this */
++    if (vmm_sync_is_local( handle ))  /* VMMate: patch 0064 */
++    {
++        uint64_t vmm_fwd;
++        if ((ret = vmm_sync_release_mutant( (ULONG_PTR)handle, (int32_t *)prev_count, &vmm_fwd )) != VMM_SYNC_FORWARD) return ret;
++        handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++    }
+ 
+     if ((ret = inproc_release_mutex( handle, prev_count )) != STATUS_NOT_IMPLEMENTED)
+         return ret;
+@@ -1711,6 +1909,12 @@
+     }
+ 
+     if (len != sizeof(MUTANT_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
++    if (vmm_sync_is_local( handle ))  /* VMMate: patch 0064 */
++    {
++        uint64_t vmm_fwd;
++        if ((ret = vmm_sync_query_mutant( (ULONG_PTR)handle, (uint8_t *)out, (uint32_t *)ret_len, &vmm_fwd )) != VMM_SYNC_FORWARD) return ret;
++        handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++    }
+ 
+     if ((ret = inproc_query_mutex( handle, out )) != STATUS_NOT_IMPLEMENTED)
+     {
+@@ -2546,6 +2750,13 @@
+     unsigned int ret = STATUS_SUCCESS;
+ 
+     TRACE( "(%p,%p,%p,%p,%08x,0x%08x,%p)\n", handle, when, callback, arg, resume, period, state );
++    if (vmm_sync_is_local( handle ))  /* VMMate: patch 0064 */
++    {
++        uint64_t vmm_fwd;
++        if ((ret = vmm_sync_set_timer( (ULONG_PTR)handle, (const int64_t *)&when->QuadPart, (const void *)callback, resume, period,
++                                       (uint8_t *)state, &vmm_fwd )) != VMM_SYNC_FORWARD) return ret;
++        handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++    }
+ 
+     SERVER_START_REQ( set_timer )
+     {
+@@ -2573,6 +2784,12 @@
+     unsigned int ret;
+ 
+     TRACE( "handle %p, state %p\n", handle, state );
++    if (vmm_sync_is_local( handle ))  /* VMMate: patch 0064 */
++    {
++        uint64_t vmm_fwd;
++        if ((ret = vmm_sync_cancel_timer( (ULONG_PTR)handle, (uint8_t *)state, &vmm_fwd )) != VMM_SYNC_FORWARD) return ret;
++        handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++    }
+ 
+     SERVER_START_REQ( cancel_timer )
+     {
+@@ -2601,6 +2818,12 @@
+     {
+     case TimerBasicInformation:
+         if (len < sizeof(TIMER_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
++        if (vmm_sync_is_local( handle ))  /* VMMate: patch 0064 */
++        {
++            uint64_t vmm_fwd;
++            if ((ret = vmm_sync_query_timer( (ULONG_PTR)handle, (uint8_t *)info, (uint32_t *)ret_len, &vmm_fwd )) != VMM_SYNC_FORWARD) return ret;
++            handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++        }
+ 
+         SERVER_START_REQ( get_timer_info )
+         {
+@@ -2640,6 +2863,7 @@
+ NTSTATUS WINAPI NtWaitForMultipleObjects( DWORD count, const HANDLE *handles, WAIT_TYPE type,
+                                           BOOLEAN alertable, const LARGE_INTEGER *timeout )
+ {
++    HANDLE vmm_handles[MAXIMUM_WAIT_OBJECTS];  /* VMMate: patch 0064 */
+     union select_op select_op;
+     UINT i, flags = SELECT_INTERRUPTIBLE;
+     unsigned int ret;
+@@ -2661,6 +2885,17 @@
+         if (is_pseudo_handle( handles[i] )) return STATUS_INVALID_HANDLE;
+     }
+ 
++    /* VMMate: patch 0064, a wait with a local object in it is vmmate-nt's (server objects in it
++     * through their msync records); Wine waits on what it forwards */
++    for (i = 0; i < count; i++) if (vmm_sync_is_local( handles[i] )) break;
++    if (i < count)
++    {
++        if ((ret = vmm_sync_wait( count, (const uint64_t *)handles, type == WaitAll, alertable,
++                                  (const int64_t *)timeout, (uint64_t *)vmm_handles )) != VMM_SYNC_FORWARD)
++            return ret;
++        handles = vmm_handles;
++    }
++
+     if ((ret = inproc_wait( count, handles, type, alertable, timeout )) != STATUS_NOT_IMPLEMENTED)
+     {
+         TRACE( "-> %#x\n", ret );
+@@ -2687,6 +2922,13 @@
+ 
+     vmm_server_flush();  /* VMMate: patch 0050, kept requests go before the thread waits */
+     TRACE( "handle %p, alertable %u, timeout %s\n", handle, alertable, debugstr_timeout(timeout) );
++    if (vmm_sync_is_local( handle ))  /* VMMate: patch 0064 */
++    {
++        uint64_t vmm_h = (ULONG_PTR)handle, vmm_fwd;
++        if ((ret = vmm_sync_wait( 1, &vmm_h, 0, alertable, (const int64_t *)timeout, &vmm_fwd )) != VMM_SYNC_FORWARD)
++            return ret;
++        handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++    }
+ 
+     if ((ret = inproc_wait( 1, &handle, WaitAny, alertable, timeout )) != STATUS_NOT_IMPLEMENTED)
+     {
+@@ -2717,6 +2959,15 @@
+     TRACE( "signal %p, wait %p, alertable %u, timeout %s\n", signal, wait, alertable, debugstr_timeout(timeout) );
+ 
+     if (!signal) return STATUS_INVALID_HANDLE;
++    if (vmm_sync_is_local( signal ) || vmm_sync_is_local( wait ))  /* VMMate: patch 0064 */
++    {
++        uint64_t vmm_fwd[2];
++        if ((ret = vmm_sync_signal_and_wait( (ULONG_PTR)signal, (ULONG_PTR)wait, alertable,
++                                             (const int64_t *)timeout, vmm_fwd )) != VMM_SYNC_FORWARD)
++            return ret;
++        signal = (HANDLE)(ULONG_PTR)vmm_fwd[0];
++        wait = (HANDLE)(ULONG_PTR)vmm_fwd[1];
++    }
+ 
+     if ((ret = inproc_signal_and_wait( signal, wait, alertable, timeout )) != STATUS_NOT_IMPLEMENTED)
+         return ret;
+@@ -2761,6 +3012,9 @@
+     unsigned int status = STATUS_SUCCESS;
+ 
+     vmm_server_flush();  /* VMMate: patch 0050, kept requests go before the thread waits */
++    /* VMMate: patch 0064, vmmate-nt sleeps (precise; alertable without a server round trip) */
++    if ((status = vmm_sync_delay( alertable, (const int64_t *)timeout )) != VMM_SYNC_FORWARD) return status;
++    status = STATUS_SUCCESS;
+     /* if alertable, we need to query the server */
+     if (alertable)
+     {
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -3417,13 +3417,38 @@
+     sigset_t sigset;
+     unsigned int ret;
+     int fd = -1;
++    HANDLE vmm_close = 0;  /* VMMate: patch 0064 */
++    BOOL vmm_remote = FALSE;
+ 
+     if (dest) *dest = 0;
+ 
++    /* VMMate: patch 0064, a local sync handle: duplicated in this process by vmmate-nt, or
++     * promoted to a server object that Wine duplicates (the local handle is closed afterwards when
++     * asked to: other local handles may share the server object). A local value of another
++     * process is duplicated by that process (the APC path below). */
++    if (vmm_sync_is_local( source ))
++    {
++        if (source_process == NtCurrentProcess())
++        {
++            uint64_t vmm_dst = 0, vmm_fwd = 0;
++            ret = vmm_sync_dup( (ULONG_PTR)source, dest_process == NtCurrentProcess(), dest ? &vmm_dst : NULL,
++                                access, attributes, options, &vmm_fwd );
++            if (ret != VMM_SYNC_FORWARD)
++            {
++                if (!ret && dest) *dest = (HANDLE)(ULONG_PTR)vmm_dst;
++                return ret;
++            }
++            if (options & DUPLICATE_CLOSE_SOURCE) vmm_close = source;
++            source = (HANDLE)(ULONG_PTR)vmm_fwd;
++            options &= ~DUPLICATE_CLOSE_SOURCE;
++        }
++        else vmm_remote = TRUE;
++    }
++
+     /* VMMate: patch 0051, a duplicated event is not recycled */
+     if (source_process == NtCurrentProcess()) vmm_event_forget( source );
+ 
+-    if ((options & DUPLICATE_CLOSE_SOURCE) && source_process != NtCurrentProcess())
++    if (((options & DUPLICATE_CLOSE_SOURCE) || vmm_remote) && source_process != NtCurrentProcess())
+     {
+         union apc_call call;
+         union apc_result result;
+@@ -3431,7 +3456,7 @@
+         memset( &call, 0, sizeof(call) );
+ 
+         call.dup_handle.type        = APC_DUP_HANDLE;
+-        call.dup_handle.src_handle  = wine_server_obj_handle( source );
++        call.dup_handle.src_handle  = vmm_raw_obj_handle( source );  /* the other process's value */
+         call.dup_handle.dst_process = wine_server_obj_handle( dest_process );
+         call.dup_handle.access      = access;
+         call.dup_handle.attributes  = attributes;
+@@ -3474,6 +3499,7 @@
+     server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
+ 
+     if (fd != -1) close( fd );
++    if (vmm_close && !ret) vmm_sync_close( (ULONG_PTR)vmm_close );  /* VMMate: patch 0064 */
+     return ret;
+ }
+ 
+@@ -3519,6 +3545,7 @@
+ 
+     if (HandleToLong( handle ) >= ~5 && HandleToLong( handle ) <= ~0)
+         return STATUS_SUCCESS;
++    if (vmm_sync_is_local( handle )) return vmm_sync_close( (ULONG_PTR)handle );  /* VMMate: patch 0064 */
+ 
+     switch (vmm_event_close( handle ))  /* VMMate: patch 0051, a recycled event is kept open */
+     {
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -8384,6 +8384,22 @@
+         OBJECT_HANDLE_FLAG_INFORMATION* p = ptr;
+ 
+         if (len < sizeof(*p)) return STATUS_INVALID_BUFFER_SIZE;
++        if (vmm_sync_is_local( handle ))  /* VMMate: patch 0064 */
++        {
++            uint64_t vmm_fwd;
++            uint8_t flags[2];
++            if ((status = vmm_sync_handle_flags( (ULONG_PTR)handle, flags, &vmm_fwd )) != VMM_SYNC_FORWARD)
++            {
++                if (!status)
++                {
++                    p->Inherit = flags[0];
++                    p->ProtectFromClose = flags[1];
++                    if (used_len) *used_len = sizeof(*p);
++                }
++                return status;
++            }
++            handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++        }
+ 
+         SERVER_START_REQ( set_handle_info )
+         {
+@@ -8430,6 +8446,13 @@
+         if (len < sizeof(*p)) return STATUS_INVALID_BUFFER_SIZE;
+ 
+         vmm_event_forget( handle );  /* VMMate: patch 0051, an inheritable event is not recycled */
++        if (vmm_sync_is_local( handle ))  /* VMMate: patch 0064 */
++        {
++            uint64_t vmm_fwd;
++            if ((status = vmm_sync_set_handle_flags( (ULONG_PTR)handle, p->Inherit, p->ProtectFromClose,
++                                                     &vmm_fwd )) != VMM_SYNC_FORWARD) return status;
++            handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++        }
+         SERVER_START_REQ( set_handle_info )
+         {
+             req->handle = wine_server_obj_handle( handle );
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -2784,6 +2784,7 @@
+ static void quit_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+ {
+     ucontext_t *ucontext = init_handler( sigcontext );
++    if (vmm_sync_defer_signal( signal )) return;  /* VMMate: patch 0064, inside the dispatcher lock */
+ 
+     if (!is_inside_syscall( RSP_sig(ucontext) )) user_mode_abort_thread( 0, get_syscall_frame() );
+     abort_thread( 0 );
+@@ -2798,6 +2799,7 @@
+ static void usr1_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+ {
+     ucontext_t *ucontext = init_handler( sigcontext );
++    if (vmm_sync_defer_signal( signal )) return;  /* VMMate: patch 0064, inside the dispatcher lock */
+ 
+     if (is_inside_syscall( RSP_sig(ucontext) ))
+     {
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1278,6 +1278,7 @@
+ static void quit_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+ {
+     ucontext_t *context = sigcontext;
++    if (vmm_sync_defer_signal( signal )) return;  /* VMMate: patch 0064, inside the dispatcher lock */
+ 
+     if (!is_inside_syscall( SP_sig(context) )) user_mode_abort_thread( 0, get_syscall_frame() );
+     abort_thread(0);
+@@ -1293,6 +1294,7 @@
+ {
+     ucontext_t *ucontext = sigcontext;
+     CONTEXT context;
++    if (vmm_sync_defer_signal( signal )) return;  /* VMMate: patch 0064, inside the dispatcher lock */
+ 
+     if (is_inside_syscall( SP_sig(ucontext) ))
+     {

@@ -1,0 +1,37 @@
+[package]
+name = "vmmate-speech"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's Windows.Media.SpeechSynthesis.SpeechSynthesizer class: the synthesizer, its options and one well-formed silent voice in the user's language, so apps that read the default voice and options unchecked (Qt 6's winrt text-to-speech, Stellarium) do not crash; synthesis goes to Wine's own synthesizer; opt-in VMMATE_SPEECH=1 (docs/designs/winrt-classes.md)"
+publish = false
+
+# Sources: Microsoft's documentation of Windows.Media.SpeechSynthesis and the
+# interface layouts and IIDs of the Windows SDK metadata (windows-rs 0.62's projection). Wine's
+# windows.media.speech (LGPL) keeps every other class, is loaded at run time for synthesis only
+# (a separate DLL across COM, never linked).
+
+[lib]
+name = "vmmate_speech"
+# rlib for the host tests; the DLL is built per face by scripts/build-module.py vmmate_speech (cargo rustc
+# --crate-type cdylib): an ARM64X vmmate_speech.dll in system32 (aarch64 and ARM64EC faces) and an i386 one in
+# syswow64, installed and registered by the controller (crates/vmmate/src/winclasses.rs)
+crate-type = ["rlib"]
+
+[dependencies]
+vmmate-modrt = { path = "../vmmate-modrt" }
+
+[package.metadata.vmmate-module]
+module = "vmmate_speech"
+# Wine has no such module: the export table is the crate's own (build-module.py --no-fallback)
+fallback = false
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "windows-rs 0.62 metadata (MIT OR Apache-2.0; interface layouts and IIDs of Windows.Media.SpeechSynthesis, Windows.Foundation, Windows.Foundation.Collections) and Microsoft Learn (SpeechSynthesizer, SpeechSynthesizerOptions, VoiceInformation, the parameterized-interface IID algorithm)"
+evidence = "Wine's windows.media.speech (LGPL) gave the HRESULTs to compare with (Wine 9) and is loaded at run time for synthesis (src/win.rs wine_factory, a separate DLL across COM), not linked; the IVectorView<VoiceInformation> IID is derived in src/tests.rs, not copied (the record per interface: docs/designs/winrt-classes.md). Only dependency vmmate-modrt (own-shared, LGPL-2.1-or-later)."

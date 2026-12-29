@@ -1,0 +1,14 @@
+{
+  "name": "vmmate",
+  "owner": {
+    "name": "VMMate"
+  },
+  "description": "VMMate runs Windows apps on this Mac inside a deny-by-default sandbox",
+  "plugins": [
+    {
+      "name": "vmmate",
+      "source": "./plugins/vmmate",
+      "description": "VMMate runs Windows apps on this Mac inside a deny-by-default sandbox"
+    }
+  ]
+}

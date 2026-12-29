@@ -1,0 +1,5 @@
+{
+ "_doc": "Programs that run with DOTNET_EnableWriteXorExecute=0: .NET then keeps generated code writable and executable at once instead of switching between the two. 'exe' is the program's file name, matched without regard to case; 'why' says in words what failed with the protection on and names our own test run that showed it. Add an entry only after such a run. VMMATE_DOTNET_WXOFF=0 turns the whole list off. A value the person sets for the variable wins over the list. Sources: what the variable does, https://devblogs.microsoft.com/dotnet/announcing-net-6-preview-7/; on by default, https://github.com/dotnet/runtime/pull/69672; its name and default, https://github.com/dotnet/runtime/blob/main/src/coreclr/inc/clrconfigvalues.h; DOTNET_ variables, https://learn.microsoft.com/en-us/dotnet/core/runtime-config/.",
+ "version": 1,
+ "apps": []
+}

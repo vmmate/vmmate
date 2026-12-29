@@ -1,0 +1,14 @@
+# Upstream source tarballs for every library bundled by engine/arm64/deps.py.
+# Verified against engine/arm64/deps.py (BOTTLES and FT_*) by scripts/app-source.py.
+# Columns (tab-separated):
+# name	version	sha256	file	url	mirror	recipe
+gettext	1.0	85d99b79c981a404874c02e0342176cf75c7698e2b51fe41031cf6526d974f1a	gettext-1.0.tar.gz	https://ftp.gnu.org/gnu/gettext/gettext-1.0.tar.gz	https://ftpmirror.gnu.org/gnu/gettext/gettext-1.0.tar.gz	bottle
+gmp	6.3.0	a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898	gmp-6.3.0.tar.xz	https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz	https://gmplib.org/download/gmp/gmp-6.3.0.tar.xz	bottle
+gnutls	3.8.14	7e2d258071f5db9620aa7ff34259331d004f7beafa3eb18560cfaf60acfbf02a	gnutls-3.8.14.tar.xz	https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.14.tar.xz	https://www.mirrorservice.org/sites/ftp.gnupg.org/gcrypt/gnutls/v3.8/gnutls-3.8.14.tar.xz	bottle
+libidn2	2.3.8	f557911bf6171621e1f72ff35f5b1825bb35b52ed45325dcdee931e5d3c0787a	libidn2-2.3.8.tar.gz	https://ftp.gnu.org/gnu/libidn/libidn2-2.3.8.tar.gz	https://ftpmirror.gnu.org/libidn/libidn2-2.3.8.tar.gz	bottle
+libpng	1.6.59	d80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389	libpng-1.6.59.tar.xz	https://downloads.sourceforge.net/project/libpng/libpng16/1.6.59/libpng-1.6.59.tar.xz	-	bottle
+libtasn1	4.21.0	1d8a444a223cc5464240777346e125de51d8e6abf0b8bac742ac84609167dc87	libtasn1-4.21.0.tar.gz	https://ftp.gnu.org/gnu/libtasn1/libtasn1-4.21.0.tar.gz	https://ftpmirror.gnu.org/gnu/libtasn1/libtasn1-4.21.0.tar.gz	bottle
+libunistring	1.5	5b0ecd46cbf225375f20ab4056197e66a7ac590e2684c069af407ae3383c9d81	libunistring-1.5.tar.gz	https://ftp.gnu.org/gnu/libunistring/libunistring-1.5.tar.gz	https://ftpmirror.gnu.org/gnu/libunistring/libunistring-1.5.tar.gz	bottle
+nettle	4.0	3addbc00da01846b232fb3bc453538ea5468da43033f21bb345cb1e9073f5094	nettle-4.0.tar.gz	https://ftp.gnu.org/gnu/nettle/nettle-4.0.tar.gz	https://ftpmirror.gnu.org/gnu/nettle/nettle-4.0.tar.gz	bottle
+p11-kit	0.26.6	5fda95dc89964af32dbd8e01b139c166717cf96c4fee3d601bcd60bdb23d23c6	p11-kit-0.26.6.tar.xz	https://github.com/p11-glue/p11-kit/releases/download/0.26.6/p11-kit-0.26.6.tar.xz	-	bottle
+freetype	2.15.0	93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5	freetype-2.15.0.tar.xz	https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz	-	-

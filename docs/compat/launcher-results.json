@@ -1,0 +1,215 @@
+{
+ "format": 1,
+ "passes": [
+  {
+   "date": "2026-11-03",
+   "engine": "wine-arm64x-wow-launchers",
+   "results": [
+    {
+     "id": "battlenet",
+     "variant": "default",
+     "verdict": "renders",
+     "updated": "2026-11-04T00:31:59"
+    },
+    {
+     "id": "ea",
+     "variant": "default",
+     "verdict": "renders",
+     "updated": "2026-11-04T00:28:49"
+    },
+    {
+     "id": "epic",
+     "variant": "default",
+     "verdict": "renders",
+     "updated": "2026-11-04T00:15:48"
+    },
+    {
+     "id": "gog",
+     "variant": "default",
+     "verdict": "renders",
+     "updated": "2026-11-04T00:35:37"
+    },
+    {
+     "id": "rockstar",
+     "variant": "default",
+     "verdict": "no_window",
+     "updated": "2026-11-04T00:25:41"
+    },
+    {
+     "id": "steam",
+     "variant": "game",
+     "verdict": "renders",
+     "updated": "2026-11-04T00:11:00"
+    },
+    {
+     "id": "steam",
+     "variant": "gpu",
+     "verdict": "renders",
+     "updated": "2026-11-04T00:06:11"
+    },
+    {
+     "id": "steam",
+     "variant": "nogpu",
+     "verdict": "renders",
+     "updated": "2026-11-04T00:02:01"
+    },
+    {
+     "id": "ubisoft",
+     "variant": "default",
+     "verdict": "blank_white",
+     "updated": "2026-11-04T00:20:05"
+    }
+   ]
+  },
+  {
+   "date": "2026-11-03",
+   "engine": "wine-arm64x-wow-ref1",
+   "results": [
+    {
+     "id": "battlenet",
+     "variant": "default",
+     "verdict": "renders",
+     "updated": "2026-11-03T14:26:24"
+    },
+    {
+     "id": "ea",
+     "variant": "default",
+     "verdict": "renders",
+     "updated": "2026-11-03T14:25:43"
+    },
+    {
+     "id": "epic",
+     "variant": "default",
+     "verdict": "renders",
+     "updated": "2026-11-03T14:03:23"
+    },
+    {
+     "id": "gog",
+     "variant": "default",
+     "verdict": "renders",
+     "updated": "2026-11-03T14:27:11"
+    },
+    {
+     "id": "rockstar",
+     "variant": "default",
+     "verdict": "install_failed",
+     "updated": "2026-11-03T14:25:12"
+    },
+    {
+     "id": "steam",
+     "variant": "gpu",
+     "verdict": "harness_error",
+     "updated": "2026-11-03T13:55:47"
+    },
+    {
+     "id": "steam",
+     "variant": "nogpu",
+     "verdict": "blank_black",
+     "updated": "2026-11-03T13:54:55"
+    },
+    {
+     "id": "ubisoft",
+     "variant": "default",
+     "verdict": "blank_white",
+     "updated": "2026-11-03T14:10:04"
+    }
+   ]
+  },
+  {
+   "date": "2026-11-03",
+   "engine": "wine-arm64x-wow-storetier",
+   "results": [
+    {
+     "id": "rockstar",
+     "variant": "default",
+     "verdict": "renders",
+     "updated": "2026-11-03T14:55:45"
+    },
+    {
+     "id": "steam",
+     "variant": "game",
+     "verdict": "renders",
+     "updated": "2026-11-03T16:22:54"
+    },
+    {
+     "id": "steam",
+     "variant": "gpu",
+     "verdict": "content_black",
+     "updated": "2026-11-03T15:06:33"
+    },
+    {
+     "id": "steam",
+     "variant": "nogpu",
+     "verdict": "renders",
+     "updated": "2026-11-03T15:02:38"
+    },
+    {
+     "id": "ubisoft",
+     "variant": "default",
+     "verdict": "renders",
+     "updated": "2026-11-03T14:33:47"
+    }
+   ]
+  },
+  {
+   "date": "2026-11-04",
+   "engine": "wine-arm64x-wow-launchers-net",
+   "results": [
+    {
+     "id": "battlenet",
+     "variant": "default",
+     "verdict": "harness_error",
+     "updated": "2026-11-04T22:42:16"
+    },
+    {
+     "id": "ea",
+     "variant": "default",
+     "verdict": "renders",
+     "updated": "2026-11-04T22:28:19"
+    },
+    {
+     "id": "epic",
+     "variant": "default",
+     "verdict": "renders",
+     "updated": "2026-11-05T00:07:19"
+    },
+    {
+     "id": "epic",
+     "variant": "x64face",
+     "verdict": "renders",
+     "updated": "2026-11-04T23:15:58"
+    },
+    {
+     "id": "gog",
+     "variant": "default",
+     "verdict": "renders",
+     "updated": "2026-11-04T23:07:35"
+    },
+    {
+     "id": "rockstar",
+     "variant": "default",
+     "verdict": "no_window",
+     "updated": "2026-11-04T22:49:18"
+    },
+    {
+     "id": "rockstar",
+     "variant": "x64face",
+     "verdict": "no_window",
+     "updated": "2026-11-04T23:54:42"
+    },
+    {
+     "id": "steam",
+     "variant": "gpu",
+     "verdict": "renders",
+     "updated": "2026-11-04T23:27:50"
+    },
+    {
+     "id": "ubisoft",
+     "variant": "default",
+     "verdict": "renders",
+     "updated": "2026-11-04T23:59:42"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,126 @@
+VMMate NOTICE
+=============
+
+VMMate: Copyright 2026 Oleg Kozynenko and the VMMate contributors (https://vmmate.com).
+Our own code is under GPL-3.0-or-later, the engine under LGPL-2.1-or-later and the compatibility
+data under CC0-1.0: see LICENSING.md. These licenses give no warranty.
+
+Sections 1 to 4 list code and data by others that VMMate ships or builds from, with their licences;
+section 5 is test material, and section 6 names projects we learned from. Licence texts:
+licenses/ (sha256-pinned in each SOURCES.tsv) and, for the engine's binaries, the per-file table
+engine/notices.tsv that scripts/engine-notices.sh turns into the app's NOTICES. The licences of the
+Rust registry crates the app links are collected by scripts/rust-notices.py at packaging time.
+
+
+1. Wine and the engine's libraries (Contents/SharedSupport)
+-----------------------------------------------------------
+
+- Wine 11.0, from CodeWeavers' crossover-sources-26.3.0, with vmmate's patches: LGPL-2.1-or-later.
+  Wine's own LICENSE and AUTHORS ship in Resources/licenses. Wine bundles code under other
+  permissive licences (e.g. libs/musl, MIT); see Wine's LICENSE.
+- MoltenVK 1.4.0 (Apache-2.0) and its embedded libraries, SPIRV-Cross (Apache-2.0), SPIRV-Tools
+  (Apache-2.0), SPIRV-Headers (MIT-style), Vulkan-Headers (Apache-2.0 OR MIT), cereal (BSD-3-Clause;
+  binary archive only) and volk (MIT), in licenses/MoltenVK-1.4.0, and the Vulkan-Loader 1.4.350
+  (Apache-2.0).
+- The FFmpeg 7.1.6 LGPL subset (libavcodec, libavformat, libavutil, libswresample; WMV1/WMV2,
+  MPEG-4 part 2, H.263 and WMA decoders and the ASF demuxer), loaded at run time:
+  LGPL-2.1-or-later (licenses/ffmpeg-7.1.6).
+- The arm64 GnuTLS closure: GnuTLS 3.8.14 (LGPL-2.1-or-later), Nettle 4.0 and GMP 6.3.0
+  (LGPL-3.0-or-later OR GPL-2.0-or-later), libtasn1 4.21.0 (LGPL-2.1-or-later), libidn2 2.3.8 and
+  libunistring 1.5 (LGPL-3.0-or-later OR GPL-2.0-or-later; libidn2 also Unicode data), p11-kit
+  0.26.6 (BSD-3-Clause), gettext's libintl 1.0 (LGPL-2.1-or-later): licenses/<name>-<version>.
+- FreeType 2.15.0 (FTL OR GPL-2.0-or-later) and libpng 1.6.59 (libpng-2.0) on the arm64 engine.
+- The x86_64 engine's dylibs from Gcenx's Wine build (Brotli, bzip2, GNU libiconv, libxml2,
+  libxslt, libffi, ICU, LZ4, XZ, zstd, SDL2, libpcap, libinotify-kqueue, MacPorts legacy-support
+  and the libraries above): each with its licence in engine/notices.tsv.
+
+
+2. Fonts
+--------
+
+Liberation 2.1.5, Carlito, Caladea and Selawik, unmodified: SIL Open Font License 1.1
+(licenses/fonts).
+
+
+3. Vendored and linked Rust crates and runtime libraries
+--------------------------------------------------------
+
+- third_party/lewton-0.10.2 (MIT OR Apache-2.0) and third_party/ogg-0.8.0 (BSD-3-Clause), with
+  vmmate's fixes (VMMATE-PATCH.md in each).
+- Registry crates (e.g. libc, objc2 and its family, zune-inflate/zune-jpeg, miniz_oxide, i_overlay,
+  windows-rs): MIT, Apache-2.0, Zlib or BSD as each states; texts gathered by scripts/rust-notices.py
+  (licenses/rust holds the ones whose package lacks its text).
+- Rust standard library 1.99.0 (Apache-2.0 OR MIT, with Unicode-3.0, LLVM-exception for compiler-rt
+  in compiler_builtins/profiler_builtins, and out-of-tree std crates): licenses/rust-std-1.99.0.
+- mingw-w64 14.0.0 CRT and winpthreads (ZPL-2.1 and permissive runtime notices):
+  licenses/mingw-w64-14.0.0.
+- llvm-mingw 20261006 (Apache-2.0 WITH LLVM-exception for compiler-rt, libunwind and libc++, plus
+  winstorecompat; ships mingw-w64 15.0.0 alpha headers and CRT whose licence files are
+  byte-identical to licenses/mingw-w64-14.0.0): licenses/llvm-mingw-20261006.
+- GCC 16.2.0 libgcc, linked into the i686 and x86_64 -gnu Windows modules (GPL-3.0-or-later WITH
+  GCC-exception-3.1): licenses/gcc-16.2.0.
+
+
+4. Code and data our crates derive from (besides Wine)
+------------------------------------------------------
+
+From the provenance audit (docs/licensing/provenance.md, column "Other ancestry"):
+
+- musl 1.2.3 libm (MIT, licenses/musl-1.2.3), ARM optimized-routines (MIT) and FreeBSD msun / Sun
+  fdlibm (permissive notice kept in the source): vmmate-crt's maths.
+- ReactOS-origin date formulas (Rex Jolliff 2002, given to Wine by the author's permission):
+  vmmate-crt src/time.rs, by way of Wine's dlls/ntdll/time.c.
+- cabextract/libmspack lineage (Stuart Caie), by way of Wine's dlls/cabinet: vmmate-cabinet.
+- Microsoft DirectX-Headers (D3D12TokenizedProgramFormat.hpp) and D3D12TranslationLayer
+  (ShaderBinary.cpp), both MIT: the opcode table in vmmate-dxbc's src/opcodes.rs is generated from
+  them (scripts/gen-dxbc-opcodes.py pins the commits and sha256; licenses/directx-headers,
+  licenses/d3d12translationlayer).
+- DXVK (zlib): tuning constants and approaches in vmmate-d3d and the MSAA format exclusions in
+  vmmate-d3d9.
+- DXMT (github.com/3Shain/dxmt; LGPL-2.1-or-later, Copyright (c) 2023-2026 Feifan He for
+  CodeWeavers; MIT, Copyright (c) 2023 Feifan He, up to v0.80): GPU identity answer values (card
+  name, AD100/AD102 architecture ids, driver version 99999) in vmmate-d3d src/com/nvapi.rs (values
+  only).
+- Microsoft's D3D11 reference tessellator (MIT, as vendored in Mesa): vmmate-dxbc src/msl/tess.rs.
+- DirectXShaderCompiler (University of Illinois/NCSA): opcode numbers and names in vmmate-dxil.
+- AMD FidelityFX API 3.1 headers (MIT): vmmate-upscale.
+- NVIDIA's DLSS (NGX) SDK headers, which are under NVIDIA's own licence, not an open one: names and
+  values written again in vmmate-upscale and vmmate-d3d so that games can talk to our library. No
+  NVIDIA code or files are included, and VMMate is not affiliated with or endorsed by NVIDIA.
+- RFC 6386 VP8 tables (IETF Trust / libvpx code components, BSD-3-Clause): vmmate-media.
+- FreeType's fixed-point arithmetic and font loading rules (FTL OR GPL-2.0-or-later, used under
+  the FTL), together with code ported from Wine's win32u (LGPL-2.1-or-later): vmmate-fontmetrics.
+  Portions of this software are copyright (C) 1996-2026 The FreeType Project (www.freetype.org).
+  All rights reserved.
+- MoltenVK's device id derivation (Apache-2.0): the controller (vmmate).
+- FAudio's scalar mixing code (Zlib): vmmate-dsmix src/faudio.rs, which vmmate-faudio links.
+- Chromium's updater architecture rule (BSD-3-Clause), re-expressed: vmmate-omaha.
+- LZMA SDK / xz algorithms (public domain): vmmate-7z.
+- Khronos vk.xml 1.4.335 (Apache-2.0 OR MIT): vmmate-vkrec's generated tables.
+- Unicode Character Database (Unicode License v3): vmmate-text (via Wine's tables).
+- AreWeAntiCheatYet (MIT, licenses/areweanticheatyet): anti-cheat statuses in the compatibility
+  database (docs/licensing/recipes.md). This notice must stay with the data.
+
+
+5. Test-only material (not shipped in the app)
+----------------------------------------------
+
+Project Wycheproof vectors (Apache-2.0, licenses/wycheproof) in vmmate-crypto; Wine d3d11 test
+bytecode (LGPL-2.1-or-later) in vmmate-dxbc and vmmate-gpu tests; Microsoft
+DirectX-Graphics-Samples, Godot and Mesa shader output (MIT) in vmmate-dxil's corpora; Wine test
+tables in vmmate-crt's tests; a Wine secur32 test vector in vmmate-ntlm. A public export must keep
+each with its notice or leave it out.
+
+
+6. Projects we learned from
+---------------------------
+
+These are references for the x86 emulator (vmmate-x86, vmmate-xtajit, vmmate-cputopo,
+vmmate-nt). We read them for rules and techniques.
+
+- FEX-Emu (github.com/FEX-Emu/FEX; MIT, Copyright (c) 2019 Ryan Houdek): scaling the time-stamp
+  counter to at least 1 GHz, the flags Intel leaves undefined after TZCNT and LZCNT, the zero flag
+  after CMPXCHG16B, two-part shuffles, reduced x87 precision, memory ordering of stack accesses,
+  signals held back inside a lock, and reporting performance and efficiency cores in CPUID.
+- Box64 (github.com/ptitSeb/box64; MIT): the lock-free table of translated blocks and the limits on
+  joining blocks.

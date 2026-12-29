@@ -1,0 +1,52 @@
+[package]
+name = "vmmate-nt"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "VMMate's own NT kernel, K1: the system-call dispatcher in front of Wine's ntdll.so table (per-syscall Rust or Wine, kill switches, verify mode, counters, A/B tracer) and the first served system calls"
+publish = false
+
+[lib]
+# rlib only: vmmate-ntmem depends on it, so its staticlib (linked into ntdll.so) carries these
+# exports (one Rust staticlib per Wine module: two would duplicate core). no_std, no malloc.
+crate-type = ["rlib"]
+doctest = false
+
+[features]
+# k9l: honour VMMATE_NT_TEST_STALL (sync/iocp.rs test_stall) for lane test
+# engines only; release builds (engine/build-arm64.sh, default features) never read it.
+test-stall = []
+
+[dependencies]
+libc = { version = "=0.2.177", default-features = false }
+# boundary counters (VMMATE_BOUNDARY_STATS=1): the process's file and sampler (LGPL-2.1-or-later)
+vmmate-bstats = { path = "../vmmate-bstats" }
+# the topology and priority tables, shared with the x86 emulator's CPUID (LGPL-2.1-or-later)
+vmmate-cputopo = { path = "../vmmate-cputopo" }
+# CON4: the shared-memory object table and stash (shmobj, re-exported), shared with vmmate-server's
+# own objects; LGPL-2.1-or-later, already in vmmate-ntmem's staticlib (vmmate-server never depends on this crate)
+vmmate-server = { path = "../vmmate-server" }
+
+# model checking of the message queue's lock-free protocol (src/msgq/loom_tests.rs; test-only, never
+# shipped): RUSTFLAGS="--cfg loom" CARGO_TARGET_DIR=target/loom cargo test -p vmmate-nt --release --lib msgq::loom_tests
+[target.'cfg(loom)'.dev-dependencies]
+loom = "=0.7.2"
+
+# Own lints table (the loom cfg): the workspace lints of the root Cargo.toml are repeated here.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+todo = "deny"
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "wine-linked"
+wine-sources = ["dlls/ntdll/unix/thread.c", "dlls/ntdll/unix/file.c", "server/mapping.c", "server/handle.c", "server/mach.c", "server/fd.c (followed internals)"]
+wine-modules = ["ntdll.so (via libvmmate_ntmem.a, patch 0059; engine/build-arm64.sh:186-200)"]
+evidence = "vmmate-ntmem/Cargo.toml:27-28 puts its vmm_nt_* exports into the ntdll.so staticlib; LICENSE names patch 0059."

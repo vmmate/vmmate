@@ -1,0 +1,23 @@
+[package]
+name = "vmmate-pe"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Safe, dependency-free PE loader core: PE32/PE32+ parsing (untrusted input) and a deterministic load plan (mapping, binding, visibility, init order)"
+publish = false
+
+[dependencies]
+vmmate-peimage = { path = "../vmmate-peimage" }
+
+[dev-dependencies]
+vmmate-peimage = { path = "../vmmate-peimage", features = ["testpe"] }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "mingw-w64 used only as a build tool for test seeds/fixtures (fuzz/seeds/gen-pe-seeds.sh, tests/mingw.rs); API-set schema format (version 6) from Geoff Chappell's notes and phnt ntpebteb.h (MIT)"
+evidence = "No Wine code or data (LIC3, 2026-11-11: data/apiset-wine.txt, the copy of Wine's apisetschema.spec, was removed; src/apiset.rs parses the .apiset section of the installed engine's apisetschema.dll at run time, and the controller's importcheck reads it from the engine's system32/syswow64/builtins with a clear error when it is missing). The parser and loader code are own (PE/COFF spec, Wine mentioned only as behaviour). Its header, section and import-table reader is vmmate-peimage (own-shared, re-exported), the only part the LGPL vmmate-svchost links."

@@ -1,0 +1,22 @@
+vmmate engine patch 0099: Windows Installer's Intel property on
+an ARM64 machine is 0, as Windows on ARM sets it; it was the processor level of the emulated x86 view (6) in a 32-bit
+process (msi:package i386, package.c:2016). Glue.
+
+--- a/dlls/msi/package.c
++++ b/dlls/msi/package.c
+@@ -772,7 +772,14 @@
+ 
+     GetNativeSystemInfo( &sys_info );
+     len = swprintf( bufstr, ARRAY_SIZE(bufstr), L"%d", sys_info.wProcessorLevel );
+-    msi_set_property( package->db, L"Intel", bufstr, len );
++    {
++        /* VMMate: patch 0099. On an ARM64 machine Windows Installer sets Intel to 0 (no Intel
++         * processor), whatever processor level the emulated view of an x86 process reports. */
++        USHORT proc_machine, native_machine = 0;
++        IsWow64Process2( GetCurrentProcess(), &proc_machine, &native_machine );
++        if (native_machine == IMAGE_FILE_MACHINE_ARM64) msi_set_property( package->db, L"Intel", L"0", 1 );
++        else msi_set_property( package->db, L"Intel", bufstr, len );
++    }
+     if (sys_info.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL)
+     {
+         wcscpy( pth, sysdir );

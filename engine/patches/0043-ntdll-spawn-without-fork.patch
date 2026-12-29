@@ -1,0 +1,274 @@
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -77,6 +77,7 @@
+ #include "winioctl.h"
+ #include "ddk/ntddk.h"
+ #include "unix_private.h"
++#include "vmmate_ntmem.h"
+ #include "wine/condrv.h"
+ #include "wine/server.h"
+ #include "wine/debug.h"
+@@ -834,7 +835,112 @@
+ static BOOL is_unix_console_handle( HANDLE handle )
+ {
+     return !sync_ioctl( handle, IOCTL_CONDRV_IS_UNIX, NULL, 0, NULL, 0 );
++}
++
++
++#ifdef __APPLE__
++/***********************************************************************
++ *           spawn_direct
++ *
++ * VMMate: the creating process starts the loader itself with one posix_spawn (~1 ms) instead
++ * of forking an intermediate copy of itself (~4-5 ms under Rosetta, more under load) that
++ * prepared the child and started it (patch 0027). Everything the intermediate did in its copy
++ * becomes a description of the child: the same session decision and standard descriptors
++ * (set_stdio_fd), the descriptors it closed, the current directory, WINEDEBUG and CrossOver's
++ * promoted __CX_UNIX_ variables as environment changes in the same order, then
++ * exec_wineloader()'s own (spawn_wineloader). The child is a Unix child of this process,
++ * reaped by vmmate-ntmem's reaper thread, so never a zombie; it is reparented to launchd when
++ * this process exits. 0 if the loader was started, else nothing was started.
++ */
++static int spawn_direct( const RTL_USER_PROCESS_PARAMETERS *params, int socketfd, int unixdir,
++                         char *winedebug, const struct pe_image_info *pe_info,
++                         int stdin_fd, int stdout_fd )
++{
++    static const WCHAR cx_unixW[] = {'_','_','C','X','_','U','N','I','X','_',0};
++    const char *direct = getenv( "VMMATE_SPAWN_DIRECT" );
++    struct vmm_spawn req;
++    const WCHAR *ptr;
++    const char **set;
++    char **argv, *image_path_name_a = NULL;
++    int count = 0, n = 0, first_owned, i, len, pid = 0, ret;
++
++    if (direct && !strcmp( direct, "0" )) return -1;
++
++    for (ptr = params->Environment; *ptr; ptr += wcslen( ptr ) + 1) count++;
++    if (!(set = calloc( count + 8, sizeof(*set) ))) return -1;
++    if (!(argv = build_argv( &params->CommandLine, 2 )))
++    {
++        free( set );
++        return -1;
++    }
++
++    memset( &req, 0, sizeof(req) );
++    if ((peb->ProcessParameters && params->ProcessGroupId != peb->ProcessParameters->ProcessGroupId) ||
++        params->ConsoleHandle == CONSOLE_HANDLE_ALLOC ||
++        params->ConsoleHandle == CONSOLE_HANDLE_ALLOC_NO_WINDOW ||
++        params->ConsoleHandle == NULL)
++    {
++        req.flags = VMM_SPAWN_NEW_SESSION;  /* setsid() */
++        req.stdin_fd = req.stdout_fd = -1;  /* set_stdio_fd( -1, -1 ) */
++    }
++    else
++    {
++        req.stdin_fd = stdin_fd;
++        req.stdout_fd = stdout_fd;
++    }
++    req.close_fds[0] = stdin_fd != 0 ? stdin_fd : -1;
++    req.close_fds[1] = stdout_fd != 1 ? stdout_fd : -1;
++    req.cwd_fd = unixdir;
++
++    if (winedebug) set[n++] = winedebug;
++    first_owned = n;
++
++    /* CW HACK 22144: Pass the real image name to the loader. */
++    len = params->ImagePathName.Length / sizeof(WCHAR);
++    if ((image_path_name_a = malloc( len * 3 + 1 )))
++    {
++        len = ntdll_wcstoumbs( params->ImagePathName.Buffer, len, image_path_name_a, len * 3, FALSE );
++        image_path_name_a[len] = 0;
++    }
++
++    /* CW Hack 24717: Promote specially prefixed PE variables into the Unix environment. */
++    for (ptr = params->Environment; *ptr; ptr += wcslen( ptr ) + 1)
++    {
++        if (!wcsncmp( ptr, cx_unixW, ARRAY_SIZE( cx_unixW ) - 1 ) &&
++            ptr[ARRAY_SIZE( cx_unixW )] != '\0' &&
++            ptr[ARRAY_SIZE( cx_unixW )] != '=')
++        {
++            const WCHAR *unprefixed_start = ptr + ARRAY_SIZE( cx_unixW ) - 1;
++            DWORD unprefixed_len = wcslen( unprefixed_start );
++            DWORD mb_len = unprefixed_len * 3 + 1;
++            char *mb_str = malloc( mb_len ), *equals_sign;
++
++            if (!mb_str) continue;
++            ntdll_wcstoumbs( unprefixed_start, unprefixed_len + 1, mb_str, mb_len, FALSE );
++            equals_sign = strchr( mb_str, '=' );
++            if (equals_sign && equals_sign[1] == '\0') *equals_sign = '\0';  /* empty value: unset */
++            set[n++] = mb_str;
++        }
++    }
++
++    ret = spawn_wineloader( argv, set, n, socketfd, pe_info,
++                            image_path_name_a ? image_path_name_a : argv[2], &req, &pid );
++    if (TRACE_ON(process))
++    {
++        uint64_t started, reaped;
++        vmm_spawn_counts( &started, &reaped );
++        TRACE( "vmmate spawn: %s pid %d (%s session), %s started, %s reaped\n", ret ? strerror( ret ) : "ok",
++               pid, req.flags & VMM_SPAWN_NEW_SESSION ? "new" : "same",
++               wine_dbgstr_longlong( started ), wine_dbgstr_longlong( reaped ) );
++    }
++
++    for (i = first_owned; i < n; i++) free( (char *)set[i] );
++    free( set );
++    free( argv );
++    free( image_path_name_a );
++    return ret;
+ }
++#endif
+ 
+ 
+ /***********************************************************************
+@@ -863,6 +969,14 @@
+                           winedebug, pe_info))
+         goto done;
+ 
++#ifdef __APPLE__
++    /* VMMate: no fork at all; the intermediate child below only if that
++     * started nothing, or with VMMATE_SPAWN_FORK=1 / VMMATE_SPAWN_DIRECT=0 (A/B, probe) */
++    if (!getenv( "VMMATE_SPAWN_FORK" ) &&
++        !spawn_direct( params, socketfd, unixdir, winedebug, pe_info, stdin_fd, stdout_fd ))
++        goto done;
++#endif
++
+     if (!(pid = fork()))  /* child */
+     {
+         /* VMMate: on macOS the child prepares what the grandchild did and starts the loader
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -90,6 +90,7 @@
+ #include "winioctl.h"
+ #include "winternl.h"
+ #include "unix_private.h"
++#include "vmmate_ntmem.h"
+ #include "msync.h"
+ #include "wine/list.h"
+ #include "ntsyscalls.h"
+@@ -502,10 +503,8 @@
+ /***********************************************************************
+  *           get_alternate_wineloader
+  */
+-char *get_alternate_wineloader( WORD machine )
++static char *alternate_wineloader( WORD machine, BOOL force_wow64 )
+ {
+-    const char *arch;
+-    BOOL force_wow64 = (arch = getenv( "WINEARCH" )) && !strcmp( arch, "wow64" );
+     char *ret = NULL;
+ 
+     if (is_win64)
+@@ -527,6 +526,12 @@
+     return ret;
+ }
+ 
++char *get_alternate_wineloader( WORD machine )
++{
++    const char *arch = getenv( "WINEARCH" );
++    return alternate_wineloader( machine, arch && !strcmp( arch, "wow64" ) );
++}
++
+ /* CW HACK 22144 */
+ #ifdef __APPLE__
+ /* This is the same "exe path to display name" algorithm used in
+@@ -764,7 +769,88 @@
+     putenv( socket_env );
+ 
+     return loader_exec( argv, machine, image_path );
++}
++
++
++#ifdef __APPLE__
++/* VMMate: the value `name` will have in a child started with the environment changes `set`
++ * (in order, putenv/unsetenv semantics: the last change wins), else the caller's own. */
++static const char *spawn_getenv( const char **set, int count, const char *name )
++{
++    size_t len = strlen( name );
++    const char *ret = getenv( name );
++    int i;
++
++    for (i = 0; i < count; i++)
++        if (!strncmp( set[i], name, len ) && (set[i][len] == '=' || !set[i][len]))
++            ret = set[i][len] == '=' ? set[i] + len + 1 : NULL;
++    return ret;
++}
++
++/***********************************************************************
++ *           spawn_wineloader
++ *
++ * VMMate: start the loader for a new process without forking the caller.
++ * What exec_wineloader() and loader_exec() put in the environment and the loader candidates
++ * they try (same order, same arguments), expressed as environment changes appended to `set`
++ * (room for 4 more entries and the terminator) and handed with the caller's descriptors,
++ * directory and session in `req` to vmm_spawn_loader() (crates/vmmate-ntmem spawn.rs: one
++ * posix_spawn, the child reaped by a kqueue thread). argv[0] and argv[1] are reserved as for
++ * exec_wineloader(). 0 and the pid, or an errno value: nothing was started.
++ * Rust destination: VMMate's process creation (spawner with pre-initialised loaders).
++ */
++int spawn_wineloader( char **argv, const char **set, int count, int socketfd,
++                      const struct pe_image_info *pe_info, const char *image_path,
++                      struct vmm_spawn *req, int *pid )
++{
++    WORD machine = pe_info->machine;
++    ULONGLONG res_start = pe_info->base;
++    ULONGLONG res_end = pe_info->base + pe_info->map_size;
++    char preloader_reserve[64], socket_env[64], *app_name = NULL, *app_env = NULL;
++    char *paths[3] = { NULL, NULL, NULL };
++    const char *arch;
++    int i, n = 0, ret;
++
++    if (pe_info->wine_fakedll) res_start = res_end = 0;
++    if (pe_info->image_flags & IMAGE_FLAGS_ComPlusNativeReady) machine = native_machine;
++
++    snprintf( socket_env, sizeof(socket_env), "WINESERVERSOCKET=%u", socketfd );
++    snprintf( preloader_reserve, sizeof(preloader_reserve), "WINEPRELOADRESERVE=%x%08x-%x%08x",
++             (UINT)(res_start >> 32), (UINT)res_start, (UINT)(res_end >> 32), (UINT)res_end );
++    set[count++] = preloader_reserve;
++    set[count++] = socket_env;
++    set[count++] = "WINELOADERNOEXEC=1";
++
++    arch = spawn_getenv( set, count, "WINEARCH" );
++    if ((paths[n] = alternate_wineloader( machine, arch && !strcmp( arch, "wow64" ) ))) n++;
++    if ((paths[n] = strdup( wineloader ))) n++;
++
++    /* CW HACK 22144: descriptively-named links to the loader, as preloader_exec() makes them
++     * without a preloader (only with WINEDLLPATH) */
++    if (spawn_getenv( set, count, "WINEDLLPATH" ) && (app_name = extract_exe_name( image_path )))
++    {
++        for (i = 0; i < n; i++)
++        {
++            char *link = create_preloader_link( paths[i], app_name );
++            if (link) { free( paths[i] ); paths[i] = link; }
++        }
++        if (asprintf( &app_env, "WINEPRELOADERAPPNAME=%s", app_name ) >= 0) set[count++] = app_env;
++        else app_env = NULL;
++    }
++    set[count] = NULL;
++
++    req->paths = (const char * const *)paths;
++    req->argv = (const char **)argv + 1;
++    req->envp = (const char * const *)*_NSGetEnviron();
++    req->env_set = set;
++    ret = n ? vmm_spawn_loader( req, pid ) : ENOMEM;
++
++    for (i = 0; i < n; i++) free( paths[i] );
++    free( app_name );
++    free( app_env );
++    return ret;
+ }
++#endif
+ 
+ 
+ /***********************************************************************
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -216,6 +216,9 @@
+ extern char *get_alternate_wineloader( WORD machine );
+ extern NTSTATUS exec_wineloader( char **argv, int socketfd, const struct pe_image_info *pe_info, const char *image_path );
+ extern void spawn_wineloader_mode( BOOL new_session );
++struct vmm_spawn;
++extern int spawn_wineloader( char **argv, const char **set, int count, int socketfd, const struct pe_image_info *pe_info,
++                             const char *image_path, struct vmm_spawn *req, int *pid );
+ extern NTSTATUS load_builtin( const struct pe_image_info *image_info, UNICODE_STRING *nt_name,
+                               ANSI_STRING *exp_name, USHORT machine, SECTION_IMAGE_INFORMATION *info,
+                               void **module, SIZE_T *size, ULONG_PTR limit_low, ULONG_PTR limit_high, off_t offset );

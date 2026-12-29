@@ -1,0 +1,32 @@
+[package]
+name = "vmmate-dcomp"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's composition (our own): Windows.UI.Composition's CompositorController, Compositor, visuals, brushes and desktop window targets in dcomp.dll, shown through composition swap chains that present straight into the target window; every other export forwards to Wine's dcomp"
+publish = false
+
+# Sources: Microsoft's documentation of Windows.UI.Composition,
+# Windows.UI.Composition.Core.CompositorController, ICompositorInterop and ICompositorDesktopInterop;
+# interface layouts and IIDs as the Windows SDK metadata states them (CsWinRT's projection). Wine's
+# dcomp (LGPL, a stub) is the fallback DLL. Don't copy code from it into this crate.
+# Design: docs/designs/composition.md.
+
+build = "build.rs"
+
+[lib]
+name = "vmmate_dcomp"
+# rlib for the host tests; the DLL is built with
+# `cargo rustc --release -p vmmate-dcomp --target x86_64-pc-windows-gnu --crate-type cdylib`
+# and installed into an environment's system32 as dcomp.dll (crates/vmmate/src/dcomp.rs; default on, VMMATE_DCOMP=0 off).
+crate-type = ["rlib"]
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "Windows SDK metadata (CsWinRT projection) for layouts and IIDs"
+evidence = "Sources: Cargo.toml:10-13; build.rs forwards the other exports by name to dcomp_wine.dll (export names from Wine's dcomp.spec = Windows export names); IID_IVMMCOMPOSITIONSWAPCHAIN is our own dxgi patch's interface (src/sys.rs:71)."

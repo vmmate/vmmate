@@ -1,0 +1,106 @@
+Engine patch 0198 (perf-v1 lane patch 0002 before the merge): DirectMusic audio
+paths of one kind share the performance's synth port, as on Windows. Wine's CreateStandardAudioPath created a port
+per call (perf_dmport_create), which destroyed the previous port (the performance's channel blocks held it: its
+synth sink thread was stopped and joined) and started a new synth, sink thread and initial render. Game Maker 7
+plays each sound through a new audio path, so its main thread waited ~50 ms per sound (Iji: 268 ports in 30 s,
+12-13 FPS instead of 30). The performance now remembers the parameters its port was made with and keeps
+that port when an audio path asks for parameters it serves (the same ones, or fewer channel groups or audio
+channels: a stereo port serves mono paths, so alternating mono and stereo paths keep one port); CloseDown,
+AssignPChannelBlock and AssignPChannel (an application's port in the blocks) forget them (perf-v1b review). LGPL-2.1-or-later, like the file.
+
+--- a/dlls/dmime/performance.c
++++ b/dlls/dmime/performance.c
+@@ -62,6 +62,9 @@
+     long lMasterVolume;
+     /* performance channels */
+     struct wine_rb_tree channel_blocks;
++    /* vmmate (engine patch 0198, perf-v1): the parameters the channel blocks' port was created with
++     * (dwSize 0: none), so an audio path asking for the same port shares it */
++    DMUS_PORTPARAMS dmport_params;
+ 
+     BOOL audio_paths_enabled;
+     IDirectMusicAudioPath *pDefaultPath;
+@@ -1157,13 +1160,48 @@
+ 
+     IKsControl_Release(control);
+ }
++
++/* vmmate (engine patch 0198, perf-v1): whether the port made with "have" serves an audio path asking
++ * for "want". More channel groups or audio channels than asked serve too: a stereo synth renders a
++ * mono path's voices to both channels (the path's own DirectSound buffer is separate), so paths
++ * alternating mono and stereo keep the stereo port instead of recreating it on every switch (each
++ * recreation stops one sink thread and starts another, the ~50 ms this patch removes). The other
++ * parameters must match. */
++static BOOL perf_dmport_params_serve(const DMUS_PORTPARAMS *have, const DMUS_PORTPARAMS *want)
++{
++    DWORD valid = want->dwValidParams;
+ 
++    if (have->dwSize != want->dwSize || have->dwValidParams != valid) return FALSE;
++    if ((valid & DMUS_PORTPARAMS_VOICES) && have->dwVoices != want->dwVoices) return FALSE;
++    if ((valid & DMUS_PORTPARAMS_CHANNELGROUPS) && have->dwChannelGroups < want->dwChannelGroups) return FALSE;
++    if ((valid & DMUS_PORTPARAMS_AUDIOCHANNELS) && have->dwAudioChannels < want->dwAudioChannels) return FALSE;
++    if ((valid & DMUS_PORTPARAMS_SAMPLERATE) && have->dwSampleRate != want->dwSampleRate) return FALSE;
++    if ((valid & DMUS_PORTPARAMS_EFFECTS) && have->dwEffectFlags != want->dwEffectFlags) return FALSE;
++    if ((valid & DMUS_PORTPARAMS_SHARE) && have->fShare != want->fShare) return FALSE;
++    if (want->dwSize >= sizeof(DMUS_PORTPARAMS8) && (valid & DMUS_PORTPARAMS_FEATURES)
++            && have->dwFeatures != want->dwFeatures) return FALSE;
++    return TRUE;
++}
++
+ static HRESULT perf_dmport_create(struct performance *perf, DMUS_PORTPARAMS *params)
+ {
++    DMUS_PORTPARAMS requested = *params;
+     IDirectMusicPort *port;
+     GUID guid;
+     unsigned int i;
+     HRESULT hr;
++
++    /* vmmate (engine patch 0198, perf-v1): audio paths of one kind share the performance's synth
++     * port, as on Windows. Creating a port per CreateStandardAudioPath destroyed the previous one
++     * (its channel blocks held it) and started a new synth, sink thread and initial render each
++     * time: Game Maker 7 plays every sound through a new audio path, and its main thread waited
++     * ~50 ms per sound for the old sink thread to stop and the new one to start (Iji at 12 FPS
++     * against 30). perf->dmport_params is cleared whenever the channel blocks stop being that
++     * port's (AssignPChannelBlock, AssignPChannel, CloseDown). */
++    if (perf->dmport_params.dwSize && perf->channel_blocks.root
++            && perf_dmport_params_serve(&perf->dmport_params, &requested))
++        return S_OK;
++    perf->dmport_params.dwSize = 0;
+ 
+     if (FAILED(hr = IDirectMusic8_GetDefaultPort(perf->dmusic, &guid)))
+         return hr;
+@@ -1189,6 +1227,7 @@
+     performance_update_latency_time(perf, port, NULL);
+     set_port_volume(port, perf->lMasterVolume);
+     IDirectMusicPort_Release(port);
++    perf->dmport_params = requested;
+     return S_OK;
+ }
+ 
+@@ -1244,6 +1283,9 @@
+     if (block_num > MAXDWORD / 16) return E_INVALIDARG;
+     if (This->audio_paths_enabled) return DMUS_E_AUDIOPATHS_IN_USE;
+ 
++    /* vmmate (engine patch 0198, perf-v1): the blocks no longer all belong to the port made by
++     * perf_dmport_create() */
++    This->dmport_params.dwSize = 0;
+     return channel_block_init(This, block_num, port, midi_group);
+ }
+ 
+@@ -1270,6 +1312,8 @@
+ 
+     channel->midi_group = midi_group;
+     channel->midi_channel = midi_channel;
++    /* vmmate (engine patch 0198, perf-v1): see AssignPChannelBlock */
++    This->dmport_params.dwSize = 0;
+     if (channel->port) IDirectMusicPort_Release(channel->port);
+     if ((channel->port = port)) IDirectMusicPort_AddRef(channel->port);
+ 
+@@ -1485,6 +1529,7 @@
+     performance_set_primary_segment(This, NULL);
+     performance_set_control_segment(This, NULL);
+     wine_rb_destroy(&This->channel_blocks, channel_block_free, NULL);
++    This->dmport_params.dwSize = 0;
+ 
+     if (This->master_clock)
+     {

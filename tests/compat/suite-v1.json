@@ -1,0 +1,2553 @@
+{
+ "comment": "compat-v1 suite (scripts/compat-v1.py); edit this file directly",
+ "apps": [
+  {
+   "from": "notepadpp",
+   "category": "editor",
+   "installer": "zip",
+   "arch": "x64",
+   "gpu": false,
+   "args": [
+    "C:\\compat\\sample.txt"
+   ],
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample\\.txt"
+    },
+    {
+     "do": "text",
+     "contains": "COMPATV1"
+    },
+    {
+     "do": "type",
+     "text": "EDITED ",
+     "class": "Scintilla"
+    },
+    {
+     "do": "key",
+     "key": "ctrl+s"
+    },
+    {
+     "do": "file",
+     "path": "C:\\compat\\sample.txt",
+     "contains": "EDITED"
+    }
+   ]
+  },
+  {
+   "from": "7zip",
+   "category": "archiver",
+   "installer": "nsis",
+   "arch": "x64",
+   "gpu": false,
+   "args": [
+    "C:\\compat\\sample.zip"
+   ],
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample\\.zip"
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "from": "putty",
+   "category": "communication",
+   "installer": "exe",
+   "arch": "x64",
+   "gpu": false,
+   "action": [
+    {
+     "do": "set_nth",
+     "class": "^Edit$",
+     "index": 2,
+     "text": "compatv1"
+    },
+    {
+     "do": "button",
+     "window": "PuTTY Configuration",
+     "button": "^Save$"
+    },
+    {
+     "do": "text",
+     "contains": "compatv1"
+    }
+   ]
+  },
+  {
+   "from": "winmerge",
+   "category": "utility",
+   "installer": "zip",
+   "arch": "x64",
+   "gpu": false,
+   "args": [
+    "C:\\compat\\sample.txt",
+    "C:\\compat\\sample.csv"
+   ],
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample"
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "from": "heidisql",
+   "category": "dev",
+   "installer": "zip",
+   "arch": "x64",
+   "gpu": false,
+   "action": [
+    {
+     "do": "button",
+     "window": "Session manager",
+     "button": "^New"
+    },
+    {
+     "do": "text",
+     "contains": "Unnamed"
+    }
+   ]
+  },
+  {
+   "from": "keepassxc",
+   "category": "utility",
+   "installer": "zip",
+   "arch": "x64",
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ],
+   "dismiss": [
+    {
+     "window": "Check for updates",
+     "key": "escape"
+    }
+   ]
+  },
+  {
+   "from": "mpchc",
+   "category": "media",
+   "installer": "zip",
+   "arch": "x64",
+   "args": [
+    "C:\\compat\\sample.mp4"
+   ],
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample\\.mp4"
+    },
+    {
+     "do": "alive",
+     "s": 4
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "from": "vlc",
+   "category": "media",
+   "installer": "zip",
+   "arch": "x64",
+   "args": [
+    "--no-qt-privacy-ask",
+    "C:\\compat\\sample.mp4"
+   ],
+   "check": {
+    "window": "VLC media player"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample\\.mp4"
+    },
+    {
+     "do": "alive",
+     "s": 4
+    }
+   ]
+  },
+  {
+   "from": "audacity",
+   "category": "media",
+   "installer": "msi",
+   "arch": "x64",
+   "args": [
+    "C:\\compat\\sample.wav"
+   ],
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample",
+     "timeout": 40
+    },
+    {
+     "do": "render"
+    }
+   ],
+   "dismiss": [
+    {
+     "window": "^Getting started$",
+     "close": true
+    }
+   ],
+   "close_answer": [
+    {
+     "window": "^Unsaved changes$",
+     "keys": [
+      "tab",
+      "right",
+      "space"
+     ]
+    }
+   ]
+  },
+  {
+   "from": "qbittorrent",
+   "category": "communication",
+   "installer": "nsis",
+   "arch": "x64",
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "from": "firefox",
+   "category": "browser",
+   "installer": "nsis",
+   "arch": "x64",
+   "args": [
+    "C:\\compat\\sample.html"
+   ],
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "COMPATV1 page",
+     "timeout": 30
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "from": "powershell",
+   "category": "dev",
+   "installer": "zip",
+   "arch": "x64"
+  },
+  {
+   "from": "git",
+   "category": "dev",
+   "installer": "7z-sfx",
+   "arch": "x64",
+   "gpu": false
+  },
+  {
+   "from": "vscodium",
+   "category": "dev",
+   "installer": "zip",
+   "arch": "x64",
+   "args": [
+    "C:\\compat\\sample.txt"
+   ],
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample\\.txt",
+     "timeout": 30
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "from": "obs",
+   "category": "media",
+   "installer": "zip",
+   "arch": "x64",
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "from": "paintdotnet",
+   "category": "graphics",
+   "installer": "zip",
+   "arch": "x64",
+   "args": [
+    "C:\\compat\\sample.png"
+   ],
+   "check": {
+    "window": "sample\\.png.*paint\\.net"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample",
+     "timeout": 30
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "from": "autohotkey",
+   "category": "utility",
+   "installer": "zip",
+   "arch": "x64",
+   "gpu": false,
+   "action": [
+    {
+     "do": "alive",
+     "s": 2
+    }
+   ],
+   "close": "keeps_running"
+  },
+  {
+   "from": "everything",
+   "category": "utility",
+   "installer": "zip",
+   "arch": "x64",
+   "gpu": false,
+   "action": [
+    {
+     "do": "render"
+    },
+    {
+     "do": "text",
+     "contains": "Everything.exe",
+     "timeout": 30
+    }
+   ]
+  },
+  {
+   "from": "sharex",
+   "category": "graphics",
+   "installer": "zip",
+   "arch": "x64",
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "from": "osu",
+   "category": "game",
+   "installer": "own",
+   "arch": "x86",
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ],
+   "network": "its installer downloads the game from the internet"
+  },
+  {
+   "from": "luanti",
+   "category": "game",
+   "installer": "zip",
+   "arch": "x64",
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "from": "supertux",
+   "category": "game",
+   "installer": "zip",
+   "arch": "x64",
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "from": "endlesssky",
+   "category": "game",
+   "installer": "zip",
+   "arch": "x64",
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "from": "cdda",
+   "category": "game",
+   "installer": "zip",
+   "arch": "x64",
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "from": "tmnf",
+   "category": "game",
+   "installer": "inno",
+   "arch": "x86",
+   "action": [
+    {
+     "do": "alive",
+     "s": 5
+    }
+   ]
+  },
+  {
+   "id": "chrome",
+   "name": "Google Chrome 157.0.8103.39",
+   "category": "browser",
+   "installer": "msi",
+   "arch": "x64",
+   "toolkit": "Chromium",
+   "url": "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi",
+   "sha256": "55edacd348b4c1c9b291dab19e4665929c7a127c013d9625970be924f893273f",
+   "hash_source": "computed at download (Google publishes none; unversioned URL: Google replaces the file in place, re-pinned 2026-11-08 from 156.0.8078.80 ecf1b28b..., earlier 156.0.8078.48 a31bd8a4...)",
+   "kind": "file",
+   "setup": {
+    "msi": true,
+    "timeout_ms": 900000
+   },
+   "exe": "chrome.exe",
+   "prefer": "Google",
+   "args": [
+    "--no-first-run",
+    "--no-default-browser-check",
+    "file:///C:/compat/sample.html"
+   ],
+   "ready_s": 60,
+   "check": {
+    "window": "Google Chrome"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "COMPATV1 page",
+     "timeout": 30
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "edge",
+   "name": "Microsoft Edge 156.0.4314.50",
+   "category": "browser",
+   "installer": "msi",
+   "arch": "x64",
+   "toolkit": "Chromium",
+   "url": "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/43a4cadd-6bb0-4325-83ba-ce03006a0b00/MicrosoftEdgeEnterpriseX64.msi",
+   "sha256": "f7bc427c4d26aefe12bd492a24959cc6ca328aea2851614637d7133cae329071",
+   "hash_source": "Microsoft edgeupdates API artifact hash",
+   "kind": "file",
+   "setup": {
+    "msi": true,
+    "timeout_ms": 900000
+   },
+   "exe": "msedge.exe",
+   "prefer": "Edge\\Application",
+   "args": [
+    "--no-first-run",
+    "--no-default-browser-check",
+    "file:///C:/compat/sample.html"
+   ],
+   "ready_s": 60,
+   "check": {
+    "window": "Edge"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "COMPATV1 page",
+     "timeout": 30
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "libreoffice",
+   "name": "LibreOffice 26.8.1",
+   "category": "office",
+   "installer": "msi",
+   "arch": "x64",
+   "toolkit": "VCL (own toolkit)",
+   "url": "https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.1.1/win/x86_64/LibreOffice_26.8.1.1_Win_x86-64.msi",
+   "sha256": "c6298b10cfa1748bcbedad94c62ce771e240e5021bfd6d7a967cd571b04b5312",
+   "hash_source": "vendor .sha256 file (URL moved 2026-12-03, old URL 404; pin unchanged)",
+   "kind": "file",
+   "setup": {
+    "msi": true,
+    "args": [
+     "ALLUSERS=1",
+     "CREATEDESKTOPLINK=0",
+     "REGISTER_NO_MSO_TYPES=1",
+     "ISCHECKFORPRODUCTUPDATES=0",
+     "QUICKSTART=0",
+     "UI_LANGS=en_US"
+    ],
+    "timeout_ms": 1500000
+   },
+   "exe": "soffice.exe",
+   "prefer": "LibreOffice",
+   "args": [
+    "--norestore",
+    "--nologo",
+    "C:\\compat\\sample.rtf"
+   ],
+   "ready_s": 150,
+   "dismiss": [
+    {
+     "window": "Tip of the Day",
+     "key": "escape"
+    }
+   ],
+   "check": {
+    "window": "LibreOffice"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample\\.rtf",
+     "timeout": 30
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "sumatrapdf",
+   "name": "SumatraPDF 3.6.1",
+   "category": "office",
+   "installer": "own",
+   "arch": "x64",
+   "gpu": false,
+   "toolkit": "Win32",
+   "url": "https://www.sumatrapdfreader.org/dl/rel/3.6.1/SumatraPDF-3.6.1-64-install.exe",
+   "sha256": "1eee71cccd2ea6e94d5bcea54ee2f759844da3e1a0ee2f6045035b1d17b94381",
+   "hash_source": "computed at download (vendor publishes none)",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "-install",
+     "-silent",
+     "-all-users",
+     "-no-desktop-shortcut"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "SumatraPDF.exe",
+   "prefer": "SumatraPDF",
+   "args": [
+    "C:\\compat\\sample.pdf"
+   ],
+   "check": {
+    "window": "SumatraPDF"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample\\.pdf",
+     "timeout": 30
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "thunderbird",
+   "name": "Thunderbird 158.0.1",
+   "category": "communication",
+   "installer": "nsis",
+   "arch": "x64",
+   "toolkit": "Gecko",
+   "url": "https://archive.mozilla.org/pub/thunderbird/releases/158.0.1/win64/en-US/Thunderbird%20Setup%20158.0.1.exe",
+   "sha256": "980331d65cb00d965f911e5f7e3e058c22b5f72a98853160a6d000c79fcb5da6",
+   "hash_source": "vendor SHA256SUMS",
+   "kind": "file",
+   "files": [
+    {
+     "src": "tests/compat/files/thunderbird-user.js",
+     "dest": "C:\\tbprofile\\user.js"
+    }
+   ],
+   "setup": {
+    "args": [
+     "/S",
+     "/MaintenanceService=false",
+     "/DesktopShortcut=false",
+     "/TaskbarShortcut=false"
+    ],
+    "timeout_ms": 600000
+   },
+   "exe": "thunderbird.exe",
+   "prefer": "Thunderbird",
+   "args": [
+    "-profile",
+    "C:\\tbprofile",
+    "-compose",
+    "subject=COMPATV1"
+   ],
+   "ready_s": 60,
+   "check": {
+    "window": "Thunderbird|COMPATV1"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "COMPATV1",
+     "timeout": 40
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "telegram",
+   "name": "Telegram Desktop 7.3.3",
+   "category": "communication",
+   "installer": "zip",
+   "arch": "x64",
+   "toolkit": "Qt6",
+   "url": "https://github.com/telegramdesktop/tdesktop/releases/download/v7.3.3/td-portable-win-x64-7.3.3.zip",
+   "sha256": "f6135cfe7303beda0206897a6655ecd31975de48883728709aaa2441376a7944",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "exe": "Telegram.exe",
+   "check": {
+    "window": "^Telegram"
+   },
+   "ready_s": 60,
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ],
+   "network": "signs in over the internet"
+  },
+  {
+   "id": "pidgin",
+   "name": "Pidgin 2.14.14",
+   "category": "communication",
+   "installer": "nsis",
+   "arch": "x86",
+   "toolkit": "GTK2",
+   "url": "https://downloads.sourceforge.net/project/pidgin/Pidgin/2.14.14/pidgin-2.14.14-offline.exe",
+   "sha256": "7551389982bd9a85991df7436ca1776e68bdc057374c03e8018173e95162bc84",
+   "hash_source": "computed at download; SourceForge SHA-1 matches",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/S",
+     "/DS=0",
+     "/SMS=1"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "pidgin.exe",
+   "prefer": "Pidgin",
+   "check": {
+    "window": "Buddy List|Accounts"
+   },
+   "ready_s": 60,
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "calibre",
+   "name": "calibre 9.17.0",
+   "category": "office",
+   "installer": "msi",
+   "arch": "x64",
+   "toolkit": "Qt6 + Python",
+   "url": "https://download.calibre-ebook.com/9.17.0/calibre-64bit-9.17.0.msi",
+   "sha256": "a91ea9b26af6cd057d8b193b86edb66d1535f7c5cb0a106965fa74f8168a6bd5",
+   "hash_source": "GitHub release asset digest (URL moved 2026-12-03, old URL 404; pin unchanged)",
+   "kind": "file",
+   "setup": {
+    "msi": true,
+    "timeout_ms": 1200000
+   },
+   "exe": "calibre.exe",
+   "prefer": "Calibre2",
+   "ready_s": 120,
+   "dismiss": [
+    {
+     "window": "Welcome to calibre|welcome wizard",
+     "key": "enter"
+    }
+   ],
+   "check": {
+    "window": "calibre|Welcome"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "obsidian",
+   "name": "Obsidian 1.14.5",
+   "category": "office",
+   "installer": "nsis",
+   "arch": "x64",
+   "toolkit": "Electron",
+   "url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.14.5/Obsidian-1.14.5.exe",
+   "sha256": "4b95aa855062fb253439c392a32b536c3f9f22ac7fad04f1a6cbf176ecbcfa2a",
+   "hash_source": "GitHub release asset digest",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/S"
+    ],
+    "timeout_ms": 600000
+   },
+   "exe": "Obsidian.exe",
+   "prefer": "Obsidian",
+   "ready_s": 90,
+   "check": {
+    "window": "Obsidian"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "signal",
+   "name": "Signal Desktop 8.32.0",
+   "category": "communication",
+   "installer": "nsis",
+   "arch": "x64",
+   "toolkit": "Electron",
+   "url": "https://updates.signal.org/desktop/signal-desktop-win-x64-8.32.0.exe",
+   "sha256": "bea901eb59049f5566740f963103589215ddee4af5a85c157e679a081e644de5",
+   "hash_source": "vendor latest.yml sha512",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/S"
+    ],
+    "timeout_ms": 600000
+   },
+   "exe": "Signal.exe",
+   "prefer": "signal",
+   "ready_s": 90,
+   "alive_until_s": 150,
+   "check": {
+    "window": "^Signal"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ],
+   "network": "links to a phone over the internet"
+  },
+  {
+   "id": "winscp",
+   "name": "WinSCP 6.7",
+   "category": "communication",
+   "installer": "inno",
+   "arch": "x86",
+   "gpu": false,
+   "toolkit": "C++Builder VCL",
+   "url": "https://downloads.sourceforge.net/project/winscp/WinSCP/6.7/WinSCP-6.7-Setup.exe",
+   "sha256": "c8e603088b608b6620ca8e06846486cfed48969b76b111f05a83a386a829207c",
+   "hash_source": "computed at download (official SourceForge project)",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-",
+     "/ALLUSERS"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "WinSCP.exe",
+   "prefer": "WinSCP",
+   "check": {
+    "window": "Login|WinSCP"
+   },
+   "action": [
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "notepad3",
+   "name": "Notepad3 7.26.602.1",
+   "category": "editor",
+   "installer": "inno",
+   "arch": "x64",
+   "toolkit": "Win32/Scintilla",
+   "url": "https://github.com/rizonesoft/Notepad3/releases/download/RELEASE_7.26.602.1/Notepad3_7.26.602.1_x64_Setup.exe",
+   "sha256": "9cf68b38bcc1aa679050b9069174ab222383ba004c37bdd47056cafc71626be9",
+   "hash_source": "GitHub release asset digest",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "Notepad3.exe",
+   "prefer": "Notepad3",
+   "args": [
+    "C:\\compat\\sample.txt"
+   ],
+   "dismiss": [
+    {
+     "window": "^Notepad3$",
+     "button": "^OK$",
+     "note": "'your preferred language (en-NZ) is not available' (the Mac's locale)"
+    }
+   ],
+   "check": {
+    "window": " - Notepad3"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample\\.txt"
+    },
+    {
+     "do": "text",
+     "contains": "COMPATV1"
+    },
+    {
+     "do": "type",
+     "text": "EDITED ",
+     "class": "Scintilla"
+    },
+    {
+     "do": "key",
+     "key": "ctrl+s"
+    },
+    {
+     "do": "file",
+     "path": "C:\\compat\\sample.txt",
+     "contains": "EDITED"
+    }
+   ]
+  },
+  {
+   "id": "gimp",
+   "name": "GIMP 3.2.6",
+   "category": "graphics",
+   "installer": "inno",
+   "arch": "x64",
+   "toolkit": "GTK3",
+   "url": "https://download.gimp.org/gimp/v3.2/windows/gimp-3.2.6-setup.exe",
+   "sha256": "9337cccbc01d4098ee7a3dab215b3afbe6ece99c5287c92441d6f12cf541ebca",
+   "hash_source": "vendor download page SHA256",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-",
+     "/ALLUSERS"
+    ],
+    "timeout_ms": 1200000
+   },
+   "exe": "gimp-3.exe",
+   "prefer": "GIMP",
+   "ready_s": 180,
+   "args": [
+    "C:\\compat\\sample.png"
+   ],
+   "dismiss": [
+    {
+     "window": "Welcome",
+     "key": "escape"
+    }
+   ],
+   "check": {
+    "window": "GIMP|GNU Image"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample",
+     "timeout": 150
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "inkscape",
+   "name": "Inkscape 1.4.4",
+   "category": "graphics",
+   "installer": "msi",
+   "arch": "x64",
+   "toolkit": "GTK3 (gtkmm)",
+   "url": "https://media.inkscape.org/dl/resources/file/inkscape-1.4.4_2026-05-05_dcaf3e7-x64.signed_xMx7DJV.msi",
+   "sha256": "2fa033e95113ae83d6430b2479e7e63e4266d0632a5b03f99ee3db9360e3b8b8",
+   "hash_source": "vendor .sha256 file",
+   "kind": "file",
+   "setup": {
+    "msi": true,
+    "args": [
+     "ALLUSERS=1"
+    ],
+    "timeout_ms": 1200000
+   },
+   "exe": "inkscape.exe",
+   "prefer": "Inkscape",
+   "ready_s": 180,
+   "args": [
+    "C:\\compat\\sample.svg"
+   ],
+   "dismiss": [
+    {
+     "window": "Welcome",
+     "key": "escape"
+    }
+   ],
+   "check": {
+    "window": "Inkscape"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample\\.svg",
+     "timeout": 30
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "krita",
+   "name": "Krita 5.3.4.1",
+   "category": "graphics",
+   "installer": "nsis",
+   "arch": "x64",
+   "toolkit": "Qt5 + OpenGL/ANGLE",
+   "url": "https://download.kde.org/stable/krita/5.3.4.1/krita-x64-5.3.4.1-setup.exe",
+   "sha256": "025523cf1751ff209faf7ecfe1cff851f2cdab64acb8c555b307b349ad56ce8f",
+   "hash_source": "vendor .sha256",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/S"
+    ],
+    "timeout_ms": 900000
+   },
+   "exe": "krita.exe",
+   "prefer": "Krita",
+   "ready_s": 150,
+   "args": [
+    "C:\\compat\\sample.png"
+   ],
+   "check": {
+    "window": "Krita"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample",
+     "timeout": 30
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "imageglass",
+   "name": "ImageGlass 10.0.6.906",
+   "category": "graphics",
+   "installer": "msi",
+   "arch": "x64",
+   "toolkit": ".NET WinForms + Direct2D",
+   "url": "https://github.com/d2phap/ImageGlass/releases/download/10.0.6.906/ImageGlass_10.0.6.906_win-x64.msi",
+   "sha256": "c0ad65830cc75bd7bb23190c99e2fcb0d08c5ae3c5d982f1590c72539ce9e73d",
+   "hash_source": "GitHub release asset digest",
+   "kind": "file",
+   "setup": {
+    "msi": true,
+    "timeout_ms": 600000
+   },
+   "exe": "ImageGlass.exe",
+   "prefer": "ImageGlass",
+   "ready_s": 60,
+   "args": [
+    "--ig-no-quick-setup",
+    "C:\\compat\\sample.png"
+   ],
+   "check": {
+    "window": "^(?!Unhandled exception).*(ImageGlass|sample)"
+   },
+   "note": "a fresh install shows the first-run \"ImageGlass Quick Setup\" window instead of the opened file; --ig-no-quick-setup (ImageGlass 10 AppCmds.NO_QUICK_SETUP) skips it for the launch, so the action proves sample.png opened",
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample",
+     "timeout": 30
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "foobar2000",
+   "name": "foobar2000 2.26.1",
+   "category": "media",
+   "installer": "nsis",
+   "arch": "x64",
+   "toolkit": "Win32 + Direct2D",
+   "url": "https://www.foobar2000.org/downloads/foobar2000-x64_v2.26.1.exe",
+   "sha256": "72fe15a88b085ee4e49d68114e2bb9655000c2e0fdf40dcc128bbef8bcaf3600",
+   "hash_source": "computed at download (vendor publishes none)",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/S"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "foobar2000.exe",
+   "prefer": "foobar2000",
+   "args": [
+    "C:\\compat\\sample.mp3"
+   ],
+   "dismiss": [
+    {
+     "window": "Quick Appearance Setup",
+     "key": "escape"
+    }
+   ],
+   "check": {
+    "window": "foobar2000"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample"
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "handbrake",
+   "name": "HandBrake 1.11.2",
+   "category": "media",
+   "installer": "nsis",
+   "arch": "x64",
+   "toolkit": ".NET 10 WPF (needs .NET Desktop Runtime 10)",
+   "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrake-1.11.2-x86_64-Win_GUI.exe",
+   "sha256": "6becb8e5a041941d5f2fd6fe83c66fc15b2b16190e2e79f5ad47eb4cd18df8cd",
+   "hash_source": "GitHub release asset digest",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/S"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "HandBrake.exe",
+   "prefer": "HandBrake",
+   "ready_s": 90,
+   "dismiss": [
+    {
+     "window": "^Check for updates\\?$",
+     "button": "^No$",
+     "note": "HandBrake's own YesNo box on its second start only (App.xaml.cs: RunCounter == 1, before the main window; as on Windows); No keeps the update check off on the offline environment"
+    }
+   ],
+   "pre": [
+    {
+     "id": "dotnet-desktop-10",
+     "url": "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/10.0.14/windowsdesktop-runtime-10.0.14-win-x64.exe",
+     "sha256": "91c2795a7b1e2480caa83fce9514dc2e2d21e277d9a297311faba6040bad7330",
+     "args": [
+      "/install",
+      "/quiet",
+      "/norestart"
+     ],
+     "timeout_ms": 900000
+    }
+   ],
+   "check": {
+    "window": "^HandBrake"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "shotcut",
+   "name": "Shotcut 26.9.27",
+   "category": "media",
+   "installer": "zip",
+   "arch": "x64",
+   "toolkit": "Qt6 + MLT/FFmpeg",
+   "url": "https://github.com/mltframework/shotcut/releases/download/v26.9.27/shotcut-win64-26.9.27.zip",
+   "sha256": "1f8c50ce7b125a2f0dcb60777b358e86baf03b8515982612b6adae10a83d93a5",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "exe": "shotcut.exe",
+   "ready_s": 120,
+   "args": [
+    "C:\\compat\\sample.mp4"
+   ],
+   "check": {
+    "window": "Shotcut"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample",
+     "timeout": 30
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "avidemux",
+   "name": "Avidemux 2.8.1",
+   "category": "media",
+   "installer": "own (Qt IFW)",
+   "arch": "x64",
+   "toolkit": "Qt5",
+   "url": "https://github.com/mean00/avidemux2/releases/download/2.8.1/Avidemux_2.8.1.VC%2B%2B.64bits.exe",
+   "sha256": "dd962bc788d7d955b04e163e7e1a6620b573adc379bf2ea2a2c25585782b4dca",
+   "hash_source": "vendor 2.8.1.sha256",
+   "kind": "file",
+   "files": [
+    {
+     "src": "tests/compat/files/ifw3-install.qs",
+     "dest": "C:\\compat\\ifw3-install.qs"
+    }
+   ],
+   "setup": {
+    "args": [
+     "--script",
+     "C:\\compat\\ifw3-install.qs"
+    ],
+    "timeout_ms": 900000
+   },
+   "exe": "avidemux.exe",
+   "prefer": "Avidemux",
+   "ready_s": 60,
+   "args": [
+    "C:\\compat\\sample.mp4"
+   ],
+   "check": {
+    "window": "Avidemux"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample",
+     "timeout": 30
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "lmms",
+   "name": "LMMS 1.2.2",
+   "category": "media",
+   "installer": "nsis",
+   "arch": "x64",
+   "toolkit": "Qt5",
+   "url": "https://github.com/LMMS/lmms/releases/download/v1.2.2/lmms-1.2.2-win64.exe",
+   "sha256": "5f20af1d782468507417d0785826b1f064fadba88ed1691e2def269922ace56b",
+   "hash_source": "computed at download (vendor publishes none)",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/S"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "lmms.exe",
+   "prefer": "LMMS",
+   "ready_s": 90,
+   "dismiss": [
+    {
+     "window": "working directory",
+     "key": "enter"
+    }
+   ],
+   "check": {
+    "window": "LMMS"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "winamp",
+   "name": "Winamp 5.92",
+   "category": "media",
+   "installer": "nsis",
+   "arch": "x86",
+   "toolkit": "Win32 (skinned)",
+   "url": "https://download.winamp.com/winamp/winamp_latest_full.exe",
+   "sha256": "d064eefc27c71fc8915e5cce8d20f635030f4654d917bc1c7ac3f7ad869181c0",
+   "hash_source": "computed at download (unversioned URL)",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/S"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "winamp.exe",
+   "prefer": "Winamp",
+   "ready_s": 90,
+   "args_note": "/NOREG (Src/Winamp/cmdline.cpp g_noreg) skips the first-run setup wizard; after the wizard, DoInstall (install.cpp) restarts Winamp with [SETUP] WAParam instead of the command line and exits, so sample.mp3 never opens on the first launch (as on Windows)",
+   "args": [
+    "/NOREG",
+    "C:\\compat\\sample.mp3"
+   ],
+   "check": {
+    "window": "^(?!.*Setup).*Winamp"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample"
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ],
+   "dismiss": [
+    {
+     "window": "Setup",
+     "button": "^(Next|Finish|OK|Close|Continue)",
+     "same_window": true
+    },
+    {
+     "window": "Setup",
+     "button": "^(Next|Finish|OK|Close|Continue)",
+     "same_window": true
+    },
+    {
+     "window": "Setup",
+     "button": "^(Next|Finish|OK|Close|Continue)",
+     "same_window": true
+    },
+    {
+     "window": "Setup",
+     "button": "^(Next|Finish|OK|Close|Continue)",
+     "same_window": true
+    }
+   ]
+  },
+  {
+   "id": "blender",
+   "name": "Blender 5.2.3 LTS",
+   "category": "graphics",
+   "installer": "zip",
+   "arch": "x64",
+   "toolkit": "OpenGL 4.3",
+   "url": "https://download.blender.org/release/Blender5.2/blender-5.2.3-windows-x64.zip",
+   "sha256": "723f08a4401502561eb763cdeacf8745b31e5f3f154d287d3830d97cf75dc2fb",
+   "hash_source": "vendor .sha256 file",
+   "kind": "zip",
+   "exe": "blender.exe",
+   "expect": {
+    "min_size": [
+     640,
+     400
+    ],
+    "title_not": "Unsupported|Graphics Card"
+   },
+   "ready_s": 120,
+   "check": {
+    "window": "Blender"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30,
+     "image": "C:\\compat\\render0001.png",
+     "image_timeout": 180
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ],
+   "args": [
+    "--python-expr",
+    "import bpy\ndef go():\n    s = bpy.context.scene\n    s.render.engine = 'BLENDER_EEVEE'\n    s.render.resolution_percentage = 25\n    s.render.image_settings.file_format = 'PNG'\n    s.render.filepath = 'C:/compat/render####'\n    bpy.ops.render.render(write_still=True)\nbpy.app.timers.register(go, first_interval=3.0)\n"
+   ]
+  },
+  {
+   "id": "pinta",
+   "name": "Pinta 3.1.2",
+   "category": "graphics",
+   "installer": "inno",
+   "arch": "x64",
+   "toolkit": ".NET (self-contained) + GTK4",
+   "url": "https://github.com/PintaProject/Pinta/releases/download/3.1.2/Pinta-x86_64.exe",
+   "sha256": "6c5c9252716a0a6860a25b3184a171045e8d4fca7b15ff3beb635bbe48bb16f6",
+   "hash_source": "GitHub release asset digest",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-"
+    ],
+    "timeout_ms": 600000
+   },
+   "exe": "Pinta.exe",
+   "prefer": "Pinta",
+   "ready_s": 90,
+   "args": [
+    "C:\\compat\\sample.png"
+   ],
+   "check": {
+    "window": "Pinta"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample\\.png",
+     "timeout": 30
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "python",
+   "name": "Python 3.13.17",
+   "category": "dev",
+   "installer": "wix-burn",
+   "arch": "x64",
+   "gpu": false,
+   "toolkit": "CPython console",
+   "url": "https://www.python.org/ftp/python/3.13.17/python-3.13.17-amd64.exe",
+   "sha256": "5da012101ba2e17113a9a1cd901e9ce1441086f2b7ecb5de06ec94163899a190",
+   "hash_source": "python.org release file sha256",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/quiet",
+     "InstallAllUsers=1",
+     "PrependPath=0",
+     "Include_launcher=0",
+     "Include_test=0",
+     "Shortcuts=0",
+     "AssociateFiles=0"
+    ],
+    "timeout_ms": 900000
+   },
+   "exe": "python.exe",
+   "prefer": "Python313",
+   "check": {
+    "cli": {
+     "args": [
+      "C:\\compat\\sample.py"
+     ],
+     "expect": "COMPATV1 \\(3, 13\\) \\{\"ok\": 2\\}"
+    }
+   }
+  },
+  {
+   "id": "nodejs",
+   "name": "Node.js 24.22.1 LTS",
+   "category": "dev",
+   "installer": "msi",
+   "arch": "x64",
+   "gpu": false,
+   "toolkit": "V8 console",
+   "url": "https://nodejs.org/dist/v24.22.1/node-v24.22.1-x64.msi",
+   "sha256": "3bda4baf1ee709b33cf920dd633106ddb23951e322bff9c03ec9f64ab8981b01",
+   "hash_source": "vendor SHASUMS256.txt",
+   "kind": "file",
+   "setup": {
+    "msi": true,
+    "timeout_ms": 900000
+   },
+   "exe": "node.exe",
+   "prefer": "nodejs",
+   "check": {
+    "cli": {
+     "args": [
+      "C:\\compat\\sample.js"
+     ],
+     "expect": "COMPATV1 v24\\.22\\.1 win32 2,4,6"
+    }
+   }
+  },
+  {
+   "id": "vscode",
+   "name": "Visual Studio Code 1.143.1",
+   "category": "dev",
+   "installer": "inno",
+   "arch": "x64",
+   "toolkit": "Electron",
+   "url": "https://vscode.download.prss.microsoft.com/dbazure/download/stable/e646868227c3e3a9e3f24277c8c7220be42c0be7/VSCodeUserSetup-x64-1.143.1.exe",
+   "sha256": "7cb4c13a1b20c8bba749604a28198585fc45c64a01e5c819c300a42079696519",
+   "hash_source": "vendor update API sha256hash",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-",
+     "/MERGETASKS=!runcode,!desktopicon"
+    ],
+    "timeout_ms": 900000
+   },
+   "exe": "Code.exe",
+   "prefer": "VS Code",
+   "args": [
+    "C:\\compat\\sample.txt"
+   ],
+   "ready_s": 90,
+   "check": {
+    "window": "Visual Studio Code"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample\\.txt",
+     "timeout": 30
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "temurin",
+   "name": "Eclipse Temurin JRE 21.0.12.1",
+   "category": "dev",
+   "installer": "msi",
+   "arch": "x64",
+   "gpu": false,
+   "toolkit": "Java HotSpot",
+   "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.12.1%2B1/OpenJDK21U-jre_x64_windows_hotspot_21.0.12.1_1.msi",
+   "sha256": "536eeb1dc3f743e5932a92e3549430fc75392c5d379101c1456a1c201aa6e66b",
+   "hash_source": "Adoptium API checksum",
+   "kind": "file",
+   "setup": {
+    "msi": true,
+    "args": [
+     "ADDLOCAL=FeatureMain,FeatureEnvironment,FeatureJavaHome"
+    ],
+    "timeout_ms": 900000
+   },
+   "exe": "java.exe",
+   "prefer": "Adoptium",
+   "check": {
+    "cli": {
+     "args": [
+      "-XshowSettings:properties",
+      "-version"
+     ],
+     "expect": "java\\.version = 21\\.0\\.12"
+    }
+   }
+  },
+  {
+   "id": "sublime",
+   "name": "Sublime Text 4 build 4215",
+   "category": "editor",
+   "installer": "zip",
+   "arch": "x64",
+   "toolkit": "own UI (Skia)",
+   "url": "https://download.sublimetext.com/sublime_text_build_4215_x64.zip",
+   "sha256": "14f9d6190d5d118bd61a7067a6b00e27e6a82f5f42a94e675792ec7734e09aca",
+   "hash_source": "computed at download (vendor publishes none)",
+   "kind": "zip",
+   "exe": "sublime_text.exe",
+   "args": [
+    "C:\\compat\\sample.txt"
+   ],
+   "check": {
+    "window": "Sublime Text"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample\\.txt"
+    },
+    {
+     "do": "type",
+     "text": "EDITED "
+    },
+    {
+     "do": "key",
+     "key": "ctrl+s"
+    },
+    {
+     "do": "file",
+     "path": "C:\\compat\\sample.txt",
+     "contains": "EDITED"
+    }
+   ]
+  },
+  {
+   "id": "dbeaver",
+   "name": "DBeaver Community 26.2.3",
+   "category": "dev",
+   "installer": "zip",
+   "arch": "x64",
+   "toolkit": "Java/Eclipse SWT",
+   "url": "https://github.com/dbeaver/dbeaver/releases/download/26.2.3/dbeaver-ce-26.2.3-windows-x86_64.zip",
+   "sha256": "0edfc68e1efe2cc364b48466d7d94a7e029bca067c4638282bbf104cab546547",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "exe": "dbeaver.exe",
+   "note": "First-run Product Configuration wizard suppressed by -Dproduct.config.disable=true (DBeaver 26.2.3: org.jkiss.dbeaver.model.impl.config.ProductConfigUtils.isProductConfigSuppressed() returns CommonUtils.toBoolean(System.getProperty(\"product.config.disable\")), read from the model plugin jar with javap). So the wizard is not tested here, and a hang or crash in that dialog is hidden from this entry.",
+   "args": [
+    "--launcher.appendVmargs",
+    "-vmargs",
+    "-Dproduct.config.disable=true"
+   ],
+   "ready_s": 150,
+   "dismiss": [
+    {
+     "window": "Product Configuration",
+     "button": "^Apply"
+    }
+   ],
+   "check": {
+    "window": "DBeaver"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "peazip",
+   "name": "PeaZip 11.4.0",
+   "category": "archiver",
+   "installer": "inno",
+   "arch": "x64",
+   "gpu": false,
+   "toolkit": "Lazarus LCL",
+   "url": "https://github.com/peazip/PeaZip/releases/download/11.4.0/peazip-11.4.0.WIN64.exe",
+   "sha256": "7c7e70f4bb64b0f8e6f088c33bb14d7791d9a7c1a762d062f3bfec1bbb8ac9d3",
+   "hash_source": "GitHub release asset digest",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "peazip.exe",
+   "prefer": "PeaZip",
+   "args": [
+    "C:\\compat\\sample.zip"
+   ],
+   "check": {
+    "window": "PeaZip|sample"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample"
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "winrar",
+   "name": "WinRAR 7.23 (trial)",
+   "category": "archiver",
+   "installer": "own",
+   "arch": "x64",
+   "gpu": false,
+   "toolkit": "Win32",
+   "url": "https://www.rarlab.com/rar/winrar-x64-723.exe",
+   "sha256": "8ff0daf3ed564cc743c0e23ff2e253997ffc74460f9673f0b6dd037b2db4ce7b",
+   "hash_source": "computed at download (vendor publishes none)",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/S"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "WinRAR.exe",
+   "prefer": "WinRAR",
+   "args": [
+    "C:\\compat\\sample.zip"
+   ],
+   "check": {
+    "window": "WinRAR|sample"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample\\.zip"
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "cpuz",
+   "name": "CPU-Z 3.01",
+   "category": "utility",
+   "installer": "zip",
+   "arch": "x64",
+   "toolkit": "Win32 + kernel driver",
+   "url": "https://download.cpuid.com/cpu-z/cpu-z_3.01-en.zip",
+   "sha256": "8ae3b45d43d97e6ce19535c045cd1e5394c7a3a5334dc01f63edd760ace40827",
+   "hash_source": "computed at download (vendor publishes none)",
+   "kind": "zip",
+   "exe": "cpuz_x64.exe",
+   "check": {
+    "window": "CPU-Z"
+   },
+   "ready_s": 60,
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "crystaldiskinfo",
+   "name": "CrystalDiskInfo 9.9.3",
+   "category": "utility",
+   "installer": "zip",
+   "arch": "x64",
+   "gpu": false,
+   "toolkit": "MFC",
+   "url": "https://downloads.sourceforge.net/project/crystaldiskinfo/9.9.3/CrystalDiskInfo9_9_3.zip",
+   "sha256": "364f40d9161175a4d8b797edc21f9e57c1671dbfb689aadf9d91449ca814015c",
+   "hash_source": "computed at download (official SourceForge project)",
+   "kind": "zip",
+   "exe": "DiskInfo64.exe",
+   "check": {
+    "window": "CrystalDiskInfo"
+   },
+   "ready_s": 60,
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "treesize",
+   "name": "TreeSize Free 4.8.1",
+   "category": "utility",
+   "installer": "inno",
+   "arch": "x64",
+   "toolkit": "Delphi VCL",
+   "url": "https://downloads.jam-software.de/treesize_free/TreeSizeFreeSetup.exe",
+   "sha256": "d800f1765539194a088cd06b2b8a73c40c4a1001425f2a892f495a53db9da2de",
+   "hash_source": "computed at download (unversioned URL)",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "TreeSizeFree.exe",
+   "prefer": "TreeSize",
+   "args": [
+    "C:\\compat"
+   ],
+   "check": {
+    "window": "TreeSize"
+   },
+   "action": [
+    {
+     "do": "render"
+    },
+    {
+     "do": "text",
+     "contains": "compat",
+     "timeout": 30
+    }
+   ]
+  },
+  {
+   "id": "procexp",
+   "name": "Process Explorer 17.21",
+   "category": "utility",
+   "installer": "zip",
+   "arch": "x64",
+   "toolkit": "Win32 + kernel driver",
+   "url": "https://download.sysinternals.com/files/ProcessExplorer.zip",
+   "sha256": "22551d0181dde6cb6af1bc134a190d867d883673f9c35c33039e4e8f9ac75df1",
+   "hash_source": "computed at download 2026-11-12 (unversioned URL; v17.21, published 5 Nov 2026)",
+   "kind": "zip",
+   "exe": "procexp64.exe",
+   "args": [
+    "-accepteula"
+   ],
+   "check": {
+    "window": "Process Explorer"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "bleachbit",
+   "name": "BleachBit 6.0.6",
+   "category": "utility",
+   "installer": "nsis",
+   "arch": "x64",
+   "toolkit": "Python + GTK3",
+   "url": "https://download.bleachbit.org/get/BleachBit-6.0.6-setup.exe",
+   "sha256": "a8d27535cdc53e89c21090eabca6026d32c4d385863f8dfc6fc8814bda7881c4",
+   "hash_source": "computed at download (vendor publishes none)",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/S",
+     "/allusers"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "bleachbit.exe",
+   "prefer": "BleachBit",
+   "ready_s": 60,
+   "check": {
+    "window": "BleachBit"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "keepass",
+   "name": "KeePass 2.61.1",
+   "category": "utility",
+   "installer": "zip",
+   "arch": "x64",
+   "gpu": false,
+   "toolkit": ".NET Framework 4 WinForms",
+   "url": "https://downloads.sourceforge.net/project/keepass/KeePass%202.x/2.61.1/KeePass-2.61.1.zip",
+   "sha256": "3952354db9b117e906f7cd4f9f5591065b95186472370da47f46f3e246fea864",
+   "hash_source": "vendor integrity page SHA-256",
+   "kind": "zip",
+   "exe": "KeePass.exe",
+   "ready_s": 60,
+   "dismiss": [
+    {
+     "window": "^KeePass$",
+     "button": "^(Disable|No)"
+    }
+   ],
+   "check": {
+    "window": "KeePass$"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "greenshot",
+   "name": "Greenshot 1.3.328",
+   "category": "graphics",
+   "installer": "inno",
+   "arch": "x64",
+   "toolkit": ".NET Framework 4.7.2 WinForms",
+   "url": "https://github.com/greenshot/greenshot/releases/download/v1.3.328/Greenshot-INSTALLER-1.3.328-RELEASE.exe",
+   "sha256": "5d6ec298fb30c010351c100d85dec0fa6f2188833f2bc8edf594d785d9aa478a",
+   "hash_source": "GitHub release asset digest",
+   "kind": "file",
+   "files": [
+    {
+     "src": "tests/compat/files/greenshot-defaults.ini",
+     "dest": "%USERPROFILE%\\AppData\\Local\\Programs\\Greenshot\\greenshot-defaults.ini"
+    }
+   ],
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "Greenshot.exe",
+   "prefer": "Greenshot",
+   "ready_s": 60,
+   "args": [
+    "/openfile",
+    "C:\\compat\\sample.png"
+   ],
+   "check": {
+    "window": "image editor"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample|image editor",
+     "timeout": 30
+    },
+    {
+     "do": "render"
+    }
+   ],
+   "close": "keeps_running",
+   "dismiss": [
+    {
+     "window": "Choose language",
+     "button": "^OK"
+    }
+   ]
+  },
+  {
+   "id": "rufus",
+   "name": "Rufus 4.15",
+   "category": "utility",
+   "installer": "exe",
+   "arch": "x64",
+   "gpu": false,
+   "toolkit": "Win32",
+   "url": "https://github.com/pbatard/rufus/releases/download/v4.15/rufus-4.15p.exe",
+   "sha256": "84c8a437f8af89257524478489e5c85f1edf25f761d299e2bcde46ac0afbe106",
+   "hash_source": "GitHub release asset digest",
+   "kind": "file",
+   "exe": "rufus-4.15p.exe",
+   "dismiss": [
+    {
+     "window": "update policy",
+     "button": "^No"
+    }
+   ],
+   "check": {
+    "window": "^Rufus"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "gnucash",
+   "name": "GnuCash 5.17",
+   "category": "finance",
+   "installer": "inno",
+   "arch": "x86",
+   "toolkit": "GTK3 + WebKitGTK",
+   "url": "https://github.com/Gnucash/gnucash/releases/download/5.17/gnucash-5.17.setup.exe",
+   "sha256": "a3e8049755e536f647640762a483ebe1b6c79cc50cc81a746fa64a404e98d271",
+   "hash_source": "GitHub release asset digest",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-"
+    ],
+    "timeout_ms": 1200000
+   },
+   "exe": "gnucash.exe",
+   "prefer": "gnucash",
+   "ready_s": 150,
+   "dismiss": [
+    {
+     "window": "Tip of the Day",
+     "key": "escape"
+    }
+   ],
+   "check": {
+    "window": "GnuCash|First Time|Welcome"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "mmex",
+   "name": "Money Manager Ex 1.9.4",
+   "category": "finance",
+   "installer": "nsis",
+   "arch": "x64",
+   "gpu": false,
+   "toolkit": "wxWidgets 3.2",
+   "url": "https://github.com/moneymanagerex/moneymanagerex/releases/download/v1.9.4/mmex-1.9.4-win64.exe",
+   "sha256": "95daa954201c834c6eeaff1d03aa41d50d3e7f1c5466cd79c98f28c1a5949f74",
+   "hash_source": "GitHub release asset digest",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/S"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "mmex.exe",
+   "prefer": "MoneyManager",
+   "ready_s": 60,
+   "dismiss": [
+    {
+     "window": "License agreement",
+     "button": "^OK"
+    }
+   ],
+   "check": {
+    "window": "Money Manager|Language|Welcome"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "homebank",
+   "name": "HomeBank 5.10.3",
+   "category": "finance",
+   "installer": "inno",
+   "arch": "x64",
+   "toolkit": "GTK3",
+   "url": "https://www.gethomebank.org/public/binaries/HomeBank-5.10.3-setup.exe",
+   "sha256": "43c7983e04f0e862c6864a486ff7c3563c1959147ce8adf9ade74ffa8bd3d7b2",
+   "hash_source": "vendor SHA256 on the download page",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-"
+    ],
+    "timeout_ms": 600000
+   },
+   "exe": "homebank.exe",
+   "prefer": "HomeBank",
+   "ready_s": 90,
+   "check": {
+    "window": "HomeBank"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "geogebra",
+   "name": "GeoGebra Classic 6.0.933.1",
+   "category": "education",
+   "installer": "msi",
+   "arch": "x86",
+   "toolkit": "Electron",
+   "url": "https://download.geogebra.org/installers/6.0/GeoGebra-Windows-Installer-6-0-933-1.msi",
+   "sha256": "acae26314038df80bb1f47f8781c4b67a5a34ac58a0490c91c1fc5b72159e8bf",
+   "hash_source": "computed at download (vendor publishes none)",
+   "kind": "file",
+   "setup": {
+    "msi": true,
+    "args": [
+     "ALLUSERS=1"
+    ],
+    "timeout_ms": 900000
+   },
+   "exe": "GeoGebra.exe",
+   "prefer": "GeoGebra Classic",
+   "ready_s": 120,
+   "check": {
+    "window": "GeoGebra"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "stellarium",
+   "name": "Stellarium 26.3",
+   "category": "education",
+   "installer": "inno",
+   "arch": "x64",
+   "toolkit": "Qt6 + OpenGL 3.3",
+   "url": "https://github.com/Stellarium/stellarium/releases/download/v26.3/stellarium-26.3-qt6-win64.exe",
+   "sha256": "06d0444e02bca3ad9703e08a641270576c1df581088eb3e7549870887e039cd8",
+   "hash_source": "GitHub release asset digest",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-"
+    ],
+    "timeout_ms": 1500000
+   },
+   "exe": "stellarium.exe",
+   "prefer": "Stellarium",
+   "expect": {
+    "min_size": [
+     640,
+     400
+    ]
+   },
+   "ready_s": 150,
+   "check": {
+    "window": "^Stellarium \\d"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "anki",
+   "name": "Anki 26.09.3",
+   "category": "education",
+   "installer": "msi",
+   "arch": "x64",
+   "toolkit": "PyQt6 + QtWebEngine",
+   "url": "https://github.com/ankitects/anki/releases/download/26.09.3/anki-26.09.3-win-x64.msi",
+   "sha256": "8a45823d1c31017cebb7d3af4493d69b6ae3c185345fcb2390ede4af01e0a950",
+   "hash_source": "GitHub release asset digest",
+   "kind": "file",
+   "files": [
+    {
+     "src": "tests/compat/files/anki-gldriver6",
+     "dest": "%USERPROFILE%\\AppData\\Roaming\\Anki2\\gldriver6"
+    }
+   ],
+   "setup": {
+    "msi": true,
+    "args": [
+     "ALLUSERS=1"
+    ],
+    "timeout_ms": 900000
+   },
+   "exe": "Anki.exe",
+   "prefer": "Anki",
+   "ready_s": 120,
+   "dismiss": [
+    {
+     "window": "^Anki$",
+     "key": "enter"
+    },
+    {
+     "window": "^Anki$",
+     "key": "y"
+    }
+   ],
+   "check": {
+    "window": "- Anki$"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "tuxpaint",
+   "name": "Tux Paint 0.9.35",
+   "category": "education",
+   "installer": "inno",
+   "arch": "x64",
+   "toolkit": "SDL2",
+   "url": "https://downloads.sourceforge.net/project/tuxpaint/tuxpaint/0.9.35/tuxpaint-0.9.35-3-windows-x86_64-installer.exe",
+   "sha256": "9d393d1c829ff9d74c1dff0c5726f47773a44c989bf0ce521d266f0a6fcf6c4c",
+   "hash_source": "computed at download (official SourceForge project)",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-",
+     "/ALLUSERS"
+    ],
+    "timeout_ms": 600000
+   },
+   "exe": "tuxpaint.exe",
+   "prefer": "TuxPaint",
+   "ready_s": 90,
+   "args": [
+    "--windowed"
+   ],
+   "check": {
+    "window": "Tux Paint"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ],
+   "close_answer": [
+    {
+     "main": true,
+     "click": [
+      205,
+      248
+     ]
+    }
+   ]
+  },
+  {
+   "id": "gcompris",
+   "name": "GCompris 26.2",
+   "category": "education",
+   "installer": "nsis",
+   "arch": "x64",
+   "toolkit": "Qt6 Quick/QML",
+   "url": "https://download.kde.org/stable/gcompris/qt/windows/gcompris-qt-26.2-win64-gcc.exe",
+   "sha256": "d4427f2081a46e788acc8831292a664d82d08166679cf9f64a3504d6cda8ee9d",
+   "hash_source": "vendor .sha256",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/S"
+    ],
+    "timeout_ms": 600000
+   },
+   "exe": "GCompris.exe",
+   "exe_under": "bin",
+   "prefer": "GCompris",
+   "ready_s": 120,
+   "check": {
+    "window": "GCompris"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  },
+  {
+   "id": "7zip-920",
+   "name": "7-Zip 9.20 (2010, 32-bit)",
+   "category": "archiver",
+   "installer": "msi",
+   "arch": "x86",
+   "gpu": false,
+   "toolkit": "Win32",
+   "url": "https://www.7-zip.org/a/7z920.msi",
+   "sha256": "fe4807b4698ec89f82de7d85d32deaa4c772fc871537e31fb0fccf4473455cb8",
+   "hash_source": "computed at download (vendor publishes none)",
+   "kind": "file",
+   "setup": {
+    "msi": true,
+    "timeout_ms": 300000
+   },
+   "exe": "7zFM.exe",
+   "prefer": "7-Zip",
+   "args": [
+    "C:\\compat\\sample.zip"
+   ],
+   "check": {
+    "window": "."
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample\\.zip"
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "vlc-228",
+   "name": "VLC 2.2.8 (2017, 32-bit)",
+   "category": "media",
+   "installer": "zip",
+   "arch": "x86",
+   "toolkit": "Qt4 + libVLC",
+   "url": "https://download.videolan.org/pub/videolan/vlc/2.2.8/win32/vlc-2.2.8-win32.zip",
+   "sha256": "2fe7276ae7bf8362549fb4e812c30e080d254944e0da85d67ec2a96827bfb913",
+   "hash_source": "vendor .sha256",
+   "kind": "zip",
+   "exe": "vlc.exe",
+   "args": [
+    "--no-qt-privacy-ask",
+    "C:\\compat\\sample.mp4"
+   ],
+   "check": {
+    "window": "VLC media player"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample\\.mp4"
+    },
+    {
+     "do": "alive",
+     "s": 4
+    }
+   ]
+  },
+  {
+   "id": "npp-795-x86",
+   "name": "Notepad++ 7.9.5 (2021, 32-bit)",
+   "category": "editor",
+   "installer": "zip",
+   "arch": "x86",
+   "gpu": false,
+   "toolkit": "Win32/Scintilla",
+   "url": "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v7.9.5/npp.7.9.5.portable.zip",
+   "sha256": "65830c1ee6b91d91aa4f11d885261b29ee7cc8959b9df07947970220eaa8a66a",
+   "hash_source": "vendor SHA256 list in the release notes",
+   "kind": "zip",
+   "exe": "notepad++.exe",
+   "args": [
+    "-nosession",
+    "C:\\compat\\sample.txt"
+   ],
+   "dismiss": [
+    {
+     "window": "Notepad\\+\\+ update",
+     "button": "^No"
+    }
+   ],
+   "check": {
+    "window": "Notepad\\+\\+"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample\\.txt"
+    },
+    {
+     "do": "text",
+     "contains": "COMPATV1"
+    },
+    {
+     "do": "type",
+     "text": "EDITED ",
+     "class": "Scintilla"
+    },
+    {
+     "do": "key",
+     "key": "ctrl+s"
+    },
+    {
+     "do": "file",
+     "path": "C:\\compat\\sample.txt",
+     "contains": "EDITED"
+    }
+   ]
+  },
+  {
+   "id": "audacity-302",
+   "name": "Audacity 3.0.2 (2021, 32-bit)",
+   "category": "media",
+   "installer": "zip",
+   "arch": "x86",
+   "gpu": false,
+   "toolkit": "wxWidgets 3.1",
+   "url": "https://github.com/audacity/audacity/releases/download/Audacity-3.0.2/audacity-win-3.0.2.zip",
+   "sha256": "00b8f65fdffc6f213362bd01bb21e3c47f1b5cdf99b4fc5c8c0dd92a41e590e0",
+   "hash_source": "computed at download (official GitHub release)",
+   "kind": "zip",
+   "exe": "audacity.exe",
+   "args": [
+    "C:\\compat\\sample.wav"
+   ],
+   "dismiss": [
+    {
+     "window": "Welcome to Audacity",
+     "button": "^OK"
+    },
+    {
+     "window": "^Audacity Project Files$",
+     "button": "^No$"
+    }
+   ],
+   "check": {
+    "window": "^sample|Audacity"
+   },
+   "action": [
+    {
+     "do": "wait_title",
+     "re": "sample",
+     "timeout": 40
+    },
+    {
+     "do": "render"
+    }
+   ]
+  },
+  {
+   "id": "dymo",
+   "name": "DYMO Label 8.7.3",
+   "category": "utility",
+   "installer": "installshield",
+   "arch": "x86",
+   "toolkit": ".NET Framework 4 (32-bit)",
+   "url": "https://download.dymo.com/dymo/Software/Win/DLS8Setup.8.7.3.exe",
+   "sha256": "d7b55a5e1431d5b44241bee91d1841a5cd1990480dfcb73c9f80f57dc6b9c803",
+   "hash_source": "computed at download (vendor publishes none)",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/S",
+     "/v/qn"
+    ],
+    "timeout_ms": 600000,
+    "wait_children": true
+   },
+   "exe": "DLS.exe",
+   "prefer": "DYMO",
+   "ready_s": 120,
+   "check": {
+    "window": "DYMO"
+   },
+   "action": [
+    {
+     "do": "render",
+     "timeout": 30
+    },
+    {
+     "do": "alive",
+     "s": 3
+    }
+   ]
+  }
+ ]
+}

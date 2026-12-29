@@ -1,0 +1,20 @@
+[package]
+name = "vmmate-authenticode"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Host-side Authenticode check of a Windows installer: the PE image digest, no data after the certificate table, the PKCS#7 signer's RSA signature, the publisher's O, the timestamp countersignature (PKCS#9 or RFC 3161), and on macOS the chains in the system trust store (SecTrust, code-signing and time-stamping policies). Portable parsing, tested on any host; never Wine's WinVerifyTrust."
+publish = false
+
+[dependencies]
+# SHA-2 and RSA PKCS#1 v1.5 verification (LGPL-2.1-or-later shared crate)
+vmmate-crypto = { path = "../vmmate-crypto" }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "From Microsoft's Authenticode spec and RFC 2315/5652/3161 (src/lib.rs:32-37); osslsigncode (GPL-3.0) and Go/Rust parsers cited as prior art."

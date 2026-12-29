@@ -1,0 +1,732 @@
+vmmate: file I/O in the process (own runtime K4, docs/designs/k4-file-io.md).
+
+K4.1 (on top of K2's patch 0065: the handle mirror and the generation-keyed descriptor cache):
+- open_unix_file marks the descriptor a create_file brought (VMM_FD_OWN: this process owns the new
+  object) and whether its Unix name is a dot file (VMM_FD_NAME|VMM_FD_HIDDEN);
+  NtSetInformationFile(FileBasicInformation) takes Windows' hidden attribute from that bit instead
+  of asking the server for the Unix name (get_handle_unix_name), and a rename through the handle
+  forgets it.
+- NtQueryDirectoryFile keeps the listing of an own directory in the process, keyed by the handle's
+  value and generation and shared with its duplicates in the process (vmm_dir_dup), freed by the
+  last close (vmm_dir_forget), instead of asking the server for a directory cache entry
+  (get_directory_cache_entry). Listings are taken by Wine's own init_cached_dir_data; handles that
+  came from elsewhere (inherited, duplicated in from another process) keep the server's cache.
+K4.2, console writes:
+- a console write (ioctl IOCTL_CONDRV_WRITE_CONSOLE/_WRITE_FILE, or a write request) with no event,
+  APC or completion context carries VMM_REQ_NOWAIT; request.c strips it, and a screen buffer's
+  write then completes at once (vmm_async_complete_now: the IOSB is set, the wait handle closed,
+  the reply has wait 0) while its data goes to conhost's queue without the async; ntdll fills the
+  IOSB itself. So the writer no longer waits for conhost (select + get_async_result), and a write
+  conhost has not fetched yet takes the next one's data (same code and screen buffer, never
+  splitting a UTF-8 character or a surrogate pair, at most 64 KiB). Order with every other console
+  request is the queue's; past 1 MiB of unfetched data writes wait as before. While such data
+  waits, the server holds the console, so a writer's exit cannot cancel it before conhost has it.
+- a screen buffer's GET_MODE (the CRT asks it before every console write) carries the same flag and
+  is answered by the server while the mode is known: learnt when conhost completes a GET_MODE or
+  SET_MODE with no SET_MODE queued since (a queued SET_MODE makes it unknown until done).
+Switches: VMMATE_NT_FILE=0, VMMATE_NT_OFF=hidden_bit|dir_cache|console_batch,
+VMMATE_NT_VERIFY=FILE (the hidden bit is also asked of the server and compared); nothing without
+K2 (VMMATE_NT_OBJ=0).
+Bridge; Rust destination: K4's directory enumeration and set-information in vmmate-nt.
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -119,6 +119,7 @@
+ #define WINE_MOUNTMGR_EXTENSIONS
+ #include "ddk/mountmgr.h"
+ #include "wine/server.h"
++#include "wine/condrv.h"  /* VMMate: patch 0070 */
+ #include "wine/list.h"
+ #include "wine/debug.h"
+ #include "unix_private.h"
+@@ -3151,9 +3152,122 @@
+     if (length_a != length_b) return FALSE;
+     if (length_a == 0) return TRUE;
+     return !memcmp(a->Buffer, b->Buffer, a->Length);
++}
++
++
++/* VMMate: patch 0070 (K4.1, docs/designs/k4-file-io.md). A directory this process opened itself
++ * (create_file: VMM_FD_OWN) has no handle in another process, so its listing needs no server cache
++ * entry: it is kept here, keyed by the handle's value and generation (K2's mirror), and shared with
++ * the handle's duplicates in this process (vmm_dir_dup); the last close frees it (vmm_dir_forget).
++ * Listings are taken exactly as Wine's (init_cached_dir_data), only the keying differs.
++ * Protected by dir_mutex. Rust destination: K4's directory enumeration in vmmate-nt. */
++struct vmm_dir
++{
++    struct dir_data *data;
++    unsigned int     refs;
++};
++struct vmm_dir_key
++{
++    unsigned int    handle;
++    unsigned int    gen;
++    struct vmm_dir *dir;
++};
++static struct vmm_dir_key *vmm_dirs;
++static unsigned int vmm_dirs_count, vmm_dirs_size;
++
++static void vmm_dir_unref( struct vmm_dir *dir )
++{
++    if (--dir->refs) return;
++    if (dir->data) free_dir_data( dir->data );
++    free( dir );
+ }
+ 
++/* the key of (handle, gen), dropping keys of older generations of that value; create: add one */
++static struct vmm_dir_key *vmm_dir_find( unsigned int handle, unsigned int gen, struct vmm_dir *share )
++{
++    unsigned int i;
+ 
++    for (i = 0; i < vmm_dirs_count; i++)
++    {
++        if (vmm_dirs[i].handle != handle) continue;
++        if (vmm_dirs[i].gen == gen) return &vmm_dirs[i];
++        vmm_dir_unref( vmm_dirs[i].dir );  /* closed outside NtClose's view (another process) */
++        vmm_dirs[i--] = vmm_dirs[--vmm_dirs_count];
++    }
++    if (vmm_dirs_count == vmm_dirs_size)
++    {
++        unsigned int size = max( 16, vmm_dirs_size * 2 );
++        struct vmm_dir_key *keys = realloc( vmm_dirs, size * sizeof(*keys) );
++        if (!keys) return NULL;
++        vmm_dirs = keys;
++        vmm_dirs_size = size;
++    }
++    if (share) share->refs++;
++    else if (!(share = calloc( 1, sizeof(*share) ))) return NULL;
++    else share->refs = 1;
++    vmm_dirs[vmm_dirs_count].handle = handle;
++    vmm_dirs[vmm_dirs_count].gen = gen;
++    vmm_dirs[vmm_dirs_count].dir = share;
++    return &vmm_dirs[vmm_dirs_count++];
++}
++
++static unsigned int vmm_local_dir_data( HANDLE handle, struct dir_data **data_ret, int fd,
++                                        const UNICODE_STRING *mask, BOOLEAN restart_scan )
++{
++    unsigned int h = HandleToULong( handle ) & ~3, gen = vmm_nt_handle_gen( h ), status = STATUS_SUCCESS;
++    struct vmm_dir_key *key;
++    BOOLEAN fresh_handle;
++
++    if (!gen || !(key = vmm_dir_find( h, gen, NULL ))) return STATUS_INVALID_HANDLE;  /* -> the server */
++    fresh_handle = !key->dir->data;
++    if (key->dir->data && restart_scan && mask && !ustring_equal( &key->dir->data->mask, mask ))
++    {
++        free_dir_data( key->dir->data );
++        key->dir->data = NULL;
++    }
++    if (!key->dir->data)
++    {
++        status = init_cached_dir_data( &key->dir->data, fd, mask );
++        if (status == STATUS_NO_SUCH_FILE && !fresh_handle) status = STATUS_NO_MORE_FILES;
++    }
++    *data_ret = key->dir->data;
++    if (restart_scan && *data_ret) (*data_ret)->pos = 0;
++    vmm_nt_file_count( VMM_FILE_CTR_DIR_LOCAL, 1 );
++    return status;
++}
++
++/* NtClose of a handle: its listing reference goes */
++void vmm_dir_forget( HANDLE handle )
++{
++    unsigned int i, h = HandleToULong( handle ) & ~3;
++
++    if (!vmm_dirs_count) return;
++    mutex_lock( &dir_mutex );
++    for (i = 0; i < vmm_dirs_count; i++)
++    {
++        if (vmm_dirs[i].handle != h) continue;
++        vmm_dir_unref( vmm_dirs[i].dir );
++        vmm_dirs[i--] = vmm_dirs[--vmm_dirs_count];
++    }
++    mutex_unlock( &dir_mutex );
++}
++
++/* NtDuplicateObject in this process: the duplicate of an own directory shares its listing */
++void vmm_dir_dup( HANDLE source, HANDLE dest )
++{
++    unsigned int s = HandleToULong( source ) & ~3, d = HandleToULong( dest ) & ~3;
++    unsigned int sgen, dgen;
++    struct vmm_dir_key *key;
++
++    if (!(vmm_nt_file_features() & VMM_FILE_DIR_CACHE) || !(vmm_nt_fd_flags( s ) & VMM_FD_OWN)) return;
++    if (!(sgen = vmm_nt_handle_gen( s )) || !(dgen = vmm_nt_handle_gen( d ))) return;
++    mutex_lock( &dir_mutex );
++    if ((key = vmm_dir_find( s, sgen, NULL )) && vmm_dir_find( d, dgen, key->dir ))
++        vmm_nt_fd_mark( d, VMM_FD_OWN, 0 );
++    mutex_unlock( &dir_mutex );
++}
++
++
+ /***********************************************************************
+  *           get_cached_dir_data
+  *
+@@ -3166,6 +3280,12 @@
+     int entry = -1, free_entries[16];
+     unsigned int status;
+     BOOLEAN fresh_handle;
++
++    /* VMMate: patch 0070 (K4.1), an own directory's listing stays in the process */
++    if ((vmm_nt_file_features() & VMM_FILE_DIR_CACHE) && (vmm_nt_fd_flags( HandleToULong( handle )) & VMM_FD_OWN) &&
++        (status = vmm_local_dir_data( handle, data_ret, fd, mask, restart_scan )) != STATUS_INVALID_HANDLE)
++        return status;
++    if (vmm_nt_file_features()) vmm_nt_file_count( VMM_FILE_CTR_DIR_SERVER, 1 );
+ 
+     SERVER_START_REQ( get_directory_cache_entry )
+     {
+@@ -5047,6 +5167,14 @@
+     }
+     SERVER_END_REQ;
+     free( objattr );
++    /* VMMate: patch 0070 (K4.1), this process owns the new object, and its name's hidden bit is known */
++    if (!status && vmm_nt_file_features())
++    {
++        vmm_nt_fd_mark( HandleToULong( *handle ), VMM_FD_OWN | VMM_FD_NAME |
++                        (is_hidden_file( unix_name ) ? VMM_FD_HIDDEN : 0), 0 );
++        /* K4.3's census: what a local open could have taken */
++        vmm_nt_file_open_seen( vmm_nt_fd_type( HandleToULong( *handle )), access, sharing, disposition, options );
++    }
+     return status;
+ }
+ 
+@@ -5616,11 +5744,28 @@
+             const FILE_BASIC_INFORMATION *info = ptr;
+             LARGE_INTEGER mtime, atime;
+             char *unix_name;
++
++            int hidden = -1;
++            unsigned int k4 = vmm_nt_file_features();
+ 
+             if ((status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, NULL )))
+                 return io->Status = status;
+ 
+-            if (server_get_unix_name( handle, &unix_name )) unix_name = NULL;
++            /* VMMate: patch 0070 (K4.1), the hidden bit cached with the descriptor */
++            if (k4 & VMM_FILE_HIDDEN_BIT)
++            {
++                unsigned int f = vmm_nt_fd_flags( HandleToULong( handle ));
++                if (f & VMM_FD_NAME) hidden = !!(f & VMM_FD_HIDDEN);
++            }
++            unix_name = NULL;
++            if (hidden < 0 || (k4 & VMM_FILE_VERIFY))
++            {
++                if (server_get_unix_name( handle, &unix_name )) unix_name = NULL;
++                if (hidden >= 0) vmm_nt_file_count( VMM_FILE_CTR_VERIFY, hidden == (unix_name && is_hidden_file( unix_name )) );
++                else if (k4) vmm_nt_file_count( VMM_FILE_CTR_HIDDEN_SERVER, 1 );
++            }
++            else vmm_nt_file_count( VMM_FILE_CTR_HIDDEN_LOCAL, 1 );
++            if (hidden < 0) hidden = unix_name && is_hidden_file( unix_name );
+ 
+             mtime.QuadPart = info->LastWriteTime.QuadPart == -1 ? 0 : info->LastWriteTime.QuadPart;
+             atime.QuadPart = info->LastAccessTime.QuadPart == -1 ? 0 : info->LastAccessTime.QuadPart;
+@@ -5629,8 +5774,7 @@
+                 status = set_file_times( fd, &mtime, &atime );
+ 
+             if (status == STATUS_SUCCESS)
+-                status = fd_set_file_info( fd, info->FileAttributes,
+-                                           unix_name && is_hidden_file( unix_name ));
++                status = fd_set_file_info( fd, info->FileAttributes, hidden );
+ 
+             if (needs_close) close( fd );
+             free( unix_name );
+@@ -5862,7 +6006,8 @@
+                     status = wine_server_call( req );
+                 }
+                 SERVER_END_REQ;
+-
++                /* VMMate: patch 0070 (K4.1), the new name decides the hidden bit */
++                if (!status) vmm_nt_fd_mark( HandleToULong( handle ), 0, VMM_FD_NAME );
+             }
+             free( unix_name );
+             free( nt_name.Buffer );
+@@ -6154,8 +6299,23 @@
+ 
+     if (wait_handle) status = wait_async( wait_handle, (options & FILE_SYNCHRONOUS_IO_ALERT) );
+     return status;
++}
++
++/* VMMate: patch 0070, K4.2. A write to a console screen buffer with no event, APC or completion
++ * context asks the server to complete it at once (VMM_REQ_NOWAIT); other objects ignore the flag. */
++static int vmm_console_nowait( HANDLE event, PIO_APC_ROUTINE apc, void *apc_context )
++{
++    return !event && !apc && !apc_context && (vmm_nt_file_features() & VMM_FILE_CONSOLE_NOWAIT);
+ }
+ 
++/* the server completed a flagged write itself (STATUS_SUCCESS, no wait handle): the IOSB is ours */
++static int vmm_console_done( unsigned int status, HANDLE wait_handle )
++{
++    int done = !status && !wait_handle;
++    vmm_nt_file_count( done ? VMM_FILE_CTR_CONSOLE_NOWAIT : VMM_FILE_CTR_CONSOLE_WAITED, 1 );
++    return done;
++}
++
+ /* do a write call through the server */
+ static unsigned int server_write_file( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context,
+                                        IO_STATUS_BLOCK *io, const void *buffer, ULONG size,
+@@ -6165,6 +6325,7 @@
+     unsigned int status;
+     HANDLE wait_handle;
+     ULONG options;
++    int nowait = vmm_console_nowait( event, apc, apc_context );  /* VMMate: patch 0070, K4.2 */
+ 
+     if (!(async = (struct async_irp *)alloc_fileio( sizeof(*async), irp_completion, handle )))
+         return STATUS_NO_MEMORY;
+@@ -6177,11 +6338,14 @@
+         req->async = server_async( handle, &async->io, event, apc, apc_context, iosb_client_ptr(io) );
+         req->pos   = offset ? offset->QuadPart : 0;
+         wine_server_add_data( req, buffer, size );
++        if (nowait) req->__header.req |= VMM_REQ_NOWAIT;
+         status = wine_server_call( req );
+         wait_handle = wine_server_ptr_handle( reply->wait );
+         options     = reply->options;
+         if (wait_handle && status != STATUS_PENDING)
+             set_sync_iosb( io, status, reply->size, options );
++        else if (nowait && vmm_console_done( status, wait_handle ))
++            set_sync_iosb( io, status, reply->size, options );
+     }
+     SERVER_END_REQ;
+ 
+@@ -6202,6 +6366,9 @@
+     unsigned int status;
+     HANDLE wait_handle;
+     ULONG options;
++    /* VMMate: patch 0070, K4.2: console writes need not wait for conhost */
++    int nowait = (code == IOCTL_CONDRV_WRITE_CONSOLE || code == IOCTL_CONDRV_WRITE_FILE ||
++                  code == IOCTL_CONDRV_GET_MODE) && vmm_console_nowait( event, apc, apc_context );
+ 
+     if (!(async = (struct async_irp *)alloc_fileio( sizeof(*async), irp_completion, handle )))
+         return STATUS_NO_MEMORY;
+@@ -6215,11 +6382,15 @@
+         wine_server_add_data( req, in_buffer, in_size );
+         if ((code & 3) != METHOD_BUFFERED) wine_server_add_data( req, out_buffer, out_size );
+         wine_server_set_reply( req, out_buffer, out_size );
++        if (nowait) req->__header.req |= VMM_REQ_NOWAIT;
+         status = virtual_locked_server_call( req );
+         wait_handle = wine_server_ptr_handle( reply->wait );
+         options     = reply->options;
+         if (wait_handle && status != STATUS_PENDING)
+             set_sync_iosb( io, status, wine_server_reply_size( reply ), options );
++        else if (nowait && vmm_console_done( status, wait_handle ))
++            set_sync_iosb( io, status, code == IOCTL_CONDRV_WRITE_FILE ? in_size : wine_server_reply_size( reply ),
++                           options );
+     }
+     SERVER_END_REQ;
+ 
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -2016,7 +2016,7 @@
+     unsigned int ret;
+ 
+     struct __server_request_info *req = req_ptr;
+-    unsigned int code = req->u.req.request_header.req & ~VMM_REQ_PUSH_FD;  /* patch 0065: for the server */
++    unsigned int code = req->u.req.request_header.req & ~(VMM_REQ_PUSH_FD | VMM_REQ_NOWAIT);  /* patches 0065, 0070: for the server */
+     unsigned int np_flags = 0, np_child;
+     obj_handle_t np_parent = 0;
+     data_size_t np_handles = 0;
+@@ -3902,7 +3902,10 @@
+     /* VMMate: patch 0065, a duplicate in this process shares the source's cached descriptor */
+     if (!ret && dest && *dest != source && vmm_obj && source_process == NtCurrentProcess() &&
+         dest_process == NtCurrentProcess() && !(options & DUPLICATE_CLOSE_SOURCE))
++    {
+         vmm_nt_fd_share( wine_server_obj_handle( source ), wine_server_obj_handle( *dest ));
++        vmm_dir_dup( source, *dest );  /* VMMate: patch 0070 */
++    }
+ 
+     server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
+ 
+@@ -3972,6 +3975,7 @@
+         close_inproc_sync( handle );
+         server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
+         if (fd != -1) close( fd );
++        vmm_dir_forget( handle );  /* VMMate: patch 0070 */
+         return STATUS_SUCCESS;
+     }
+     predicted = (vmm_obj & VMM_OBJ_VERIFY) && vmm_nt_close_predict( wine_server_obj_handle( handle ));
+@@ -3991,6 +3995,7 @@
+     server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
+ 
+     if (fd != -1) close( fd );
++    if (!ret) vmm_dir_forget( handle );  /* VMMate: patch 0070 */
+     if (predicted) vmm_nt_obj_verified( 6, ret == STATUS_SUCCESS, STATUS_SUCCESS, ret );
+ 
+     if (ret != STATUS_INVALID_HANDLE || !handle) return ret;
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -254,7 +254,9 @@
+ extern unsigned int server_wait_for_object( HANDLE handle, BOOL alertable, const LARGE_INTEGER *timeout );
+ extern unsigned int server_queue_process_apc( HANDLE process, const union apc_call *call,
+                                               union apc_result *result );
+-extern unsigned int vmm_obj_push_call( void *req_ptr );  /* VMMate: patch 0065 (server.c) */
++extern unsigned int vmm_obj_push_call( void *req_ptr );
++extern void vmm_dir_forget( HANDLE handle );  /* VMMate: patch 0070 (file.c) */
++extern void vmm_dir_dup( HANDLE source, HANDLE dest );  /* VMMate: patch 0070 (file.c) */  /* VMMate: patch 0065 (server.c) */
+ extern int server_get_unix_fd( HANDLE handle, unsigned int wanted_access, int *unix_fd,
+                                int *needs_close, enum server_fd_type *type, unsigned int *options );
+ extern int wine_server_receive_fd( obj_handle_t *handle );
+--- a/server/async.c
++++ b/server/async.c
+@@ -907,6 +907,28 @@
+         async->comp_flags    = comp_flags;
+     }
+     return async;
++}
++
++/* VMMate: patch 0070 (K4.2). Completes a request async before its handler returns, for a client
++ * that asked so (VMM_REQ_NOWAIT) and will fill its IOSB itself: only a blocking async with no
++ * event, APC, completion context or port. Takes the input data (*data, *size: the caller owns it),
++ * sets the IOSB, closes the wait handle (async_handoff then replies wait 0). 0 = not possible. */
++int vmm_async_complete_now( struct async *async, data_size_t result, void **data, data_size_t *size )
++{
++    struct iosb *iosb = async->iosb;
++
++    if (!iosb || !async->wait_handle || !async->blocking || async->event || async->data.apc ||
++        async->data.apc_context || async->completion || async->queue || async->unknown_status)
++        return 0;
++    *data = iosb->in_data;
++    *size = iosb->in_size;
++    iosb->in_data = NULL;
++    iosb->in_size = 0;
++    iosb->status = STATUS_SUCCESS;
++    iosb->result = result;
++    close_handle( async->thread->process, async->wait_handle );
++    async->wait_handle = 0;
++    return 1;
+ }
+ 
+ struct iosb *async_get_iosb( struct async *async )
+--- a/server/console.c
++++ b/server/console.c
+@@ -129,6 +129,11 @@
+     int                   output;      /* output id for screen buffer ioctls */
+     struct async         *async;       /* ioctl async */
+     struct list           entry;       /* list entry */
++    void                 *vmm_data;    /* VMMate: patch 0070, a completed write's data (no async) */
++    data_size_t           vmm_size;
++    int                   vmm_mode_op; /* a screen buffer's GET_MODE / SET_MODE: vmm_gen, vmm_set valid */
++    unsigned int          vmm_gen;
++    unsigned int          vmm_set;
+ };
+ 
+ struct console_server
+@@ -143,6 +148,8 @@
+     unsigned int          once_input : 1; /* flag if input thread has already been requested */
+     int                   term_fd;        /* UNIX terminal fd */
+     struct termios        termios;        /* original termios */
++    data_size_t           vmm_queued;     /* VMMate: patch 0070, completed writes' bytes not yet fetched */
++    struct object        *vmm_hold;       /* the console, held while such data waits for conhost */
+ };
+ 
+ static void console_server_dump( struct object *obj, int verbose );
+@@ -216,6 +223,11 @@
+     unsigned int          id;            /* buffer id */
+     struct fd            *fd;            /* for bare console, attached output fd */
+     struct async_queue    ioctl_q;       /* ioctl queue */
++    /* VMMate: patch 0070 (K4.2), the mode conhost holds for this buffer, known from a completed
++     * GET_MODE / SET_MODE with no SET_MODE queued since (vmm_mode_gen counts the queued ones) */
++    unsigned int          vmm_mode;
++    unsigned int          vmm_mode_gen;
++    int                   vmm_mode_known;
+ };
+ 
+ static void screen_buffer_dump( struct object *obj, int verbose );
+@@ -571,9 +583,70 @@
+         async_terminate( call->async, status );
+         release_object( call->async );
+     }
++    free( call->vmm_data );
+     free( call );
+ }
++
++/* VMMate: patch 0070 (K4.2). A console write whose client asked not to wait (VMM_REQ_NOWAIT):
++ * complete it now and queue its data for conhost without the async. Appended to the previous
++ * queued write when conhost has not fetched that one yet (same code and screen buffer, and the
++ * join cannot split a character: the previous data ends in ASCII / not in a high surrogate).
++ * Order with every other request on the console stays the queue's. 0 = queue it the usual way. */
++#define VMM_CONSOLE_JOIN_MAX  (64 * 1024)
++#define VMM_CONSOLE_QUEUE_MAX (1024 * 1024)
++static int vmm_console_write_now( struct console_server *server, unsigned int code, int output,
++                                  struct async *async )
++{
++    struct console_host_ioctl *ioctl, *last;
++    struct iosb *iosb;
++    void *data;
++    data_size_t size, result;
+ 
++    if (!vmm_req_nowait || (code != IOCTL_CONDRV_WRITE_CONSOLE && code != IOCTL_CONDRV_WRITE_FILE))
++        return 0;
++    if (server->vmm_queued >= VMM_CONSOLE_QUEUE_MAX) return 0;  /* conhost lags: wait for it */
++    if (!(iosb = async_get_iosb( async ))) return 0;
++    result = code == IOCTL_CONDRV_WRITE_FILE ? iosb->in_size : 0;
++    release_object( iosb );
++    if (!(ioctl = mem_alloc( sizeof(*ioctl) ))) return 0;
++    if (!vmm_async_complete_now( async, result, &data, &size ))
++    {
++        free( ioctl );
++        return 0;
++    }
++    server->vmm_queued += size;
++    if (!server->vmm_hold && server->console) server->vmm_hold = grab_object( server->console );
++
++    last = list_empty( &server->queue ) ? NULL :
++           LIST_ENTRY( list_tail( &server->queue ), struct console_host_ioctl, entry );
++    if (last && last->vmm_data && last->code == code && last->output == output &&
++        last->vmm_size + size <= VMM_CONSOLE_JOIN_MAX && size &&
++        (code == IOCTL_CONDRV_WRITE_FILE ? ((unsigned char *)last->vmm_data)[last->vmm_size - 1] < 0x80 :
++         (last->vmm_size & 1) == 0 &&
++         (((WCHAR *)last->vmm_data)[last->vmm_size / 2 - 1] & 0xfc00) != 0xd800))
++    {
++        void *joined = realloc( last->vmm_data, last->vmm_size + size );
++        if (joined)
++        {
++            memcpy( (char *)joined + last->vmm_size, data, size );
++            last->vmm_data = joined;
++            last->vmm_size += size;
++            free( data );
++            free( ioctl );
++            return 1;
++        }
++    }
++    ioctl->code     = code;
++    ioctl->output   = output;
++    ioctl->async    = NULL;
++    ioctl->vmm_data = data;
++    ioctl->vmm_size = size;
++    ioctl->vmm_mode_op = 0;
++    list_add_tail( &server->queue, &ioctl->entry );
++    signal_sync( server->sync );
++    return 1;
++}
++
+ static int queue_host_ioctl( struct console_server *server, unsigned int code, unsigned int output,
+                              struct async *async, struct async_queue *queue )
+ {
+@@ -583,6 +656,9 @@
+     ioctl->code   = code;
+     ioctl->output = output;
+     ioctl->async  = NULL;
++    ioctl->vmm_data = NULL;  /* VMMate: patch 0070 */
++    ioctl->vmm_size = 0;
++    ioctl->vmm_mode_op = 0;
+     if (async)
+     {
+         ioctl->async = (struct async *)grab_object( async );
+@@ -623,6 +699,13 @@
+         server->console = NULL;
+         signal_sync( server->sync );
+     }
++    server->vmm_queued = 0;  /* VMMate: patch 0070 */
++    if (server->vmm_hold)
++    {
++        struct object *hold = server->vmm_hold;
++        server->vmm_hold = NULL;
++        release_object( hold );
++    }
+ }
+ 
+ static void set_active_screen_buffer( struct console *console, struct screen_buffer *screen_buffer )
+@@ -652,6 +735,9 @@
+     init_async_queue( &screen_buffer->ioctl_q );
+     list_add_head( &console->screen_buffers, &screen_buffer->entry );
+ 
++    screen_buffer->vmm_mode = 0;  /* VMMate: patch 0070 */
++    screen_buffer->vmm_mode_gen = 0;
++    screen_buffer->vmm_mode_known = 0;
+     screen_buffer->fd = alloc_pseudo_fd( &screen_buffer_fd_ops, &screen_buffer->obj,
+                                          FILE_SYNCHRONOUS_IO_NONALERT );
+     if (!screen_buffer->fd)
+@@ -974,6 +1060,8 @@
+     server->busy       = 0;
+     server->once_input = 0;
+     server->term_fd    = -1;
++    server->vmm_queued = 0;  /* VMMate: patch 0070 */
++    server->vmm_hold   = NULL;
+     list_init( &server->queue );
+     list_init( &server->read_queue );
+ 
+@@ -1097,8 +1185,76 @@
+         return;
+     }
+ 
++    if (vmm_console_write_now( screen_buffer->input->server, IOCTL_CONDRV_WRITE_FILE,
++                               screen_buffer->id, async ))
++        return;  /* VMMate: patch 0070 */
+     queue_host_ioctl( screen_buffer->input->server, IOCTL_CONDRV_WRITE_FILE,
+                       screen_buffer->id, async, &screen_buffer->ioctl_q );
++}
++
++/* VMMate: patch 0070 (K4.2). GET_MODE of a screen buffer whose mode is known, asked by a client
++ * that fills its IOSB itself (VMM_REQ_NOWAIT): answered here, conhost not involved. 1 = answered. */
++static int vmm_screen_buffer_mode( struct screen_buffer *screen_buffer, ioctl_code_t code,
++                                   struct async *async )
++{
++    unsigned int mode = screen_buffer->vmm_mode;
++    void *data;
++    data_size_t size;
++
++    if (code != IOCTL_CONDRV_GET_MODE || !vmm_req_nowait || !screen_buffer->vmm_mode_known ||
++        get_req_data_size() || get_reply_max_size() != sizeof(mode))
++        return 0;
++    if (!vmm_async_complete_now( async, sizeof(mode), &data, &size )) return 0;
++    free( data );
++    set_reply_data( &mode, sizeof(mode) );
++    return 1;
++}
++
++/* a GET_MODE / SET_MODE was just queued for conhost (the queue's tail): a SET_MODE makes the mode
++ * unknown until conhost has done it; both learn the mode when conhost completes them, unless a
++ * later SET_MODE was queued meanwhile */
++static void vmm_screen_buffer_mode_queued( struct screen_buffer *screen_buffer, ioctl_code_t code )
++{
++    struct console_server *server = screen_buffer->input->server;
++    struct console_host_ioctl *ioctl;
++
++    if ((code != IOCTL_CONDRV_GET_MODE && code != IOCTL_CONDRV_SET_MODE) || list_empty( &server->queue ))
++        return;
++    ioctl = LIST_ENTRY( list_tail( &server->queue ), struct console_host_ioctl, entry );
++    if (ioctl->code != code || ioctl->output != screen_buffer->id) return;
++    if (code == IOCTL_CONDRV_SET_MODE)
++    {
++        screen_buffer->vmm_mode_known = 0;
++        screen_buffer->vmm_mode_gen++;
++        if (get_req_data_size() != sizeof(unsigned int)) return;  /* conhost refuses it */
++        memcpy( &ioctl->vmm_set, get_req_data(), sizeof(ioctl->vmm_set) );
++    }
++    ioctl->vmm_mode_op = 1;
++    ioctl->vmm_gen = screen_buffer->vmm_mode_gen;
++}
++
++/* conhost completed a stamped GET_MODE / SET_MODE */
++static void vmm_screen_buffer_mode_done( struct console_server *server, struct console_host_ioctl *ioctl,
++                                         unsigned int status, const void *data, data_size_t size )
++{
++    struct screen_buffer *screen_buffer;
++
++    if (!ioctl->vmm_mode_op || !server->console) return;
++    LIST_FOR_EACH_ENTRY( screen_buffer, &server->console->screen_buffers, struct screen_buffer, entry )
++    {
++        if (screen_buffer->id != ioctl->output) continue;
++        if (screen_buffer->vmm_mode_gen != ioctl->vmm_gen) return;  /* a later SET_MODE is queued */
++        if (status)
++        {
++            if (ioctl->code == IOCTL_CONDRV_SET_MODE) screen_buffer->vmm_mode_known = 0;
++            return;
++        }
++        if (ioctl->code == IOCTL_CONDRV_SET_MODE) screen_buffer->vmm_mode = ioctl->vmm_set;
++        else if (size == sizeof(unsigned int)) memcpy( &screen_buffer->vmm_mode, data, size );
++        else return;
++        screen_buffer->vmm_mode_known = 1;
++        return;
++    }
+ }
+ 
+ static void screen_buffer_ioctl( struct fd *fd, ioctl_code_t code, struct async *async )
+@@ -1124,8 +1280,12 @@
+             set_error( STATUS_INVALID_HANDLE );
+             return;
+         }
+-        queue_host_ioctl( screen_buffer->input->server, code, screen_buffer->id,
+-                          async, &screen_buffer->ioctl_q );
++        if (vmm_console_write_now( screen_buffer->input->server, code, screen_buffer->id, async ))
++            return;  /* VMMate: patch 0070 */
++        if (vmm_screen_buffer_mode( screen_buffer, code, async )) return;
++        if (queue_host_ioctl( screen_buffer->input->server, code, screen_buffer->id,
++                              async, &screen_buffer->ioctl_q ))
++            vmm_screen_buffer_mode_queued( screen_buffer, code );
+     }
+ }
+ 
+@@ -1618,6 +1778,8 @@
+         unsigned int status = req->status;
+ 
+         if (status == STATUS_PENDING) status = STATUS_INVALID_PARAMETER;
++        if (!req->read)  /* VMMate: patch 0070 */
++            vmm_screen_buffer_mode_done( server, ioctl, status, get_req_data(), get_req_data_size() );
+         if (async)
+         {
+             iosb = async_get_iosb( async );
+@@ -1630,6 +1792,7 @@
+ 
+             release_object( async );
+         }
++        free( ioctl->vmm_data );  /* VMMate: patch 0070 (NULL once handed out) */
+         free( ioctl );
+         if (iosb) release_object( iosb );
+ 
+@@ -1660,8 +1823,27 @@
+         ioctl = LIST_ENTRY( list_head( &server->queue ), struct console_host_ioctl, entry );
+         iosb = ioctl->async ? async_get_iosb( ioctl->async ) : NULL;
+ 
+-        if (!iosb || get_reply_max_size() >= iosb->in_size)
++        if (ioctl->vmm_data)  /* VMMate: patch 0070, a write completed at once */
+         {
++            if (get_reply_max_size() >= ioctl->vmm_size)
++            {
++                reply->code     = ioctl->code;
++                reply->output   = ioctl->output;
++                reply->out_size = 0;
++                server->vmm_queued -= min( server->vmm_queued, ioctl->vmm_size );
++                set_reply_data_ptr( ioctl->vmm_data, ioctl->vmm_size );
++                ioctl->vmm_data = NULL;
++                ioctl->vmm_size = 0;
++                server->busy = 1;
++            }
++            else
++            {
++                reply->out_size = ioctl->vmm_size;
++                set_error( STATUS_BUFFER_OVERFLOW );
++            }
++        }
++        else if (!iosb || get_reply_max_size() >= iosb->in_size)
++        {
+             reply->code   = ioctl->code;
+             reply->output = ioctl->output;
+ 
+@@ -1694,5 +1876,11 @@
+ 
+ done:
+     if (list_empty( &server->queue )) reset_sync( server->sync );
++    if (!server->vmm_queued && server->vmm_hold)  /* VMMate: patch 0070 */
++    {
++        struct object *hold = server->vmm_hold;
++        server->vmm_hold = NULL;
++        release_object( hold );
++    }
+     release_object( server );
+ }
+--- a/server/file.h
++++ b/server/file.h
+@@ -287,6 +287,9 @@
+ extern struct completion *fd_get_completion( struct fd *fd, apc_param_t *p_key );
+ extern void fd_copy_completion( struct fd *src, struct fd *dst );
+ extern struct iosb *async_get_iosb( struct async *async );
++/* VMMate: patch 0070 */
++extern int vmm_req_nowait;
++extern int vmm_async_complete_now( struct async *async, data_size_t result, void **data, data_size_t *size );
+ extern struct thread *async_get_thread( struct async *async );
+ extern struct async *find_pending_async( struct async_queue *queue );
+ extern void cancel_terminating_process_asyncs( struct process *process );
+--- a/server/request.c
++++ b/server/request.c
+@@ -374,6 +374,8 @@
+ /* call a request handler */
+ extern void vmm_update_flush(void);  /* VMMate: patch 0061, server/window.c */
+ extern void vmm_userm_set_thread( unsigned int tid );  /* VMMate: patch 0061, vmmate_server.h */
++
++int vmm_req_nowait;  /* VMMate: patch 0070, the current request carries VMM_REQ_NOWAIT */
+ 
+ static void call_req_handler( struct thread *thread )
+ {
+@@ -382,6 +384,13 @@
+     int vmm_push = 0;
+ 
+     vmm_ht_apply_closes();  /* VMMate: patch 0065, closes queued in process come first */
++    vmm_req_nowait = 0;
++    if (req & VMM_REQ_NOWAIT)  /* VMMate: patch 0070, a console write may complete at once */
++    {
++        req &= ~VMM_REQ_NOWAIT;
++        thread->req.request_header.req = req;
++        vmm_req_nowait = (req == REQ_ioctl || req == REQ_write);
++    }
+     if (req & VMM_REQ_PUSH_FD)  /* VMMate: patch 0065, the client wants an open's descriptor */
+     {
+         req &= ~VMM_REQ_PUSH_FD;

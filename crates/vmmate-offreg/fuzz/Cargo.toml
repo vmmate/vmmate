@@ -1,0 +1,27 @@
+# cargo-fuzz target for vmmate-offreg's regf reader (outside the workspace: `cargo fuzz` needs
+# nightly and libfuzzer-sys, which the product build never uses). Run: ./run-fuzz.sh <seconds>
+[package]
+name = "vmmate-offreg-fuzz"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-offreg = { path = ".." }
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "parse"
+path = "fuzz_targets/parse.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,30 @@
+[package]
+name = "vmmate-vkdrv"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's Vulkan driver interposer (block VKF1, docs/designs/gl43-plan.md §5.1a): loaded by win32u.so through CrossOver's CX_LIBVULKAN in place of MoltenVK, it forwards to the real driver, applies MoltenVK workarounds by default (twinning stencil-only views, and rewriting subgroup-elected fragment atomic writes), and behind VMMATE_VK_FEATURES reports faked features and checks pipelines"
+publish = false
+
+[lib]
+# rlib for host tests; the engine build makes the dylib (engine/build-arm64.sh, scripts/package.sh):
+#   cargo rustc -p vmmate-vkdrv --release --target aarch64-apple-darwin --crate-type cdylib \
+#     -- -C link-arg=-Wl,-install_name,@rpath/libvmmate_vkdrv.dylib
+crate-type = ["rlib"]
+doctest = false
+
+[dependencies]
+libc = "=0.2.177"
+
+[dev-dependencies]
+vmmate-gpulock = { path = "../vmmate-gpulock" }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "Khronos vk.xml 1.4.335 (Apache-2.0 OR MIT) and SPIRV-Headers spirv.core.grammar.json (MIT) via scripts/gen-vkdrv.py: enum values, struct sizes and opcode facts (src/registry.rs)"
+evidence = "Separate libvmmate_vkdrv.dylib that the LGPL win32u.so dlopen()s through the Vulkan C API (CX_LIBVULKAN, CrossOver's dlls/win32u/vulkan.c:3005), as it does MoltenVK; links no Wine code and no LGPL crate (only libc)."

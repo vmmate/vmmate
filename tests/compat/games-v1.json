@@ -1,0 +1,1398 @@
+{
+ "_doc": "games-v1 set (scripts/games-v1.py, docs/compat/games-v1.md). Each game: sources (sha256-pinned, unpacked into C:\\games\\<id>), exe (relative to it), args (+ args_vmmate / args_crossover), vmmate launch options (default d3d9/d3d11 'vmmate'), scene (warmup_s before, segment_s measured; exits: the scene ends by itself), fps_re (the game's own FPS line, used on both runtimes when present), licence (publish: yes | internal, with the reason). variant_of: another API/arch of the same title (inherits, shares the tree, not counted as a title).",
+ "games": [
+  {
+   "id": "supertux",
+   "name": "SuperTux 0.7.0",
+   "engine": "SuperTux (SDL2 renderer)",
+   "api": "D3D9 (SDL2 renderer)",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://github.com/SuperTux/supertux/releases/download/v0.7.0/SuperTux-v0.7.0-win64-portable.zip",
+     "sha256": "d637f79e8a77fc4d42982cfea40f74f812d5050b9d6d53309b287dae734e1970"
+    }
+   ],
+   "exe": "SuperTux-portable\\bin\\supertux2.exe",
+   "args": [
+    "--window",
+    "--geometry",
+    "1280x720"
+   ],
+   "settings": "1280x720 window, defaults (the game paces itself at about 67 FPS)",
+   "scene": {
+    "what": "title screen (scrolling demo level)",
+    "warmup_s": 30,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "GPL-3.0 (code), CC-BY-SA / GPL (data)",
+    "publish": "yes"
+   },
+   "native_mac": "yes (official macOS dmg, arm64 and x86_64)"
+  },
+  {
+   "id": "luanti",
+   "name": "Luanti 5.17.0",
+   "engine": "Luanti (Irrlicht)",
+   "api": "OpenGL",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://github.com/luanti-org/luanti/releases/download/5.17.0/luanti-5.17.0-win64.zip",
+     "sha256": "3ce20c77f5c206a988d7a6b883439e2759e3cf67428c9dbcf99ecd2936da631c"
+    }
+   ],
+   "exe": "luanti-5.17.0-win64\\bin\\luanti.exe",
+   "settings": "default window, defaults",
+   "scene": {
+    "what": "main menu (animated clouds)",
+    "warmup_s": 25,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "LGPL-2.1 (code), CC-BY-SA 3.0 (media)",
+    "publish": "yes"
+   },
+   "native_mac": "yes (official macOS zip)"
+  },
+  {
+   "id": "endlesssky",
+   "name": "Endless Sky 0.11.2",
+   "engine": "Endless Sky (SDL2)",
+   "api": "OpenGL 3",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://github.com/endless-sky/endless-sky/releases/download/v0.11.2/EndlessSky-win64-v0.11.2.zip",
+     "sha256": "28c7069175923b345308b1bc74b1a853b5bdc9e125888f6d38f33fc2c500a4f7"
+    }
+   ],
+   "exe": "Endless Sky.exe",
+   "settings": "default window, defaults (vsync on: 60 FPS cap)",
+   "scene": {
+    "what": "main menu (moving star field)",
+    "warmup_s": 25,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "GPL-3.0 (code), CC-BY-SA / public domain (art)",
+    "publish": "yes"
+   },
+   "native_mac": "yes (official macOS dmg)"
+  },
+  {
+   "id": "cdda",
+   "name": "Cataclysm: Dark Days Ahead 0.I",
+   "engine": "CDDA (SDL2 tiles)",
+   "api": "D3D9 (SDL2 renderer)",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://github.com/CleverRaven/Cataclysm-DDA/releases/download/0.I-1/cdda-windows-with-graphics-x64-2026-09-19-2324.zip",
+     "sha256": "c0a90bfc78e5319733abea1c10ea0c0bd7e7e05a842566e9d6da90c5486e01da"
+    }
+   ],
+   "exe": "cataclysm-tiles.exe",
+   "settings": "default window, defaults",
+   "fps_meaningful": false,
+   "scene": {
+    "what": "main menu (redraws on input only: compatibility and stability, no FPS)",
+    "warmup_s": 30,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "CC-BY-SA 3.0",
+    "publish": "yes"
+   },
+   "native_mac": "yes (official macOS dmg)"
+  },
+  {
+   "id": "brogue",
+   "name": "Brogue CE 1.15.1",
+   "engine": "Brogue (SDL2 renderer)",
+   "api": "D3D9 (SDL2 renderer)",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://github.com/tmewett/BrogueCE/releases/download/v1.15.1/BrogueCE-1.15.1-windows-x86_64.zip",
+     "sha256": "29dcbae1791156a040c9125d0a28ae97d67a09b22a52266af1c65e2918bede5f"
+    }
+   ],
+   "exe": "BrogueCE-windows\\brogue.exe",
+   "settings": "default window, defaults",
+   "scene": {
+    "what": "title screen (animated flames)",
+    "warmup_s": 20,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "AGPL-3.0",
+    "publish": "yes"
+   },
+   "native_mac": "yes (official macOS zip)"
+  },
+  {
+   "id": "vkquake",
+   "name": "vkQuake 1.37.0 + LibreQuake 0.09",
+   "engine": "Quake (vkQuake, SDL3)",
+   "api": "Vulkan",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://github.com/Novum/vkQuake/releases/download/1.37.0/vkQuake-1.37.0_windows_x64.zip",
+     "sha256": "c2f9a6c591c119681ada626aed029719871790bd8208bbae08b58185b62a7d83"
+    },
+    {
+     "url": "https://github.com/lavenderdotpet/LibreQuake/releases/download/v0.09-beta/lite.zip",
+     "sha256": "428e736b2f01d953e09a08c60bee975bdc4a0ac2219e97fa095c8af41754da83"
+    }
+   ],
+   "exe": "vkQuake.exe",
+   "args": [
+    "-basedir",
+    "C:\\games\\vkquake\\lite",
+    "-window",
+    "-width",
+    "1280",
+    "-height",
+    "720",
+    "+vid_vsync",
+    "0"
+   ],
+   "settings": "1280x720 window, vsync off, defaults",
+   "scene": {
+    "what": "attract-mode demo loop behind the main menu",
+    "warmup_s": 25,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "GPL-2.0 (vkQuake), BSD-3 (LibreQuake data)",
+    "publish": "yes"
+   },
+   "native_mac": "no official macOS release build (Windows and Linux assets only)"
+  },
+  {
+   "id": "uzdoom",
+   "name": "UZDoom 5.0.3 + Freedoom: Phase 2 0.13",
+   "engine": "UZDoom (GZDoom)",
+   "api": "OpenGL",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://github.com/UZDoom/UZDoom/releases/download/5.0.3/Windows-UZDoom-Release-x86_64.zip",
+     "sha256": "3a41131845415bc4bb5474f8de301a77736bd858e2ab489926325a2675e8263f"
+    },
+    {
+     "url": "https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip",
+     "sha256": "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59"
+    }
+   ],
+   "exe": "uzdoom.exe",
+   "args": [
+    "-iwad",
+    "C:\\games\\uzdoom\\freedoom-0.13.0\\freedoom2.wad",
+    "-width",
+    "1280",
+    "-height",
+    "720",
+    "+vid_fullscreen",
+    "0",
+    "+vid_preferbackend",
+    "0",
+    "+queryiwad",
+    "0",
+    "+vid_vsync",
+    "0"
+   ],
+   "settings": "1280x720 window, OpenGL backend, vsync off",
+   "scene": {
+    "what": "attract-mode demo loop (DEMO1-3, in-game view)",
+    "warmup_s": 25,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "GPL-3.0 (UZDoom), BSD-3 (Freedoom)",
+    "publish": "yes"
+   },
+   "native_mac": "yes (official macOS ARM64 dmg)"
+  },
+  {
+   "id": "uzdoom-vk",
+   "variant_of": "uzdoom",
+   "name": "UZDoom 5.0.3 + Freedoom (Vulkan)",
+   "api": "Vulkan",
+   "args": [
+    "-iwad",
+    "C:\\games\\uzdoom\\freedoom-0.13.0\\freedoom2.wad",
+    "-width",
+    "1280",
+    "-height",
+    "720",
+    "+vid_fullscreen",
+    "0",
+    "+vid_preferbackend",
+    "1",
+    "+queryiwad",
+    "0",
+    "+vid_vsync",
+    "0"
+   ],
+   "settings": "1280x720 window, Vulkan backend, vsync off"
+  },
+  {
+   "id": "woof",
+   "name": "Woof! 16.0.0 + Freedoom: Phase 1 0.13 (32-bit)",
+   "engine": "Woof (Doom, SDL3 renderer)",
+   "api": "D3D11 (SDL3 renderer)",
+   "arch": "x86",
+   "sources": [
+    {
+     "url": "https://github.com/fabiangreffrath/woof/releases/download/woof_16.0.0/Woof-16.0.0-win32.zip",
+     "sha256": "23e16f63a0915f5fe8f49c2afbc13acaa4ba8e8bbaf5a3d2221c505c024c17bd"
+    },
+    {
+     "url": "https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip",
+     "sha256": "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59"
+    }
+   ],
+   "exe": "Woof-16.0.0-win32\\woof.exe",
+   "args": [
+    "-window",
+    "-iwad",
+    "C:\\games\\woof\\freedoom-0.13.0\\freedoom1.wad",
+    "-config",
+    "C:\\games\\woof\\gv1-woof.cfg"
+   ],
+   "settings": "default window, vsync off, uncapped (gv1-woof.cfg)",
+   "scene": {
+    "what": "attract-mode demo loop (in-game view)",
+    "warmup_s": 20,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "GPL-2.0 (Woof), BSD-3 (Freedoom)",
+    "publish": "yes"
+   },
+   "files": [
+    {
+     "src": "tests/compat/files/games-v1/woof.cfg",
+     "dest": "gv1-woof.cfg"
+    }
+   ],
+   "native_mac": "yes (official universal build)"
+  },
+  {
+   "id": "srb2",
+   "name": "Sonic Robo Blast 2 2.2.15 (32-bit)",
+   "engine": "SRB2 (Doom Legacy, SDL2)",
+   "api": "software renderer (SDL2 texture)",
+   "arch": "x86",
+   "sources": [
+    {
+     "url": "https://github.com/STJr/SRB2/releases/download/SRB2_release_2.2.15/SRB2-v2215-Full.zip",
+     "sha256": "3eda3080ab87940fca5e4dcd22b8e041dc1d9e65bfe9177bff68383e9bd58a10"
+    }
+   ],
+   "exe": "srb2win.exe",
+   "args": [
+    "-win",
+    "-config",
+    "gv1.cfg"
+   ],
+   "settings": "1280x720 window, software renderer, vsync off, no frame cap (gv1.cfg)",
+   "scene": {
+    "what": "title screen (animated)",
+    "warmup_s": 25,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "GPL-2.0 (code); assets: Sonic Team Junior, free fan game, gameplay footage allowed",
+    "publish": "yes"
+   },
+   "files": [
+    {
+     "src": "tests/compat/files/games-v1/srb2.cfg",
+     "dest": "gv1.cfg"
+    }
+   ],
+   "native_mac": "yes (official macOS installer)"
+  },
+  {
+   "id": "srb2-gl",
+   "variant_of": "srb2",
+   "name": "Sonic Robo Blast 2 2.2.15 (32-bit, OpenGL)",
+   "api": "OpenGL",
+   "args": [
+    "-win",
+    "-config",
+    "gv1.cfg",
+    "-opengl"
+   ],
+   "settings": "1280x720 window, OpenGL renderer, vsync off, no frame cap (gv1.cfg)"
+  },
+  {
+   "id": "openttd",
+   "name": "OpenTTD 15.3 + OpenGFX 8.0",
+   "engine": "OpenTTD",
+   "api": "OpenGL (win32 driver)",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://cdn.openttd.org/openttd-releases/15.3/openttd-15.3-windows-win64.zip",
+     "sha256": "61c0a6a43d81008c7ff4330fb56351bbf66a980cdad041f1d0e08b51f2eeb34c"
+    },
+    {
+     "url": "https://cdn.openttd.org/opengfx-releases/8.0/opengfx-8.0-all.zip",
+     "sha256": "43a0c1dabf39cb865394f3a6cc36d4da5c10ecfaaf55652043104806810903be",
+     "into": "openttd-15.3-windows-win64/baseset"
+    }
+   ],
+   "exe": "openttd-15.3-windows-win64\\openttd.exe",
+   "args": [
+    "-r",
+    "1280x720"
+   ],
+   "settings": "1280x720 window, defaults",
+   "scene": {
+    "what": "title game (scrolling intro map)",
+    "warmup_s": 25,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "GPL-2.0 (OpenTTD and OpenGFX)",
+    "publish": "yes"
+   },
+   "native_mac": "yes (official macOS build)"
+  },
+  {
+   "id": "ddnet",
+   "name": "DDNet 20.1.1",
+   "engine": "DDNet (Teeworlds)",
+   "api": "OpenGL",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://ddnet.org/downloads/DDNet-20.1.1-win64.zip",
+     "sha256": "83854f827978b9ed8b1295d12338e4b6b08e7a00393f0a3c2cf54a1a6cb92dc4"
+    }
+   ],
+   "exe": "DDNet-20.1.1-win64\\DDNet.exe",
+   "args": [
+    "gfx_backend OpenGL; gfx_fullscreen 0; gfx_screen_width 1280; gfx_screen_height 720; gfx_vsync 0; gfx_refresh_rate 0"
+   ],
+   "settings": "1280x720 window, OpenGL backend, vsync off, no frame limit",
+   "scene": {
+    "what": "main menu (animated background map)",
+    "warmup_s": 25,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "zlib-style Teeworlds/DDNet licence (code), CC-BY-SA 3.0 (data)",
+    "publish": "yes"
+   },
+   "native_mac": "yes (official macOS build)"
+  },
+  {
+   "id": "ddnet-vk",
+   "variant_of": "ddnet",
+   "name": "DDNet 20.1.1 (Vulkan)",
+   "api": "Vulkan",
+   "args": [
+    "gfx_backend Vulkan; gfx_fullscreen 0; gfx_screen_width 1280; gfx_screen_height 720; gfx_vsync 0; gfx_refresh_rate 0"
+   ],
+   "settings": "1280x720 window, Vulkan backend, vsync off, no frame limit"
+  },
+  {
+   "id": "godot",
+   "name": "Godot 4.7.2: Platformer 3D demo",
+   "engine": "Godot 4 (Forward+)",
+   "api": "Vulkan",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip",
+     "sha256": "731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953"
+    },
+    {
+     "url": "https://github.com/godotengine/godot-demo-projects/releases/download/4.7-6ad6167/3d_platformer.zip",
+     "sha256": "c374250b1e3494b8aabcfb81d3927fd9c1a7e790a1a51400e4bb44dfa0629442"
+    }
+   ],
+   "files": [
+    {
+     "src": "tests/compat/files/games-v1/godot-override.cfg",
+     "dest": "platformer/override.cfg"
+    }
+   ],
+   "prep_run": {
+    "args": [
+     "--headless",
+     "--path",
+     "C:\\games\\godot\\platformer",
+     "--import"
+    ],
+    "collect": "platformer/.godot",
+    "timeout_s": 600
+   },
+   "exe": "Godot_v4.7.2-stable_win64.exe",
+   "args": [
+    "--path",
+    "C:\\games\\godot\\platformer",
+    "--rendering-driver",
+    "vulkan",
+    "--resolution",
+    "1280x720",
+    "--print-fps",
+    "--disable-vsync"
+   ],
+   "fps_re": "Project FPS: ([0-9]+)",
+   "settings": "1280x720 window, Forward+ on Vulkan, vsync off (override.cfg)",
+   "scene": {
+    "what": "level start (idle player, animated enemies and coins)",
+    "warmup_s": 25,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "MIT (engine and demo)",
+    "publish": "yes"
+   },
+   "native_mac": "yes (the engine and its export templates run natively)"
+  },
+  {
+   "id": "godot-d3d12",
+   "variant_of": "godot",
+   "name": "Godot 4.7.2: Platformer 3D (Direct3D 12)",
+   "api": "D3D12",
+   "args": [
+    "--path",
+    "C:\\games\\godot\\platformer",
+    "--rendering-driver",
+    "d3d12",
+    "--resolution",
+    "1280x720",
+    "--print-fps",
+    "--disable-vsync"
+   ],
+   "settings": "1280x720 window, Forward+ on Direct3D 12, vsync off"
+  },
+  {
+   "id": "godot-gl",
+   "variant_of": "godot",
+   "name": "Godot 4.7.2: Platformer 3D (OpenGL)",
+   "api": "OpenGL 3.3",
+   "args": [
+    "--path",
+    "C:\\games\\godot\\platformer",
+    "--rendering-method",
+    "gl_compatibility",
+    "--rendering-driver",
+    "opengl3",
+    "--resolution",
+    "1280x720",
+    "--print-fps",
+    "--disable-vsync"
+   ],
+   "settings": "1280x720 window, Compatibility renderer on OpenGL, vsync off"
+  },
+  {
+   "id": "openarena",
+   "name": "OpenArena 0.8.8 (32-bit)",
+   "engine": "ioquake3 (id Tech 3)",
+   "api": "OpenGL",
+   "arch": "x86",
+   "sources": [
+    {
+     "url": "http://download.tuxfamily.org/openarena/rel/088/openarena-0.8.8.zip",
+     "sha256": "5a8faf7f5b51f351b0a1618c06b6b98a5f1a6758f1d39818de2c87df2a0bac4a"
+    }
+   ],
+   "exe": "openarena-0.8.8\\openarena.exe",
+   "args": [
+    "+set",
+    "r_mode",
+    "-1",
+    "+set",
+    "r_customwidth",
+    "1280",
+    "+set",
+    "r_customheight",
+    "720",
+    "+set",
+    "r_fullscreen",
+    "0",
+    "+set",
+    "r_swapInterval",
+    "0",
+    "+set",
+    "com_maxfps",
+    "0",
+    "+set",
+    "sv_pure",
+    "0",
+    "+set",
+    "bot_minplayers",
+    "4",
+    "+map",
+    "aggressor"
+   ],
+   "settings": "1280x720 window, vsync off, com_maxfps 0, map aggressor with 3 bots",
+   "scene": {
+    "what": "deathmatch on aggressor, player idle at spawn, 3 bots",
+    "warmup_s": 30,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "GPL-2.0 (code), GPL-2.0 / CC (data)",
+    "publish": "yes"
+   },
+   "native_mac": "yes (official macOS app in the 0.8.8 zip)"
+  },
+  {
+   "id": "scpcb",
+   "name": "SCP - Containment Breach 1.3.11 (32-bit)",
+   "engine": "Blitz3D",
+   "api": "Direct3D 7 (DirectDraw)",
+   "arch": "x86",
+   "sources": [
+    {
+     "url": "https://undertowgames.com/file/scp/SCP%20-%20Containment%20Breach%20v1.3.11.zip",
+     "sha256": "ce0bbfa5baacf095873734377b33fa55d31ee098516e03c6371d9dc986a53000",
+     "name": "SCP - Containment Breach v1.3.11.zip"
+    }
+   ],
+   "exe": "SCP - Containment Breach.exe",
+   "files": [
+    {
+     "src": "tests/compat/files/games-v1/scpcb-options.ini",
+     "dest": "options.ini"
+    }
+   ],
+   "settings": "1280x720 window, vsync off, no launcher, no intro (options.ini)",
+   "scene": {
+    "what": "main menu (animated)",
+    "warmup_s": 30,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "CC-BY-SA 3.0 (Undertow Games, SCP Foundation)",
+    "publish": "yes"
+   },
+   "native_mac": "no (Windows only)"
+  },
+  {
+   "id": "warzone2100",
+   "name": "Warzone 2100 4.7.0 (32-bit)",
+   "engine": "Warzone 2100 (SDL3)",
+   "api": "OpenGL",
+   "arch": "x86",
+   "sources": [
+    {
+     "url": "https://github.com/Warzone2100/warzone2100/releases/download/4.7.0/warzone2100_win_x86_archive.zip",
+     "sha256": "39cdce8e6dede25623aecb48878c9ef74b19f0bcecb7eed55a8b5fe28174caac"
+    }
+   ],
+   "exe": "bin\\warzone2100.exe",
+   "args": [
+    "--window",
+    "--resolution=1280x720",
+    "--gfxbackend=opengl",
+    "--noshadows"
+   ],
+   "process_names": [
+    "warzone2100.exe"
+   ],
+   "settings": "1280x720 window, OpenGL backend",
+   "scene": {
+    "what": "main menu (animated background)",
+    "warmup_s": 30,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "GPL-2.0 (code and data)",
+    "publish": "yes"
+   },
+   "skip": "decided 2026-10-27: native macOS version exists, not a useful target; dropped from the set and the fix list"
+  },
+  {
+   "id": "warzone2100-dx",
+   "variant_of": "warzone2100",
+   "name": "Warzone 2100 4.7.0 (32-bit, DirectX via ANGLE)",
+   "api": "D3D11 (ANGLE)",
+   "args": [
+    "--window",
+    "--resolution=1280x720",
+    "--gfxbackend=directx",
+    "--noshadows"
+   ],
+   "settings": "1280x720 window, DirectX backend (ANGLE on Direct3D 11)",
+   "skip": "decided 2026-10-27: native macOS version exists, not a useful target; dropped from the set and the fix list"
+  },
+  {
+   "id": "warzone2100-vk",
+   "variant_of": "warzone2100",
+   "name": "Warzone 2100 4.7.0 (32-bit, Vulkan)",
+   "api": "Vulkan",
+   "args": [
+    "--window",
+    "--resolution=1280x720",
+    "--gfxbackend=vulkan",
+    "--noshadows"
+   ],
+   "settings": "1280x720 window, Vulkan backend",
+   "skip": "decided 2026-10-27: native macOS version exists, not a useful target; dropped from the set and the fix list"
+  },
+  {
+   "id": "tmnf",
+   "name": "TrackMania Nations Forever (32-bit)",
+   "engine": "GameBox (Nadeo)",
+   "api": "D3D9",
+   "arch": "x86",
+   "sources": [
+    {
+     "url": "https://nadeo-download.cdn.ubi.com/trackmaniaforever/tmnationsforever_setup.exe",
+     "sha256": "2f659138ed4409da404970841e18f03d29921beaf6a424824c8312ddb20f6355",
+     "kind": "file"
+    }
+   ],
+   "exe": "app\\TmForever.exe",
+   "settings": "defaults (starts in exclusive fullscreen without a user config file)",
+   "scene": {
+    "what": "main menu (rotating globe behind the network-check dialog)",
+    "warmup_s": 45,
+    "segment_s": 60
+   },
+   "ready_s": 150,
+   "licence": {
+    "kind": "Ubisoft freeware EULA (personal, non-commercial use)",
+    "publish": "internal",
+    "reason": "the EULA limits use to personal non-commercial purposes; publishing performance numbers in marketing is not cleared"
+   },
+   "fetch_exe_check": false,
+   "prep_run": {
+    "exe": "tmnationsforever_setup.exe",
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-",
+     "/DIR=C:\\games\\tmnf\\app"
+    ],
+    "collect": "app",
+    "timeout_s": 900,
+    "drop": [
+     "tmnationsforever_setup.exe"
+    ]
+   },
+   "native_mac": "no (Windows only)"
+  },
+  {
+   "id": "spacewar",
+   "name": "Spacewar (Steamworks example, 32-bit)",
+   "engine": "Steamworks SDK example",
+   "api": "D3D9",
+   "arch": "x86",
+   "steam": {
+    "appid": 480,
+    "installdir": "Spacewar"
+   },
+ "size_gb": 0.2,
+   "exe": "SteamworksExample.exe",
+   "settings": "default window, defaults",
+   "scene": {
+    "what": "main menu (starfield)",
+    "warmup_s": 20,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "Valve Steamworks example app EULA (Steam)",
+    "publish": "yes",
+    "reason": "decided 2026-11-25: vmmate's verdict for this Steam title may ship in the compat DB and the public games list"
+   },
+   "native_mac": "not checked"
+  },
+  {
+   "id": "eu3demo",
+   "name": "Europa Universalis III Demo (32-bit)",
+   "engine": "Clausewitz (Paradox)",
+   "api": "D3D9",
+   "arch": "x86",
+   "steam": {
+    "appid": 22150,
+    "installdir": "Europa Universalis III Demo"
+   },
+ "size_gb": 0.3,
+   "exe": "eu3demo.exe",
+   "settings": "defaults",
+   "scene": {
+    "what": "main menu after world creation (the 28 Nov run was still on the 'Map Properly Initialised...' loading screen after 100 s)",
+    "warmup_s": 240,
+    "segment_s": 60
+   },
+   "ready_s": 300,
+   "licence": {
+    "kind": "Paradox demo, Steam Subscriber Agreement",
+    "publish": "yes",
+    "reason": "decided 2026-11-25: vmmate's verdict for this Steam title may ship in the compat DB and the public games list"
+   },
+   "native_mac": "no (Windows demo)"
+  },
+  {
+   "id": "pennyarcade",
+   "name": "Penny Arcade Adventures: Rain-Slick Ep. 1 Demo (32-bit)",
+   "engine": "Torque",
+   "api": "OpenGL",
+   "arch": "x86",
+   "steam": {
+    "appid": 18010,
+    "installdir": "On the Rain-Slick Precipice of Darkness - Episode One"
+   },
+ "size_gb": 0.5,
+   "exe": "RainSlickEp1.exe",
+   "settings": "defaults",
+   "scene": {
+    "what": "main menu",
+    "warmup_s": 20,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "Hothead Games EULA (personal non-commercial use)",
+    "publish": "internal",
+    "reason": "EULA limits use to personal non-commercial purposes"
+   },
+   "native_mac": "a Mac version of the full game existed; the Steam demo is Windows"
+  },
+  {
+   "id": "re6bench",
+   "name": "Resident Evil 6 Benchmark Tool (32-bit)",
+   "engine": "MT Framework (Capcom)",
+   "api": "D3D9",
+   "arch": "x86",
+   "steam": {
+    "appid": 229950,
+    "installdir": "Resident Evil 6 Benchmark Tool"
+   },
+ "size_gb": 1.5,
+   "exe": "RE6.exe",
+   "settings": "defaults (the tool's own settings)",
+   "scene": {
+    "what": "title / benchmark menu",
+    "warmup_s": 60,
+    "segment_s": 60
+   },
+   "ready_s": 150,
+   "licence": {
+    "kind": "Capcom EULA (clause 3A: no photos, reverse engineering or modification)",
+    "publish": "internal",
+    "reason": "clause 3A; accepted for local testing only (licences.md 2026-10-21)"
+   },
+   "native_mac": "no (Windows only)"
+  },
+  {
+   "id": "xonotic",
+   "name": "Xonotic 0.8.6",
+   "engine": "DarkPlaces (Quake)",
+   "api": "OpenGL",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://dl.xonotic.org/xonotic-0.8.6.zip",
+     "sha256": "50850f8d800e7499722f6ea61e478e96464a375494b5a24da93aa0598cbe964d",
+     "exclude": [
+      "Xonotic/Xonotic.app/",
+      "Xonotic/xonotic-linux",
+      "Xonotic/xonotic-osx",
+      "Xonotic/misc/",
+      "Xonotic/server/"
+     ]
+    }
+   ],
+   "exe": "Xonotic\\xonotic.exe",
+   "args": [
+    "+vid_fullscreen",
+    "0",
+    "+vid_width",
+    "1280",
+    "+vid_height",
+    "720",
+    "+vid_vsync",
+    "0",
+    "+cl_maxfps",
+    "0",
+    "-benchmark",
+    "demos/the-big-keybench"
+   ],
+   "result": {
+    "files": [],
+    "regex": "([0-9]+\\.[0-9]+) fps",
+    "what": "the timedemo's own average FPS"
+   },
+   "settings": "1280x720 window, vsync off, no frame cap, default quality",
+   "scene": {
+    "what": "the game's own benchmark: timedemo of the-big-keybench (exits by itself)",
+    "warmup_s": 20,
+    "segment_s": 240,
+    "exits": true
+   },
+   "licence": {
+    "kind": "GPL-2.0+ (code and data)",
+    "publish": "yes"
+   },
+   "native_mac": "yes (Xonotic.app in the release zip)"
+  },
+  {
+   "id": "xonotic-x86",
+   "variant_of": "xonotic",
+   "name": "Xonotic 0.8.6 (32-bit)",
+   "arch": "x86",
+   "exe": "Xonotic\\xonotic-x86.exe"
+  },
+  {
+   "id": "stk",
+   "name": "SuperTuxKart 1.5",
+   "engine": "Antarctica (STK, Irrlicht)",
+   "api": "OpenGL",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://github.com/supertuxkart/stk-code/releases/download/1.5/SuperTuxKart-1.5-win.zip",
+     "sha256": "9df7e2d67e8562127a3bb633030f1bd4ee77fa9e7f0ae110897473025af8acdc",
+     "exclude": [
+      "SuperTuxKart-1.5-win/stk-code/build-aarch64/",
+      "SuperTuxKart-1.5-win/stk-code/build-armv7/"
+     ]
+    }
+   ],
+   "exe": "SuperTuxKart-1.5-win\\stk-code\\build-x86_64\\bin\\supertuxkart.exe",
+   "args": [
+    "--benchmark",
+    "--windowed",
+    "--screensize=1280x720"
+   ],
+   "result": {
+    "files": [],
+    "regex": "Profiler: Frame count '([0-9]+)', Time \\(ms\\) '([0-9]+)'",
+    "what": "the benchmark's own average FPS (frames / time of its replay)"
+   },
+   "settings": "1280x720 window, default graphics, the game's own --benchmark",
+   "scene": {
+    "what": "the game's own benchmark mode (an AI race; exits by itself)",
+    "warmup_s": 30,
+    "segment_s": 240,
+    "exits": true
+   },
+   "licence": {
+    "kind": "GPL-3.0 (code), CC-BY-SA / GPL (data)",
+    "publish": "yes"
+   },
+   "native_mac": "yes (official signed macOS zip)"
+  },
+  {
+   "id": "stk-dx9",
+   "variant_of": "stk",
+   "name": "SuperTuxKart 1.5 (Direct3D 9)",
+   "api": "D3D9",
+   "args": [
+    "--benchmark",
+    "--windowed",
+    "--screensize=1280x720",
+    "--render-driver=directx9"
+   ],
+   "settings": "1280x720 window, Direct3D 9 render driver, --benchmark"
+  },
+  {
+   "id": "stk-x86",
+   "variant_of": "stk",
+   "name": "SuperTuxKart 1.5 (32-bit)",
+   "arch": "x86",
+   "exe": "SuperTuxKart-1.5-win\\stk-code\\build-i686\\bin\\supertuxkart.exe"
+  },
+  {
+   "id": "0ad",
+   "name": "0 A.D. Release 28",
+   "engine": "Pyrogenesis",
+   "api": "OpenGL",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://releases.wildfiregames.com/0ad-0.28.0-win64.exe",
+     "sha256": "9b5e1a16d4e0df9c84e052f56fb75da69518d5634c88d2b38db69baee63c16a1",
+     "kind": "file"
+    }
+   ],
+   "prep_run": {
+    "exe": "0ad-0.28.0-win64.exe",
+    "args": [
+     "/S",
+     "/D=C:\\games\\0ad\\app"
+    ],
+    "collect": "app",
+    "timeout_s": 1200,
+    "drop": [
+     "0ad-0.28.0-win64.exe"
+    ]
+   },
+   "exe": "app\\binaries\\system\\pyrogenesis.exe",
+   "args": [
+    "-autostart=skirmishes/acropolis_bay_2p",
+    "-autostart-ai=1:petra",
+    "-autostart-ai=2:petra",
+    "-autostart-seed=1",
+    "-conf=windowed:true",
+    "-xres=1280",
+    "-yres=720",
+    "-conf=vsync:false"
+   ],
+   "settings": "1280x720 window, vsync off, default quality, AI vs AI skirmish (seed 1)",
+   "scene": {
+    "what": "AI-vs-AI skirmish on Acropolis Bay, default camera",
+    "warmup_s": 60,
+    "segment_s": 60
+   },
+   "ready_s": 180,
+   "licence": {
+    "kind": "GPL-2.0+ (code), CC-BY-SA 3.0 (art)",
+    "publish": "yes"
+   },
+   "native_mac": "yes (official macOS build)"
+  },
+  {
+   "id": "0ad-vk",
+   "variant_of": "0ad",
+   "name": "0 A.D. Release 28 (Vulkan)",
+   "api": "Vulkan",
+   "args": [
+    "-autostart=skirmishes/acropolis_bay_2p",
+    "-autostart-ai=1:petra",
+    "-autostart-ai=2:petra",
+    "-autostart-seed=1",
+    "-conf=windowed:true",
+    "-xres=1280",
+    "-yres=720",
+    "-conf=vsync:false",
+    "-conf=rendererbackend:vulkan"
+   ],
+   "settings": "1280x720 window, Vulkan backend, vsync off"
+  },
+  {
+   "id": "redeclipse",
+   "name": "Red Eclipse 2.0.0",
+   "engine": "Tesseract (Cube 2)",
+   "api": "OpenGL",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://github.com/redeclipse/base/releases/download/v2.0.0/redeclipse_2.0.0_win.zip",
+     "sha256": "baf9477e68359e622c8fff315d93eab703169aea7ad0b31708e84caf899371dc",
+     "exclude": [
+      "redeclipse-2.0.0-win/src/"
+     ]
+    }
+   ],
+   "exe": "redeclipse-2.0.0-win\\bin\\amd64\\redeclipse.exe",
+   "args": [
+    "-kC:\\games\\redeclipse\\redeclipse-2.0.0-win",
+    "-w1280",
+    "-h720",
+    "-t0"
+   ],
+   "settings": "1280x720 window, defaults",
+   "scene": {
+    "what": "main menu over the animated background map",
+    "warmup_s": 30,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "zlib-style (code), CC-BY-SA and others (data)",
+    "publish": "yes"
+   },
+   "native_mac": "yes (official macOS tarball)"
+  },
+  {
+   "id": "css",
+   "name": "Counter-Strike: Source",
+   "engine": "Source (2025 x64 update)",
+   "api": "D3D9",
+   "arch": "x64",
+   "steam": {
+    "appid": 240,
+    "installdir": "Counter-Strike Source"
+   },
+ "size_gb": 5,
+   "exe": "cstrike_win64.exe",
+   "args": [
+    "-game",
+    "cstrike",
+    "-steam",
+    "-insecure",
+    "-novid",
+    "-windowed",
+    "-w",
+    "1280",
+    "-h",
+    "720",
+    "+mat_vsync",
+    "0",
+    "+fps_max",
+    "0",
+    "+sv_lan",
+    "1",
+    "+map",
+    "de_dust2",
+    "+bot_quota",
+    "4",
+    "+wait",
+    "600",
+    "+hidepanel",
+    "info",
+    "+hidepanel",
+    "team",
+    "+wait",
+    "600",
+    "+hidepanel",
+    "info",
+    "+hidepanel",
+    "team"
+   ],
+   "settings": "1280x720 window, vsync off, fps_max 0, de_dust2 with 4 bots (offline listen server)",
+   "scene": {
+    "what": "de_dust2 spectator view with 4 bots (MOTD and team menu hidden by +wait/+hidepanel; the screenshot shows the map with no panel)",
+    "warmup_s": 45,
+    "segment_s": 60
+   },
+   "ready_s": 150,
+   "licence": {
+    "kind": "Valve, owned on the test account (Steam Subscriber Agreement)",
+    "publish": "yes",
+    "reason": "decided 2026-11-25: vmmate's verdict for this Steam title may ship in the compat DB and the public games list"
+   },
+   "native_mac": "not checked (macOS support of the 2025 x64 update not verified)"
+  },
+  {
+   "id": "dods",
+   "name": "Day of Defeat: Source",
+   "engine": "Source (2025 x64 update)",
+   "api": "D3D9",
+   "arch": "x64",
+   "steam": {
+    "appid": 300,
+    "installdir": "Day of Defeat Source"
+   },
+   "size_gb": 3,
+   "exe": "dod_win64.exe",
+   "args": [
+    "-game",
+    "dod",
+    "-steam",
+    "-insecure",
+    "-novid",
+    "-windowed",
+    "-w",
+    "1280",
+    "-h",
+    "720",
+    "+mat_vsync",
+    "0",
+    "+fps_max",
+    "0",
+    "+sv_lan",
+    "1",
+    "+map",
+    "dod_avalanche",
+    "+wait",
+    "600",
+    "+hidepanel",
+    "info",
+    "+hidepanel",
+    "team",
+    "+wait",
+    "600",
+    "+hidepanel",
+    "info",
+    "+hidepanel",
+    "team"
+   ],
+   "settings": "1280x720 window, vsync off, fps_max 0, dod_avalanche (offline listen server, no bots)",
+   "scene": {
+    "what": "dod_avalanche spectator view (welcome panel and team menu hidden by +wait/+hidepanel; the screenshot shows the map with no panel)",
+    "warmup_s": 45,
+    "segment_s": 60
+   },
+   "ready_s": 150,
+   "licence": {
+    "kind": "Valve, owned on the test account (Steam Subscriber Agreement)",
+    "publish": "yes",
+    "reason": "decided 2026-11-25: vmmate's verdict for this Steam title may ship in the compat DB and the public games list"
+   },
+   "native_mac": "not checked",
+   "source_note": "exe and installdir from SteamDB's launch config for this app, not yet checked on our install; the 2026-10-21 run used Steam -applaunch (docs/compat/games-steam.md)"
+  },
+  {
+   "id": "hl2dm",
+   "name": "Half-Life 2: Deathmatch",
+   "engine": "Source (2025 x64 update)",
+   "api": "D3D9",
+   "arch": "x64",
+   "steam": {
+    "appid": 320,
+    "installdir": "Half-Life 2 Deathmatch"
+   },
+   "size_gb": 2,
+   "exe": "hl2mp_win64.exe",
+   "args": [
+    "-game",
+    "hl2mp",
+    "-steam",
+    "-insecure",
+    "-novid",
+    "-windowed",
+    "-w",
+    "1280",
+    "-h",
+    "720",
+    "+mat_vsync",
+    "0",
+    "+fps_max",
+    "0",
+    "+sv_lan",
+    "1",
+    "+map",
+    "dm_lockdown",
+    "+wait",
+    "600",
+    "+hidepanel",
+    "info",
+    "+wait",
+    "600",
+    "+hidepanel",
+    "info"
+   ],
+   "settings": "1280x720 window, vsync off, fps_max 0, dm_lockdown (offline listen server, no bots)",
+   "scene": {
+    "what": "dm_lockdown spawn view (MOTD hidden by +wait/+hidepanel; the screenshot shows the map with no panel)",
+    "warmup_s": 45,
+    "segment_s": 60
+   },
+   "ready_s": 150,
+   "licence": {
+    "kind": "Valve, owned on the test account (Steam Subscriber Agreement)",
+    "publish": "yes",
+    "reason": "decided 2026-11-25: vmmate's verdict for this Steam title may ship in the compat DB and the public games list"
+   },
+   "native_mac": "not checked",
+   "source_note": "exe and installdir from SteamDB's launch config for this app, not yet checked on our install; the 2026-10-21 run used Steam -applaunch (docs/compat/games-steam.md)"
+  },
+  {
+   "id": "hl2lc",
+   "name": "Half-Life 2: Lost Coast",
+   "engine": "Source",
+   "api": "D3D9",
+   "arch": "x86",
+   "steam": {
+    "appid": 340,
+    "installdir": "Half-Life 2"
+   },
+   "size_gb": 4,
+   "exe": "hl2.exe",
+   "args": [
+    "-game",
+    "lostcoast",
+    "-steam",
+    "-novid",
+    "-windowed",
+    "-w",
+    "1280",
+    "-h",
+    "720",
+    "+mat_vsync",
+    "0",
+    "+fps_max",
+    "0",
+    "+commentary_firstrun",
+    "1",
+    "+commentary",
+    "0",
+    "+map",
+    "d2_lostcoast"
+   ],
+   "settings": "1280x720 window, vsync off, fps_max 0, d2_lostcoast",
+   "scene": {
+    "what": "d2_lostcoast start (cliff and lighthouse view; commentary first-run dialog off by +commentary_firstrun 1)",
+    "warmup_s": 45,
+    "segment_s": 60
+   },
+   "ready_s": 150,
+   "licence": {
+    "kind": "Valve, owned on the test account (Steam Subscriber Agreement)",
+    "publish": "yes",
+    "reason": "decided 2026-11-25: vmmate's verdict for this Steam title may ship in the compat DB and the public games list"
+   },
+   "native_mac": "not checked",
+   "source_note": "exe and installdir from SteamDB's launch config for this app, not yet checked on our install; the 2026-10-21 run used Steam -applaunch (docs/compat/games-steam.md)"
+  },
+  {
+   "id": "hl2",
+   "name": "Half-Life 2",
+   "engine": "Source",
+   "api": "D3D9",
+   "arch": "x86",
+   "steam": {
+    "appid": 220,
+    "installdir": "Half-Life 2"
+   },
+   "size_gb": 7,
+   "exe": "hl2.exe",
+   "args": [
+    "-game",
+    "hl2",
+    "-steam",
+    "-novid",
+    "-windowed",
+    "-w",
+    "1280",
+    "-h",
+    "720",
+    "+mat_vsync",
+    "0",
+    "+fps_max",
+    "0",
+    "+map",
+    "d1_trainstation_01"
+   ],
+   "settings": "1280x720 window, vsync off, fps_max 0, d1_trainstation_01",
+   "scene": {
+    "what": "d1_trainstation_01 opening (train ride into City 17)",
+    "warmup_s": 45,
+    "segment_s": 60
+   },
+   "ready_s": 150,
+   "licence": {
+    "kind": "Valve (Steam Subscriber Agreement); not owned on the test account, never run",
+    "publish": "internal",
+    "reason": "test account does not own Half-Life 2 (220): never run; decided 2026-11-27 that the demo is sufficient, so Half-Life 2 is listed only from the demo (hl2demo, 'Half-Life 2 (demo tested)')"
+   },
+   "native_mac": "not checked",
+   "source_note": "exe and installdir from SteamDB's launch config (Lost Coast shares the folder and hl2.exe), not yet checked on our install; never run on vmmate"
+  },
+  {
+   "id": "hl2demo",
+   "name": "Half-Life 2 (demo tested)",
+   "engine": "Source",
+   "api": "D3D9",
+   "arch": "x86",
+   "steam": {
+    "appid": 219,
+    "installdir": "Half-Life 2",
+    "request_licence": true
+   },
+   "size_gb": 9,
+   "exe": "hl2.exe",
+   "args": [
+    "-game",
+    "hl2",
+    "-steam",
+    "-novid",
+    "-windowed",
+    "-w",
+    "1280",
+    "-h",
+    "720",
+    "+mat_vsync",
+    "0",
+    "+fps_max",
+    "0",
+    "+map",
+    "d1_trainstation_01"
+   ],
+   "settings": "1280x720 window, vsync off, fps_max 0, d1_trainstation_01",
+   "scene": {
+    "what": "d1_trainstation_01 opening (train ride into City 17)",
+    "warmup_s": 45,
+    "segment_s": 60
+   },
+   "ready_s": 150,
+   "licence": {
+    "kind": "Valve free demo (Steam app 219, Steam Subscriber Agreement); free licence taken by steam-prep's install request",
+    "publish": "yes",
+    "reason": "decided 2026-11-27: the demo is sufficient; the account does not own Half-Life 2 (220), so Half-Life 2 is listed from this demo run as 'Half-Life 2 (demo tested)'"
+   },
+   "native_mac": "not checked",
+   "source_note": "Steam appinfo for 219 (api.steamcmd.net, 2026-11-27): installdir 'Half-Life 2', Windows launch 'hl2.exe -steam', depots 221-234 shared from app 220 (depotfromapp 220), so the demo installs Half-Life 2's own public build (220 public buildid 19307283; the run records the installed buildid). HL2's default Windows launch adds '-game hl2_complete'; the demo runs the hl2 folder, as this entry does. The demo's map limits are not checked; d1_trainstation_01 is its first map"
+  },
+  {
+   "id": "spelunky",
+   "name": "Spelunky Classic 1.1 (32-bit)",
+   "engine": "Game Maker 8",
+   "api": "Direct3D 8",
+   "arch": "x86",
+   "sources": [
+    {
+     "url": "http://www.derekyu.com/games/spelunky_1_1.zip",
+     "sha256": "572f0a1976e76ebbd295daae651b8b6f00c6b9cf960d3e1c2cc57128d6437727"
+    }
+   ],
+   "exe": "Spelunky.exe",
+   "settings": "defaults (the game's own window and pace)",
+   "scene": {
+    "what": "title screen",
+    "warmup_s": 20,
+    "segment_s": 60
+   },
+   "native_mac": "no (Windows only)",
+   "licence": {
+    "kind": "freeware, Spelunky User License v1.1b (Derek Yu / Mossmouth)",
+    "publish": "yes"
+   }
+  },
+  {
+   "id": "iji",
+   "name": "Iji 1.7 (32-bit)",
+   "engine": "Game Maker 7",
+   "api": "Direct3D 8",
+   "arch": "x86",
+   "sources": [
+    {
+     "url": "https://www.remar.se/daniel/games/iji.zip",
+     "sha256": "f536a16239993543b3b73c14bb7da26cedf6046e00995835ecfc7db8313fbe8f"
+    }
+   ],
+   "exe": "iji.exe",
+   "settings": "defaults (the game's own window and pace)",
+   "scene": {
+    "what": "title screen",
+    "warmup_s": 25,
+    "segment_s": 60
+   },
+   "native_mac": "no (Windows only)",
+   "licence": {
+    "kind": "freeware (Remar Games)",
+    "publish": "yes"
+   }
+  },
+  {
+   "id": "cavestory",
+   "name": "Cave Story (Doukutsu Monogatari) 1.0.0.6 (32-bit)",
+   "engine": "Studio Pixel (own)",
+   "api": "DirectDraw",
+   "arch": "x86",
+   "sources": [
+    {
+     "url": "https://studiopixel.jp/binaries/dou_1006.zip",
+     "sha256": "68d0dfab0afa2bfb0c6f750638d6a8883576cbbe33f65be8ff51d74272d0eea0"
+    }
+   ],
+   "exe": "doukutsu\\Doukutsu.exe",
+   "settings": "defaults (the original Japanese freeware, its own window and 50 Hz pace)",
+   "scene": {
+    "what": "title screen",
+    "warmup_s": 15,
+    "segment_s": 60
+   },
+   "native_mac": "no official Mac version of the freeware",
+   "licence": {
+    "kind": "freeware (Studio Pixel)",
+    "publish": "yes"
+   }
+  }
+ ]
+}

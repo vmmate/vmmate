@@ -1,0 +1,118 @@
+engine patch 0202 (app-v4 lane patch 0003): a bcdboot.exe stub in
+system32, with the version resource of Windows 10 22H2's (10.0.19041.3636). Every Windows edition ships it;
+Rufus reads bcdboot.exe's version (GetFileVersionInfoSizeW/VerQueryValue "\") to learn the real Windows build
+and does not check for failure before dereferencing VS_FIXEDFILEINFO, so without the file it faulted at start.
+Running it reports that boot configuration is not supported and returns 1. New program: configure.ac and the
+generated configure gain programs/bcdboot (a configured tree needs configure rerun, or programs/bcdboot added
+to config.status's SUBDIRS and `./config.status Makefile`). Glue only.
+LGPL-2.1-or-later, like the rest of Wine's programs.
+
+--- a/configure.ac
++++ b/configure.ac
+@@ -3556,6 +3556,7 @@
+ WINE_CONFIG_MAKEFILE(programs/arp)
+ WINE_CONFIG_MAKEFILE(programs/aspnet_regiis)
+ WINE_CONFIG_MAKEFILE(programs/attrib)
++WINE_CONFIG_MAKEFILE(programs/bcdboot)
+ WINE_CONFIG_MAKEFILE(programs/cabarc)
+ WINE_CONFIG_MAKEFILE(programs/cacls)
+ WINE_CONFIG_MAKEFILE(programs/certutil)
+--- a/configure
++++ b/configure
+@@ -1682,6 +1682,7 @@
+ enable_arp
+ enable_aspnet_regiis
+ enable_attrib
++enable_bcdboot
+ enable_cabarc
+ enable_cacls
+ enable_certutil
+@@ -23559,6 +23560,7 @@
+ wine_fn_config_makefile programs/arp enable_arp
+ wine_fn_config_makefile programs/aspnet_regiis enable_aspnet_regiis
+ wine_fn_config_makefile programs/attrib enable_attrib
++wine_fn_config_makefile programs/bcdboot enable_bcdboot
+ wine_fn_config_makefile programs/cabarc enable_cabarc
+ wine_fn_config_makefile programs/cacls enable_cacls
+ wine_fn_config_makefile programs/certutil enable_certutil
+--- /dev/null
++++ b/programs/bcdboot/Makefile.in
+@@ -0,0 +1,7 @@
++MODULE    = bcdboot.exe
++
++EXTRADLLFLAGS = -mconsole -municode
++
++SOURCES = \
++	bcdboot.rc \
++	main.c
+--- /dev/null
++++ b/programs/bcdboot/bcdboot.rc
+@@ -0,0 +1,28 @@
++/*
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <windef.h>
++
++LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
++
++/* the Windows 10 22H2 build the default prefix reports (CurrentBuild 19045) */
++#define WINE_FILEDESCRIPTION_STR "Boot File Servicing Utility"
++#define WINE_FILENAME_STR "bcdboot.exe"
++#define WINE_FILETYPE VFT_APP
++#define WINE_FILEVERSION 10,0,19041,3636
++#define WINE_PRODUCTVERSION 10,0,19041,3636
++
++#include "wine/wine_common_ver.rc"
+--- /dev/null
++++ b/programs/bcdboot/main.c
+@@ -0,0 +1,37 @@
++/*
++ * bcdboot.exe stub
++ *
++ * Windows ships bcdboot.exe in system32 on every edition; apps read its version resource to learn
++ * the real Windows build (Rufus dereferences the result unchecked). Boot configuration does not
++ * exist here, so running it only reports that.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <stdio.h>
++#include <windows.h>
++
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(bcdboot);
++
++int __cdecl wmain(int argc, WCHAR *argv[])
++{
++    int i;
++
++    for (i = 0; i < argc; i++) FIXME("argv[%d] %s\n", i, debugstr_w(argv[i]));
++    fputws(L"BFSVC Error: boot configuration is not supported.\n", stderr);
++    return 1;
++}

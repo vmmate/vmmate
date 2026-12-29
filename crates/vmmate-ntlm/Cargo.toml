@@ -1,0 +1,33 @@
+[package]
+name = "vmmate-ntlm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's NTLM helper: the ntlm_auth helper protocols Wine's msv1_0 speaks (ntlmssp-client-1, squid-2.5-ntlmssp), NTLMv2 per MS-NLMP, as a native arm64 process"
+publish = false
+
+# Sources (docs/designs/ntlm-helper.md): Microsoft's [MS-NLMP] specification (messages,
+# NTOWFv2, NTLMv2 responses, key exchange) and the line protocol Wine's dlls/msv1_0/main.c speaks to its helper
+# (read as the caller's side of the interface). Never copy from Samba's ntlm_auth (GPL).
+
+[lib]
+name = "vmmate_ntlm"
+
+[[bin]]
+# installed as <Wine.app>/Contents/Resources/wine/bin/vmmate-ntlm-auth; msv1_0's unix side starts it
+# (engine patch "msv1_0: start vmmate-ntlm-auth") in place of Samba's ntlm_auth
+name = "vmmate-ntlm-auth"
+path = "src/bin/vmmate-ntlm-auth.rs"
+
+[dependencies]
+libc = { version = "=0.2.177", default-features = false }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "MS-NLMP spec; Samba ntlm_auth helper line protocol (interface only, Samba code excluded by Cargo.toml:10-12)"
+evidence = "src/helper.rs:1-11 implements the ntlm_auth command protocol from the caller's side (Wine msv1_0/main.c:617,923 only spawn it); crypto and messages per MS-NLMP; src/msg.rs:437-458 test copies the native_challenge bytes of Wine's dlls/secur32/tests/ntlm.c:89-100."

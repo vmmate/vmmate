@@ -1,0 +1,1949 @@
+vmmate patch (stopgap for the Rust Windows Installer, docs/designs/msi-rust.md M0b): Wine's msi
+answers every per-component, per-file and per-property question with a full table scan or a linked-list
+walk (msi-rust.md 2.2: WHERE_evaluate, STRING_evaluate, TABLE_fetch_int, msi_string_lookup and the
+wcscmp/wcsicmp they call are 45-55 % of the CPU of a LibreOffice or Inkscape install). Three caches, each
+falling back to the old code whenever it cannot answer exactly:
+- where.c/table.c: a single-table WHERE with a top-level AND conjunct `column = constant` (string or
+  integer literal, or `?`) takes its candidate rows from a per-column sorted (value << 32 | row) array
+  (binary search; no hashing, so package-controlled values cannot degrade it) and still evaluates the
+  whole condition on each candidate. The array is valid for one table generation (bumped on every change
+  of data, rows or columns), built on a repeated lookup (threshold 2, doubling to 64 for columns that
+  change between lookups). String constants are compared by id only while the string pool is canonical
+  (string.c: no duplicate text, no embedded NUL); string.c also drops a reused slot's stale sorted entry.
+- action.c/files.c: name maps for msi_get_loaded_{component,feature,file,folder} (exact; the first
+  inserted wins, as the list scan) and the cabinet callback's find_file (ASCII case fold; non-ASCII names
+  on a spill list that is always walked; the first matching file in list order).
+- package.c: property reads cached per database for one generation of the _Property table (any change
+  flushes it, as does any change of an id's text in the string pool), bounded at 8192 entries.
+Threads: the caches fill on reads, so they are locked per database. cache_cs (package.c):
+get_property_row (cache + query) and msi_set_property, held across their SQL. index_cs (table.c), a
+leaf lock: TABLE_find_matching_rows builds/searches the column index and copies the candidate rows out
+(the array may be rebuilt once it is released); MsiViewExecute holds msiobj_lock's global object_cs
+when a seek runs, and SQL under cache_cs takes object_cs, so order is cache_cs > object_cs > index_cs.
+An async custom action's MsiGetProperty on an RPC thread is exact against the main thread's reads and
+property sets (other SQL writes stay as unlocked as in Wine). A read is cached only if the _Property
+and string-pool generations taken before its query still hold at store time; table_set_bytes and
+delete_row bump the generation before and after the write, so a read that overlapped another thread's
+unlocked SQL write (custom action SQL on an RPC thread) is never cached. Generations are read and
+written atomically (InterlockedCompareExchange64 / InterlockedIncrement64: no
+torn or lost value on i386). String table: an SRW lock, a separate leaf (nothing is locked
+inside it): exclusive in msi_add_string/add_string (growth reallocs strings and sorted, inserts memmove
+sorted), shared in msi_string2id, msi_string_lookup and msi_string_table_ambiguous, so a WHERE seek's
+string2id never searches a moving index. Text buffers live until the table is destroyed, so a looked-up
+pointer stays valid after the lock. Known limits (as in Wine): msi_save_string_table racing a writer,
+and a row insert or delete racing a reader of the same table (row arrays are reallocated unlocked).
+Tests: msi:db test_where_seek (seek vs forced scan), test_where_seek_transform (a transform applied
+under a built index), test_where_seek_duplicate_strings (a loaded pool with one text under two ids);
+msi:package test_property_cache, test_property_cache_threads (MsiGetProperty readers under cache_cs and
+MsiViewExecute readers under object_cs seeking _Property at once, an MsiSetProperty writer growing the
+string pool with fresh values and a raw SQL
+UPDATE writer; every property reads back as its writer's last value after each round).
+
+--- a/dlls/msi/action.c
++++ b/dlls/msi/action.c
+@@ -546,10 +546,158 @@
+     return arc;
+ }
+ 
++/* vmmate (stopgap for the Rust msi, docs/designs/msi-rust.md M0b): name maps over the package lists, so
++ * msi_get_loaded_* and the cabinet callback's find_file stop scanning ~10^4-entry lists per lookup. */
++static UINT name_map_hash( const struct name_map *map, const WCHAR *name )
++{
++    UINT h = 2166136261u ^ map->seed;
++
++    for (; *name; name++)
++    {
++        WCHAR c = *name;
++        if (map->nocase && c >= 'A' && c <= 'Z') c += 'a' - 'A';
++        h ^= c;
++        h *= 16777619u;
++    }
++    return h ^ (h >> 15);
++}
++
++static BOOL name_is_ascii( const WCHAR *name )
++{
++    for (; *name; name++) if (*name >= 0x80) return FALSE;
++    return TRUE;
++}
++
++static BOOL name_map_grow( struct name_map *map )
++{
++    UINT size = map->buckets ? (map->mask + 1) * 2 : 256, i;
++    struct name_map_entry **buckets = calloc( size, sizeof(*buckets) ), *e, *next;
++
++    if (!buckets) return FALSE;
++    for (i = 0; map->buckets && i <= map->mask; i++)
++    {
++        for (e = map->buckets[i]; e; e = next)
++        {
++            next = e->next;
++            e->next = buckets[e->hash & (size - 1)];
++            buckets[e->hash & (size - 1)] = e;
++        }
++    }
++    free( map->buckets );
++    map->buckets = buckets;
++    map->mask = size - 1;
++    return TRUE;
++}
++
++void msi_name_map_add( struct name_map *map, const WCHAR *name, void *obj )
++{
++    struct name_map_entry *e;
++    UINT hash;
++
++    if (map->failed || !name) return; /* NULL names stay reachable only through the list scan */
++    if (!map->buckets)
++    {
++        LARGE_INTEGER qpc;
++        QueryPerformanceCounter( &qpc );
++        map->seed = (UINT)(ULONG_PTR)map ^ GetTickCount() ^ qpc.LowPart ^ (GetCurrentProcessId() << 16);
++    }
++    if (map->count > map->mask || !map->buckets)
++    {
++        if (map->count >= 0x40000000 || !name_map_grow( map ))
++        {
++            map->failed = TRUE;
++            return;
++        }
++    }
++    hash = name_map_hash( map, name );
++    if (!map->nocase)
++    {
++        for (e = map->buckets[hash & map->mask]; e; e = e->next)
++            if (e->hash == hash && !wcscmp( e->name, name )) return; /* the first one wins, as in the list */
++    }
++    if (!(e = malloc( sizeof(*e) )))
++    {
++        map->failed = TRUE;
++        return;
++    }
++    e->name = name;
++    e->obj = obj;
++    e->hash = hash;
++    e->seq = map->count++;
++    if (map->nocase && !name_is_ascii( name ))
++    {
++        e->next = map->spill;
++        map->spill = e;
++        return;
++    }
++    e->next = map->buckets[hash & map->mask];
++    map->buckets[hash & map->mask] = e;
++}
++
++/* exact lookup; FALSE: the map cannot answer (allocation failed or NULL key), scan the list */
++BOOL msi_name_map_find( const struct name_map *map, const WCHAR *name, void **obj )
++{
++    struct name_map_entry *e;
++    UINT hash;
++
++    if (map->failed || !name) return FALSE;
++    *obj = NULL;
++    if (!map->buckets) return TRUE;
++    hash = name_map_hash( map, name );
++    for (e = map->buckets[hash & map->mask]; e; e = e->next)
++    {
++        if (e->hash == hash && !wcscmp( e->name, name ))
++        {
++            *obj = e->obj;
++            break;
++        }
++    }
++    return TRUE;
++}
++
++/* case-insensitive maps: the chain that holds every ASCII name equal to name, and the spill list
++ * (callers walk both and compare the names themselves; e->hash is only meaningful in the chain).
++ * FALSE when the map cannot answer (allocation failure, NULL or non-ASCII name): scan the list. */
++BOOL msi_name_map_chain( const struct name_map *map, const WCHAR *name, UINT *hash,
++                         struct name_map_entry **chain )
++{
++    if (map->failed || !name || !map->buckets || !name_is_ascii( name )) return FALSE;
++    *hash = name_map_hash( map, name );
++    *chain = map->buckets[*hash & map->mask];
++    return TRUE;
++}
++
++void msi_name_map_free( struct name_map *map )
++{
++    struct name_map_entry *e, *next;
++    UINT i;
++
++    for (i = 0; map->buckets && i <= map->mask; i++)
++    {
++        for (e = map->buckets[i]; e; e = next)
++        {
++            next = e->next;
++            free( e );
++        }
++    }
++    for (e = map->spill; e; e = next)
++    {
++        next = e->next;
++        free( e );
++    }
++    map->spill = NULL;
++    free( map->buckets );
++    map->buckets = NULL;
++    map->mask = map->count = 0;
++    map->failed = FALSE;
++}
++
+ MSICOMPONENT *msi_get_loaded_component( MSIPACKAGE *package, const WCHAR *Component )
+ {
+     MSICOMPONENT *comp;
++    void *obj;
+ 
++    if (msi_name_map_find( &package->component_map, Component, &obj )) return obj;
+     LIST_FOR_EACH_ENTRY( comp, &package->components, MSICOMPONENT, entry )
+     {
+         if (!wcscmp( Component, comp->Component )) return comp;
+@@ -560,7 +708,9 @@
+ MSIFEATURE *msi_get_loaded_feature(MSIPACKAGE* package, const WCHAR *Feature )
+ {
+     MSIFEATURE *feature;
++    void *obj;
+ 
++    if (msi_name_map_find( &package->feature_map, Feature, &obj )) return obj;
+     LIST_FOR_EACH_ENTRY( feature, &package->features, MSIFEATURE, entry )
+     {
+         if (!wcscmp( Feature, feature->Feature )) return feature;
+@@ -571,7 +721,9 @@
+ MSIFILE *msi_get_loaded_file( MSIPACKAGE *package, const WCHAR *key )
+ {
+     MSIFILE *file;
++    void *obj;
+ 
++    if (msi_name_map_find( &package->file_map, key, &obj )) return obj;
+     LIST_FOR_EACH_ENTRY( file, &package->files, MSIFILE, entry )
+     {
+         if (!wcscmp( key, file->File )) return file;
+@@ -582,7 +734,9 @@
+ MSIFOLDER *msi_get_loaded_folder( MSIPACKAGE *package, const WCHAR *dir )
+ {
+     MSIFOLDER *folder;
++    void *obj;
+ 
++    if (msi_name_map_find( &package->folder_map, dir, &obj )) return obj;
+     LIST_FOR_EACH_ENTRY( folder, &package->folders, MSIFOLDER, entry )
+     {
+         if (!wcscmp( dir, folder->Directory )) return folder;
+@@ -786,6 +940,7 @@
+ 
+     /* fill in the data */
+     comp->Component = msi_dup_record_field( row, 1 );
++    msi_name_map_add( &package->component_map, comp->Component, comp );
+ 
+     TRACE("Loading Component %s\n", debugstr_w(comp->Component));
+ 
+@@ -910,6 +1065,7 @@
+     feature->ActionRequest = INSTALLSTATE_UNKNOWN;
+ 
+     list_add_tail( &package->features, &feature->entry );
++    msi_name_map_add( &package->feature_map, feature->Feature, feature );
+ 
+     /* load feature components */
+ 
+@@ -1089,6 +1245,9 @@
+     TRACE("File loaded (file %s sequence %u)\n", debugstr_w(file->File), file->Sequence);
+ 
+     list_add_tail( &package->files, &file->entry );
++    msi_name_map_add( &package->file_map, file->File, file );
++    package->file_nocase_map.nocase = TRUE;
++    msi_name_map_add( &package->file_nocase_map, file->File, file );
+     return ERROR_SUCCESS;
+ }
+ 
+@@ -1324,6 +1483,7 @@
+     load_folder_persistence( package, folder );
+ 
+     list_add_tail( &package->folders, &folder->entry );
++    msi_name_map_add( &package->folder_map, folder->Directory, folder );
+     return ERROR_SUCCESS;
+ }
+ 
+--- a/dlls/msi/database.c
++++ b/dlls/msi/database.c
+@@ -90,6 +90,9 @@
+     free( db->path );
+     free_streams( db );
+     free_cached_tables( db );
++    msi_free_property_cache( db );
++    DeleteCriticalSection( &db->cache_cs );
++    DeleteCriticalSection( &db->index_cs );
+     free_transforms( db );
+     if (db->strings) msi_destroy_stringtable( db->strings );
+     IStorage_Release( db->storage );
+@@ -252,6 +255,8 @@
+         FIXME("Failed to allocate a handle\n");
+         goto end;
+     }
++    InitializeCriticalSection( &db->cache_cs ); /* vmmate: before any path that closes db */
++    InitializeCriticalSection( &db->index_cs );
+ 
+     if (!wcschr( save_path, '\\' ))
+     {
+--- a/dlls/msi/files.c
++++ b/dlls/msi/files.c
+@@ -506,6 +506,32 @@
+ static MSIFILE *find_file( MSIPACKAGE *package, UINT disk_id, const WCHAR *filename )
+ {
+     MSIFILE *file;
++    struct name_map_entry *e, *best = NULL;
++    UINT hash;
++
++    /* vmmate: the first file in list order with this name (case-insensitive), from the name map:
++     * the ASCII names in its chain plus the non-ASCII ones in the spill list */
++    if (msi_name_map_chain( &package->file_nocase_map, filename, &hash, &e ))
++    {
++        BOOL spill = FALSE;
++
++        for (;;)
++        {
++            if (!e)
++            {
++                if (spill) break;
++                spill = TRUE;
++                e = package->file_nocase_map.spill;
++                continue;
++            }
++            file = e->obj;
++            if ((spill || e->hash == hash) && (!best || e->seq < best->seq) && file->disk_id == disk_id &&
++                file->state != msifs_installed && !wcsicmp( filename, file->File ))
++                best = e;
++            e = e->next;
++        }
++        return best ? best->obj : NULL;
++    }
+ 
+     LIST_FOR_EACH_ENTRY( file, &package->files, MSIFILE, entry )
+     {
+--- a/dlls/msi/msipriv.h
++++ b/dlls/msi/msipriv.h
+@@ -122,6 +122,15 @@
+     MSISTREAM *streams;
+     UINT num_streams;
+     UINT num_streams_allocated;
++    struct property_cache *property_cache; /* vmmate: package.c */
++    /* vmmate: the caches fill on reads, so concurrent reads (an async custom action's MsiGetProperty on
++     * an RPC thread) need locks. Order: cache_cs, then msiobj_lock's object_cs, then index_cs. */
++    CRITICAL_SECTION cache_cs; /* property_cache, msi_set_property and get_property_row (package.c); held
++                                * across their SQL, which takes object_cs (MSI_RecordCopyField) */
++    CRITICAL_SECTION index_cs; /* the tables' column indexes (table.c); a leaf: MsiViewExecute already holds
++                                * object_cs when a WHERE seek takes it, so nothing is locked inside it.
++                                * The string table's SRW lock (string.c) is a separate leaf: nothing is
++                                * locked inside it either, so it never orders against these three. */
+ } MSIDATABASE;
+ 
+ typedef struct tagMSIVIEW MSIVIEW;
+@@ -349,6 +358,15 @@
+      * drop - drops the table from the database
+      */
+     UINT (*drop)( struct tagMSIVIEW *view );
++
++    /*
++     * find_matching_rows - vmmate: the rows whose raw value (as fetch_int reads it) in column col is
++     *  val, in ascending order, copied out (under the database's index_cs) into buf when they fit in
++     *  buf_size entries, else into a malloc'd array the caller frees (*rows != buf). Only table views
++     *  have it; ERROR_CALL_NOT_IMPLEMENTED means "scan instead". Optional (NULL).
++     */
++    UINT (*find_matching_rows)( struct tagMSIVIEW *view, UINT col, UINT val, UINT *buf, UINT buf_size,
++                                UINT **rows, UINT *count );
+ } MSIVIEWOPS;
+ 
+ struct tagMSIVIEW
+@@ -403,6 +421,37 @@
+     SCRIPT_MAX      = 3
+ };
+ 
++/* vmmate (stopgap for the Rust msi, docs/designs/msi-rust.md M0b): name -> object map over one of the
++ * package's lists (action.c). Chained, seeded hash; a collision only costs what the list scan it
++ * replaces costs. Entries point at the objects' own name strings. */
++struct name_map_entry
++{
++    struct name_map_entry *next;
++    const WCHAR *name;
++    void *obj;
++    UINT hash;
++    UINT seq;   /* insertion order = list order */
++};
++
++struct name_map
++{
++    struct name_map_entry **buckets;
++    UINT mask;
++    UINT count;
++    UINT seed;
++    BOOL nocase;  /* ASCII case fold; keeps every entry (duplicates too). Names with other characters
++                   * go to the spill list, which callers always walk too: _wcsicmp folds them by the
++                   * CRT locale, which may change, so they are never hashed */
++    struct name_map_entry *spill;
++    BOOL failed;  /* an allocation failed: callers scan their list */
++};
++
++extern void msi_name_map_add( struct name_map *map, const WCHAR *name, void *obj );
++extern BOOL msi_name_map_find( const struct name_map *map, const WCHAR *name, void **obj );
++extern BOOL msi_name_map_chain( const struct name_map *map, const WCHAR *name, UINT *hash,
++                                struct name_map_entry **chain );
++extern void msi_name_map_free( struct name_map *map );
++
+ typedef struct tagMSIPACKAGE
+ {
+     MSIOBJECTHDR hdr;
+@@ -416,6 +465,7 @@
+     struct list components;
+     struct list features;
+     struct list files;
++    struct name_map component_map, feature_map, file_map, file_nocase_map, folder_map; /* vmmate */
+     struct list filepatches;
+     struct list tempfiles;
+     struct list folders;
+@@ -795,6 +845,8 @@
+ extern UINT msi_string2id( const string_table *st, const WCHAR *data, int len, UINT *id );
+ extern VOID msi_destroy_stringtable( string_table *st );
+ extern const WCHAR *msi_string_lookup( const string_table *st, UINT id, int *len );
++extern BOOL msi_string_table_ambiguous( const string_table *st );
++extern UINT64 msi_string_table_generation( const string_table *st );
+ extern HRESULT msi_init_string_table( IStorage *stg );
+ extern string_table *msi_load_string_table( IStorage *stg, UINT *bytes_per_strref );
+ extern UINT msi_save_string_table( const string_table *st, IStorage *storage, UINT *bytes_per_strref );
+@@ -1059,6 +1111,8 @@
+ extern MSIFEATURE *msi_get_loaded_feature(MSIPACKAGE *package, const WCHAR *Feature);
+ extern MSIFILE *msi_get_loaded_file(MSIPACKAGE *package, const WCHAR *file);
+ extern MSIFOLDER *msi_get_loaded_folder(MSIPACKAGE *package, const WCHAR *dir);
++extern void msi_free_property_cache( MSIDATABASE *db );
++extern BOOL msi_table_generation( MSIDATABASE *db, const WCHAR *name, UINT64 *gen );
+ extern WCHAR *msi_create_temp_file(MSIDATABASE *db) __WINE_DEALLOC(free) __WINE_MALLOC;
+ extern void msi_free_action_script(MSIPACKAGE *package, UINT script);
+ extern WCHAR *msi_build_icon_path(MSIPACKAGE *, const WCHAR *) __WINE_DEALLOC(free) __WINE_MALLOC;
+--- a/dlls/msi/package.c
++++ b/dlls/msi/package.c
+@@ -142,6 +142,12 @@
+     struct list *item, *cursor;
+     int i;
+ 
++    msi_name_map_free( &package->component_map );
++    msi_name_map_free( &package->feature_map );
++    msi_name_map_free( &package->file_map );
++    msi_name_map_free( &package->file_nocase_map );
++    msi_name_map_free( &package->folder_map );
++
+     LIST_FOR_EACH_SAFE( item, cursor, &package->features )
+     {
+         MSIFEATURE *feature = LIST_ENTRY( item, MSIFEATURE, entry );
+@@ -2070,6 +2076,7 @@
+ 
+     if (value && len < 0) len = lstrlenW( value );
+ 
++    EnterCriticalSection( &db->cache_cs ); /* vmmate: atomic against other threads' property reads */
+     rc = msi_get_property( db, name, 0, &sz );
+     if (!value || (!*value && !len))
+     {
+@@ -2096,6 +2103,7 @@
+         MSI_ViewClose(view);
+         msiobj_release(&view->hdr);
+     }
++    LeaveCriticalSection( &db->cache_cs );
+     if (row) msiobj_release(&row->hdr);
+     return rc;
+ }
+@@ -2134,6 +2142,165 @@
+     return ret;
+ }
+ 
++/* vmmate (stopgap for the Rust msi, docs/designs/msi-rust.md M0b): property read cache. Every
++ * [Property], condition and directory resolution reads a property, each read an SQL query. Entries
++ * hold the query's answer (value, NULL value or no row) and are valid for one generation of the
++ * _Property table: any change to it (msi_set_property, a custom action's SQL, a transform) flushes
++ * the whole cache. Bounded; a hash collision costs a chain walk. */
++struct property_cache_entry
++{
++    struct property_cache_entry *next;
++    UINT hash;
++    BOOL found;     /* a row exists */
++    WCHAR *value;   /* NULL: NULL value (or no row) */
++    int len;
++    WCHAR name[1];
++};
++
++#define PROPERTY_CACHE_BUCKETS 1024
++#define PROPERTY_CACHE_MAX     8192
++
++struct property_cache
++{
++    UINT64 gen;         /* _Property's table generation */
++    UINT64 strings_gen; /* the string pool's (an id's text can change without a table change) */
++    UINT count;
++    UINT seed;
++    struct property_cache_entry *buckets[PROPERTY_CACHE_BUCKETS];
++};
++
++static void property_cache_flush( struct property_cache *cache )
++{
++    struct property_cache_entry *e, *next;
++    UINT i;
++
++    for (i = 0; i < PROPERTY_CACHE_BUCKETS; i++)
++    {
++        for (e = cache->buckets[i]; e; e = next)
++        {
++            next = e->next;
++            free( e->value );
++            free( e );
++        }
++        cache->buckets[i] = NULL;
++    }
++    cache->count = 0;
++}
++
++void msi_free_property_cache( MSIDATABASE *db )
++{
++    if (!db->property_cache) return;
++    property_cache_flush( db->property_cache );
++    free( db->property_cache );
++    db->property_cache = NULL;
++}
++
++static UINT property_cache_hash( const struct property_cache *cache, const WCHAR *name )
++{
++    UINT h = 2166136261u ^ cache->seed;
++
++    for (; *name; name++)
++    {
++        h ^= *name;
++        h *= 16777619u;
++    }
++    return h ^ (h >> 15);
++}
++
++/* the cache for the current _Property generation, flushed if it changed; NULL: do not cache */
++static struct property_cache *property_cache_get( MSIDATABASE *db )
++{
++    struct property_cache *cache = db->property_cache;
++    UINT64 gen, strings_gen = msi_string_table_generation( db->strings );
++
++    if (!msi_table_generation( db, L"_Property", &gen ))
++        return NULL;
++    if (!cache)
++    {
++        LARGE_INTEGER qpc;
++
++        if (!(cache = calloc( 1, sizeof(*cache) ))) return NULL;
++        QueryPerformanceCounter( &qpc );
++        cache->seed = (UINT)(ULONG_PTR)cache ^ GetTickCount() ^ qpc.LowPart ^ (GetCurrentThreadId() << 16);
++        cache->gen = gen;
++        cache->strings_gen = strings_gen;
++        db->property_cache = cache;
++    }
++    if (cache->gen != gen || cache->strings_gen != strings_gen)
++    {
++        property_cache_flush( cache );
++        cache->gen = gen;
++        cache->strings_gen = strings_gen;
++    }
++    return cache;
++}
++
++static BOOL property_cache_lookup( MSIDATABASE *db, const WCHAR *name, MSIRECORD **row )
++{
++    struct property_cache *cache = property_cache_get( db );
++    struct property_cache_entry *e;
++    UINT hash;
++
++    if (!cache) return FALSE;
++    hash = property_cache_hash( cache, name );
++    for (e = cache->buckets[hash % PROPERTY_CACHE_BUCKETS]; e; e = e->next)
++    {
++        if (e->hash != hash || wcscmp( e->name, name )) continue;
++        *row = NULL;
++        if (!e->found) return TRUE;
++        if (!(*row = MSI_CreateRecord( 1 ))) return FALSE;
++        if (e->value && msi_record_set_string( *row, 1, e->value, e->len ) != ERROR_SUCCESS)
++        {
++            msiobj_release( &(*row)->hdr );
++            *row = NULL;
++            return FALSE;
++        }
++        return TRUE;
++    }
++    return FALSE;
++}
++
++/* gen, strings_gen: the generations taken before the query; another thread's SQL (custom action SQL on
++ * an RPC thread does not take cache_cs) may have changed _Property since, then the answer is not stored */
++static void property_cache_store( MSIDATABASE *db, const WCHAR *name, MSIRECORD *row, UINT64 gen,
++                                  UINT64 strings_gen )
++{
++    struct property_cache *cache = property_cache_get( db );
++    struct property_cache_entry *e;
++    const WCHAR *value = NULL;
++    size_t name_len = wcslen( name );
++    int len = 0;
++
++    if (!cache || cache->gen != gen || cache->strings_gen != strings_gen) return;
++    if (row)
++    {
++        if (MSI_RecordGetFieldCount( row ) != 1) return;
++        value = msi_record_get_string( row, 1, &len );
++        if (!value && !MSI_RecordIsNull( row, 1 )) return; /* not a string: leave it to the query */
++    }
++    if (cache->count >= PROPERTY_CACHE_MAX) property_cache_flush( cache );
++    if (!(e = malloc( FIELD_OFFSET( struct property_cache_entry, name[name_len + 1] ) ))) return;
++    e->found = row != NULL;
++    e->value = NULL;
++    e->len = 0;
++    if (value)
++    {
++        if (len < 0 || !(e->value = malloc( ((size_t)len + 1) * sizeof(WCHAR) )))
++        {
++            free( e );
++            return;
++        }
++        memcpy( e->value, value, len * sizeof(WCHAR) );
++        e->value[len] = 0;
++        e->len = len;
++    }
++    memcpy( e->name, name, (name_len + 1) * sizeof(WCHAR) );
++    e->hash = property_cache_hash( cache, name );
++    e->next = cache->buckets[e->hash % PROPERTY_CACHE_BUCKETS];
++    cache->buckets[e->hash % PROPERTY_CACHE_BUCKETS] = e;
++    cache->count++;
++}
++
+ static MSIRECORD *get_property_row( MSIDATABASE *db, const WCHAR *name )
+ {
+     MSIRECORD *rec, *row = NULL;
+@@ -2182,20 +2349,39 @@
+         return row;
+     }
+ 
++    /* vmmate: the cache and the query under cache_cs: another thread may read (and so fill or flush
++     * the cache) or set a property at the same time */
++    EnterCriticalSection( &db->cache_cs );
++    if (property_cache_lookup( db, name, &row ))
++    {
++        LeaveCriticalSection( &db->cache_cs );
++        return row;
++    }
++
+     rec = MSI_CreateRecord(1);
+     if (!rec)
++    {
++        LeaveCriticalSection( &db->cache_cs );
+         return NULL;
++    }
+ 
+     MSI_RecordSetStringW(rec, 1, name);
+ 
+     r = MSI_DatabaseOpenViewW(db, L"SELECT `Value` FROM `_Property` WHERE `_Property`=?", &view);
+     if (r == ERROR_SUCCESS)
+     {
+-        MSI_ViewExecute(view, rec);
+-        MSI_ViewFetch(view, &row);
++        UINT fetch;
++        UINT64 gen, strings_gen = msi_string_table_generation( db->strings );
++        BOOL loaded = msi_table_generation( db, L"_Property", &gen ); /* the view loaded the table */
++
++        r = MSI_ViewExecute(view, rec);
++        fetch = MSI_ViewFetch(view, &row);
++        if (loaded && r == ERROR_SUCCESS && (fetch == ERROR_SUCCESS || fetch == ERROR_NO_MORE_ITEMS))
++            property_cache_store( db, name, row, gen, strings_gen );
+         MSI_ViewClose(view);
+         msiobj_release(&view->hdr);
+     }
++    LeaveCriticalSection( &db->cache_cs );
+     msiobj_release(&rec->hdr);
+     return row;
+ }
+--- a/dlls/msi/string.c
++++ b/dlls/msi/string.c
+@@ -56,8 +56,27 @@
+     UINT sortcount;
+     struct msistring *strings; /* an array of strings */
+     UINT *sorted;              /* index */
++    BOOL ambiguous;            /* vmmate: some text has two ids or an embedded NUL (see msi_string_table_ambiguous) */
++    LONG64 gen;                /* vmmate: changes when an id's text changes or disappears (msi_string_table_generation) */
++    /* vmmate: a leaf lock (nothing is taken while it is held; below cache_cs > object_cs > index_cs, see
++     * msipriv.h). An async custom action's MsiSetProperty on the RPC thread adds strings while the
++     * install thread looks them up: growth reallocs strings and sorted, inserts memmove sorted. Exclusive
++     * in msi_add_string and add_string (so st_find_free_entry, set_st_entry, insert_string_sorted), shared
++     * in msi_string2id, msi_string_lookup and msi_string_table_ambiguous. Text is never freed before the
++     * table (a reused slot keeps the old buffer allocated, as in Wine), so a looked-up pointer stays valid
++     * after the lock is released. Not covered: msi_save_string_table racing a writer (commit). */
++    SRWLOCK lock;
+ };
+ 
++static inline void st_lock_shared( const string_table *st ) { AcquireSRWLockShared( (SRWLOCK *)&st->lock ); }
++static inline void st_unlock_shared( const string_table *st ) { ReleaseSRWLockShared( (SRWLOCK *)&st->lock ); }
++
++/* vmmate: the generation moves under the exclusive lock; atomic too, since msi_string_table_generation
++ * reads it without the lock (a torn or lost increment could revalidate a stale property cache) */
++static inline void st_bump_gen( string_table *st ) { InterlockedIncrement64( &st->gen ); }
++
++static UINT string2id_nolock( const string_table *st, const WCHAR *str, int len, UINT *id );
++
+ static BOOL validate_codepage( UINT codepage )
+ {
+     if (codepage != CP_ACP && !IsValidCodePage( codepage ))
+@@ -100,6 +119,9 @@
+     st->freeslot = 1;
+     st->codepage = codepage;
+     st->sortcount = 0;
++    st->ambiguous = FALSE;
++    st->gen = 0;
++    InitializeSRWLock( &st->lock );
+ 
+     return st;
+ }
+@@ -198,7 +220,10 @@
+ 
+     i = find_insert_index( st, string_id );
+     if (i == -1)
++    {
++        st->ambiguous = TRUE; /* the same text under a second id (a loaded pool can hold duplicates) */
+         return;
++    }
+ 
+     memmove( &st->sorted[i] + 1, &st->sorted[i], (st->sortcount - i) * sizeof(UINT) );
+     st->sorted[i] = string_id;
+@@ -219,6 +244,24 @@
+         st->strings[n].nonpersistent_refcount = refcount;
+     }
+ 
++    /* vmmate: a reused slot (refcount 0, e.g. an unreferenced string of a loaded pool) keeps its old
++     * sorted entry, which would point at the new text out of order; drop it before the new insert */
++    if (st->strings[n].data)
++    {
++        UINT i;
++        st_bump_gen( st );
++        for (i = 0; i < st->sortcount; i++)
++        {
++            if (st->sorted[i] != n) continue;
++            memmove( &st->sorted[i], &st->sorted[i + 1], (st->sortcount - i - 1) * sizeof(UINT) );
++            st->sortcount--;
++            break;
++        }
++    }
++    /* text with an embedded NUL compares equal (wcscmp) to its prefix under a different id */
++    if (wcslen( str ) != len)
++        st->ambiguous = TRUE;
++
+     st->strings[n].data = str;
+     st->strings[n].len  = len;
+ 
+@@ -249,12 +292,13 @@
+         return ERROR_NOT_ENOUGH_MEMORY;
+     MultiByteToWideChar( st->codepage, 0, buffer, -1, str, sz );
+ 
+-    r = msi_string2id( st, str, sz - 1, id );
++    r = string2id_nolock( st, str, sz - 1, id ); /* add_string holds the lock exclusively */
+     free( str );
+     return r;
+ }
+ 
+-static int add_string( string_table *st, UINT n, const char *data, UINT len, USHORT refcount, BOOL persistent )
++static int add_string_nolock( string_table *st, UINT n, const char *data, UINT len, USHORT refcount,
++                              BOOL persistent )
+ {
+     LPWSTR str;
+     int sz;
+@@ -275,6 +319,8 @@
+                 st->strings[n].persistent_refcount += refcount;
+             else
+                 st->strings[n].nonpersistent_refcount += refcount;
++            if (!st->strings[n].persistent_refcount && !st->strings[n].nonpersistent_refcount)
++                st_bump_gen( st ); /* a 16-bit count wrapped: msi_string_lookup no longer returns the text */
+             return n;
+         }
+         n = st_find_free_entry( st );
+@@ -300,7 +346,17 @@
+     return n;
+ }
+ 
+-int msi_add_string( string_table *st, const WCHAR *data, int len, BOOL persistent )
++static int add_string( string_table *st, UINT n, const char *data, UINT len, USHORT refcount, BOOL persistent )
++{
++    int ret;
++
++    AcquireSRWLockExclusive( &st->lock );
++    ret = add_string_nolock( st, n, data, len, refcount, persistent );
++    ReleaseSRWLockExclusive( &st->lock );
++    return ret;
++}
++
++static int add_string_w_nolock( string_table *st, const WCHAR *data, int len, BOOL persistent )
+ {
+     UINT n;
+     LPWSTR str;
+@@ -313,12 +369,14 @@
+     if( !data[0] && !len )
+         return 0;
+ 
+-    if (msi_string2id( st, data, len, &n) == ERROR_SUCCESS )
++    if (string2id_nolock( st, data, len, &n) == ERROR_SUCCESS )
+     {
+         if (persistent)
+             st->strings[n].persistent_refcount++;
+         else
+             st->strings[n].nonpersistent_refcount++;
++        if (!st->strings[n].persistent_refcount && !st->strings[n].nonpersistent_refcount)
++            st_bump_gen( st ); /* a 16-bit count wrapped: msi_string_lookup no longer returns the text */
+         return n;
+     }
+ 
+@@ -339,23 +397,55 @@
+     return n;
+ }
+ 
++int msi_add_string( string_table *st, const WCHAR *data, int len, BOOL persistent )
++{
++    int ret;
++
++    AcquireSRWLockExclusive( &st->lock );
++    ret = add_string_w_nolock( st, data, len, persistent );
++    ReleaseSRWLockExclusive( &st->lock );
++    return ret;
++}
++
++/* vmmate: TRUE unless string ids are canonical, i.e. two strings compare equal with wcscmp exactly
++ * when their ids are equal (every live text has one id, in the sorted index, and no embedded NUL).
++ * WHERE equality seeks by string id rely on it (where.c). */
++BOOL msi_string_table_ambiguous( const string_table *st )
++{
++    BOOL ret;
++
++    st_lock_shared( st );
++    ret = st->ambiguous;
++    st_unlock_shared( st );
++    return ret;
++}
++
++/* vmmate: changes whenever the text msi_string_lookup returns for some id changes (package.c's
++ * property cache stamps it beside the _Property table's generation) */
++UINT64 msi_string_table_generation( const string_table *st )
++{
++    return InterlockedCompareExchange64( (LONG64 *)&st->gen, 0, 0 ); /* an atomic read, also on i386 */
++}
++
+ /* find the string identified by an id - return null if there's none */
+ const WCHAR *msi_string_lookup( const string_table *st, UINT id, int *len )
+ {
++    const WCHAR *ret = NULL;
++
+     if( id == 0 )
+     {
+         if (len) *len = 0;
+         return L"";
+     }
+-    if( id >= st->maxcount )
+-        return NULL;
+-
+-    if( id && !st->strings[id].persistent_refcount && !st->strings[id].nonpersistent_refcount)
+-        return NULL;
+-
+-    if (len) *len = st->strings[id].len;
+-
+-    return st->strings[id].data;
++    st_lock_shared( st ); /* vmmate: strings may be reallocated by another thread's msi_add_string */
++    if( id < st->maxcount &&
++        (st->strings[id].persistent_refcount || st->strings[id].nonpersistent_refcount) )
++    {
++        if (len) *len = st->strings[id].len;
++        ret = st->strings[id].data;
++    }
++    st_unlock_shared( st );
++    return ret;
+ }
+ 
+ /*
+@@ -397,7 +487,7 @@
+  *  [in] str        - string to find in the string table
+  *  [out] id        - id of the string, if found
+  */
+-UINT msi_string2id( const string_table *st, const WCHAR *str, int len, UINT *id )
++static UINT string2id_nolock( const string_table *st, const WCHAR *str, int len, UINT *id )
+ {
+     int i, c, low = 0, high = st->sortcount - 1;
+ 
+@@ -421,6 +511,16 @@
+     return ERROR_INVALID_PARAMETER;
+ }
+ 
++UINT msi_string2id( const string_table *st, const WCHAR *str, int len, UINT *id )
++{
++    UINT r;
++
++    st_lock_shared( st ); /* vmmate: sorted may be memmoved or reallocated by another thread */
++    r = string2id_nolock( st, str, len, id );
++    st_unlock_shared( st );
++    return r;
++}
++
+ static void string_totalsize( const string_table *st, UINT *datasize, UINT *poolsize )
+ {
+     UINT i, len, holesize;
+--- a/dlls/msi/table.c
++++ b/dlls/msi/table.c
+@@ -57,8 +57,26 @@
+     struct column_hash_entry **hash_table;
+ };
+ 
++/* vmmate (stopgap for the Rust msi, docs/designs/msi-rust.md M0b): a sorted (value << 32 | row) array
++ * per queried column, so WHERE `col` = constant seeks instead of scanning every row. Binary search, no
++ * hashing: package-controlled values cannot degrade it. Valid for one table generation only. */
++struct column_index
++{
++    UINT64 gen;        /* MSITABLE.gen it was built (or counted) for */
++    UINT rows;         /* MSITABLE.row_count at that time */
++    UINT lookups;      /* lookups in this generation (scans before the build, seeks after) */
++    UINT threshold;    /* lookups of one generation before it is built: starts at 2, doubles (to 64)
++                        * when a build was not used that often before the table changed again, so a
++                        * column modified between every few queries goes back to plain scans */
++    BOOL built;
++    UINT64 *entries;   /* rows entries, ascending */
++};
++
+ struct tagMSITABLE
+ {
++    UINT64 gen;        /* vmmate: changes on every modification of data, rows or columns */
++    UINT index_count;
++    struct column_index *index; /* index_count entries, by column - 1 */
+     BYTE **data;
+     BOOL *data_persistent;
+     UINT row_count;
+@@ -361,9 +379,33 @@
+     for (i = 0; i < count; i++) free( colinfo[i].hash_table );
+ }
+ 
++static LONG64 table_gen_counter;
++
++/* vmmate: a new generation from one process-wide counter, so a stamp never matches a freed and
++ * reloaded table either (package.c's property cache keys on it) */
++static void table_changed( MSITABLE *table )
++{
++    /* an atomic store: msi_table_generation reads it without a lock (no torn value on i386); every
++     * value is new, so two racing stores in either order still never match an earlier stamp */
++    LONG64 gen = InterlockedIncrement64( &table_gen_counter ), old;
++
++    do old = table->gen;
++    while (InterlockedCompareExchange64( (LONG64 *)&table->gen, gen, old ) != old);
++}
++
++static void table_init_index( MSITABLE *table )
++{
++    table->index_count = 0;
++    table->index = NULL;
++    table_changed( table );
++}
++
+ static void free_table( MSITABLE *table )
+ {
+     UINT i;
++    for( i=0; i<table->index_count; i++ )
++        free( table->index[i].entries );
++    free( table->index );
+     for( i=0; i<table->row_count; i++ )
+         free( table->data[i] );
+     free( table->data );
+@@ -491,6 +533,16 @@
+     return NULL;
+ }
+ 
++/* vmmate: the generation of a loaded table; FALSE when it is not loaded */
++BOOL msi_table_generation( MSIDATABASE *db, const WCHAR *name, UINT64 *gen )
++{
++    MSITABLE *t = find_cached_table( db, name );
++
++    if (!t) return FALSE;
++    *gen = InterlockedCompareExchange64( (LONG64 *)&t->gen, 0, 0 );
++    return TRUE;
++}
++
+ static void table_calc_column_offsets( MSIDATABASE *db, struct column_info *colinfo, DWORD count )
+ {
+     DWORD i;
+@@ -596,6 +648,7 @@
+     table->colinfo = NULL;
+     table->col_count = 0;
+     table->persistent = MSICONDITION_TRUE;
++    table_init_index( table );
+     lstrcpyW( table->name, name );
+ 
+     if (!wcscmp( name, L"_Tables" ) || !wcscmp( name, L"_Columns" ))
+@@ -732,6 +785,7 @@
+     table->colinfo = NULL;
+     table->col_count = 0;
+     table->persistent = persistent;
++    table_init_index( table );
+     lstrcpyW( table->name, name );
+ 
+     if( hold )
+@@ -939,6 +993,7 @@
+     UINT n;
+ 
+     if (!(table = find_cached_table( db, name ))) return;
++    table_changed( table );
+     old_count = table->col_count;
+     free_colinfo( table->colinfo, table->col_count );
+     free( table->colinfo );
+@@ -1178,6 +1233,7 @@
+ 
+     free( tv->columns[col-1].hash_table );
+     tv->columns[col-1].hash_table = NULL;
++    table_changed( tv->table );
+ 
+     n = bytes_per_column( tv->db, &tv->columns[col - 1], LONG_STR_BYTES );
+     if ( n != 2 && n != 3 && n != 4 )
+@@ -1189,6 +1245,7 @@
+     offset = tv->columns[col-1].offset;
+     for ( i = 0; i < n; i++ )
+         tv->table->data[row][offset + i] = (val >> i * 8) & 0xff;
++    table_changed( tv->table ); /* vmmate: and after, so a read that overlapped the write is not cached */
+ 
+     return ERROR_SUCCESS;
+ }
+@@ -1527,6 +1584,7 @@
+     (*data_persist_ptr)[*row_count] = !temporary;
+ 
+     (*row_count)++;
++    table_changed( tv->table );
+ 
+     return ERROR_SUCCESS;
+ }
+@@ -1774,6 +1832,7 @@
+ 
+     num_rows = tv->table->row_count;
+     tv->table->row_count--;
++    table_changed( tv->table );
+ 
+     /* reset the hash tables */
+     for (i = 0; i < tv->num_cols; i++)
+@@ -1789,6 +1848,7 @@
+     }
+ 
+     free(tv->table->data[num_rows - 1]);
++    table_changed( tv->table ); /* vmmate: and after the move (see table_set_bytes) */
+ 
+     return ERROR_SUCCESS;
+ }
+@@ -1964,11 +2024,13 @@
+     if (tv->table->colinfo[number-1].type & MSITYPE_TEMPORARY)
+     {
+         UINT size = tv->table->colinfo[number-1].offset;
++        table_changed( tv->table );
+         tv->table->col_count--;
+         tv->table->colinfo = realloc(tv->table->colinfo, sizeof(*tv->table->colinfo) * tv->table->col_count);
+ 
+         for (row = 0; row < tv->table->row_count; row++)
+             tv->table->data[row] = realloc(tv->table->data[row], size);
++        table_changed( tv->table ); /* vmmate: and after (see table_set_bytes) */
+         return ERROR_SUCCESS;
+     }
+ 
+@@ -2064,6 +2126,7 @@
+     if (!colinfo)
+         return ERROR_OUTOFMEMORY;
+     tv->table->colinfo = colinfo;
++    table_changed( tv->table );
+ 
+     r = msi_string2id( tv->db->strings, tv->name, -1, &table_id );
+     if (r != ERROR_SUCCESS)
+@@ -2182,6 +2245,112 @@
+     return r;
+ }
+ 
++static int __cdecl compare_index_entry( const void *a, const void *b )
++{
++    UINT64 l = *(const UINT64 *)a, r = *(const UINT64 *)b;
++    return l < r ? -1 : l > r;
++}
++
++/* called with db->index_cs held: the index is built, rebuilt and searched by one thread at a time;
++ * nothing in here takes another lock (index_cs is a leaf, see msipriv.h) */
++static UINT find_matching_rows( struct table_view *tv, UINT col, UINT val, UINT *buf, UINT buf_size,
++                                UINT **rows, UINT *count )
++{
++    MSITABLE *t = tv->table;
++    struct column_index *idx;
++    UINT64 key = (UINT64)val << 32, gen;
++    UINT n, offset, i, lo, hi;
++
++    /* only a view on the table's current layout (not a transform view, not one opened before
++     * ALTER TABLE) */
++    if (!t || !col || col > tv->num_cols || tv->columns != t->colinfo || tv->num_cols != t->col_count)
++        return ERROR_CALL_NOT_IMPLEMENTED;
++    offset = tv->columns[col - 1].offset;
++    n = bytes_per_column( tv->db, &tv->columns[col - 1], LONG_STR_BYTES );
++    if ((n != 2 && n != 3 && n != 4) || offset >= tv->row_size)
++        return ERROR_CALL_NOT_IMPLEMENTED;
++
++    /* read once (atomic, also on i386): the index is stamped with the generation it was checked against */
++    gen = InterlockedCompareExchange64( (LONG64 *)&t->gen, 0, 0 );
++    if (t->index_count < t->col_count)
++    {
++        struct column_index *p;
++        if ((SIZE_T)t->col_count * sizeof(*p) / sizeof(*p) != t->col_count ||
++            !(p = realloc( t->index, (SIZE_T)t->col_count * sizeof(*p) )))
++            return ERROR_CALL_NOT_IMPLEMENTED;
++        memset( p + t->index_count, 0, (t->col_count - t->index_count) * sizeof(*p) );
++        for (i = t->index_count; i < t->col_count; i++)
++        {
++            p[i].gen = gen - 1;
++            p[i].threshold = 2;
++        }
++        t->index = p;
++        t->index_count = t->col_count;
++    }
++    idx = &t->index[col - 1];
++    if (idx->gen != gen || idx->rows != t->row_count)
++    {
++        if (idx->built && idx->lookups < idx->threshold && idx->threshold < 64)
++            idx->threshold *= 2;
++        else if (idx->built && idx->lookups >= 4 * idx->threshold && idx->threshold > 2)
++            idx->threshold /= 2;
++        free( idx->entries );
++        idx->entries = NULL;
++        idx->built = FALSE;
++        idx->lookups = 0;
++        idx->gen = gen;
++        idx->rows = t->row_count;
++    }
++    if (!idx->built)
++    {
++        if (++idx->lookups < idx->threshold)
++            return ERROR_CALL_NOT_IMPLEMENTED;
++        idx->lookups = 0;
++        if (t->row_count)
++        {
++            if ((SIZE_T)t->row_count * sizeof(UINT64) / sizeof(UINT64) != t->row_count ||
++                !(idx->entries = malloc( t->row_count * sizeof(UINT64) )))
++                return ERROR_CALL_NOT_IMPLEMENTED;
++            for (i = 0; i < t->row_count; i++)
++                idx->entries[i] = (UINT64)read_table_int( t->data, i, offset, n ) << 32 | i;
++            qsort( idx->entries, t->row_count, sizeof(UINT64), compare_index_entry );
++        }
++        idx->built = TRUE;
++    }
++
++    idx->lookups++;
++    /* lower bound of key, then the run of entries with this value (rows ascending) */
++    lo = 0;
++    hi = idx->rows;
++    while (lo < hi)
++    {
++        UINT mid = lo + (hi - lo) / 2;
++        if (idx->entries[mid] < key) lo = mid + 1;
++        else hi = mid;
++    }
++    hi = lo;
++    while (hi < idx->rows && (UINT)(idx->entries[hi] >> 32) == val) hi++;
++    /* copied out: once index_cs is released another thread may rebuild (and free) the array */
++    *rows = buf;
++    if (hi - lo > buf_size && !(*rows = malloc( (SIZE_T)(hi - lo) * sizeof(UINT) )))
++        return ERROR_CALL_NOT_IMPLEMENTED;
++    for (i = lo; i < hi; i++) (*rows)[i - lo] = (UINT)idx->entries[i];
++    *count = hi - lo;
++    return ERROR_SUCCESS;
++}
++
++static UINT TABLE_find_matching_rows( struct tagMSIVIEW *view, UINT col, UINT val, UINT *buf, UINT buf_size,
++                                      UINT **rows, UINT *count )
++{
++    struct table_view *tv = (struct table_view *)view;
++    UINT r;
++
++    EnterCriticalSection( &tv->db->index_cs );
++    r = find_matching_rows( tv, col, val, buf, buf_size, rows, count );
++    LeaveCriticalSection( &tv->db->index_cs );
++    return r;
++}
++
+ static const MSIVIEWOPS table_ops =
+ {
+     TABLE_fetch_int,
+@@ -2203,6 +2372,7 @@
+     TABLE_add_column,
+     NULL,
+     TABLE_drop,
++    TABLE_find_matching_rows,
+ };
+ 
+ UINT TABLE_CreateView( MSIDATABASE *db, LPCWSTR name, MSIVIEW **view )
+--- a/dlls/msi/tests/db.c
++++ b/dlls/msi/tests/db.c
+@@ -9365,6 +9365,292 @@
+     DeleteFileA(msifile);
+ }
+ 
++/* vmmate: WHERE equality seeks (where.c, table.c) against the scan. Each condition runs four times
++ * (the column index is built on a repeated lookup) and once with a top-level "OR `Key` IS NULL", which
++ * is never true and keeps the query on the scan; both must return the same rows in the same order. */
++static UINT seek_collect( MSIHANDLE hdb, const char *query, MSIHANDLE hparam, char *out, size_t size )
++{
++    MSIHANDLE hview, hrec;
++    char buf[64];
++    DWORD sz;
++    UINT r, n = 0;
++
++    out[0] = 0;
++    r = MsiDatabaseOpenViewA( hdb, query, &hview );
++    if (r != ERROR_SUCCESS) return ~0u;
++    r = MsiViewExecute( hview, hparam );
++    if (r != ERROR_SUCCESS)
++    {
++        MsiCloseHandle( hview );
++        return ~0u;
++    }
++    while (MsiViewFetch( hview, &hrec ) == ERROR_SUCCESS)
++    {
++        sz = sizeof(buf);
++        MsiRecordGetStringA( hrec, 1, buf, &sz );
++        if (strlen( out ) + strlen( buf ) + 2 < size)
++        {
++            strcat( out, buf );
++            strcat( out, "," );
++        }
++        MsiCloseHandle( hrec );
++        n++;
++    }
++    MsiViewClose( hview );
++    MsiCloseHandle( hview );
++    return n;
++}
++
++static void seek_check_( MSIHANDLE hdb, const char *where, MSIHANDLE hparam, int expect, int line )
++{
++    static char a[16384], b[16384], first[16384];
++    char query[512];
++    UINT n, m, i;
++
++    sprintf( query, "SELECT `Key` FROM `Seek` WHERE %s", where );
++    for (i = 0; i < 4; i++)
++    {
++        n = seek_collect( hdb, query, hparam, a, sizeof(a) );
++        if (!i) strcpy( first, a );
++        else ok_(__FILE__, line)( !strcmp( a, first ), "%s: run %u differs: %s vs %s\n", where, i, a, first );
++    }
++    sprintf( query, "SELECT `Key` FROM `Seek` WHERE ( %s ) OR `Key` IS NULL", where );
++    m = seek_collect( hdb, query, hparam, b, sizeof(b) );
++    ok_(__FILE__, line)( n == m && !strcmp( a, b ), "%s: seek %u rows (%s), scan %u rows (%s)\n", where, n, a, m, b );
++    if (expect >= 0)
++        ok_(__FILE__, line)( n == expect, "%s: got %u rows, expected %d\n", where, n, expect );
++}
++#define seek_check(a, b, c, d) seek_check_(a, b, c, d, __LINE__)
++
++static void test_where_seek(void)
++{
++    MSIHANDLE hdb, hrec;
++    char query[256];
++    int i, g3 = 0;
++    UINT r;
++
++    hdb = create_db();
++    ok( hdb, "failed to create db\n" );
++    r = run_query( hdb, 0, "CREATE TABLE `Seek` ( `Key` CHAR(32) NOT NULL, `Num` SHORT, `Big` LONG, "
++                   "`Grp` CHAR(16) PRIMARY KEY `Key`)" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    for (i = 0; i < 300; i++)
++    {
++        int big = i == 7 ? 2147483647 : i == 8 ? -2147483647 : i * 100000 - 10000000;
++        if (i % 11)
++            sprintf( query, "INSERT INTO `Seek` ( `Key`, `Num`, `Big`, `Grp` ) VALUES ( 'k%d', %d, %d, 'g%d' )",
++                     i, i % 7 - 3, big, i % 5 );
++        else
++            sprintf( query, "INSERT INTO `Seek` ( `Key`, `Num`, `Big` ) VALUES ( 'k%d', %d, %d )", i, i % 7 - 3, big );
++        r = run_query( hdb, 0, query );
++        ok( r == ERROR_SUCCESS, "insert %d: got %u\n", i, r );
++        if (i % 11 && i % 5 == 3) g3++;
++    }
++
++    seek_check( hdb, "`Key` = 'k17'", 0, 1 );
++    seek_check( hdb, "`Key` = 'nope'", 0, 0 );
++    seek_check( hdb, "`Grp` = 'g3'", 0, g3 );
++    seek_check( hdb, "`Num` = -3", 0, -1 );
++    seek_check( hdb, "`Num` = 3", 0, -1 );
++    seek_check( hdb, "`Big` = 2147483647", 0, 1 );
++    seek_check( hdb, "`Big` = -2147483647", 0, 1 );
++    seek_check( hdb, "`Grp` = 'g3' AND `Num` = 1", 0, -1 );
++    seek_check( hdb, "`Grp` = 'g3' AND `Key` <> 'k3'", 0, g3 - 1 );
++    seek_check( hdb, "`Grp` IS NULL", 0, -1 );
++    seek_check( hdb, "`Grp` = 'g1' OR `Num` = 2", 0, -1 );
++
++    hrec = MsiCreateRecord( 2 );
++    MsiRecordSetStringA( hrec, 1, "g2" );
++    MsiRecordSetInteger( hrec, 2, 1 );
++    seek_check( hdb, "`Grp` = ? AND `Num` = ?", hrec, -1 );
++    MsiRecordSetInteger( hrec, 1, -1 );
++    MsiRecordSetStringA( hrec, 2, "g1" );
++    /* the first wildcard is inside the OR, the second one is the seek's constant */
++    seek_check( hdb, "( `Num` = 2 OR `Num` = ? ) AND `Grp` = ?", hrec, -1 );
++    MsiRecordSetInteger( hrec, 1, 2147483647 );
++    MsiRecordSetStringA( hrec, 2, "k7" );
++    seek_check( hdb, "`Big` = ? AND `Key` = ?", hrec, 1 );
++    MsiRecordSetStringA( hrec, 1, "" );
++    seek_check( hdb, "`Key` = ?", hrec, 0 );
++    MsiCloseHandle( hrec );
++
++    /* every kind of change between lookups */
++    r = run_query( hdb, 0, "UPDATE `Seek` SET `Grp` = 'g3' WHERE `Key` = 'k1'" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    seek_check( hdb, "`Grp` = 'g3'", 0, g3 + 1 );
++    r = run_query( hdb, 0, "INSERT INTO `Seek` ( `Key`, `Num`, `Big`, `Grp` ) VALUES ( 'k1000', 1, 5, 'g3' )" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    seek_check( hdb, "`Grp` = 'g3'", 0, g3 + 2 );
++    seek_check( hdb, "`Key` = 'k1000'", 0, 1 );
++    r = run_query( hdb, 0, "DELETE FROM `Seek` WHERE `Key` = 'k3'" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    seek_check( hdb, "`Grp` = 'g3'", 0, g3 + 1 );
++    seek_check( hdb, "`Key` = 'k3'", 0, 0 );
++    r = run_query( hdb, 0, "ALTER TABLE `Seek` ADD `Extra` SHORT" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    r = run_query( hdb, 0, "UPDATE `Seek` SET `Extra` = 4 WHERE `Grp` = 'g3'" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    seek_check( hdb, "`Extra` = 4", 0, g3 + 1 );
++    seek_check( hdb, "`Grp` = 'g3'", 0, g3 + 1 );
++    /* alternate changes and lookups (the index is rebuilt or skipped, never stale) */
++    for (i = 0; i < 20; i++)
++    {
++        sprintf( query, "UPDATE `Seek` SET `Num` = 5 WHERE `Key` = 'k%d'", 100 + i );
++        r = run_query( hdb, 0, query );
++        ok( r == ERROR_SUCCESS, "got %u\n", r );
++        seek_check( hdb, "`Num` = 5", 0, i + 1 );
++    }
++
++    MsiCloseHandle( hdb );
++    DeleteFileA( msifile );
++}
++
++/* vmmate: a transform applied at run time changes rows under an index built before it (the
++ * transform of test_try_transform: MOO row 1 gets OOO 'c', row 3 is deleted) */
++static void moo_check_( MSIHANDLE hdb, const char *where, const char *expect, int line )
++{
++    char query[256], a[256], b[256];
++    UINT i;
++
++    for (i = 0; i < 4; i++)
++    {
++        sprintf( query, "SELECT `NOO` FROM `MOO` WHERE %s", where );
++        seek_collect( hdb, query, 0, a, sizeof(a) );
++        ok_(__FILE__, line)( !strcmp( a, expect ), "%s: run %u got %s, expected %s\n", where, i, a, expect );
++    }
++    sprintf( query, "SELECT `NOO` FROM `MOO` WHERE ( %s ) OR `OOO` IS NULL", where );
++    seek_collect( hdb, query, 0, b, sizeof(b) );
++    ok_(__FILE__, line)( !strcmp( b, expect ), "%s: scan got %s, expected %s\n", where, b, expect );
++}
++#define moo_check(a, b, c) moo_check_(a, b, c, __LINE__)
++
++static void test_where_seek_transform(void)
++{
++    MSIHANDLE hdb, hrec;
++    UINT r;
++
++    DeleteFileA( msifile );
++    DeleteFileA( mstfile );
++    hdb = create_package_db( msifileW );
++    r = run_query( hdb, 0, "CREATE TABLE `MOO` ( `NOO` SHORT NOT NULL, `OOO` CHAR(255) PRIMARY KEY `NOO`)" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    r = run_query( hdb, 0, "INSERT INTO `MOO` ( `NOO`, `OOO` ) VALUES ( 1, 'a' )" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    r = run_query( hdb, 0, "INSERT INTO `MOO` ( `NOO`, `OOO` ) VALUES ( 2, 'b' )" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    r = run_query( hdb, 0, "INSERT INTO `MOO` ( `NOO`, `OOO` ) VALUES ( 3, 'c' )" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    r = run_query( hdb, 0, "CREATE TABLE `BINARY` ( `ID` SHORT NOT NULL, `BLOB` OBJECT PRIMARY KEY `ID`)" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    hrec = MsiCreateRecord( 2 );
++    MsiRecordSetInteger( hrec, 1, 2 );
++    write_file( "testdata.bin", "lamyon", 6 );
++    MsiRecordSetStreamA( hrec, 2, "testdata.bin" );
++    r = run_query( hdb, hrec, "INSERT INTO `BINARY` ( `ID`, `BLOB` ) VALUES ( ?, ? )" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    MsiCloseHandle( hrec );
++    r = MsiDatabaseCommit( hdb );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    MsiCloseHandle( hdb );
++    DeleteFileA( "testdata.bin" );
++    generate_transform_manual();
++
++    r = MsiOpenDatabaseW( msifileW, MSIDBOPEN_DIRECT, &hdb );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    moo_check( hdb, "`OOO` = 'c'", "3," );
++    moo_check( hdb, "`NOO` = 3", "3," );
++    moo_check( hdb, "`NOO` = 1", "1," );
++
++    r = MsiDatabaseApplyTransformA( hdb, mstfile, 0 );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    moo_check( hdb, "`OOO` = 'c'", "1," );
++    moo_check( hdb, "`NOO` = 3", "" );
++    moo_check( hdb, "`NOO` = 1", "1," );
++    moo_check( hdb, "`OOO` = 'a'", "" );
++    moo_check( hdb, "`NOO` = 2", "2," );
++
++    MsiCloseHandle( hdb );
++    DeleteFileA( msifile );
++    DeleteFileA( mstfile );
++}
++
++/* vmmate: a loaded string pool may hold the same text under two ids (written by another tool); a
++ * seek by string id would miss the second one's rows, so it must fall back to the scan */
++static void test_where_seek_duplicate_strings(void)
++{
++    static const WCHAR stringdata[] = {0x4840, 0x3f3f, 0x4577, 0x446c, 0x3b6a, 0x45e4, 0x4824, 0}; /* _StringData */
++    MSIHANDLE hdb;
++    IStorage *stg = NULL;
++    IStream *stm = NULL;
++    static char data[8192];
++    LARGE_INTEGER pos;
++    ULONG read, written;
++    char *p, *q;
++    HRESULT hr;
++    UINT r;
++
++    hdb = create_db();
++    ok( hdb, "failed to create db\n" );
++    r = run_query( hdb, 0, "CREATE TABLE `Seek` ( `Key` CHAR(32) NOT NULL, `Grp` CHAR(16) PRIMARY KEY `Key`)" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    r = run_query( hdb, 0, "INSERT INTO `Seek` ( `Key`, `Grp` ) VALUES ( 'k0', 'dupAAA' )" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    r = run_query( hdb, 0, "INSERT INTO `Seek` ( `Key`, `Grp` ) VALUES ( 'k1', 'dupBBB' )" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    r = run_query( hdb, 0, "INSERT INTO `Seek` ( `Key`, `Grp` ) VALUES ( 'k2', 'other' )" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    r = MsiDatabaseCommit( hdb );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    MsiCloseHandle( hdb );
++
++    /* rewrite the second text into the first one: two ids, one text */
++    hr = StgOpenStorage( msifileW, NULL, STGM_DIRECT | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, NULL, 0, &stg );
++    ok( hr == S_OK, "got %#lx\n", hr );
++    if (hr != S_OK) return;
++    hr = IStorage_OpenStream( stg, stringdata, NULL, STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, &stm );
++    ok( hr == S_OK, "got %#lx\n", hr );
++    if (hr != S_OK)
++    {
++        IStorage_Release( stg );
++        return;
++    }
++    read = 0;
++    hr = IStream_Read( stm, data, sizeof(data) - 1, &read );
++    ok( hr == S_OK, "got %#lx\n", hr );
++    data[read] = 0;
++    p = NULL;
++    for (q = data; q + 6 <= data + read; q++)
++    {
++        if (memcmp( q, "dupBBB", 6 )) continue;
++        ok( !p, "dupBBB twice\n" );
++        p = q;
++    }
++    ok( p != NULL, "dupBBB not found\n" );
++    if (p)
++    {
++        pos.QuadPart = p - data;
++        hr = IStream_Seek( stm, pos, STREAM_SEEK_SET, NULL );
++        ok( hr == S_OK, "got %#lx\n", hr );
++        hr = IStream_Write( stm, "dupAAA", 6, &written );
++        ok( hr == S_OK && written == 6, "got %#lx %lu\n", hr, written );
++    }
++    IStream_Release( stm );
++    IStorage_Release( stg );
++    if (!p)
++    {
++        DeleteFileA( msifile );
++        return; /* failed above */
++    }
++
++    r = MsiOpenDatabaseW( msifileW, MSIDBOPEN_READONLY, &hdb );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    seek_check( hdb, "`Grp` = 'dupAAA'", 0, 2 );
++    seek_check( hdb, "`Grp` = 'dupBBB'", 0, 0 );
++    seek_check( hdb, "`Key` = 'k2'", 0, 1 );
++    MsiCloseHandle( hdb );
++    DeleteFileA( msifile );
++}
++
+ START_TEST(db)
+ {
+     test_msidatabase();
+@@ -9425,4 +9711,7 @@
+     test_viewmodify_insert();
+     test_view_get_error();
+     test_viewfetch_wraparound();
++    test_where_seek();
++    test_where_seek_transform();
++    test_where_seek_duplicate_strings();
+ }
+--- a/dlls/msi/tests/package.c
++++ b/dlls/msi/tests/package.c
+@@ -9544,6 +9544,294 @@
+     DeleteFileA("forcecodepage.idt");
+ }
+ 
++/* vmmate: the property read cache (package.c) follows every kind of change to _Property */
++static void check_prop_( MSIHANDLE hpkg, const char *name, const char *expect, int line )
++{
++    char buf[64];
++    DWORD sz;
++    UINT r, i;
++
++    for (i = 0; i < 3; i++)
++    {
++        sz = sizeof(buf);
++        buf[0] = 'x';
++        buf[1] = 0;
++        r = MsiGetPropertyA( hpkg, name, buf, &sz );
++        ok_(__FILE__, line)( r == ERROR_SUCCESS, "got %u\n", r );
++        ok_(__FILE__, line)( !strcmp( buf, expect ), "%s: got %s, expected %s\n", name, buf, expect );
++    }
++}
++#define check_prop(a, b, c) check_prop_(a, b, c, __LINE__)
++
++static void test_property_cache(void)
++{
++    MSIHANDLE hpkg, hdb;
++    UINT r;
++
++    hdb = create_package_db();
++    ok( hdb, "failed to create package\n" );
++    r = package_from_db( hdb, &hpkg );
++    if (r == ERROR_INSTALL_PACKAGE_REJECTED)
++    {
++        skip( "Not enough rights to perform tests\n" );
++        DeleteFileA( msifile );
++        return;
++    }
++    ok( r == ERROR_SUCCESS, "failed to create package %u\n", r );
++    hdb = MsiGetActiveDatabase( hpkg );
++
++    check_prop( hpkg, "seekprop", "" );
++    r = run_query( hdb, 0, "INSERT INTO `_Property` ( `_Property`, `Value` ) VALUES ( 'seekprop', 'one' )" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    check_prop( hpkg, "seekprop", "one" );
++    r = run_query( hdb, 0, "UPDATE `_Property` SET `Value` = 'two' WHERE `_Property` = 'seekprop'" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    check_prop( hpkg, "seekprop", "two" );
++    r = MsiSetPropertyA( hpkg, "seekprop", "three" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    check_prop( hpkg, "seekprop", "three" );
++    r = MsiSetPropertyA( hpkg, "other", "four" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    check_prop( hpkg, "seekprop", "three" );
++    check_prop( hpkg, "other", "four" );
++    r = run_query( hdb, 0, "DELETE FROM `_Property` WHERE `_Property` = 'seekprop'" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    check_prop( hpkg, "seekprop", "" );
++    check_prop( hpkg, "other", "four" );
++    r = MsiSetPropertyA( hpkg, "other", "" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    check_prop( hpkg, "other", "" );
++
++    MsiCloseHandle( hdb );
++    MsiCloseHandle( hpkg );
++    DeleteFileA( msifile );
++}
++
++/* vmmate: the property cache and the WHERE seek indexes are filled on reads (package.c, table.c), and
++ * an async custom action's RPC thread reads and writes properties while the install thread does. Paths:
++ * - prop readers: MsiGetProperty (get_property_row under the database's cache_cs, no object_cs); its
++ *   _Property seek takes index_cs;
++ * - view readers: MsiViewExecute (under the global object_cs, no cache_cs) seeking `_Property` and
++ *   `Seek`, so a prop reader and a view reader build and search the _Property index at the same time;
++ * - a property writer (MsiSetProperty, cache_cs) setting sprop* in place to fresh texts ("v<round>_<op>"),
++ *   so the string pool grows (strings and sorted reallocated, sorted entries memmoved) while the view
++ *   readers look up ids (msi_string2id) and texts; and an SQL writer (UPDATE `_Property` through
++ *   MsiViewExecute: object_cs only, never cache_cs) on rprop*, so _Property changes under a cached read.
++ * Each round adds a Seek row first, so the view readers race on that index's rebuild. After each round
++ * every property must read back as its writer's last value (a stale cache entry fails). Both writers
++ * update existing rows in place (Wine does not lock a table's row array against a concurrent insert or
++ * delete); the rprop values stay referenced by the Seek table. */
++#define STRESS_PROPS 16
++#define STRESS_ROUNDS 40
++#define STRESS_OPS 150
++
++struct stress_ctx
++{
++    MSIHANDLE hpkg, hdb;
++    LONG errors;
++    LONG checks;
++    UINT round;
++    char last_s[STRESS_PROPS][16]; /* the property writer's last value of sprop%u */
++    UINT last_r[STRESS_PROPS]; /* the SQL writer's last value of rprop%u */
++};
++
++static const char *stress_values[] = { "alpha", "bravo", "charlie", "delta" };
++
++/* one of stress_values, or a fresh text "v<round>_<op>" of the property writer */
++static BOOL stress_value_ok( const char *v )
++{
++    UINT i, a, b;
++    char buf[16];
++
++    for (i = 0; i < ARRAY_SIZE(stress_values); i++) if (!strcmp( v, stress_values[i] )) return TRUE;
++    if (strlen( v ) >= sizeof(buf) || sscanf( v, "v%u_%u", &a, &b ) != 2) return FALSE;
++    sprintf( buf, "v%u_%u", a, b );
++    return !strcmp( buf, v ) && a < STRESS_ROUNDS && b < STRESS_OPS;
++}
++
++static DWORD WINAPI stress_prop_reader( void *arg )
++{
++    struct stress_ctx *ctx = arg;
++    char name[32], buf[64];
++    DWORD sz;
++    UINT i, r;
++
++    for (i = 0; i < STRESS_OPS; i++)
++    {
++        sprintf( name, i & 1 ? "rprop%u" : "sprop%u", (i / 2) % STRESS_PROPS );
++        sz = sizeof(buf);
++        r = MsiGetPropertyA( ctx->hpkg, name, buf, &sz );
++        if (r != ERROR_SUCCESS || !stress_value_ok( buf )) InterlockedIncrement( &ctx->errors );
++        InterlockedIncrement( &ctx->checks );
++    }
++    return 0;
++}
++
++/* one row of `query` for the parameter `param`; its string must equal `want` (any stress value if NULL) */
++static UINT stress_select( MSIHANDLE hdb, const char *query, const char *param, const char *want )
++{
++    MSIHANDLE view, rec, row;
++    char buf[64];
++    DWORD sz;
++    UINT r;
++
++    if ((r = MsiDatabaseOpenViewA( hdb, query, &view ))) return r;
++    rec = MsiCreateRecord( 1 );
++    MsiRecordSetStringA( rec, 1, param );
++    r = MsiViewExecute( view, rec );
++    if (!r) r = MsiViewFetch( view, &row );
++    if (!r)
++    {
++        sz = sizeof(buf);
++        r = MsiRecordGetStringA( row, 1, buf, &sz );
++        if (!r && (want ? strcmp( buf, want ) : !stress_value_ok( buf ))) r = ERROR_FUNCTION_FAILED;
++        MsiCloseHandle( row );
++        if (!r && MsiViewFetch( view, &row ) != ERROR_NO_MORE_ITEMS) r = ERROR_FUNCTION_FAILED;
++    }
++    MsiCloseHandle( rec );
++    MsiViewClose( view );
++    MsiCloseHandle( view );
++    return r;
++}
++
++static DWORD WINAPI stress_view_reader( void *arg )
++{
++    struct stress_ctx *ctx = arg;
++    char name[32];
++    UINT i, k, r, rows = ARRAY_SIZE(stress_values) + ctx->round + 1;
++
++    for (i = 0; i < STRESS_OPS; i++)
++    {
++        sprintf( name, i & 1 ? "rprop%u" : "sprop%u", (i * 3) % STRESS_PROPS );
++        r = stress_select( ctx->hdb, "SELECT `Value` FROM `_Property` WHERE `_Property` = ?", name, NULL );
++        if (r) InterlockedIncrement( &ctx->errors );
++        InterlockedIncrement( &ctx->checks );
++
++        k = (i * 7) % rows;
++        sprintf( name, "key%u", k );
++        r = stress_select( ctx->hdb, "SELECT `Value` FROM `Seek` WHERE `Name` = ?", name,
++                           stress_values[k % ARRAY_SIZE(stress_values)] );
++        if (r) InterlockedIncrement( &ctx->errors );
++        InterlockedIncrement( &ctx->checks );
++    }
++    return 0;
++}
++
++static DWORD WINAPI stress_prop_writer( void *arg )
++{
++    struct stress_ctx *ctx = arg;
++    char name[32], value[16];
++    UINT i, k;
++
++    for (i = 0; i < STRESS_OPS; i++)
++    {
++        k = (i * 5) % STRESS_PROPS;
++        sprintf( value, "v%u_%u", ctx->round, i ); /* a new string-pool entry every time */
++        sprintf( name, "sprop%u", k );
++        if (MsiSetPropertyA( ctx->hpkg, name, value )) InterlockedIncrement( &ctx->errors );
++        else strcpy( ctx->last_s[k], value ); /* only this thread writes sprop* */
++    }
++    return 0;
++}
++
++static DWORD WINAPI stress_sql_writer( void *arg )
++{
++    struct stress_ctx *ctx = arg;
++    char query[128];
++    UINT i, k, v;
++
++    for (i = 0; i < STRESS_OPS; i++)
++    {
++        k = (i * 3) % STRESS_PROPS;
++        v = (i * 3 + ctx->round + 1) % ARRAY_SIZE(stress_values);
++        sprintf( query, "UPDATE `_Property` SET `Value` = '%s' WHERE `_Property` = 'rprop%u'", stress_values[v], k );
++        if (run_query( ctx->hdb, 0, query )) InterlockedIncrement( &ctx->errors );
++        else ctx->last_r[k] = v; /* only this thread writes rprop* */
++    }
++    return 0;
++}
++
++static void test_property_cache_threads(void)
++{
++    static LPTHREAD_START_ROUTINE const procs[] =
++        { stress_prop_reader, stress_prop_reader, stress_view_reader, stress_view_reader,
++          stress_prop_writer, stress_sql_writer };
++    struct stress_ctx ctx = { 0 };
++    char name[32], query[128], buf[64];
++    HANDLE threads[ARRAY_SIZE(procs)];
++    MSIHANDLE hdb;
++    LONG stale = 0;
++    DWORD sz;
++    UINT i, r;
++
++    hdb = create_package_db();
++    ok( hdb, "failed to create package\n" );
++    r = package_from_db( hdb, &ctx.hpkg ); /* closes hdb (also on failure) */
++    if (r == ERROR_INSTALL_PACKAGE_REJECTED)
++    {
++        skip( "Not enough rights to perform tests\n" );
++        DeleteFileA( msifile );
++        return;
++    }
++    ok( r == ERROR_SUCCESS, "failed to create package %u\n", r );
++    ctx.hdb = MsiGetActiveDatabase( ctx.hpkg );
++
++    r = run_query( ctx.hdb, 0, "CREATE TABLE `Seek` ( `Name` CHAR(32) NOT NULL, `Value` CHAR(32) "
++                               "PRIMARY KEY `Name` )" );
++    ok( r == ERROR_SUCCESS, "got %u\n", r );
++    for (i = 0; i < ARRAY_SIZE(stress_values); i++)
++    {
++        sprintf( query, "INSERT INTO `Seek` ( `Name`, `Value` ) VALUES ( 'key%u', '%s' )", i, stress_values[i] );
++        r = run_query( ctx.hdb, 0, query );
++        ok( r == ERROR_SUCCESS, "got %u\n", r );
++    }
++    for (i = 0; i < STRESS_PROPS; i++)
++    {
++        ctx.last_r[i] = i % ARRAY_SIZE(stress_values);
++        strcpy( ctx.last_s[i], stress_values[ctx.last_r[i]] );
++        sprintf( name, "sprop%u", i );
++        r = MsiSetPropertyA( ctx.hpkg, name, ctx.last_s[i] );
++        ok( r == ERROR_SUCCESS, "got %u\n", r );
++        sprintf( name, "rprop%u", i );
++        r = MsiSetPropertyA( ctx.hpkg, name, stress_values[ctx.last_r[i]] );
++        ok( r == ERROR_SUCCESS, "got %u\n", r );
++    }
++
++    for (ctx.round = 0; ctx.round < STRESS_ROUNDS; ctx.round++)
++    {
++        i = ARRAY_SIZE(stress_values) + ctx.round;
++        sprintf( query, "INSERT INTO `Seek` ( `Name`, `Value` ) VALUES ( 'key%u', '%s' )", i,
++                 stress_values[i % ARRAY_SIZE(stress_values)] );
++        r = run_query( ctx.hdb, 0, query );
++        ok( r == ERROR_SUCCESS, "got %u\n", r );
++        for (i = 0; i < ARRAY_SIZE(procs); i++) threads[i] = CreateThread( NULL, 0, procs[i], &ctx, 0, NULL );
++        r = WaitForMultipleObjects( ARRAY_SIZE(procs), threads, TRUE, 60000 );
++        ok( r == WAIT_OBJECT_0, "wait returned %u\n", r );
++        for (i = 0; i < ARRAY_SIZE(procs); i++) CloseHandle( threads[i] );
++
++        /* every read now, cached or not, must give the last write (an UPDATE outside cache_cs too) */
++        for (i = 0; i < 2 * STRESS_PROPS; i++)
++        {
++            UINT k = i / 2;
++            const char *want = i & 1 ? stress_values[ctx.last_r[k]] : ctx.last_s[k];
++
++            sprintf( name, i & 1 ? "rprop%u" : "sprop%u", k );
++            sz = sizeof(buf);
++            r = MsiGetPropertyA( ctx.hpkg, name, buf, &sz );
++            if (r || strcmp( buf, want )) stale++;
++            r = stress_select( ctx.hdb, "SELECT `Value` FROM `_Property` WHERE `_Property` = ?", name, want );
++            if (r) stale++;
++        }
++    }
++    ok( !ctx.errors, "%ld wrong answers in %ld checks\n", ctx.errors, ctx.checks );
++    ok( ctx.checks == 2 * 3 * STRESS_ROUNDS * STRESS_OPS, "got %ld checks\n", ctx.checks );
++    ok( !stale, "%ld stale reads after the writers finished\n", stale );
++
++    MsiCloseHandle( ctx.hdb );
++    MsiCloseHandle( ctx.hpkg );
++    DeleteFileA( msifile );
++}
++
+ START_TEST(package)
+ {
+     char temp_path[MAX_PATH], prev_path[MAX_PATH];
+@@ -9601,6 +9889,8 @@
+     test_externalui_message();
+     test_controlevent();
+     test_top_level_action();
++    test_property_cache();
++    test_property_cache_threads();
+ 
+     SetCurrentDirectoryA(prev_path);
+ }
+--- a/dlls/msi/where.c
++++ b/dlls/msi/where.c
+@@ -682,6 +682,154 @@
+     return r;
+ }
+ 
++/* vmmate (stopgap for the Rust msi, docs/designs/msi-rust.md M0b): equality seek.
++ * A single-table WHERE whose condition is an AND chain with a conjunct `column = constant` takes its
++ * candidate rows from the table's column index (table.c) instead of scanning every row. The whole
++ * original condition is still evaluated on each candidate, so the seek only has to return a superset
++ * of the matching rows. Constants that are `?` are read from the record at the ordinal WHERE_evaluate
++ * would use: wildcards are numbered in its left-to-right evaluation order. */
++struct seek
++{
++    BOOL found;
++    BOOL none;  /* the string constant is not in the pool: no row can match */
++    UINT col;
++    UINT val;   /* raw value as fetch_int returns it */
++};
++
++static UINT count_wildcards( const struct expr *e )
++{
++    switch (e->type)
++    {
++    case EXPR_WILDCARD:
++        return 1;
++    case EXPR_COMPLEX:
++    case EXPR_STRCMP:
++        return count_wildcards( e->u.expr.left ) + count_wildcards( e->u.expr.right );
++    default:
++        return 0;
++    }
++}
++
++static void seek_int( const struct complex_expr *ce, MSIRECORD *record, UINT wild, struct seek *sk )
++{
++    const struct expr *col = ce->left, *other = ce->right;
++    INT v;
++
++    if (other->type == EXPR_COL_NUMBER || other->type == EXPR_COL_NUMBER32)
++    {
++        col = ce->right;
++        other = ce->left;
++    }
++    if (col->type != EXPR_COL_NUMBER && col->type != EXPR_COL_NUMBER32)
++        return;
++    if (other->type == EXPR_UVAL)
++        v = other->u.uval;
++    else if (other->type == EXPR_WILDCARD && record)
++        v = MSI_RecordGetInteger( record, wild + 1 );
++    else
++        return;
++
++    /* WHERE_evaluate: column value - bias == v */
++    sk->val = (UINT)v + (col->type == EXPR_COL_NUMBER ? 0x8000 : 0x80000000);
++    sk->col = col->u.column.parsed.column;
++    sk->found = TRUE;
++}
++
++static void seek_string( MSIWHEREVIEW *wv, const struct complex_expr *ce, MSIRECORD *record, UINT wild,
++                         struct seek *sk )
++{
++    const struct expr *col = ce->left, *other = ce->right;
++    const WCHAR *str;
++    UINT id;
++
++    if (other->type == EXPR_COL_NUMBER_STRING)
++    {
++        col = ce->right;
++        other = ce->left;
++    }
++    if (col->type != EXPR_COL_NUMBER_STRING)
++        return;
++    if (other->type == EXPR_SVAL)
++        str = other->u.sval;
++    else if (other->type == EXPR_WILDCARD && record)
++        str = MSI_RecordGetString( record, wild + 1 );
++    else
++        return;
++
++    /* NULL and "" compare equal to an empty column: scan. Ids stand for wcscmp equality only while
++     * the pool is canonical (string.c). */
++    if (!str || !*str || msi_string_table_ambiguous( wv->db->strings ))
++        return;
++
++    sk->col = col->u.column.parsed.column;
++    sk->found = TRUE;
++    if (msi_string2id( wv->db->strings, str, -1, &id ) == ERROR_SUCCESS)
++        sk->val = id;
++    else
++        sk->none = TRUE;
++}
++
++/* walk the top-level AND chain in evaluation order; *wild counts the wildcards before each node */
++static void seek_find( MSIWHEREVIEW *wv, const struct expr *e, MSIRECORD *record, UINT *wild, struct seek *sk )
++{
++    if (e->type == EXPR_COMPLEX && e->u.expr.op == OP_AND)
++    {
++        seek_find( wv, e->u.expr.left, record, wild, sk );
++        seek_find( wv, e->u.expr.right, record, wild, sk );
++        return;
++    }
++    if (!sk->found && e->type == EXPR_COMPLEX && e->u.expr.op == OP_EQ)
++        seek_int( &e->u.expr, record, *wild, sk );
++    else if (!sk->found && e->type == EXPR_STRCMP && e->u.expr.op == OP_EQ)
++        seek_string( wv, &e->u.expr, record, *wild, sk );
++    *wild += count_wildcards( e );
++}
++
++/* the check_condition loop of a single table over the seek's candidate rows only */
++static BOOL seek_condition( MSIWHEREVIEW *wv, MSIRECORD *record, UINT rows[], UINT *ret )
++{
++    struct join_table *table = wv->tables;
++    struct seek sk = { 0 };
++    UINT buf[64], *cand, wild = 0, count, i, r = ERROR_SUCCESS;
++    INT val;
++
++    if (wv->table_count != 1 || !wv->cond || !table->view->ops->find_matching_rows)
++        return FALSE;
++    seek_find( wv, wv->cond, record, &wild, &sk );
++    if (!sk.found)
++        return FALSE;
++    if (sk.none)
++    {
++        *ret = ERROR_SUCCESS;
++        return TRUE;
++    }
++    if (table->view->ops->find_matching_rows( table->view, sk.col, sk.val, buf, ARRAY_SIZE(buf),
++                                              &cand, &count ) != ERROR_SUCCESS)
++        return FALSE;
++
++    for (i = 0; i < count; i++)
++    {
++        rows[table->table_index] = cand[i];
++        if (rows[table->table_index] >= table->row_count)
++            continue;
++        val = 0;
++        wv->rec_index = 0;
++        r = WHERE_evaluate( wv, rows, wv->cond, &val, record );
++        if (r != ERROR_SUCCESS && r != ERROR_CONTINUE)
++            break;
++        if (val)
++        {
++            if (r != ERROR_SUCCESS)
++                break;
++            add_row( wv, rows );
++        }
++    }
++    rows[table->table_index] = INVALID_ROW_INDEX;
++    if (cand != buf) free( cand );
++    *ret = r;
++    return TRUE;
++}
++
+ static int __cdecl compare_entry( const void *left, const void *right )
+ {
+     const struct row_entry *le = *(const struct row_entry **)left;
+@@ -851,7 +999,8 @@
+     for (i = 0; i < wv->table_count; i++)
+         rows[i] = INVALID_ROW_INDEX;
+ 
+-    r =  check_condition(wv, record, ordered_tables, rows);
++    if (!seek_condition(wv, record, rows, &r))
++        r =  check_condition(wv, record, ordered_tables, rows);
+ 
+     if (wv->order_info)
+         wv->order_info->error = ERROR_SUCCESS;

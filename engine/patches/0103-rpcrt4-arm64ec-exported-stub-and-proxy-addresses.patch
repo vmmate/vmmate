@@ -1,0 +1,115 @@
+vmmate engine patch 0103 (backlog 2026-10-18 #12): in an ARM64EC process (x64 programs on the native
+arm64 engine), the function pointers rpcrt4 writes into the proxy and stub vtables of MIDL-generated proxy files are
+the addresses x64 code sees for those exports. An ARM64X image's exports, as GetProcAddress and x64 imports see them,
+are its x64 export thunks (.hexpthk), not the ARM64EC functions that C takes the address of, so a table rpcrt4
+filled never compared equal to the exports (rpcrt4:cstub, 27 checks: "QueryInterfacevtbl 1 not updated"). Calls
+through either address reach the same function. dlls/rpcrt4: rpcrt4_export_address() (GetProcAddress on rpcrt4
+itself) for IUnknown_*_Proxy in fill_delegated_proxy_table and for the exported CStdStubBuffer methods
+init_psfactory copies (typelib proxies, ndr_typelib.c, take the same path: the three IUnknown addresses are
+resolved once); other builds are unchanged (#ifdef __arm64ec__). ARM64EC callers do not enter the emulator through
+these addresses: ntdll's indirect-call check recognises the export thunk and branches to the ARM64EC function.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/rpcrt4/cpsf.h
++++ b/dlls/rpcrt4/cpsf.h
+@@ -66,6 +66,13 @@
+ extern const IRpcStubBufferVtbl CStdStubBuffer_Delegating_Vtbl;
+ 
+ BOOL fill_delegated_proxy_table(IUnknownVtbl *vtbl, DWORD num);
++#ifdef __arm64ec__
++/* vmmate engine patch 0103: the address x64 code gets for an export of ours (its x64 export thunk) */
++void *rpcrt4_export_address(void *func, const char *name);
++#define RPCRT4_EXPORT(func) rpcrt4_export_address((void *)(func), #func)
++#else
++#define RPCRT4_EXPORT(func) ((void *)(func))
++#endif
+ HRESULT create_proxy(REFIID iid, IUnknown *pUnkOuter, IRpcProxyBuffer **pproxy, void **ppv);
+ HRESULT create_stub(REFIID iid, IUnknown *pUnk, IRpcStubBuffer **ppstub);
+ BOOL fill_stubless_table(IUnknownVtbl *vtbl, DWORD num);
+--- a/dlls/rpcrt4/cpsf.c
++++ b/dlls/rpcrt4/cpsf.c
+@@ -141,6 +141,16 @@
+ 
+ static void init_psfactory( CStdPSFactoryBuffer *psfac, const ProxyFileInfo **file_list )
+ {
++#ifdef __arm64ec__
++    /* vmmate engine patch 0103: the exported CStdStubBuffer methods as x64 code sees them */
++    static const char * const exported[] =
++    {
++        "CStdStubBuffer_QueryInterface", "CStdStubBuffer_AddRef", NULL, "CStdStubBuffer_Connect",
++        "CStdStubBuffer_Disconnect", "CStdStubBuffer_Invoke", "CStdStubBuffer_IsIIDSupported",
++        "CStdStubBuffer_CountRefs", "CStdStubBuffer_DebugServerQueryInterface",
++        "CStdStubBuffer_DebugServerRelease"
++    };
++#endif
+     DWORD i, j, k;
+ 
+     psfac->lpVtbl = &CStdPSFactory_Vtbl;
+@@ -167,7 +177,14 @@
+             }
+ 
+             for (k = 0; k < sizeof(IRpcStubBufferVtbl)/sizeof(void *); k++)
+-                if (!pRpcStubVtbl[k]) pRpcStubVtbl[k] = pSrcRpcStubVtbl[k];
++            {
++                if (pRpcStubVtbl[k]) continue;
++                pRpcStubVtbl[k] = pSrcRpcStubVtbl[k];
++#ifdef __arm64ec__
++                if (exported[k] && pSrcRpcStubVtbl[k] == ((void * const *)&CStdStubBuffer_Vtbl)[k])
++                    pRpcStubVtbl[k] = rpcrt4_export_address( pSrcRpcStubVtbl[k], exported[k] );
++#endif
++            }
+         }
+     }
+ }
+--- a/dlls/rpcrt4/cstub.c
++++ b/dlls/rpcrt4/cstub.c
+@@ -103,6 +103,23 @@
+ }
+ 
+ 
++#ifdef __arm64ec__
++/* vmmate engine patch 0103. In an ARM64EC process our exports, as GetProcAddress and x64 imports see them,
++ * are the x64 export thunks of the ARM64X image (.hexpthk), not the ARM64EC functions that C takes
++ * the address of. Function pointers rpcrt4 writes into tables that x64 code reads (proxy and stub
++ * vtables of MIDL-generated proxy DLLs) take the exported address, so they compare equal to what
++ * the x64 code imported, as on x64; calls through either address reach the same function. */
++void *rpcrt4_export_address(void *func, const char *name)
++{
++    static HMODULE module;
++    void *ret;
++
++    if (!module) module = GetModuleHandleW( L"rpcrt4.dll" );
++    if (module && (ret = GetProcAddress( module, name ))) return ret;
++    return func;
++}
++#endif
++
+ BOOL fill_delegated_proxy_table(IUnknownVtbl *vtbl, DWORD num)
+ {
+     const void **entry = (const void **)(vtbl + 1);
+@@ -113,9 +130,25 @@
+         FIXME( "%lu methods not supported\n", num );
+         return FALSE;
+     }
++#ifdef __arm64ec__
++    {
++        /* vmmate engine patch 0103: resolved once (typelib proxies come here for every proxy) */
++        static void *query_interface, *add_ref, *release;
++        if (!__atomic_load_n( &release, __ATOMIC_ACQUIRE ))
++        {
++            query_interface = RPCRT4_EXPORT( IUnknown_QueryInterface_Proxy );
++            add_ref = RPCRT4_EXPORT( IUnknown_AddRef_Proxy );
++            __atomic_store_n( &release, RPCRT4_EXPORT( IUnknown_Release_Proxy ), __ATOMIC_RELEASE );
++        }
++        vtbl->QueryInterface = query_interface;
++        vtbl->AddRef = add_ref;
++        vtbl->Release = release;
++    }
++#else
+     vtbl->QueryInterface = IUnknown_QueryInterface_Proxy;
+     vtbl->AddRef = IUnknown_AddRef_Proxy;
+     vtbl->Release = IUnknown_Release_Proxy;
++#endif
+     for (i = 0; i < num - 3; i++)
+         if (!entry[i]) entry[i] = delegating_vtbl.methods[i];
+     return TRUE;

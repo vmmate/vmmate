@@ -1,0 +1,775 @@
+{
+ "_doc": "G3X gates: titles from games-v2.json, games-v1.json and bottleneck-map.json plus G-PIX resolution variants; untracked scratch manifest.",
+ "games": [
+  {
+   "id": "heaven",
+   "motion": "built-in benchmark flythrough (26 scenes, PHORONIX define): moves without input; no play script (a benchmark takes no input)",
+   "name": "Unigine Heaven 4.0 (D3D11, 32-bit)",
+   "engine": "Unigine 1",
+   "api": "D3D11",
+   "arch": "x86",
+   "sources": [
+    {
+     "url": "https://assets.unigine.com/d/Unigine_Heaven-4.0.exe",
+     "sha256": "497865a09af205a7d2e8812bfc2dd54870216cc1e95541b63cef89a4433b0e5f",
+     "kind": "inno"
+    }
+   ],
+   "exe": "app\\bin\\Heaven.exe",
+   "args": [
+    "-project_name",
+    "Heaven",
+    "-data_path",
+    "../",
+    "-engine_config",
+    "../data/heaven_4.0.cfg",
+    "-system_script",
+    "heaven/unigine.cpp",
+    "-sound_app",
+    "null",
+    "-video_app",
+    "direct3d11",
+    "-video_multisample",
+    "0",
+    "-video_fullscreen",
+    "0",
+    "-video_mode",
+    "-1",
+    "-video_width",
+    "1920",
+    "-video_height",
+    "1080",
+    "-extern_define",
+    "PHORONIX,RELEASE,LANGUAGE_EN,QUALITY_HIGH,TESSELLATION_DISABLED"
+   ],
+   "vmmate": {
+    "d3d11": "vmmate"
+   },
+   "settings": "1920x1080 window, High, tessellation off (vmmate has no hull/domain shaders yet), no AA",
+   "scene": {
+    "what": "the benchmark's 26-scene flythrough (PHORONIX define), ends by itself",
+    "warmup_s": 45,
+    "segment_s": 330,
+    "exits": true
+   },
+   "result_scan": true,
+   "hold_s": 590,
+   "runtimes": [
+    "vmmate",
+    "crossover"
+   ],
+   "licence": {
+    "kind": "Unigine Heaven Basic EULA (licences.md 2026-10-14)",
+    "publish": "internal"
+   }
+  },
+  {
+   "id": "valley",
+   "motion": "built-in benchmark flythrough (18 scenes): moves without input; no play script",
+   "name": "Unigine Valley 1.0 (D3D11, 32-bit)",
+   "engine": "Unigine 1",
+   "api": "D3D11",
+   "arch": "x86",
+   "sources": [
+    {
+     "url": "https://assets.unigine.com/d/Unigine_Valley-1.0.exe",
+     "sha256": "312b2a4363da3e7e4401ab97a3329d656cb0c00a9ae4e84b189653676c5eed75",
+     "kind": "inno"
+    }
+   ],
+   "exe": "app\\bin\\Valley.exe",
+   "args": [
+    "-project_name",
+    "Valley",
+    "-data_path",
+    "../",
+    "-engine_config",
+    "../data/valley_1.0.cfg",
+    "-system_script",
+    "valley/unigine.cpp",
+    "-sound_app",
+    "null",
+    "-video_app",
+    "direct3d11",
+    "-video_multisample",
+    "0",
+    "-video_mode",
+    "-1",
+    "-video_width",
+    "1920",
+    "-video_height",
+    "1080",
+    "-video_fullscreen",
+    "0",
+    "-extern_define",
+    "PHORONIX,RELEASE,QUALITY_HIGH"
+   ],
+   "vmmate": {
+    "d3d11": "vmmate"
+   },
+   "settings": "1920x1080 window, High, no AA",
+   "scene": {
+    "what": "the benchmark's 18-scene flythrough (PHORONIX define), ends by itself",
+    "warmup_s": 45,
+    "segment_s": 330,
+    "exits": true
+   },
+   "result_scan": true,
+   "hold_s": 590,
+   "runtimes": [
+    "vmmate",
+    "crossover"
+   ],
+   "licence": {
+    "kind": "Unigine Valley EULA (licences.md 2026-10-14)",
+    "publish": "internal"
+   }
+  },
+  {
+   "id": "ffxiv",
+   "motion": "built-in benchmark cutscene flythrough (the client in benchmark mode): moves without input; no play script",
+   "name": "FINAL FANTASY XIV: Dawntrail benchmark v1.1 (DX11 client)",
+   "engine": "Square Enix Luminous-era FFXIV engine",
+   "api": "D3D11",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://download.finalfantasyxiv.com/Z27rsYvWfCa3iTaM/ffxiv-dawntrail-bench_v11.zip",
+     "sha256": "3d4cfc38cf97c0d31f468356c2bd29a53b49840f22d21618cac19bc6c105e74a"
+    }
+   ],
+   "exe": "game\\ffxiv_dx11.exe",
+   "args": [
+    "DAT:C:\\games\\ffxiv\\data\\s20261030000000.dat",
+    "SYS.Language=1",
+    "SYS.Region=3",
+    "SYS.Fps=0",
+    "SYS.ScreenMode=0",
+    "SYS.ScreenWidth=1920",
+    "SYS.ScreenHeight=1080",
+    "SYS.Tessellation_DX11=0",
+    "Bench.ScaleUI=1"
+   ],
+   "vmmate": {
+    "d3d11": "vmmate"
+   },
+   "settings": "1920x1080 window, the client's default (High desktop) preset, tessellation off, frame cap off",
+   "scene": {
+    "what": "the benchmark's fixed flythrough (client started as its launcher starts it), ends by itself",
+    "warmup_s": 40,
+    "segment_s": 420,
+    "exits": true
+   },
+   "result_scan": true,
+   "hold_s": 600,
+   "runtimes": [
+    "vmmate",
+    "crossover"
+   ],
+   "licence": {
+    "kind": "Square Enix benchmark licence (licences.md 2026-10-14)",
+    "publish": "internal"
+   }
+  },
+  {
+   "id": "godot-platformer",
+   "motion": "animated enemies, coins and particles around an idle player (no attract mode in the demo); play script moves, jumps and shoots (validated on both runtimes 2026-11-02)",
+   "name": "Godot 4.7.2 Platformer 3D (Forward+, D3D12)",
+   "engine": "Godot 4.7 Forward+",
+   "api": "D3D12",
+   "arch": "x64",
+   "sources": [
+    {
+     "local": "~/.vmmate/bases/d3d12-gate/drive_c/games/godot",
+     "what": "the d3d12-gate's Godot tree: Godot_v4.7.2-stable_win64.exe (sha256 ab1824f8...) and the 4.7-6ad6167 demo projects with their imports",
+     "exe_sha256": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"
+    },
+    {
+     "url": "https://github.com/godotengine/godot-demo-projects/releases/download/4.7-6ad6167/3d_volumetric_fog.zip",
+     "sha256": "746af94d1a3438406a6b459d58c884d898635266783eda7468798eeaa3ea461e",
+     "into": "volfog"
+    },
+    {
+     "url": "https://github.com/godotengine/godot-demo-projects/releases/download/4.7-6ad6167/3d_occlusion_culling_mesh_lod.zip",
+     "sha256": "ccbf4cf8faf80c86ec03f6365f12ea10dbdf6f0b693f0bad0fe6f21cc4eebf60",
+     "into": "occlusion"
+    }
+   ],
+   "files": [
+    {
+     "src": "tests/compat/files/games-v1/godot-override.cfg",
+     "dest": "platformer/override.cfg"
+    },
+    {
+     "src": "tests/compat/files/games-v2/godot-democam-override.cfg",
+     "dest": "gi/global_illumination/override.cfg"
+    },
+    {
+     "src": "tests/compat/files/games-v2/vmmate_democam.gd",
+     "dest": "gi/global_illumination/vmmate_democam.gd"
+    },
+    {
+     "src": "tests/compat/files/games-v2/godot-democam-override.cfg",
+     "dest": "volfog/volumetric_fog/override.cfg"
+    },
+    {
+     "src": "tests/compat/files/games-v2/vmmate_democam.gd",
+     "dest": "volfog/volumetric_fog/vmmate_democam.gd"
+    },
+    {
+     "src": "tests/compat/files/games-v2/godot-democam-override.cfg",
+     "dest": "occlusion/occlusion_culling_mesh_lod/override.cfg"
+    },
+    {
+     "src": "tests/compat/files/games-v2/vmmate_democam.gd",
+     "dest": "occlusion/occlusion_culling_mesh_lod/vmmate_democam.gd"
+    }
+   ],
+   "imports": [
+    "volfog/volumetric_fog",
+    "occlusion/occlusion_culling_mesh_lod"
+   ],
+   "exe": "Godot_v4.7.2-stable_win64.exe",
+   "args": [
+    "--path",
+    "C:\\games\\godot-platformer\\platformer",
+    "--rendering-driver",
+    "d3d12",
+    "--resolution",
+    "1920x1080",
+    "--print-fps",
+    "--disable-vsync"
+   ],
+   "vmmate": {
+    "d3d11": "vmmate",
+    "d3d12": "vmmate"
+   },
+   "fps_re": "Project FPS: ([0-9]+)",
+   "settings": "1920x1080 window, Forward+ on D3D12, vsync off",
+   "scene": {
+    "what": "level start (idle player, animated enemies and coins)",
+    "warmup_s": 30,
+    "segment_s": 45
+   },
+   "runtimes": [
+    "vmmate",
+    "crossover"
+   ],
+   "licence": {
+    "kind": "MIT",
+    "publish": "yes"
+   }
+  },
+  {
+   "id": "godot-gi",
+   "motion": "no attract mode in the demo: the vmmate demo camera (--vmmate-democam) moves the view; play script flies with WASD/E/Q",
+   "variant_of": "godot-platformer",
+   "name": "Godot 4.7.2 Global Illumination (SDFGI/VoxelGI compute, D3D12)",
+   "args": [
+    "--path",
+    "C:\\games\\godot-platformer\\gi\\global_illumination",
+    "--rendering-driver",
+    "d3d12",
+    "--resolution",
+    "1920x1080",
+    "--print-fps",
+    "--disable-vsync",
+    "--",
+    "--vmmate-democam"
+   ],
+   "settings": "1920x1080 window, Forward+ on D3D12, the demo's default GI mode, vsync off",
+   "scene": {
+    "what": "the vmmate demo camera (motion first: yaw sweep + dolly from the start view, tests/compat/files/games-v2/vmmate_democam.gd; GI probes updating)",
+    "rev": "democam-1",
+    "warmup_s": 30,
+    "segment_s": 45
+   }
+  },
+  {
+   "id": "spaceship",
+   "name": "Unity Spaceship VFX Graph demo 2021.2.0 (Win64 release build)",
+   "engine": "Unity 2021.2 HDRP + VFX Graph",
+   "api": "D3D11",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://github.com/Unity-Technologies/SpaceshipDemo/releases/download/2021.2.0/SpaceshipDemo-Release-2021.2.0-Win64.zip",
+     "sha256": "13111680e87084c035be06d5311ff7c2fa7c543f85443930fffb61d8428c9fd4",
+     "kind": "zip"
+    }
+   ],
+   "exe": "Spaceship.exe",
+   "args": [
+    "-screen-width",
+    "1920",
+    "-screen-height",
+    "1080",
+    "-screen-fullscreen",
+    "0",
+    "-force-d3d11",
+    "--benchmark",
+    "-logFile",
+    "-"
+   ],
+   "args_note": "--benchmark (the build's CommandLineArgumentLogic 'if benchmark in CLI', release level0/level2) runs the automated benchmark walkthrough, records Benchmark-<date>.html in Documents/Spaceship Demo and exits; -logFile - sends the Player log to stdout so the run's own log proves the start. Before 2026-11-09 the entry had no --benchmark and measured the main menu (discovered 2026-11-09 by running the Benchmark button)",
+   "vmmate": {
+    "d3d11": "vmmate"
+   },
+   "settings": "1920x1080 window, the build's default quality",
+   "scene": {
+    "what": "built-in benchmark walkthrough (BenchmarkStateMachine: Spaceship then Wrecked timelines), started by --benchmark; SSB 11-09: marker seen, the game exits by itself at 224.5 s, so 40 s warm-up + 120 s measured stays inside the walkthrough",
+    "warmup_s": 40,
+    "segment_s": 120,
+    "exits": true,
+    "rev": "bench-1",
+    "verify": "Started Recording benchmark"
+   },
+   "motion": "the benchmark's camera walkthrough, no input",
+   "hold_s": 600,
+   "runtimes": [
+    "vmmate",
+    "crossover"
+   ],
+   "licence": {
+    "kind": "Unity Companion License (repo LICENSE.md at tag 2021.2.0), docs/compat/licences.md 2026-11-05",
+    "publish": "internal"
+   },
+   "size_gb": 1
+  },
+  {
+   "id": "spaceship-d3d12",
+   "variant_of": "spaceship",
+   "src_of": "spaceship",
+   "name": "Unity Spaceship, D3D12",
+   "args": [
+    "-screen-width",
+    "1920",
+    "-screen-height",
+    "1080",
+    "-screen-fullscreen",
+    "0",
+    "-force-d3d12",
+    "--benchmark",
+    "-logFile",
+    "-"
+   ],
+   "vmmate": {
+    "d3d11": "vmmate",
+    "d3d12": "vmmate"
+   },
+   "api": "D3D12",
+   "runtimes": [
+    "vmmate",
+    "crossover"
+   ]
+  },
+  {
+   "id": "tmnf",
+   "name": "TrackMania Nations Forever (32-bit)",
+   "engine": "GameBox (Nadeo)",
+   "api": "D3D9",
+   "arch": "x86",
+   "sources": [
+    {
+     "url": "https://nadeo-download.cdn.ubi.com/trackmaniaforever/tmnationsforever_setup.exe",
+     "sha256": "2f659138ed4409da404970841e18f03d29921beaf6a424824c8312ddb20f6355",
+     "kind": "file"
+    }
+   ],
+   "exe": "app\\TmForever.exe",
+   "settings": "defaults (starts in exclusive fullscreen without a user config file)",
+   "scene": {
+    "what": "main menu (rotating globe behind the network-check dialog)",
+    "warmup_s": 45,
+    "segment_s": 60
+   },
+   "ready_s": 150,
+   "licence": {
+    "kind": "Ubisoft freeware EULA (personal, non-commercial use)",
+    "publish": "internal",
+    "reason": "the EULA limits use to personal non-commercial purposes; publishing performance numbers in marketing is not cleared"
+   },
+   "fetch_exe_check": false,
+   "prep_run": {
+    "exe": "tmnationsforever_setup.exe",
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-",
+     "/DIR=C:\\games\\tmnf\\app"
+    ],
+    "collect": "app",
+    "timeout_s": 900,
+    "drop": [
+     "tmnationsforever_setup.exe"
+    ]
+   },
+   "native_mac": "no (Windows only)"
+  },
+  {
+   "id": "vkquake",
+   "name": "vkQuake 1.37.0 + LibreQuake 0.09",
+   "engine": "Quake (vkQuake, SDL3)",
+   "api": "Vulkan",
+   "arch": "x64",
+   "sources": [
+    {
+     "url": "https://github.com/Novum/vkQuake/releases/download/1.37.0/vkQuake-1.37.0_windows_x64.zip",
+     "sha256": "c2f9a6c591c119681ada626aed029719871790bd8208bbae08b58185b62a7d83"
+    },
+    {
+     "url": "https://github.com/lavenderdotpet/LibreQuake/releases/download/v0.09-beta/lite.zip",
+     "sha256": "428e736b2f01d953e09a08c60bee975bdc4a0ac2219e97fa095c8af41754da83"
+    }
+   ],
+   "exe": "vkQuake.exe",
+   "args": [
+    "-basedir",
+    "C:\\games\\vkquake\\lite",
+    "-window",
+    "-width",
+    "1280",
+    "-height",
+    "720",
+    "+vid_vsync",
+    "0"
+   ],
+   "settings": "1280x720 window, vsync off, defaults",
+   "scene": {
+    "what": "attract-mode demo loop behind the main menu",
+    "warmup_s": 25,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "GPL-2.0 (vkQuake), BSD-3 (LibreQuake data)",
+    "publish": "yes"
+   },
+   "native_mac": "no official macOS release build (Windows and Linux assets only)"
+  },
+  {
+   "id": "scpcb",
+   "name": "SCP - Containment Breach 1.3.11 (32-bit)",
+   "engine": "Blitz3D",
+   "api": "Direct3D 7 (DirectDraw)",
+   "arch": "x86",
+   "sources": [
+    {
+     "url": "https://undertowgames.com/file/scp/SCP%20-%20Containment%20Breach%20v1.3.11.zip",
+     "sha256": "ce0bbfa5baacf095873734377b33fa55d31ee098516e03c6371d9dc986a53000",
+     "name": "SCP - Containment Breach v1.3.11.zip"
+    }
+   ],
+   "exe": "SCP - Containment Breach.exe",
+   "files": [
+    {
+     "src": "tests/compat/files/games-v1/scpcb-options.ini",
+     "dest": "options.ini"
+    }
+   ],
+   "settings": "1280x720 window, vsync off, no launcher, no intro (options.ini)",
+   "scene": {
+    "what": "main menu (animated)",
+    "warmup_s": 30,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "CC-BY-SA 3.0 (Undertow Games, SCP Foundation)",
+    "publish": "yes"
+   },
+   "native_mac": "no (Windows only)"
+  },
+  {
+   "id": "woof",
+   "name": "Woof! 16.0.0 + Freedoom: Phase 1 0.13 (32-bit)",
+   "engine": "Woof (Doom, SDL3 renderer)",
+   "api": "D3D11 (SDL3 renderer)",
+   "arch": "x86",
+   "sources": [
+    {
+     "url": "https://github.com/fabiangreffrath/woof/releases/download/woof_16.0.0/Woof-16.0.0-win32.zip",
+     "sha256": "23e16f63a0915f5fe8f49c2afbc13acaa4ba8e8bbaf5a3d2221c505c024c17bd"
+    },
+    {
+     "url": "https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip",
+     "sha256": "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59"
+    }
+   ],
+   "exe": "Woof-16.0.0-win32\\woof.exe",
+   "args": [
+    "-window",
+    "-iwad",
+    "C:\\games\\woof\\freedoom-0.13.0\\freedoom1.wad",
+    "-config",
+    "C:\\games\\woof\\gv1-woof.cfg"
+   ],
+   "settings": "default window, vsync off, uncapped (gv1-woof.cfg)",
+   "scene": {
+    "what": "attract-mode demo loop (in-game view)",
+    "warmup_s": 20,
+    "segment_s": 60
+   },
+   "licence": {
+    "kind": "GPL-2.0 (Woof), BSD-3 (Freedoom)",
+    "publish": "yes"
+   },
+   "files": [
+    {
+     "src": "tests/compat/files/games-v1/woof.cfg",
+     "dest": "gv1-woof.cfg"
+    }
+   ],
+   "native_mac": "yes (official universal build)"
+  },
+  {
+   "id": "godot-gi-1080",
+   "motion": "no attract mode in the demo: the vmmate demo camera (--vmmate-democam) moves the view; play script flies with WASD/E/Q",
+   "variant_of": "godot-platformer",
+   "name": "Godot 4.7.2 Global Illumination (SDFGI/VoxelGI compute, D3D12)",
+   "args": [
+    "--path",
+    "C:\\games\\godot-platformer\\gi\\global_illumination",
+    "--rendering-driver",
+    "d3d12",
+    "--resolution",
+    "1920x1080",
+    "--print-fps",
+    "--disable-vsync",
+    "--",
+    "--vmmate-democam"
+   ],
+   "settings": "1920x1080 window (G-PIX)",
+   "scene": {
+    "what": "the vmmate demo camera (motion first: yaw sweep + dolly from the start view, tests/compat/files/games-v2/vmmate_democam.gd; GI probes updating)",
+    "rev": "democam-1",
+    "warmup_s": 30,
+    "segment_s": 45
+   },
+   "runtimes": [
+    "vmmate"
+   ]
+  },
+  {
+   "id": "godot-platformer-900",
+   "variant_of": "godot-platformer",
+   "args": [
+    "--path",
+    "C:\\games\\godot-platformer\\platformer",
+    "--rendering-driver",
+    "d3d12",
+    "--resolution",
+    "1440x900",
+    "--print-fps",
+    "--disable-vsync"
+   ],
+   "settings": "1440x900 window (G-PIX)"
+  },
+  {
+   "id": "spaceship-900",
+   "variant_of": "spaceship",
+   "src_of": "spaceship",
+   "args": [
+    "-screen-width",
+    "1440",
+    "-screen-height",
+    "900",
+    "-screen-fullscreen",
+    "0",
+    "-force-d3d11",
+    "--benchmark",
+    "-logFile",
+    "-"
+   ],
+   "settings": "1440x900 window (G-PIX)",
+   "runtimes": [
+    "vmmate"
+   ]
+  },
+  {
+   "id": "godot-gi-900",
+   "motion": "no attract mode in the demo: the vmmate demo camera (--vmmate-democam) moves the view; play script flies with WASD/E/Q",
+   "variant_of": "godot-platformer",
+   "name": "Godot 4.7.2 Global Illumination (SDFGI/VoxelGI compute, D3D12)",
+   "args": [
+    "--path",
+    "C:\\games\\godot-platformer\\gi\\global_illumination",
+    "--rendering-driver",
+    "d3d12",
+    "--resolution",
+    "1440x900",
+    "--print-fps",
+    "--disable-vsync",
+    "--",
+    "--vmmate-democam"
+   ],
+   "settings": "1440x900 window (G-PIX)",
+   "scene": {
+    "what": "the vmmate demo camera (motion first: yaw sweep + dolly from the start view, tests/compat/files/games-v2/vmmate_democam.gd; GI probes updating)",
+    "rev": "democam-1",
+    "warmup_s": 30,
+    "segment_s": 45
+   },
+   "runtimes": [
+    "vmmate"
+   ]
+  },
+  {
+   "id": "godot-platformer-720",
+   "variant_of": "godot-platformer",
+   "args": [
+    "--path",
+    "C:\\games\\godot-platformer\\platformer",
+    "--rendering-driver",
+    "d3d12",
+    "--resolution",
+    "1280x720",
+    "--print-fps",
+    "--disable-vsync"
+   ],
+   "settings": "1280x720 window (G-PIX)"
+  },
+  {
+   "id": "spaceship-720",
+   "variant_of": "spaceship",
+   "src_of": "spaceship",
+   "args": [
+    "-screen-width",
+    "1280",
+    "-screen-height",
+    "720",
+    "-screen-fullscreen",
+    "0",
+    "-force-d3d11",
+    "--benchmark",
+    "-logFile",
+    "-"
+   ],
+   "settings": "1280x720 window (G-PIX)",
+   "runtimes": [
+    "vmmate"
+   ]
+  },
+  {
+   "id": "godot-gi-720",
+   "motion": "no attract mode in the demo: the vmmate demo camera (--vmmate-democam) moves the view; play script flies with WASD/E/Q",
+   "variant_of": "godot-platformer",
+   "name": "Godot 4.7.2 Global Illumination (SDFGI/VoxelGI compute, D3D12)",
+   "args": [
+    "--path",
+    "C:\\games\\godot-platformer\\gi\\global_illumination",
+    "--rendering-driver",
+    "d3d12",
+    "--resolution",
+    "1280x720",
+    "--print-fps",
+    "--disable-vsync",
+    "--",
+    "--vmmate-democam"
+   ],
+   "settings": "1280x720 window (G-PIX)",
+   "scene": {
+    "what": "the vmmate demo camera (motion first: yaw sweep + dolly from the start view, tests/compat/files/games-v2/vmmate_democam.gd; GI probes updating)",
+    "rev": "democam-1",
+    "warmup_s": 30,
+    "segment_s": 45
+   },
+   "runtimes": [
+    "vmmate"
+   ]
+  },
+  {
+   "id": "spaceship-ww",
+   "variant_of": "spaceship",
+   "src_of": "spaceship",
+   "args": [
+    "-screen-width",
+    "1920",
+    "-screen-height",
+    "1080",
+    "-screen-fullscreen",
+    "0",
+    "-window-mode",
+    "windowed",
+    "-force-d3d11",
+    "--benchmark",
+    "-logFile",
+    "-"
+   ],
+   "settings": "1920x1080 windowed, forced (CXS1)",
+   "runtimes": [
+    "vmmate",
+    "crossover"
+   ]
+  },
+  {
+   "id": "spaceship-pw",
+   "variant_of": "spaceship",
+   "src_of": "spaceship",
+   "args": [
+    "-screen-width",
+    "1920",
+    "-screen-height",
+    "1080",
+    "-screen-fullscreen",
+    "0",
+    "-popupwindow",
+    "-force-d3d11",
+    "--benchmark",
+    "-logFile",
+    "-"
+   ],
+   "settings": "1920x1080 windowed, forced (CXS1)",
+   "runtimes": [
+    "vmmate",
+    "crossover"
+   ]
+  },
+  {
+   "id": "spaceship-720w",
+   "variant_of": "spaceship",
+   "src_of": "spaceship",
+   "args": [
+    "-screen-width",
+    "1280",
+    "-screen-height",
+    "720",
+    "-screen-fullscreen",
+    "0",
+    "-window-mode",
+    "windowed",
+    "-force-d3d11",
+    "--benchmark",
+    "-logFile",
+    "-"
+   ],
+   "settings": "1280x720 windowed, forced (CXS2: fits the 1710x1107 screen)",
+   "runtimes": [
+    "vmmate",
+    "crossover"
+   ]
+  },
+  {
+   "id": "spaceship-cx1080",
+   "variant_of": "spaceship",
+   "src_of": "spaceship",
+   "args": [
+    "-screen-width",
+    "1920",
+    "-screen-height",
+    "1080",
+    "-screen-fullscreen",
+    "0",
+    "-force-d3d11",
+    "--benchmark",
+    "-logFile",
+    "-"
+   ],
+   "cx_base": "gv1-unity-1080",
+   "settings": "1920x1080 window; CrossOver from bottle gv2-unity-1080 (Unity PlayerPrefs 1920x1080 windowed, CXS3)",
+   "runtimes": [
+    "vmmate",
+    "crossover"
+   ]
+  }
+ ]
+}

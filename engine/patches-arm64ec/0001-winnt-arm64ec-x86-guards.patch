@@ -1,0 +1,59 @@
+From: vmmate lane B (x86 emulator phase 2)
+Subject: winnt.h: keep x86 inline asm and plain "atomics" out of ARM64EC code
+
+clang 23's arm64ec-w64-mingw32 target defines __x86_64__ (Wine's headers rely on that for the
+AMD64 CONTEXT etc.), so the x86-only branches in winnt.h were taken for ARM64EC: __fastfail's
+"int $0x29" with a "c" constraint does not compile, the xchg fallbacks would not assemble, and
+ReadAcquire/WriteRelease became plain accesses (no acquire/release on Arm). Guard them with
+!__arm64ec__ like the rest of the header.
+
+--- a/include/winnt.h
++++ b/include/winnt.h
+@@ -7378,7 +7378,7 @@
+     LONG ret;
+ #if (__GNUC__ > 4) || ((__GNUC__ == 4) && (__GNUC_MINOR__ >= 7))
+     ret = __atomic_exchange_n( dest, val, __ATOMIC_SEQ_CST );
+-#elif defined(__i386__) || defined(__x86_64__)
++#elif defined(__i386__) || (defined(__x86_64__) && !defined(__arm64ec__))
+     __asm__ __volatile__( "lock; xchgl %0,(%1)"
+                           : "=r" (ret) :"r" (dest), "0" (val) : "memory" );
+ #else
+@@ -7437,7 +7437,7 @@
+     void *ret;
+ #if (__GNUC__ > 4) || ((__GNUC__ == 4) && (__GNUC_MINOR__ >= 7))
+     ret = __atomic_exchange_n( dest, val, __ATOMIC_SEQ_CST );
+-#elif defined(__x86_64__)
++#elif defined(__x86_64__) && !defined(__arm64ec__)
+     __asm__ __volatile__( "lock; xchgq %0,(%1)" : "=r" (ret) :"r" (dest), "0" (val) : "memory" );
+ #elif defined(__i386__)
+     __asm__ __volatile__( "lock; xchgl %0,(%1)" : "=r" (ret) :"r" (dest), "0" (val) : "memory" );
+@@ -7472,7 +7472,7 @@
+     __sync_synchronize();
+ }
+ 
+-#if defined(__x86_64__) || defined(__i386__)
++#if (defined(__x86_64__) && !defined(__arm64ec__)) || defined(__i386__)
+ /* On x86, Support old GCC with either no or buggy (GCC BZ#81316) __atomic_* support */
+ #define __WINE_ATOMIC_LOAD_ACQUIRE(ptr, ret) do { C_ASSERT(sizeof(*(ptr)) <= sizeof(void *)); *(ret) = *(ptr); __asm__ __volatile__( "" ::: "memory" ); } while (0)
+ #define __WINE_ATOMIC_LOAD_RELAXED(ptr, ret) do { C_ASSERT(sizeof(*(ptr)) <= sizeof(void *)); *(ret) = *(ptr); } while (0)
+@@ -7483,7 +7483,7 @@
+ #define __WINE_ATOMIC_LOAD_RELAXED(ptr, ret) __atomic_load(ptr, ret, __ATOMIC_RELAXED)
+ #define __WINE_ATOMIC_STORE_RELEASE(ptr, val) __atomic_store(ptr, val, __ATOMIC_RELEASE)
+ #define __WINE_ATOMIC_STORE_RELAXED(ptr, val) __atomic_store(ptr, val, __ATOMIC_RELAXED)
+-#endif  /* defined(__x86_64__) || defined(__i386__) */
++#endif  /* (defined(__x86_64__) && !defined(__arm64ec__)) || defined(__i386__) */
+ 
+ static FORCEINLINE LONG ReadAcquire( LONG const volatile *src )
+ {
+@@ -7551,9 +7551,9 @@
+ 
+ static FORCEINLINE DECLSPEC_NORETURN void __fastfail(unsigned int code)
+ {
+-#if defined(__x86_64__) || defined(__i386__)
++#if (defined(__x86_64__) && !defined(__arm64ec__)) || defined(__i386__)
+     for (;;) __asm__ __volatile__( "int $0x29" :: "c" ((ULONG_PTR)code) : "memory" );
+-#elif defined(__aarch64__)
++#elif defined(__aarch64__) || defined(__arm64ec__)
+     register ULONG_PTR val __asm__("x0") = code;
+     for (;;) __asm__ __volatile__( "brk #0xf003" :: "r" (val) : "memory" );
+ #elif defined(__arm__)

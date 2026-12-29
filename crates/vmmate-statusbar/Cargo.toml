@@ -1,0 +1,53 @@
+[package]
+name = "vmmate-statusbar"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "VMMate's menu-bar app: native AppKit status item and one task window (design item 3, UI spec 1A-7B)"
+publish = false
+
+# The state machine, copy and backend adapter are plain Rust (tested on any host);
+# only the AppKit layer (src/app) needs macOS. Built and shipped for aarch64-apple-darwin only;
+# check.sh's x86_64 and Windows gates select their crates with -p and never build this one.
+[dependencies]
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.145"
+# Product names, VMMATE_ prefix and the data home.
+vmmate-brand = { path = "../vmmate-brand" }
+# Single runtime switch registry (docs/designs/switch-registry.md).
+vmmate-switches = { path = "../vmmate-switches" }
+# "Will it run?" for the picked installer (docs/designs/will-it-run.md): the offline compat
+# database and the static file check, run in this process on the file the person chose.
+vmmate-compatdb = { path = "../vmmate-compatdb" }
+# Store games' Mac launchers and "Add to Mac Steam" (block LS2, VMMATE_STORE_MACSTEAM=1): the
+# install/uninstall plan and the scan's records; the file work is the controller's (vmmate macsteam)
+vmmate-macsteam = { path = "../vmmate-macsteam" }
+# "Add Steam" (block LS1, docs/designs/store-steam1.md): the store switch VMMATE_STORE_STEAM1.
+vmmate-store = { path = "../vmmate-store" }
+# Offline licence keys and 14-day trial state (VMMATE_LICENCE).
+vmmate-key = { path = "../vmmate-key" }
+
+libc = "=0.2.177"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The app updater: signed feed, verified download, atomic swap (docs/designs/updater.md).
+vmmate-update = { path = "../vmmate-update" }
+objc2 = "=0.6.5"
+block2 = "=0.6.2"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSArray", "NSAttributedString", "NSBundle", "NSDictionary", "NSDistributedNotificationCenter", "NSEnumerator", "NSGeometry", "NSNotification", "NSObject", "NSObjCRuntime", "NSRange", "NSRunLoop", "NSString", "NSThread", "NSTimer", "NSURL", "NSUserDefaults", "NSValue", "NSDate", "NSError", "NSLocale", "NSData"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSAccessibility", "NSAccessibilityConstants", "NSAccessibilityProtocols", "NSActionCell", "NSAlert", "NSAppearance", "NSApplication", "NSAttributedString", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSControl", "NSDragging", "NSEvent", "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageCell", "NSLayoutAnchor", "NSLayoutConstraint", "NSMenu", "NSMenuItem", "NSMenuItemCell", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSPopUpButton", "NSPopUpButtonCell", "NSProgressIndicator", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSScrollView", "NSSearchField", "NSStackView", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSSwitch", "NSText", "NSTextField", "NSTextView", "NSToolbar", "NSToolbarItem", "NSUserInterfaceLayout", "NSView", "NSWindow", "NSWorkspace", "NSClipView", "NSBezierPath", "NSBox", "NSTextStorage", "NSBitmapImageRep", "NSImageRep", "NSImageView"] }
+
+[dev-dependencies]
+# The URL broker's prompt copy is checked by the word guard (tests_apps.rs).
+vmmate-urlbroker = { path = "../vmmate-urlbroker" }
+# The store guard's switch name, checked against the controller allowlist (apps.rs).
+vmmate-storeguard = { path = "../vmmate-storeguard" }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "AppKit menu-bar app (macOS); 'wine' hits are UI word filters (src/copy.rs:597, tests_apps.rs:1274) and engine names; no Wine citations; deps all own crates."

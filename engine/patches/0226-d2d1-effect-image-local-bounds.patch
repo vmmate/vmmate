@@ -1,0 +1,823 @@
+d2d3 lane patch (engine patch 0226 since integ-1103a, lane patch 0004 before the merge; applies after 0222):
+ID2D1DeviceContext::GetImageLocalBounds of effect images (it was E_NOTIMPL for anything but a bitmap; Paint.NET 5
+measures every effect image it caches and failed on the error).
+d2d_effect_image_local_bounds (effect.c) follows D2D's rules: a bitmap is its DIP rect, Flood/Tile/Border/
+Turbulence are infinite, Crop intersects with its rect, GaussianBlur/Shadow/DirectionalBlur inflate by 3 sigma (not with BorderMode HARD),
+2DAffineTransform and Scale map the rect, BitmapSource is its WIC source's size times its scale (DPI correction,
+90/270 degree orientations swap width and height), Composite/Blend/
+ArithmeticComposite the union of their inputs, ConvolveMatrix grows by its kernel, Morphology by half
+its kernel, DisplacementMap by scale / 2, the six lighting effects by 1, 3DTransform projects the box (w <= 0 =
+infinite), DpiCompensation scales by context DPI / InputDpi, 3DPerspectiveTransform is infinite, other built-ins (per-pixel) their first input; a custom effect walks
+its transform graph (PrepareForRender, ID2D1Transform::MapInputRectsToOutputRect, offset and bounds-adjustment nodes,
+blend = union, border = infinite, passthrough = its input). Depth-bounded (64) and visit-bounded (4096 nodes per call; NaN rects count as unbounded), no allocation for <= 8 inputs.
+Bounds are DIPs (pixels in D2D1_UNIT_MODE_PIXELS) like a bitmap's own (GetSize, not GetPixelSize); a custom effect's
+transform graph is walked in pixels at the context's DPI. Unbounded edges are -FLT_MAX/FLT_MAX, never infinities
+(an infinite blur sigma). App code runs during the walk (PrepareForRender, MapInputRectsToOutputRect, SetDrawInfo):
+inputs and the graph are held by reference, and struct d2d_transform_graph gets vmm_generation, bumped by every
+graph change, so a walk (and vmm_fx_init_nodes) stops with D2DERR_WRONG_STATE instead of touching freed nodes.
+Licence: LGPL-2.1-or-later (Wine's d2d1; the patch is Wine code).
+
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -839,6 +839,8 @@
+     unsigned int passthrough_input;
+ 
+     struct list nodes;
++    /* vmmate (engine patch): bumped by every change, so walks that call app code can detect rewiring */
++    unsigned int vmm_generation;
+ };
+ 
+ struct d2d_effect
+@@ -910,6 +912,7 @@
+ HRESULT d2d_effect_vmm_render(struct d2d_device_context *context, ID2D1Image *image,
+         const struct vmm_fx_target *target, ID3D11Texture2D **texture, D2D1_RECT_L *rect);
+ void d2d_vmm_fx_device_released(IDXGIDevice *dxgi_device);
++HRESULT d2d_effect_image_local_bounds(struct d2d_device_context *context, ID2D1Image *image, D2D1_RECT_F *bounds);
+ void d2d_effect_init_properties(struct d2d_effect *effect, struct d2d_effect_properties *properties);
+ HRESULT d2d_effect_properties_add(struct d2d_effect_properties *props, const WCHAR *name,
+         UINT32 index, D2D1_PROPERTY_TYPE type, const WCHAR *value);
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -2950,9 +2950,12 @@
+     }
+     else
+     {
+-        FIXME("Unable to get local bounds of image %p.\n", image);
++        /* vmmate (engine patch): effect images (d2d_effect_image_local_bounds, effect.c) */
++        HRESULT hr = d2d_effect_image_local_bounds(context, image, local_bounds);
+ 
+-        return E_NOTIMPL;
++        if (FAILED(hr))
++            FIXME("Unable to get local bounds of image %p, hr %#lx.\n", image, hr);
++        return hr;
+     }
+ }
+ 
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -16,7 +16,10 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
++#include <float.h>
++#include <limits.h>
+ #include "d2d1_private.h"
++#include "wincodec.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(d2d);
+ 
+@@ -642,6 +645,7 @@
+     node->object = object;
+     ID2D1TransformNode_AddRef(node->object);
+     list_add_tail(&graph->nodes, &node->entry);
++    ++graph->vmm_generation;
+ 
+     return S_OK;
+ }
+@@ -669,6 +673,7 @@
+ {
+     unsigned int i;
+ 
++    ++graph->vmm_generation;
+     list_remove(&node->entry);
+     ID2D1TransformNode_Release(node->object);
+ 
+@@ -699,6 +704,7 @@
+         d2d_transform_graph_delete_node(graph, node);
+     }
+     graph->passthrough = false;
++    ++graph->vmm_generation;
+ }
+ 
+ static inline struct d2d_transform_graph *impl_from_ID2D1TransformGraph(ID2D1TransformGraph *iface)
+@@ -784,6 +790,7 @@
+         graph->inputs[i].node = node;
+         graph->inputs[i].index = i;
+     }
++    ++graph->vmm_generation;
+ 
+     return S_OK;
+ }
+@@ -829,6 +836,7 @@
+ 
+     graph->output = node;
+     graph->passthrough = false;
++    ++graph->vmm_generation;
+ 
+     return S_OK;
+ }
+@@ -853,6 +861,7 @@
+     d2d_transform_node_disconnect(from);
+     to->inputs[index] = from;
+     from->output = to;
++    ++graph->vmm_generation;
+ 
+     return S_OK;
+ }
+@@ -879,6 +888,7 @@
+     graph->inputs[input_index].node = node;
+     graph->inputs[input_index].index = node_index;
+     graph->passthrough = false;
++    ++graph->vmm_generation;
+ 
+     return S_OK;
+ }
+@@ -905,6 +915,7 @@
+ 
+     graph->passthrough = true;
+     graph->passthrough_input = index;
++    ++graph->vmm_generation;
+ 
+     return S_OK;
+ }
+@@ -4942,6 +4953,7 @@
+ 
+ static HRESULT vmm_fx_init_nodes(struct d2d_transform_graph *graph)
+ {
++    unsigned int generation = graph->vmm_generation;
+     ID2D1DrawTransform *draw_transform;
+     struct d2d_transform_node *node;
+     HRESULT hr;
+@@ -4950,13 +4962,24 @@
+     {
+         if (node->render_info)
+             continue;
+-        if (FAILED(ID2D1TransformNode_QueryInterface(node->object, &IID_ID2D1DrawTransform, (void **)&draw_transform)))
++        /* QueryInterface is app code too: check the generation on both outcomes before touching node */
++        hr = ID2D1TransformNode_QueryInterface(node->object, &IID_ID2D1DrawTransform, (void **)&draw_transform);
++        if (graph->vmm_generation != generation)
++        {
++            if (SUCCEEDED(hr))
++                ID2D1DrawTransform_Release(draw_transform);
++            return D2DERR_WRONG_STATE;
++        }
++        if (FAILED(hr))
+             continue;
+         if (SUCCEEDED(hr = d2d_effect_render_info_create(&node->render_info)))
+             hr = ID2D1DrawTransform_SetDrawInfo(draw_transform, &node->render_info->ID2D1DrawInfo_iface);
+         ID2D1DrawTransform_Release(draw_transform);
+         if (FAILED(hr))
+             return hr;
++        /* SetDrawInfo is app code: if it changed the graph, node (and the list walk) may be stale */
++        if (graph->vmm_generation != generation)
++            return D2DERR_WRONG_STATE;
+     }
+     return S_OK;
+ }
+@@ -5232,4 +5255,656 @@
+     free(b.seen);
+     free(b.refs);
+     return hr;
++}
++
++/* vmmate (engine patch): ID2D1DeviceContext::GetImageLocalBounds of an effect image (it was E_NOTIMPL for
++ * anything but a bitmap; Paint.NET 5 measures every effect image it caches and fails on the
++ * error). The bounds follow D2D's rules: a bitmap is its DIP rect, Flood/Tile/Border/
++ * Turbulence are infinite, Crop intersects, blurs and Shadow inflate by 3 sigma, 2DAffineTransform and Scale map
++ * the rect, compositing effects take the union of their inputs, per-pixel effects their first input; a custom
++ * effect walks its transform graph (ID2D1Transform::MapInputRectsToOutputRect, offset and bounds-adjustment
++ * nodes, blend = union, border = infinite). Bounds are DIPs (pixels in D2D1_UNIT_MODE_PIXELS), as for a bitmap;
++ * a custom effect's transform graph works in pixels at the context's DPI. App code (PrepareForRender, transforms)
++ * runs during the walk: inputs are held by reference and a graph change (vmm_generation) stops it. */
++#define VMM_BOUNDS_MAX_DEPTH 64
++/* node visits per call: shared nodes are walked once per path, so a deep diamond graph is bounded here */
++#define VMM_BOUNDS_MAX_VISITS 4096
++
++static const D2D1_RECT_F vmm_bounds_infinite = {-FLT_MAX, -FLT_MAX, FLT_MAX, FLT_MAX};
++static const D2D1_RECT_F vmm_bounds_empty = {0.0f, 0.0f, 0.0f, 0.0f};
++
++static BOOL vmm_bounds_is_empty(const D2D1_RECT_F *r)
++{
++    return !(r->left < r->right && r->top < r->bottom);
++}
++
++static void vmm_bounds_union(D2D1_RECT_F *dst, const D2D1_RECT_F *r)
++{
++    if (vmm_bounds_is_empty(r))
++        return;
++    if (vmm_bounds_is_empty(dst))
++    {
++        *dst = *r;
++        return;
++    }
++    dst->left = min(dst->left, r->left);
++    dst->top = min(dst->top, r->top);
++    dst->right = max(dst->right, r->right);
++    dst->bottom = max(dst->bottom, r->bottom);
++}
++
++static void vmm_bounds_intersect(D2D1_RECT_F *dst, const D2D1_RECT_F *r)
++{
++    dst->left = max(dst->left, r->left);
++    dst->top = max(dst->top, r->top);
++    dst->right = min(dst->right, r->right);
++    dst->bottom = min(dst->bottom, r->bottom);
++    if (vmm_bounds_is_empty(dst))
++        *dst = vmm_bounds_empty;
++}
++
++/* D2D reports unbounded edges as -FLT_MAX / FLT_MAX, never infinities; NaN counts as unbounded. */
++static float vmm_bounds_lo(float v)
++{
++    return isnan(v) ? -FLT_MAX : max(-FLT_MAX, min(FLT_MAX, v));
++}
++
++static float vmm_bounds_hi(float v)
++{
++    return isnan(v) ? FLT_MAX : max(-FLT_MAX, min(FLT_MAX, v));
++}
++
++static void vmm_bounds_clamp(D2D1_RECT_F *r)
++{
++    r->left = vmm_bounds_lo(r->left);
++    r->top = vmm_bounds_lo(r->top);
++    r->right = vmm_bounds_hi(r->right);
++    r->bottom = vmm_bounds_hi(r->bottom);
++}
++
++static void vmm_bounds_inflate(D2D1_RECT_F *r, float d)
++{
++    if (vmm_bounds_is_empty(r) || (!(d > 0.0f) && !isnan(d)))  /* NaN (e.g. KernelUnitLength, Scale) = unbounded */
++        return;
++    if (r->left > -FLT_MAX) r->left -= d;
++    if (r->top > -FLT_MAX) r->top -= d;
++    if (r->right < FLT_MAX) r->right += d;
++    if (r->bottom < FLT_MAX) r->bottom += d;
++    vmm_bounds_clamp(r);
++}
++
++/* Scales finite edges (DIPs <-> pixels); unbounded edges stay unbounded. */
++static void vmm_bounds_scale(D2D1_RECT_F *r, float sx, float sy)
++{
++    if (vmm_bounds_is_empty(r))
++        return;
++    if (r->left > -FLT_MAX) r->left *= sx;
++    if (r->top > -FLT_MAX) r->top *= sy;
++    if (r->right < FLT_MAX) r->right *= sx;
++    if (r->bottom < FLT_MAX) r->bottom *= sy;
++    vmm_bounds_clamp(r);
++}
++
++static void vmm_bounds_inflate_xy(D2D1_RECT_F *r, float dx, float dy)
++{
++    if (vmm_bounds_is_empty(r))
++        return;
++    if (dx > 0.0f || isnan(dx))  /* NaN: the edges go NaN, then clamp to +-FLT_MAX */
++    {
++        if (r->left > -FLT_MAX) r->left -= dx;
++        if (r->right < FLT_MAX) r->right += dx;
++    }
++    if (dy > 0.0f || isnan(dy))  /* NaN: the edges go NaN, then clamp to +-FLT_MAX */
++    {
++        if (r->top > -FLT_MAX) r->top -= dy;
++        if (r->bottom < FLT_MAX) r->bottom += dy;
++    }
++    vmm_bounds_clamp(r);
++}
++
++static BOOL vmm_bounds_is_infinite(const D2D1_RECT_F *r);
++
++/* Bounding box of r's corners (z = 0) under a 4x4 row-vector matrix with the perspective divide. */
++static void vmm_bounds_project(D2D1_RECT_F *r, const D2D1_MATRIX_4X4_F *m)
++{
++    float x[4], y[4];
++    unsigned int i;
++
++    if (vmm_bounds_is_empty(r) || vmm_bounds_is_infinite(r))
++        return;
++    x[0] = r->left;  y[0] = r->top;
++    x[1] = r->right; y[1] = r->top;
++    x[2] = r->left;  y[2] = r->bottom;
++    x[3] = r->right; y[3] = r->bottom;
++    r->left = r->top = FLT_MAX;
++    r->right = r->bottom = -FLT_MAX;
++    for (i = 0; i < 4; ++i)
++    {
++        double px = x[i] * (double)m->_11 + y[i] * (double)m->_21 + m->_41;
++        double py = x[i] * (double)m->_12 + y[i] * (double)m->_22 + m->_42;
++        double pw = x[i] * (double)m->_14 + y[i] * (double)m->_24 + m->_44;
++
++        if (!(pw > 1e-6))
++        {
++            r->left = r->top = -FLT_MAX;
++            r->right = r->bottom = FLT_MAX;
++            return;
++        }
++        r->left = min(r->left, (float)(px / pw));
++        r->top = min(r->top, (float)(py / pw));
++        r->right = max(r->right, (float)(px / pw));
++        r->bottom = max(r->bottom, (float)(py / pw));
++    }
++    vmm_bounds_clamp(r);
++}
++
++struct vmm_bounds_walk
++{
++    unsigned int visits;
++    /* the context's DPI over 96: DIPs to pixels */
++    float px_x, px_y;
++};
++
++static BOOL vmm_bounds_is_infinite(const D2D1_RECT_F *r)
++{
++    return r->left <= -FLT_MAX || r->top <= -FLT_MAX || r->right >= FLT_MAX || r->bottom >= FLT_MAX;
+ }
++
++/* Bounding box of r under m (an infinite rect stays infinite). */
++static void vmm_bounds_transform(D2D1_RECT_F *r, const D2D1_MATRIX_3X2_F *m)
++{
++    float x[4], y[4];
++    unsigned int i;
++
++    if (vmm_bounds_is_empty(r) || vmm_bounds_is_infinite(r))
++        return;
++    x[0] = r->left;  y[0] = r->top;
++    x[1] = r->right; y[1] = r->top;
++    x[2] = r->left;  y[2] = r->bottom;
++    x[3] = r->right; y[3] = r->bottom;
++    r->left = r->top = FLT_MAX;
++    r->right = r->bottom = -FLT_MAX;
++    for (i = 0; i < 4; ++i)
++    {
++        float tx = x[i] * m->_11 + y[i] * m->_21 + m->_31;
++        float ty = x[i] * m->_12 + y[i] * m->_22 + m->_32;
++
++        r->left = min(r->left, tx);
++        r->top = min(r->top, ty);
++        r->right = max(r->right, tx);
++        r->bottom = max(r->bottom, ty);
++    }
++    if (!isfinite(r->left) || !isfinite(r->top) || !isfinite(r->right) || !isfinite(r->bottom))
++        *r = vmm_bounds_infinite;
++}
++
++static LONG vmm_bounds_long(double v, LONG nan_value)
++{
++    if (isnan(v))
++        return nan_value;
++    if (v <= (double)INT_MIN)
++        return INT_MIN;
++    if (v >= (double)INT_MAX)
++        return INT_MAX;
++    return (LONG)v;
++}
++
++static D2D1_RECT_L vmm_bounds_to_l(const D2D1_RECT_F *r)
++{
++    D2D1_RECT_L l;
++
++    /* NaN (an app's property) counts as unbounded; the conversion is done in double and clamped, so
++     * finite values past the LONG range (1e30, or 2147483600 ceiling to 2^31) never overflow the cast */
++    l.left = vmm_bounds_long(floor(r->left), INT_MIN);
++    l.top = vmm_bounds_long(floor(r->top), INT_MIN);
++    l.right = vmm_bounds_long(ceil(r->right), INT_MAX);
++    l.bottom = vmm_bounds_long(ceil(r->bottom), INT_MAX);
++    return l;
++}
++
++static D2D1_RECT_F vmm_bounds_from_l(const D2D1_RECT_L *l)
++{
++    D2D1_RECT_F r;
++
++    r.left = l->left == INT_MIN ? -FLT_MAX : (float)l->left;
++    r.top = l->top == INT_MIN ? -FLT_MAX : (float)l->top;
++    r.right = l->right == INT_MAX ? FLT_MAX : (float)l->right;
++    r.bottom = l->bottom == INT_MAX ? FLT_MAX : (float)l->bottom;
++    return r;
++}
++
++static HRESULT vmm_image_bounds(ID2D1Image *image, unsigned int depth, struct vmm_bounds_walk *w, D2D1_RECT_F *r);
++
++/* graph is referenced by the caller; tnode is valid only while graph->vmm_generation == the caller's. */
++static HRESULT vmm_tnode_bounds(struct d2d_transform_graph *graph, const D2D1_RECT_F *effect_inputs,
++        unsigned int effect_input_count, struct d2d_transform_node *tnode, unsigned int depth,
++        struct vmm_bounds_walk *w, D2D1_RECT_F *r)
++{
++    unsigned int generation = graph->vmm_generation, n = tnode->input_count, i, k;
++    D2D1_RECT_F stack_in[8], *in = stack_in;
++    ID2D1BoundsAdjustmentTransform *bounds;
++    ID2D1TransformNode *object = NULL;
++    ID2D1OffsetTransform *offset;
++    ID2D1Transform *transform;
++    ID2D1BlendTransform *blend;
++    ID2D1BorderTransform *border;
++    HRESULT hr = S_OK;
++
++    if (depth >= VMM_BOUNDS_MAX_DEPTH || ++w->visits > VMM_BOUNDS_MAX_VISITS)
++        return E_NOTIMPL;
++    if (n > ARRAY_SIZE(stack_in) && !(in = calloc(n, sizeof(*in))))
++        return E_OUTOFMEMORY;
++    for (i = 0; i < n; ++i)
++    {
++        in[i] = vmm_bounds_empty;
++        if (tnode->inputs[i])
++        {
++            if (FAILED(hr = vmm_tnode_bounds(graph, effect_inputs, effect_input_count, tnode->inputs[i],
++                    depth + 1, w, &in[i])))
++                goto done;
++            /* the walk below ran app transforms: if they changed the graph, tnode may be freed */
++            if (graph->vmm_generation != generation)
++            {
++                hr = D2DERR_WRONG_STATE;
++                goto done;
++            }
++            continue;
++        }
++        for (k = 0; k < graph->input_count; ++k)
++        {
++            if (graph->inputs[k].node == tnode && graph->inputs[k].index == i && k < effect_input_count)
++                in[i] = effect_inputs[k];
++        }
++    }
++
++    /* From here on only object (referenced), in and n are used: the calls below may run app code. */
++    object = tnode->object;
++    ID2D1TransformNode_AddRef(object);
++    if (object->lpVtbl == (const void *)&d2d_offset_transform_vtbl
++            && SUCCEEDED(ID2D1TransformNode_QueryInterface(object, &IID_ID2D1OffsetTransform, (void **)&offset)))
++    {
++        D2D1_POINT_2L o = impl_from_ID2D1OffsetTransform(offset)->offset;
++
++        *r = n ? in[0] : vmm_bounds_empty;
++        if (!vmm_bounds_is_empty(r) && !vmm_bounds_is_infinite(r))
++        {
++            r->left += o.x; r->right += o.x;
++            r->top += o.y; r->bottom += o.y;
++        }
++        ID2D1OffsetTransform_Release(offset);
++    }
++    else if (object->lpVtbl == (const void *)&d2d_bounds_adjustment_transform_vtbl
++            && SUCCEEDED(ID2D1TransformNode_QueryInterface(object, &IID_ID2D1BoundsAdjustmentTransform,
++            (void **)&bounds)))
++    {
++        *r = vmm_bounds_from_l(&impl_from_ID2D1BoundsAdjustmentTransform(bounds)->bounds);
++        ID2D1BoundsAdjustmentTransform_Release(bounds);
++    }
++    else if (SUCCEEDED(ID2D1TransformNode_QueryInterface(object, &IID_ID2D1BorderTransform, (void **)&border)))
++    {
++        *r = vmm_bounds_infinite;
++        ID2D1BorderTransform_Release(border);
++    }
++    else if (SUCCEEDED(ID2D1TransformNode_QueryInterface(object, &IID_ID2D1BlendTransform, (void **)&blend)))
++    {
++        *r = vmm_bounds_empty;
++        for (i = 0; i < n; ++i)
++            vmm_bounds_union(r, &in[i]);
++        ID2D1BlendTransform_Release(blend);
++    }
++    else if (SUCCEEDED(ID2D1TransformNode_QueryInterface(object, &IID_ID2D1Transform, (void **)&transform)))
++    {
++        D2D1_RECT_L lstack_in[8], lstack_op[8], *lin = lstack_in, *lop = lstack_op, out, opaque;
++
++        if (n > ARRAY_SIZE(lstack_in) && (!(lin = calloc(n, sizeof(*lin))) || !(lop = calloc(n, sizeof(*lop)))))
++            hr = E_OUTOFMEMORY;
++        else
++        {
++            for (i = 0; i < n; ++i)
++            {
++                lin[i] = vmm_bounds_to_l(&in[i]);
++                memset(&lop[i], 0, sizeof(lop[i]));
++            }
++            memset(&out, 0, sizeof(out));
++            if (SUCCEEDED(hr = ID2D1Transform_MapInputRectsToOutputRect(transform, lin, lop, n, &out, &opaque)))
++                *r = vmm_bounds_from_l(&out);
++        }
++        if (lin != lstack_in)
++            free(lin);
++        if (lop != lstack_op)
++            free(lop);
++        ID2D1Transform_Release(transform);
++    }
++    else
++    {
++        /* A source transform or an unknown node: the union of what goes in. */
++        *r = vmm_bounds_empty;
++        for (i = 0; i < n; ++i)
++            vmm_bounds_union(r, &in[i]);
++    }
++
++done:
++    if (object)
++        ID2D1TransformNode_Release(object);
++    if (in != stack_in)
++        free(in);
++    return hr;
++}
++
++/* effect is referenced by the caller. */
++static HRESULT vmm_effect_bounds(struct d2d_effect *effect, unsigned int depth, struct vmm_bounds_walk *w, D2D1_RECT_F *r)
++{
++    ID2D1Image *stack_img[8], **img = stack_img;
++    D2D1_RECT_F stack_in[8], *in = stack_in, u;
++    struct d2d_transform_graph *graph = NULL;
++    const struct d2d_effect_registration *reg;
++    unsigned int i, n;
++    CLSID clsid;
++    HRESULT hr;
++
++    if (depth >= VMM_BOUNDS_MAX_DEPTH || ++w->visits > VMM_BOUNDS_MAX_VISITS)
++        return E_NOTIMPL;
++    /* App code below (input effects' PrepareForRender and transforms) may change this effect's inputs or graph:
++     * walk a snapshot of the inputs, each held by a reference. */
++    n = effect->input_count;
++    if (n > ARRAY_SIZE(stack_in))
++    {
++        in = calloc(n, sizeof(*in));
++        img = calloc(n, sizeof(*img));
++        if (!in || !img)
++        {
++            if (in) free(in);
++            if (img) free(img);
++            return E_OUTOFMEMORY;
++        }
++    }
++    for (i = 0; i < n; ++i)
++    {
++        if ((img[i] = effect->inputs[i]))
++            ID2D1Image_AddRef(img[i]);
++    }
++    u = vmm_bounds_empty;
++    for (i = 0; i < n; ++i)
++    {
++        in[i] = vmm_bounds_empty;
++        if (img[i] && FAILED(hr = vmm_image_bounds(img[i], depth + 1, w, &in[i])))
++            goto done;
++        vmm_bounds_union(&u, &in[i]);
++    }
++    if (FAILED(hr = d2d_effect_get_value(effect, D2D1_PROPERTY_CLSID, D2D1_PROPERTY_TYPE_CLSID,
++            (BYTE *)&clsid, sizeof(clsid))))
++        goto done;
++    reg = d2d_factory_get_registered_effect(effect->effect_context->device_context->factory, &clsid);
++
++    if (reg && !reg->builtin)
++    {
++        if (FAILED(hr = ID2D1EffectImpl_PrepareForRender(effect->impl, D2D1_CHANGE_TYPE_PROPERTIES)))
++            goto done;
++        if (!(graph = effect->graph))
++        {
++            hr = E_NOTIMPL;
++            goto done;
++        }
++        ID2D1TransformGraph_AddRef(&graph->ID2D1TransformGraph_iface);
++        if (graph->passthrough)
++            *r = graph->passthrough_input < n ? in[graph->passthrough_input] : vmm_bounds_empty;
++        else if (!graph->output)
++            *r = vmm_bounds_empty;
++        else if (SUCCEEDED(hr = vmm_fx_init_nodes(graph)))
++        {
++            /* transform graphs work in pixels at the context's DPI */
++            for (i = 0; i < n; ++i)
++                vmm_bounds_scale(&in[i], w->px_x, w->px_y);
++            if (SUCCEEDED(hr = vmm_tnode_bounds(graph, in, n, graph->output, depth + 1, w, r)))
++                vmm_bounds_scale(r, 1.0f / w->px_x, 1.0f / w->px_y);
++        }
++        goto done;
++    }
++
++    *r = u;
++    if (IsEqualGUID(&clsid, &CLSID_D2D1Flood) || IsEqualGUID(&clsid, &CLSID_D2D1Tile)
++            || IsEqualGUID(&clsid, &CLSID_D2D1Border) || IsEqualGUID(&clsid, &CLSID_D2D1Turbulence)
++            /* the perspective parameters (depth, origins, rotation) are not projected here: unbounded is
++             * an over-estimate, never a clip */
++            || IsEqualGUID(&clsid, &CLSID_D2D13DPerspectiveTransform))
++    {
++        *r = vmm_bounds_infinite;
++    }
++    else if (IsEqualGUID(&clsid, &CLSID_D2D1ConvolveMatrix))
++    {
++        /* grows by the kernel (KernelUnitLength 0, KernelSizeX 2, KernelSizeY 3; the offset 7 can shift it
++         * within that); BorderMode 9 HARD keeps the input */
++        UINT32 sx = 3, sy = 3, border_mode = D2D1_BORDER_MODE_SOFT;
++        float unit = 1.0f;
++
++        d2d_effect_get_value(effect, 0, D2D1_PROPERTY_TYPE_FLOAT, (BYTE *)&unit, sizeof(unit));
++        d2d_effect_get_value(effect, 2, D2D1_PROPERTY_TYPE_UINT32, (BYTE *)&sx, sizeof(sx));
++        d2d_effect_get_value(effect, 3, D2D1_PROPERTY_TYPE_UINT32, (BYTE *)&sy, sizeof(sy));
++        d2d_effect_get_value(effect, 9, D2D1_PROPERTY_TYPE_ENUM, (BYTE *)&border_mode, sizeof(border_mode));
++        *r = n ? in[0] : vmm_bounds_empty;
++        if (border_mode != D2D1_BORDER_MODE_HARD)
++            vmm_bounds_inflate_xy(r, ceilf(fabsf(unit) * (float)sx), ceilf(fabsf(unit) * (float)sy));
++    }
++    else if (IsEqualGUID(&clsid, &CLSID_D2D1Morphology))
++    {
++        /* Width 1 and Height 2: the kernel (dilate grows by its half, rounded down; erode by no more) */
++        UINT32 kw = 1, kh = 1;
++
++        d2d_effect_get_value(effect, 1, D2D1_PROPERTY_TYPE_UINT32, (BYTE *)&kw, sizeof(kw));
++        d2d_effect_get_value(effect, 2, D2D1_PROPERTY_TYPE_UINT32, (BYTE *)&kh, sizeof(kh));
++        *r = n ? in[0] : vmm_bounds_empty;
++        vmm_bounds_inflate_xy(r, (float)(kw / 2), (float)(kh / 2));
++    }
++    else if (IsEqualGUID(&clsid, &CLSID_D2D1DisplacementMap))
++    {
++        /* Scale 0: a pixel moves by up to Scale / 2 */
++        float scale = 0.0f;
++
++        d2d_effect_get_value(effect, 0, D2D1_PROPERTY_TYPE_FLOAT, (BYTE *)&scale, sizeof(scale));
++        *r = n ? in[0] : vmm_bounds_empty;
++        vmm_bounds_inflate(r, ceilf(fabsf(scale) * 0.5f));
++    }
++    else if (IsEqualGUID(&clsid, &CLSID_D2D1PointSpecular) || IsEqualGUID(&clsid, &CLSID_D2D1SpotSpecular)
++            || IsEqualGUID(&clsid, &CLSID_D2D1DistantSpecular) || IsEqualGUID(&clsid, &CLSID_D2D1PointDiffuse)
++            || IsEqualGUID(&clsid, &CLSID_D2D1SpotDiffuse) || IsEqualGUID(&clsid, &CLSID_D2D1DistantDiffuse))
++    {
++        /* surface normals from a 3x3 Sobel kernel: one pixel past the input */
++        *r = n ? in[0] : vmm_bounds_empty;
++        vmm_bounds_inflate(r, 1.0f);
++    }
++    else if (IsEqualGUID(&clsid, &CLSID_D2D13DTransform))
++    {
++        /* TransformMatrix 2 (4x4) projects the box; a corner at or behind the eye (w <= 0) is unbounded */
++        D2D1_MATRIX_4X4_F m = {{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}};
++
++        d2d_effect_get_value(effect, 2, D2D1_PROPERTY_TYPE_MATRIX_4X4, (BYTE *)&m, sizeof(m));
++        *r = n ? in[0] : vmm_bounds_empty;
++        vmm_bounds_project(r, &m);
++    }
++    else if (IsEqualGUID(&clsid, &CLSID_D2D1DpiCompensation))
++    {
++        /* InputDpi 2 to the context's DPI: the input scaled by context DPI / InputDpi */
++        float dpi = 96.0f;
++
++        d2d_effect_get_value(effect, 2, D2D1_PROPERTY_TYPE_FLOAT, (BYTE *)&dpi, sizeof(dpi));
++        *r = n ? in[0] : vmm_bounds_empty;
++        if (dpi > 0.0f && isfinite(dpi))
++            vmm_bounds_scale(r, w->px_x * 96.0f / dpi, w->px_y * 96.0f / dpi);
++    }
++    else if (IsEqualGUID(&clsid, &CLSID_D2D1Crop))
++    {
++        D2D_VECTOR_4F v;
++
++        *r = n ? in[0] : vmm_bounds_empty;
++        if (SUCCEEDED(d2d_effect_get_value(effect, D2D1_CROP_PROP_RECT, D2D1_PROPERTY_TYPE_VECTOR4,
++                (BYTE *)&v, sizeof(v))))
++        {
++            D2D1_RECT_F c = {v.x, v.y, v.z, v.w};
++
++            vmm_bounds_intersect(r, &c);
++        }
++    }
++    else if (IsEqualGUID(&clsid, &CLSID_D2D1GaussianBlur) || IsEqualGUID(&clsid, &CLSID_D2D1Shadow)
++            || IsEqualGUID(&clsid, &CLSID_D2D1DirectionalBlur))
++    {
++        UINT32 border_mode = D2D1_BORDER_MODE_SOFT;
++        float sigma = 3.0f;
++
++        /* the standard deviation (DIPs) is property 0 of all three; an infinite one gives +-FLT_MAX edges */
++        d2d_effect_get_value(effect, 0, D2D1_PROPERTY_TYPE_FLOAT, (BYTE *)&sigma, sizeof(sigma));
++        /* BorderMode: GaussianBlur's property 2, DirectionalBlur's 3; HARD keeps the input's bounds */
++        if (IsEqualGUID(&clsid, &CLSID_D2D1GaussianBlur))
++            d2d_effect_get_value(effect, 2, D2D1_PROPERTY_TYPE_ENUM, (BYTE *)&border_mode, sizeof(border_mode));
++        else if (IsEqualGUID(&clsid, &CLSID_D2D1DirectionalBlur))
++            d2d_effect_get_value(effect, 3, D2D1_PROPERTY_TYPE_ENUM, (BYTE *)&border_mode, sizeof(border_mode));
++        *r = n ? in[0] : vmm_bounds_empty;
++        if (border_mode != D2D1_BORDER_MODE_HARD)
++            vmm_bounds_inflate(r, ceilf(3.0f * fabsf(sigma)));
++    }
++    else if (IsEqualGUID(&clsid, &CLSID_D2D12DAffineTransform))
++    {
++        D2D1_MATRIX_3X2_F m;
++
++        *r = n ? in[0] : vmm_bounds_empty;
++        if (SUCCEEDED(d2d_effect_get_value(effect, D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX,
++                D2D1_PROPERTY_TYPE_MATRIX_3X2, (BYTE *)&m, sizeof(m))))
++            vmm_bounds_transform(r, &m);
++    }
++    else if (IsEqualGUID(&clsid, &CLSID_D2D1Scale))
++    {
++        D2D_VECTOR_2F scale = {1.0f, 1.0f}, centre = {0.0f, 0.0f};
++        D2D1_MATRIX_3X2_F m;
++
++        d2d_effect_get_value(effect, D2D1_SCALE_PROP_SCALE, D2D1_PROPERTY_TYPE_VECTOR2, (BYTE *)&scale, sizeof(scale));
++        d2d_effect_get_value(effect, D2D1_SCALE_PROP_CENTER_POINT, D2D1_PROPERTY_TYPE_VECTOR2,
++                (BYTE *)&centre, sizeof(centre));
++        m._11 = scale.x; m._12 = 0.0f;
++        m._21 = 0.0f; m._22 = scale.y;
++        m._31 = centre.x * (1.0f - scale.x);
++        m._32 = centre.y * (1.0f - scale.y);
++        *r = n ? in[0] : vmm_bounds_empty;
++        vmm_bounds_transform(r, &m);
++    }
++    else if (IsEqualGUID(&clsid, &CLSID_D2D1BitmapSource))
++    {
++        D2D_VECTOR_2F scale = {1.0f, 1.0f};
++        UINT32 orientation = 1; /* D2D1_BITMAPSOURCE_ORIENTATION_DEFAULT */
++        BOOL dpi_correction = FALSE;
++        IWICBitmapSource *source;
++        IUnknown *unk = NULL;
++        double rx, ry;
++        UINT pw, ph;
++
++        *r = vmm_bounds_empty;
++        d2d_effect_get_value(effect, 1 /* D2D1_BITMAPSOURCE_PROP_SCALE */, D2D1_PROPERTY_TYPE_VECTOR2,
++                (BYTE *)&scale, sizeof(scale));
++        if (scale.x == 0.0f && scale.y == 0.0f)
++            scale.x = scale.y = 1.0f;
++        d2d_effect_get_value(effect, 3 /* D2D1_BITMAPSOURCE_PROP_ENABLE_DPI_CORRECTION */, D2D1_PROPERTY_TYPE_BOOL,
++                (BYTE *)&dpi_correction, sizeof(dpi_correction));
++        d2d_effect_get_value(effect, 5 /* D2D1_BITMAPSOURCE_PROP_ORIENTATION */, D2D1_PROPERTY_TYPE_ENUM,
++                (BYTE *)&orientation, sizeof(orientation));
++        if (SUCCEEDED(d2d_effect_get_value(effect, 0 /* D2D1_BITMAPSOURCE_PROP_WIC_BITMAP_SOURCE */,
++                D2D1_PROPERTY_TYPE_IUNKNOWN, (BYTE *)&unk, sizeof(unk))) && unk)
++        {
++            if (SUCCEEDED(IUnknown_QueryInterface(unk, &IID_IWICBitmapSource, (void **)&source)))
++            {
++                if (SUCCEEDED(IWICBitmapSource_GetSize(source, &pw, &ph)))
++                {
++                    /* pixels at the context's DPI: the WIC pixels, scaled; DPI correction maps the source's DPI */
++                    float x = pw * fabsf(scale.x), y = ph * fabsf(scale.y), t;
++
++                    if (dpi_correction && SUCCEEDED(IWICBitmapSource_GetResolution(source, &rx, &ry))
++                            && rx > 0.0 && ry > 0.0 && isfinite(rx) && isfinite(ry))
++                    {
++                        x *= w->px_x * 96.0f / (float)rx;
++                        y *= w->px_y * 96.0f / (float)ry;
++                    }
++                    /* the 90 and 270 degree orientations (EXIF values 5 to 8) swap width and height */
++                    if (orientation >= 5 && orientation <= 8)
++                    {
++                        t = x; x = y; y = t;
++                    }
++                    r->right = x / w->px_x;
++                    r->bottom = y / w->px_y;
++                    vmm_bounds_clamp(r);
++                }
++                IWICBitmapSource_Release(source);
++            }
++            /* Wine's property store keeps (and returns) the pointer without a reference: none to release */
++        }
++    }
++    else if (IsEqualGUID(&clsid, &CLSID_D2D1Composite) || IsEqualGUID(&clsid, &CLSID_D2D1Blend)
++            || IsEqualGUID(&clsid, &CLSID_D2D1ArithmeticComposite))
++    {
++        /* the union, already in *r */
++    }
++    else if (effect->input_count)
++    {
++        /* per-pixel effects (colour matrix, premultiply, colour management, transfers, ...): the first input */
++        *r = in[0];
++    }
++    hr = S_OK;
++
++done:
++    if (graph)
++        ID2D1TransformGraph_Release(&graph->ID2D1TransformGraph_iface);
++    for (i = 0; i < n; ++i)
++    {
++        if (img[i])
++            ID2D1Image_Release(img[i]);
++    }
++    if (img != stack_img)
++        free(img);
++    if (in != stack_in)
++        free(in);
++    return hr;
++}
++
++static HRESULT vmm_image_bounds(ID2D1Image *image, unsigned int depth, struct vmm_bounds_walk *w, D2D1_RECT_F *r)
++{
++    ID2D1Effect *effect;
++    ID2D1Bitmap *bitmap;
++    HRESULT hr;
++
++    *r = vmm_bounds_empty;
++    if (depth >= VMM_BOUNDS_MAX_DEPTH)
++        return E_NOTIMPL;
++    if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1Bitmap, (void **)&bitmap)))
++    {
++        /* DIPs, as GetImageLocalBounds gives for a bitmap itself */
++        D2D1_SIZE_F size = ID2D1Bitmap_GetSize(bitmap);
++
++        r->right = size.width;
++        r->bottom = size.height;
++        vmm_bounds_clamp(r);
++        ID2D1Bitmap_Release(bitmap);
++        return S_OK;
++    }
++    if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1Effect, (void **)&effect)))
++    {
++        hr = effect->lpVtbl == &d2d_effect_vtbl ? vmm_effect_bounds(impl_from_ID2D1Effect(effect), depth, w, r) : E_NOTIMPL;
++        ID2D1Effect_Release(effect);
++        return hr;
++    }
++    return E_NOTIMPL;
++}
++
++HRESULT d2d_effect_image_local_bounds(struct d2d_device_context *context, ID2D1Image *image, D2D1_RECT_F *bounds)
++{
++    struct vmm_bounds_walk w = {0};
++    float dx = context->desc.dpiX, dy = context->desc.dpiY;
++    HRESULT hr;
++
++    w.px_x = dx > 0.0f && dx < 1.0e6f ? dx / 96.0f : 1.0f;
++    w.px_y = dy > 0.0f && dy < 1.0e6f ? dy / 96.0f : 1.0f;
++    if (SUCCEEDED(hr = vmm_image_bounds(image, 0, &w, bounds)))
++    {
++        if (context->drawing_state.unitMode == D2D1_UNIT_MODE_PIXELS)
++            vmm_bounds_scale(bounds, w.px_x, w.px_y);
++        vmm_bounds_clamp(bounds);
++    }
++
++    TRACE("image %p, hr %#lx, bounds %s.\n", image, hr, debug_d2d_rect_f(bounds));
++    return hr;
++}

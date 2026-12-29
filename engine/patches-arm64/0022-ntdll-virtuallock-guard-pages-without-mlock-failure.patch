@@ -1,0 +1,24 @@
+ntdll (arm64 only; patches-arm64 at merge: it edits patches-arm64/0014's block): VirtualLock of guard pages also
+when mlock() succeeds (board-fix5)
+
+patches-arm64/0014 made NtLockVirtualMemory fail with STATUS_GUARD_PAGE_VIOLATION (and drop the guard) for guard
+pages in the range, but only when mlock() failed. An i386 guest view's guard page is not PROT_NONE on the host,
+so mlock() succeeded and VirtualLock did too (kernel32:virtual i386 2553, 2591, 2705). The range is now checked
+either way. A range mlock() wired stays wired when the call fails: Darwin's locks are not counted, so munlock()
+would undo an earlier VirtualLock of an overlapping range (review 2026-10-21).
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -7396,8 +7396,10 @@
+     /* VMMate: macOS cannot wire pages that have no access (PAGE_GUARD/PAGE_NOACCESS pages are
+      * real PROT_NONE pages in a 4 KiB-page process) or beyond RLIMIT_MEMLOCK. Windows: guard pages
+      * in the range make it fail with STATUS_GUARD_PAGE_VIOLATION and lose their guard (the next
+-     * call succeeds); otherwise a committed range is locked (VirtualLock only asks for residency) */
+-    if (status)
++     * call succeeds); otherwise a committed range is locked (VirtualLock only asks for residency).
++     * vmmate: lane patch (board-fix5). Checked whether or not mlock() failed: a guard page is not
++     * always PROT_NONE on the host (i386 guest views, kernel32:virtual i386 2553, 2705). A range mlock() wired
++     * stays wired when the call fails: Darwin's locks are not counted, so munlock() would undo an earlier lock */
+     {
+         char *p = *addr, *end = p + *size;
+         MEMORY_BASIC_INFORMATION mbi;

@@ -1,0 +1,65 @@
+engine patch 0201 (app-v4 lane patch 0002, on top of 0195): winedbg's
+x64 view (0195) for code outside any module. be_arm64_is_x64_code returned FALSE when SymGetModuleBase64 found
+no module, so x64 JIT code (.NET, browsers) under the x86 emulator got the ARM64 register dump and disassembly.
+It now falls back to the process's ARM64EC code bitmap (PEB EcCodeBitMap, as RtlIsEcCode: one bit per 4 KiB
+page, set = ARM64EC): such code is x64 when the main image is AMD64 (native ARM64 processes have the bitmap
+too), the page is committed executable memory (not the emulator's own translation cache, which the Windows
+side does not see) and its bit is clear. Glue only.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/programs/winedbg/be_arm64.c
++++ b/programs/winedbg/be_arm64.c
+@@ -36,6 +36,43 @@
+ 
+     return dbg_curr_process->process_io->read( dbg_curr_process->handle, (void *)(DWORD_PTR)addr, buf, size,
+                                                &len ) && len == size;
++}
++
++/* Code outside any module (JIT code: .NET, browsers) in an x64 process: x64 unless the PEB's ARM64EC
++ * code bitmap marks its page as ARM64EC (RtlIsEcCode: one bit per 4 KiB page, set = ARM64EC). The
++ * process is x64 when its main image is AMD64; native ARM64 processes have such a bitmap too (hybrid
++ * system DLLs), so the bitmap alone does not say it. Only committed executable memory counts (not the
++ * x86 emulator's own translation cache, which the Windows side does not see). */
++static BOOL be_arm64_is_x64_jit(DWORD64 pc)
++{
++    PROCESS_BASIC_INFORMATION info;
++    MEMORY_BASIC_INFORMATION mbi;
++    IMAGE_DOS_HEADER dos;
++    DWORD64 image = 0, bitmap = 0, page;
++    DWORD signature;
++    WORD machine;
++    BYTE bits;
++
++    if (pc >= 0x800000000000ull) return FALSE;
++    if (NtQueryInformationProcess( dbg_curr_process->handle, ProcessBasicInformation, &info, sizeof(info), NULL ))
++        return FALSE;
++    if (!be_arm64_read( (DWORD_PTR)info.PebBaseAddress + offsetof( PEB, ImageBaseAddress ), &image, sizeof(image) )
++        || !be_arm64_read( (DWORD_PTR)info.PebBaseAddress + offsetof( PEB, EcCodeBitMap ), &bitmap, sizeof(bitmap) )
++        || !image || !bitmap)
++        return FALSE;
++    if (!be_arm64_read( image, &dos, sizeof(dos) ) || dos.e_magic != IMAGE_DOS_SIGNATURE
++        || dos.e_lfanew <= 0 || dos.e_lfanew > 0x10000
++        || !be_arm64_read( image + dos.e_lfanew, &signature, sizeof(signature) ) || signature != IMAGE_NT_SIGNATURE
++        || !be_arm64_read( image + dos.e_lfanew + sizeof(DWORD), &machine, sizeof(machine) )
++        || machine != IMAGE_FILE_MACHINE_AMD64)
++        return FALSE;
++    if (VirtualQueryEx( dbg_curr_process->handle, (void *)(DWORD_PTR)pc, &mbi, sizeof(mbi) ) != sizeof(mbi)
++        || mbi.State != MEM_COMMIT
++        || !(mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
++        return FALSE;
++    page = pc >> 12;
++    if (!be_arm64_read( bitmap + page / 8, &bits, sizeof(bits) )) return FALSE;
++    return !((bits >> (page % 8)) & 1);
+ }
+ 
+ /* The module's Machine alone is not enough: ARM64X relocations set it to AMD64 in hybrid system DLLs
+@@ -53,7 +90,8 @@
+     DWORD64 base, rva, meta_rva, start;
+     ULONG i, size;
+ 
+-    if (!dbg_curr_process || !(base = SymGetModuleBase64( dbg_curr_process->handle, pc ))) return FALSE;
++    if (!dbg_curr_process) return FALSE;
++    if (!(base = SymGetModuleBase64( dbg_curr_process->handle, pc ))) return be_arm64_is_x64_jit( pc );
+     if (!be_arm64_read( base, &dos, sizeof(dos) ) || dos.e_magic != IMAGE_DOS_SIGNATURE
+         || dos.e_lfanew <= 0 || dos.e_lfanew > 0x10000)
+         return FALSE;

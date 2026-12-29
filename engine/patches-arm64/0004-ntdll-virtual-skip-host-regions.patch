@@ -1,0 +1,110 @@
+From: vmmate lane B (x86 emulator phase 3)
+Subject: ntdll: let the kernel place unconstrained allocations and skip host regions in free-area searches on arm64 macOS
+
+Patch 0001 sets user_space_limit to 0x7ffffe000000 (MACH_VM_MAX_ADDRESS), below
+host_addr_space_limit, so map_view()'s `end < host_addr_space_limit` was always true and every
+allocation without a fixed base went through map_free_area(): a bottom-up search from 0x100000000,
+one 64K granule per mach_vm_map() call, through host memory Wine has no view for (the loader, dyld,
+dylibs, malloc zones, the dyld shared cache, a JIT's code cache; nothing is reserved up front on
+arm64 macOS). One Notepad++ x64 start-up made 11.3 million failed mach_vm_map() calls (~5,900 per
+allocation, mostly NtGdiCreateDIBSection) and spent ~80% of its running time in that trap.
+
+1. map_view(): compare against min(user_space_limit, host limit), so allocations without limits of
+   their own let the kernel choose, as on other hosts (the existing loop drops anything mapped
+   beyond user_space_limit).
+2. try_map_free_area(): for searches that remain (zero_bits / limits, MEM_TOP_DOWN), after a failed
+   attempt ask mach_vm_region() where the occupied host regions in the attempted range are and
+   continue past the lowest one (bottom up) or below the highest one (top down). Placement is
+   unchanged (first free fit in the same order); only the failed probes go.
+
+Measured on the ARM64X engine through the controller (min of 4):
+- Notepad++ x64 time to window 6296 -> 593 ms, process CPU 4.45 -> 0.53 s under load 8-14;
+  593 ms / 0.53 s vs 876 ms / 0.95 s on vmm5 (Rosetta) at load ~4-6.
+- arm64 vmmate-fixture window 526 -> 219-234 ms.
+x86_64 Wine tests ntdll:virtual, kernel32:virtual, ntdll:info, kernel32:heap (via vmmate_x64): the
+same results with and without the patch. vmm5 is not affected (its allocations come from the
+preloader's reserved areas: 0 failed probes in the same trace).
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -1533,8 +1533,47 @@
+     *end_ptr = end;
+     return first;
+ }
++
++
++#if defined(__APPLE__) && defined(__aarch64__)
++/* VMMate: host memory Wine has no view for (the main binary, dyld, dylibs, the shared cache,
++ * malloc zones, a JIT's code cache) fills the gaps between Wine's views on arm64 macOS, where
++ * nothing is reserved up front. Stepping through such a range one allocation granule per
++ * mach_vm_map() call costs thousands of failed traps per allocation (11 million for one
++ * Notepad++ start-up). Ask the kernel where the occupied host regions inside the attempted
++ * range begin and end instead, and continue past them (below them when searching top down). */
++static void *skip_host_regions( void *start, size_t size, ptrdiff_t step )
++{
++    size_t mask = (step > 0 ? step : -step) - 1;
++    mach_vm_address_t addr = (mach_vm_address_t)start, lo = 0, hi = 0;
++    int n;
+ 
++    for (n = 0; n < 64; n++)
++    {
++        mach_vm_size_t rsize = 0;
++        vm_region_basic_info_data_64_t info;
++        mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
++        mach_port_t object = MACH_PORT_NULL;
+ 
++        if (mach_vm_region( mach_task_self(), &addr, &rsize, VM_REGION_BASIC_INFO_64,
++                            (vm_region_info_t)&info, &count, &object ) != KERN_SUCCESS)
++            break;
++        if (object != MACH_PORT_NULL) mach_port_deallocate( mach_task_self(), object );
++        if (addr >= (mach_vm_address_t)start + size) break;  /* first region past the range */
++        if (!hi) lo = addr;
++        hi = addr + rsize;
++        if (step > 0) break;  /* bottom up: the lowest occupied region is enough */
++        lo = addr;            /* top down: the highest occupied region inside the range */
++        addr = hi;
++    }
++    if (!hi) return start;  /* nothing found: keep stepping */
++    if (step > 0) return (void *)((hi + mask) & ~(mach_vm_address_t)mask);
++    if (lo < size) return NULL;  /* nothing left below */
++    return (void *)((lo - size) & ~(mach_vm_address_t)mask);
++}
++#endif
++
++
+ /***********************************************************************
+  *           try_map_free_area
+  *
+@@ -1558,6 +1597,17 @@
+             (step < 0 && (char *)start - (char *)base < -step) ||
+             step == 0)
+             break;
++#if defined(__APPLE__) && defined(__aarch64__)
++        {
++            void *next = skip_host_regions( start, size, step );
++            if (next && (step > 0 ? next > start : next < start))
++            {
++                start = next;
++                continue;
++            }
++            if (!next) break;
++        }
++#endif
+         start = (char *)start + step;
+     }
+ 
+@@ -2385,7 +2435,14 @@
+             goto done;
+         }
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++        /* VMMate: user_space_limit sits below the host limit on arm64 macOS (0x7ffffe000000),
++         * which made every allocation search for a free area; without limits of its own, let
++         * the kernel choose, as on other hosts (the loop below drops anything beyond the limit) */
++        if (start > address_space_start || end < min( user_space_limit, host_addr_space_limit ) || top_down)
++#else
+         if (start > address_space_start || end < host_addr_space_limit || top_down)
++#endif
+         {
+             if (!(ptr = vmm_map_free_area( start, end, host_size, top_down, unix_prot, align_mask )))
+                 return STATUS_NO_MEMORY;

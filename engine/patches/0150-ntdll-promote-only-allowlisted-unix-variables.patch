@@ -1,0 +1,74 @@
+vmmate engine patch 0150 (capture lane patch 0003 before the merge; review of the capture grants): CW Hack 24717 promotes any
+Windows environment variable named __CX_UNIX_<name> into a child's unix environment. A guest could set what the
+controller decides for the environment that way (VMMATE_CAPTURE, VMMATE_HOSTNAME, VMMATE_NETNS, the egress socket) or
+what the loader obeys (DYLD_*). Only WINEDLLOVERRIDES (vmmate's own hand-offs to Wine's builtins), WINEDEBUG and the
+engine probes' VMMATE_RELOC_CACHE are promoted now, on all three promotion paths (write_env, the forked child, and patch 0043's spawn_direct). LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -173,6 +173,25 @@
+    in promoted_env. promoted_env will be set to NULL and total_length to 0 if
+    there were no variables to promote. The length parameter is set to the length
+    of promoted_env in bytes, including all nulls. */
++/* vmmate: only these may be promoted from a Windows program into a child's unix environment.
++ * Any other name could let a guest set what the controller decides for the environment
++ * (VMMATE_CAPTURE, VMMATE_HOSTNAME, VMMATE_NETNS, the egress socket) or what the loader obeys
++ * (DYLD_*). WINEDLLOVERRIDES is how vmmate's own hand-offs pick Wine's builtins. */
++static BOOL promotion_allowed(const WCHAR *name, DWORD len)
++{
++    static const char *const allowed[] = { "WINEDLLOVERRIDES", "WINEDEBUG", "VMMATE_RELOC_CACHE" };
++    DWORD i, j, name_len = 0;
++
++    while (name_len < len && name[name_len] != '=') name_len++;
++    for (i = 0; i < ARRAY_SIZE(allowed); i++)
++    {
++        if (strlen(allowed[i]) != name_len) continue;
++        for (j = 0; j < name_len; j++) if (name[j] != (WCHAR)allowed[i][j]) break;
++        if (j == name_len) return TRUE;
++    }
++    return FALSE;
++}
++
+ static BOOL get_pe_env_var_promotions(const WCHAR *pe_env, char **promoted_env, uint64_t *total_length)
+ {
+     static const WCHAR cx_unixW[] = {'_','_','C','X','_','U','N','I','X','_',0};
+@@ -185,7 +204,8 @@
+         DWORD this_len = wcslen(var);
+         if (!wcsncmp(var, cx_unixW, ARRAY_SIZE(cx_unixW) - 1) &&
+             var[ARRAY_SIZE(cx_unixW) - 1] != '\0' &&
+-            var[ARRAY_SIZE(cx_unixW) - 1] != '=')
++            var[ARRAY_SIZE(cx_unixW) - 1] != '=' &&
++            promotion_allowed(var + ARRAY_SIZE(cx_unixW) - 1, this_len - (ARRAY_SIZE(cx_unixW) - 1)))
+         {
+             DWORD unprefixed_len = this_len - (ARRAY_SIZE(cx_unixW) - 1);
+             max_total_mb_len += unprefixed_len * 3 + 1;
+@@ -215,7 +235,8 @@
+         DWORD this_len = wcslen(var);
+         if (!wcsncmp(var, cx_unixW, ARRAY_SIZE(cx_unixW) - 1) &&
+             var[ARRAY_SIZE(cx_unixW) - 1] != '\0' &&
+-            var[ARRAY_SIZE(cx_unixW) - 1] != '=')
++            var[ARRAY_SIZE(cx_unixW) - 1] != '=' &&
++            promotion_allowed(var + ARRAY_SIZE(cx_unixW) - 1, this_len - (ARRAY_SIZE(cx_unixW) - 1)))
+         {
+             const WCHAR *unprefixed_start = var + ARRAY_SIZE(cx_unixW) - 1;
+             DWORD unprefixed_len = this_len - (ARRAY_SIZE(cx_unixW) - 1);
+@@ -963,7 +984,8 @@
+     {
+         if (!wcsncmp( ptr, cx_unixW, ARRAY_SIZE( cx_unixW ) - 1 ) &&
+             ptr[ARRAY_SIZE( cx_unixW )] != '\0' &&
+-            ptr[ARRAY_SIZE( cx_unixW )] != '=')
++            ptr[ARRAY_SIZE( cx_unixW )] != '=' &&
++            promotion_allowed( ptr + ARRAY_SIZE( cx_unixW ) - 1, wcslen( ptr + ARRAY_SIZE( cx_unixW ) - 1 ) ))
+         {
+             const WCHAR *unprefixed_start = ptr + ARRAY_SIZE( cx_unixW ) - 1;
+             DWORD unprefixed_len = wcslen( unprefixed_start );
+@@ -1103,7 +1125,8 @@
+                 {
+                     if (!wcsncmp( ptr, cx_unixW, ARRAY_SIZE( cx_unixW ) - 1 ) &&
+                         ptr[ARRAY_SIZE( cx_unixW )] != '\0' &&
+-                        ptr[ARRAY_SIZE( cx_unixW )] != '=')
++                        ptr[ARRAY_SIZE( cx_unixW )] != '=' &&
++            promotion_allowed( ptr + ARRAY_SIZE( cx_unixW ) - 1, wcslen( ptr + ARRAY_SIZE( cx_unixW ) - 1 ) ))
+                     {
+                         const WCHAR *unprefixed_start = ptr + ARRAY_SIZE( cx_unixW ) - 1;
+                         DWORD unprefixed_len = wcslen( unprefixed_start );

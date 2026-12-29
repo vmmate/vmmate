@@ -1,0 +1,41 @@
+[package]
+name = "vmmate-rtlsync"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "vmmate's ntdll user-mode sync family (block KS1, docs/designs/rtl-sync.md): critical sections, SRW locks, condition variables, RtlWaitOnAddress and RtlRunOnce in Rust, linked into ntdll.dll behind VMMATE_RTLSYNC=1"
+publish = false
+
+[lib]
+# rlib for host tests; the engine build makes the staticlib linked into ntdll.dll per PE face with
+# `cargo rustc -p vmmate-rtlsync --release --target <face> --crate-type staticlib --features ntdll`.
+crate-type = ["rlib"]
+doctest = false
+
+[features]
+# the staticlib's panic handler and personality stub (never in host tests)
+ntdll = []
+
+# model checking of the hub's wake protocol (src/loom_tests.rs; test-only, never shipped):
+# RUSTFLAGS="--cfg loom" CARGO_TARGET_DIR=target/loom cargo test -p vmmate-rtlsync --release --lib loom_tests
+[target.'cfg(loom)'.dev-dependencies]
+loom = "=0.7.2"
+
+# Own lints table (the loom cfg): the workspace lints of the root Cargo.toml are repeated here.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+todo = "deny"
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "wine-linked"
+wine-sources = ["dlls/ntdll/sync.c (lock protocols, routed export bodies)"]
+wine-modules = ["ntdll.dll (PE; staticlib libvmmate_rtlsync-<face>.a linked by the patch glue/mkpatch.py generates; patch number not yet assigned, not in engine/patches)"]
+evidence = "glue/mkpatch.py:1-9 routes each sync.c export to the crate and links the staticlib; first commit bbe4700ec. LICENSE Scope names crates/vmmate-ndll-wine and calls it a separate dylib loaded by the emulator (wrong)."

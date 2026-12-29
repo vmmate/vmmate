@@ -1,0 +1,478 @@
+vmmate: sections in the process, part 2 (own runtime K5.3, docs/designs/k5-sections.md).
+On top of patch 0071 (K5.1-K5.3a).
+
+K5.3a correction: engine files this process mapped through Wine's own builtin path (the unix loader maps
+ntdll, the WoW64 DLLs and a few others directly; open_builtin_pe_file notes them) are never replaced by
+the program's own section later: their mappings share one server descriptor and map address, so a
+re-mapping must land where Wine puts it (STATUS_IMAGE_NOT_AT_BASE for ntdll in ntdll:virtual).
+K5.3b, views: map_image_view / map_view / unmap_view become 64-byte records in the process's ring of
+<server dir>/vmmate-views (one ring per K2 region, made by the wineserver at start), applied by the
+server before any request and before K2's queued closes, with the handlers' checks
+(mapping.c vmm_view_apply; handle.c vmm_ht_region_process; a region's ring is emptied when its
+handle table goes). Synchronous before the server's init is done, while BeingDebugged, for an image of
+a machine the server has not accepted yet in this process or with an unknown map address, and when
+the ring is full. map_image_view's status is predicted: IMAGE_NOT_AT_BASE unless the view is at the
+map address (or the image base) plus the offset.
+K5.3c: with VMM_REQ_SECINFO_ASLR (the PEB says Vista or later, ntdll's own condition) the server
+assigns a relocatable DLL's map address while creating or opening the section, by
+get_image_map_address's rule, and returns it in the kept answer (get_image_map_address -> 0).
+K5.3d: NtGetNlsSectionPtr and NtInitializeNlsFiles map the NLS data file read-only into a view
+(virtual_map_nls_file: same file, size, protection and address limit as the named section's view);
+no section object; Wine's path when the file is not in the data directory.
+Switches: VMMATE_NT_OFF=view_queue (also read by the wineserver: no queue file) | nls_local, with
+VMMATE_NT_SECTION=0 and VMMATE_NT_VERIFY=SECTION as in 0071 (verify never queues; it predicts,
+sends and compares).
+Bridge; Rust destination: K5's view list and image mapper in vmmate-nt.
+
+--- a/dlls/ntdll/unix/env.c
++++ b/dlls/ntdll/unix/env.c
+@@ -2210,7 +2210,28 @@
+     NTSTATUS status;
+ 
+     if ((status = get_nls_section_name( type, id, name ))) return status;
++
++    /* VMMate: patch 0071 (K5.3d), the table mapped from its file: no named section to open */
++    if ((vmm_sec_features() & (VMM_SEC_NLS_LOCAL | VMM_SEC_VERIFY)) == VMM_SEC_NLS_LOCAL)
++    {
++        char *path = get_nls_file_path( type, id );
++        int fd = path ? open( path, O_RDONLY | O_CLOEXEC ) : -1;
++        struct stat st;
+ 
++        free( path );
++        if (fd != -1)
++        {
++            status = fstat( fd, &st ) || !S_ISREG( st.st_mode ) ? STATUS_INVALID_PARAMETER
++                                                                : virtual_map_nls_file( fd, st.st_size, ptr, size );
++            close( fd );
++            if (!status)
++            {
++                vmm_sec_count( VMM_SEC_CTR_NLS_LOCAL, 1 );
++                return STATUS_SUCCESS;
++            }
++        }
++    }
++
+     init_unicode_string( &nameW, name );
+     InitializeObjectAttributes( &attr, &nameW, 0, 0, NULL );
+     if ((status = NtOpenSection( &handle, SECTION_MAP_READ, &attr )))
+@@ -2247,6 +2268,26 @@
+     NTSTATUS status;
+ 
+     if (asprintf( &path, "%s/nls/locale.nls", dir ) == -1) return STATUS_NO_MEMORY;
++    /* VMMate: patch 0071 (K5.3d), locale.nls mapped from its file: no open or section request */
++    if ((vmm_sec_features() & (VMM_SEC_NLS_LOCAL | VMM_SEC_VERIFY)) == VMM_SEC_NLS_LOCAL)
++    {
++        int fd = open( path, O_RDONLY | O_CLOEXEC );
++        struct stat st;
++
++        if (fd != -1)
++        {
++            status = fstat( fd, &st ) || !S_ISREG( st.st_mode ) ? STATUS_INVALID_PARAMETER
++                                                                : virtual_map_nls_file( fd, st.st_size, ptr, &mapsize );
++            close( fd );
++            if (!status)
++            {
++                free( path );
++                vmm_sec_count( VMM_SEC_CTR_NLS_LOCAL, 1 );
++                *lcid = system_lcid;
++                return STATUS_SUCCESS;
++            }
++        }
++    }
+     status = open_nls_data_file( path, system_dir, &file );
+     free( path );
+     if (!status)
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -1758,6 +1758,7 @@
+     if (vmm_missing) vmm_sec_count( VMM_SEC_CTR_VERIFY, status == STATUS_DLL_NOT_FOUND );
+     if (!status)
+     {
++        vmm_sec_builtin_loaded( name );  /* later mappings of this file stay on it */
+         status = virtual_map_builtin_module( mapping, module, size, image_info,
+                                              limit_low, limit_high, machine, prefer_native, offset );
+         NtClose( mapping );
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -2016,7 +2016,7 @@
+     unsigned int ret;
+ 
+     struct __server_request_info *req = req_ptr;
+-    unsigned int code = req->u.req.request_header.req & ~(VMM_REQ_PUSH_FD | VMM_REQ_NOWAIT | VMM_REQ_SECINFO);  /* patches 0065, 0070, 0071: for the server */
++    unsigned int code = req->u.req.request_header.req & ~(VMM_REQ_PUSH_FD | VMM_REQ_NOWAIT | VMM_REQ_SECINFO | VMM_REQ_SECINFO_ASLR);  /* patches 0065, 0070, 0071: for the server */
+     unsigned int np_flags = 0, np_child;
+     obj_handle_t np_parent = 0;
+     data_size_t np_handles = 0;
+@@ -2996,6 +2996,12 @@
+     vmm_obj = vmm_nt_obj_init( mirror, bell, server_start_time, pid );
+     free( mirror );
+     free( bell );
++    /* VMMate: patch 0071 (K5.3b), this process's view registration queue (its K2 region's ring) */
++    if (vmm_obj && dir && asprintf( &mirror, "%s/vmmate-views", dir ) != -1)
++    {
++        vmm_sec_views_open( mirror, server_start_time );
++        free( mirror );
++    }
+     if (dir != server_dir) free( (char *)dir );
+ }
+ 
+@@ -3035,7 +3041,7 @@
+ unsigned int vmm_obj_push_call( void *req_ptr )
+ {
+     struct __server_request_info *req = req_ptr;
+-    unsigned int code = req->u.req.request_header.req & ~VMM_REQ_SECINFO;  /* patch 0071 */
++    unsigned int code = req->u.req.request_header.req & ~(VMM_REQ_SECINFO | VMM_REQ_SECINFO_ASLR);  /* patch 0071 */
+     obj_handle_t handle;
+     sigset_t sigset;
+     unsigned int ret;
+@@ -3752,6 +3758,7 @@
+         suspend = reply->suspend;
+     }
+     SERVER_END_REQ;
++    vmm_sec_views_ready();  /* VMMate: patch 0071, the server's init is done: views may be queued */
+ 
+     assert( !status );
+     signal_start_thread( main_image_info.TransferAddress, peb, suspend, NtCurrentTeb() );
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -3673,9 +3673,11 @@
+         {
+             wine_server_set_reply( req, vmm_info, sizeof(vmm_info) );
+             req->__header.req |= VMM_REQ_SECINFO;
++            /* virtual_map_image's rule (CW HACK 22939): ASLR from Vista on */
++            if (peb->OSMajorVersion > 5) req->__header.req |= VMM_REQ_SECINFO_ASLR;
+         }
+         ret = vmm_obj_push_call( req );  /* VMMate: patch 0065, the section's descriptor comes along */
+-        req->__header.req &= ~VMM_REQ_SECINFO;
++        req->__header.req &= ~(VMM_REQ_SECINFO | VMM_REQ_SECINFO_ASLR);
+         *handle = wine_server_ptr_handle( reply->handle );
+         if (!ret && wine_server_reply_size( reply ))
+             vmm_sec_info_put( reply->handle, vmm_info, wine_server_reply_size( reply ));
+@@ -3723,9 +3725,11 @@
+         {
+             wine_server_set_reply( req, vmm_info, sizeof(vmm_info) );
+             req->__header.req |= VMM_REQ_SECINFO;
++            /* virtual_map_image's rule (CW HACK 22939): ASLR from Vista on */
++            if (peb->OSMajorVersion > 5) req->__header.req |= VMM_REQ_SECINFO_ASLR;
+         }
+         ret = vmm_obj_push_call( req );  /* VMMate: patch 0065, the section's descriptor comes along */
+-        req->__header.req &= ~VMM_REQ_SECINFO;
++        req->__header.req &= ~(VMM_REQ_SECINFO | VMM_REQ_SECINFO_ASLR);
+         *handle = wine_server_ptr_handle( reply->handle );
+         if (!ret && wine_server_reply_size( reply ))
+             vmm_sec_info_put( reply->handle, vmm_info, wine_server_reply_size( reply ));
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -272,7 +272,8 @@
+ extern unsigned int server_queue_process_apc( HANDLE process, const union apc_call *call,
+                                               union apc_result *result );
+ extern unsigned int vmm_obj_push_call( void *req_ptr );
+-extern __thread HANDLE vmm_builtin_orig;  /* VMMate: patch 0071 (virtual.c), the image section load_builtin replaces */
++extern __thread HANDLE vmm_builtin_orig;
++extern NTSTATUS virtual_map_nls_file( int fd, ULONGLONG file_size, void **ptr, SIZE_T *size );  /* VMMate: patch 0071 */  /* VMMate: patch 0071 (virtual.c), the image section load_builtin replaces */
+ extern void vmm_dir_forget( HANDLE handle );  /* VMMate: patch 0070 (file.c) */
+ extern void vmm_dir_dup( HANDLE source, HANDLE dest );  /* VMMate: patch 0070 (file.c) */  /* VMMate: patch 0065 (server.c) */
+ extern int server_get_unix_fd( HANDLE handle, unsigned int wanted_access, int *unix_fd,
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -3865,6 +3865,9 @@
+     int unix_fd = -1, needs_close;
+     int shared_fd = -1, shared_needs_close = 0;
+     SIZE_T size = image_info->map_size;
++    client_ptr_t vmm_expect;  /* VMMate: patch 0071 (K5.3b) */
++    unsigned int vmm_predict;
++    int vmm_known;
+     struct file_view *view;
+     unsigned int status;
+     sigset_t sigset;
+@@ -3912,8 +3915,20 @@
+             free_pages( view, view->base, offset );
+             size -= offset;
+         }
++
++        /* VMMate: patch 0071 (K5.3b), the status map_image_view would give: the server compares
++         * the view with the image's map address (or its base) and the process's machine */
++        vmm_expect = (image_info->map_addr ? image_info->map_addr : image_info->base) + offset;
++        vmm_known = !(!image_info->map_addr && (image_info->image_charact & IMAGE_FILE_DLL) &&
++                      (image_info->image_flags & IMAGE_FLAGS_ImageDynamicallyRelocated));
++        vmm_predict = wine_server_client_ptr( view->base ) == vmm_expect ? STATUS_SUCCESS
++                                                                         : STATUS_IMAGE_NOT_AT_BASE;
+ 
+         image_info->base = wine_server_client_ptr( view->base );
++        if (!(vmm_known && !NtCurrentTeb()->Peb->BeingDebugged &&
++              vmm_sec_view_queue( VMM_VIEW_IMAGE, HandleToULong( mapping ), image_info->base, size, offset,
++                                  SECTION_MAP_READ, image_info->machine )))
++        {
+         SERVER_START_REQ( map_image_view )
+         {
+             req->mapping = wine_server_obj_handle( mapping );
+@@ -3925,6 +3940,13 @@
+             status = wine_server_call( req );
+         }
+         SERVER_END_REQ;
++        vmm_sec_view_seen( image_info->machine, status, vmm_known ? (status == vmm_predict) : -1 );
++        if (vmm_known && status != vmm_predict && (vmm_sec_features() & VMM_SEC_VERIFY))
++            ERR( "vmmate K5 verify: map_image_view %s at %s: %#x, predicted %#x (expected %s, map_addr %s)\n",
++                 debugstr_us(nt_name), wine_dbgstr_longlong(image_info->base), status, vmm_predict,
++                 wine_dbgstr_longlong(vmm_expect), wine_dbgstr_longlong(image_info->map_addr) );
++        }
++        else status = vmm_predict;
+     }
+     if (NT_SUCCESS(status))
+     {
+@@ -4060,6 +4082,12 @@
+         /* file mappings must always be accessible */
+         mprotect_range( view->base, view->size, VPROT_COMMITTED, 0 );
+ 
++        /* VMMate: patch 0071 (K5.3b), the registration goes through the queue when it cannot fail */
++        if (NtCurrentTeb()->Peb->BeingDebugged || offset.QuadPart >= full_size ||
++            offset.QuadPart + size > ((full_size + 0xfff) & ~(mem_size_t)0xfff) ||
++            !vmm_sec_view_queue( VMM_VIEW_MAP, HandleToULong( handle ), wine_server_client_ptr( view->base ),
++                                 size, offset.QuadPart, access, 0 ))
++        {
+         SERVER_START_REQ( map_view )
+         {
+             req->mapping = wine_server_obj_handle( handle );
+@@ -4070,6 +4098,7 @@
+             res = wine_server_call( req );
+         }
+         SERVER_END_REQ;
++        }
+         /* VMMate K5.1: map the section's committed bitmap for this view */
+         if (NT_SUCCESS(res) && (sec_flags & SEC_RESERVE) && (vmm_sec_features() & VMM_SEC_COMMIT_LOCAL))
+             vmm_sec_view_add( (ULONG_PTR)view->base, size, unix_handle, full_size, offset.QuadPart );
+@@ -4091,6 +4120,43 @@
+ }
+ 
+ 
++/***********************************************************************
++ *             virtual_map_nls_file
++ *
++ * VMMate: patch 0071 (K5.3d). A read-only view of an NLS data file, as NtGetNlsSectionPtr's
++ * map_section of the file's named section gives (the same file, size and protection, placed under
++ * user_space_wow_limit), but mapped from the file itself: no section object, no request.
++ */
++NTSTATUS virtual_map_nls_file( int fd, ULONGLONG file_size, void **ptr, SIZE_T *size_ret )
++{
++    struct file_view *view;
++    unsigned int vprot, res;
++    SIZE_T size = ROUND_SIZE( 0, file_size, page_mask );
++    sigset_t sigset;
++
++    if (!size || size < file_size) return STATUS_INVALID_PARAMETER;
++    get_vprot_flags( PAGE_READONLY, &vprot, FALSE );
++    vprot |= SEC_FILE | VPROT_COMMITTED;
++
++    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
++    res = map_view( &view, NULL, size, 0, vprot, 0, get_zero_bits_limit( user_space_wow_limit ), 0 );
++    if (!res)
++    {
++        res = map_file_into_view( view, fd, 0, size, 0, vprot, FALSE );
++        if (!res)
++        {
++            mprotect_range( view->base, view->size, VPROT_COMMITTED, 0 );
++            *ptr = view->base;
++            *size_ret = size;
++            VIRTUAL_DEBUG_DUMP_VIEW( view );
++        }
++        else delete_view( view );
++    }
++    server_leave_uninterrupted_section( &virtual_mutex, &sigset );
++    return res;
++}
++
++
+ /* allocate some space for the virtual heap, if possible from a reserved area */
+ static void *alloc_virtual_heap( SIZE_T size )
+ {
+@@ -7224,12 +7290,19 @@
+         }
+     }
+ 
++    /* VMMate: patch 0071 (K5.3b), unmap_view always succeeds; queued unless a debugger waits for
++     * the unload event */
++    if (NtCurrentTeb()->Peb->BeingDebugged ||
++        !vmm_sec_view_queue( VMM_VIEW_UNMAP, 0, wine_server_client_ptr( view->base ), 0, 0, 0, 0 ))
++    {
+     SERVER_START_REQ( unmap_view )
+     {
+         req->base = wine_server_client_ptr( view->base );
+         status = wine_server_call( req );
+     }
+     SERVER_END_REQ;
++    }
++    else status = STATUS_SUCCESS;
+     if (!status)
+     {
+         if (view->protect & SEC_IMAGE) release_builtin_module( view->base );
+--- a/server/handle.c
++++ b/server/handle.c
+@@ -253,6 +253,13 @@
+ 
+ /* apply the closes processes queued in their mirror regions (before every request, and on the
+  * doorbell): a slot is applied only if its (index, generation) is still the live entry */
++/* VMMate: patch 0071, the process whose handle table owns K2 region `region` (K5.3b's queues) */
++struct process *vmm_ht_region_process( int region )
++{
++    struct handle_table *table = (region >= 0 && region < VMM_HT_REGIONS) ? vmm_ht_tables[region] : NULL;
++    return (table && table->process && table->process->handles == table) ? table->process : NULL;
++}
++
+ void vmm_ht_apply_closes(void)
+ {
+     struct thread *saved = current;
+@@ -365,6 +372,7 @@
+     {
+         if (table->vmm_region < VMM_HT_REGIONS) vmm_ht_tables[table->vmm_region] = NULL;
+         vmm_ht_proc_gone( table->vmm_region, table->process ? table->process->id : 0 );
++        vmm_views_region_gone( table->vmm_region );  /* VMMate: patch 0071, its view queue too */
+         table->vmm_region = -1;
+     }
+     free( table->entries );
+--- a/server/handle.h
++++ b/server/handle.h
+@@ -46,6 +46,8 @@
+ extern void vmm_ht_refresh_fd( struct fd *fd, struct object *user );
+ extern int vmm_ht_may_defer( struct object *obj );
+ extern void vmm_ht_apply_closes(void);
++extern struct process *vmm_ht_region_process( int region );  /* VMMate: patch 0071 */
++extern void vmm_views_apply(void);  /* VMMate: patch 0071 (mapping.c) */
+ extern struct object *get_handle_obj( struct process *process, obj_handle_t handle,
+                                       unsigned int access, const struct object_ops *ops );
+ extern unsigned int get_handle_access( struct process *process, obj_handle_t handle );
+--- a/server/mapping.c
++++ b/server/mapping.c
+@@ -1590,6 +1590,11 @@
+     void *data;
+ 
+     if (!vmm_req_secinfo || get_reply_max_size() < sizeof(hdr)) return;
++    /* the client would ask get_image_map_address before mapping it: assign it now (same rule) */
++    if ((vmm_req_secinfo & 2) && (mapping->flags & SEC_IMAGE) && !mapping->image.map_addr &&
++        (mapping->image.image_charact & IMAGE_FILE_DLL) &&
++        (mapping->image.image_flags & IMAGE_FLAGS_ImageDynamicallyRelocated))
++        mapping->image.map_addr = assign_map_address( mapping );
+     if (mapping->flags & SEC_IMAGE)
+     {
+         if (mapping->fd) get_nt_name( mapping->fd, &name );
+@@ -1716,7 +1721,77 @@
+ 
+     release_object( mapping );
+ }
++
++/* VMMate K5.3b (patch 0071): a view registration a process queued instead of map_image_view /
++ * map_view / unmap_view (crates/vmmate-nt section/views.rs). Applied before any request, with the
++ * handlers' checks; the client queues only what needs no answer from here: no debugger, init done,
++ * a status it predicted (image address, machine), so no debug event and no entry point are due. */
++static void vmm_view_apply( struct process *process, const struct vmm_view_rec *rec )
++{
++    struct mapping *mapping;
++    struct memory_view *view;
+ 
++    if (rec->op == VMM_VIEW_UNMAP)
++    {
++        if ((view = find_mapped_view( process, rec->base ))) free_memory_view( view );
++        return;
++    }
++    if (!is_valid_view_addr( process, rec->base, rec->size )) return;
++    if (!(mapping = get_mapping_obj( process, rec->mapping,
++                                     rec->op == VMM_VIEW_IMAGE ? SECTION_MAP_READ : rec->access ))) return;
++    if (rec->op == VMM_VIEW_IMAGE)
++    {
++        if ((mapping->flags & SEC_IMAGE) && rec->size <= mapping->image.map_size &&
++            (view = mem_alloc( sizeof(*view) )))
++        {
++            view->base      = rec->base;
++            view->size      = rec->size;
++            view->flags     = mapping->flags;
++            view->start     = 0;
++            view->namelen   = 0;
++            view->fd        = !is_fd_removable( mapping->fd ) ? (struct fd *)grab_object( mapping->fd ) : NULL;
++            view->committed = NULL;
++            view->shared    = mapping->shared ? (struct shared_map *)grab_object( mapping->shared ) : NULL;
++            view->image     = mapping->image;
++            list_add_tail( &process->views, &view->entry );
++        }
++    }
++    else if (!(mapping->flags & SEC_IMAGE) && rec->start < mapping->size &&
++             rec->start + rec->size >= rec->start &&
++             rec->start + rec->size <= round_size( mapping->size, page_mask ) &&
++             (view = mem_alloc( sizeof(*view) )))
++    {
++        view->base      = rec->base;
++        view->size      = rec->size;
++        view->start     = rec->start;
++        view->flags     = mapping->flags;
++        view->namelen   = 0;
++        view->fd        = !is_fd_removable( mapping->fd ) ? (struct fd *)grab_object( mapping->fd ) : NULL;
++        view->committed = mapping->committed ? (struct ranges *)grab_object( mapping->committed ) : NULL;
++        view->shared    = NULL;
++        list_add_tail( &process->views, &view->entry );
++    }
++    release_object( mapping );
++}
++
++void vmm_views_apply(void)
++{
++    struct thread *saved = current;
++    struct vmm_view_rec rec;
++    unsigned int error = global_error;
++    int region;
++
++    if (!vmm_views_drain_begin()) return;
++    current = NULL;
++    while (vmm_views_take( &region, &rec ))
++    {
++        struct process *process = vmm_ht_region_process( region );
++        if (process) vmm_view_apply( process, &rec );
++    }
++    current = saved;
++    global_error = error;
++}
++
+ /* add a memory view in the current process */
+ DECL_HANDLER(map_view)
+ {
+--- a/server/request.c
++++ b/server/request.c
+@@ -352,6 +352,7 @@
+ static void vmm_handle_mirror_remove(void)
+ {
+     vmm_ht_remove( server_dir_fd );
++    vmm_views_remove( server_dir_fd );  /* VMMate: patch 0071 */
+ }
+ 
+ /* create the handle mirror and its doorbell (fd.c main_loop, once server_start_time is known);
+@@ -362,6 +363,7 @@
+     int fd = vmm_ht_init( server_dir_fd, server_start_time );
+ 
+     if (!vmm_ht_active()) return;
++    vmm_views_init( server_dir_fd, server_start_time );  /* VMMate: patch 0071, K5.3b's view queues */
+     atexit( vmm_handle_mirror_remove );
+     if (fd == -1) return;
+     if (!(bell = alloc_object( &vmm_bell_ops )) ||
+@@ -384,6 +386,7 @@
+     enum request req = thread->req.request_header.req;
+     int vmm_push = 0;
+ 
++    vmm_views_apply();  /* VMMate: patch 0071, views registered in process come first (their handles still open) */
+     vmm_ht_apply_closes();  /* VMMate: patch 0065, closes queued in process come first */
+     vmm_req_nowait = 0;
+     vmm_req_secinfo = 0;
+@@ -391,9 +394,15 @@
+     {
+         req &= ~VMM_REQ_SECINFO;
+         thread->req.request_header.req = req;
+-        vmm_req_secinfo = (req & ~(VMM_REQ_PUSH_FD | VMM_REQ_NOWAIT)) == REQ_create_mapping ||
+-                          (req & ~(VMM_REQ_PUSH_FD | VMM_REQ_NOWAIT)) == REQ_open_mapping;
++        vmm_req_secinfo = (req & ~(VMM_REQ_PUSH_FD | VMM_REQ_NOWAIT | VMM_REQ_SECINFO_ASLR)) == REQ_create_mapping ||
++                          (req & ~(VMM_REQ_PUSH_FD | VMM_REQ_NOWAIT | VMM_REQ_SECINFO_ASLR)) == REQ_open_mapping;
+     }
++    if (req & VMM_REQ_SECINFO_ASLR)  /* VMMate: patch 0071, ... and a relocatable DLL's map address */
++    {
++        req &= ~VMM_REQ_SECINFO_ASLR;
++        thread->req.request_header.req = req;
++        if (vmm_req_secinfo) vmm_req_secinfo |= 2;
++    }
+     if (req & VMM_REQ_NOWAIT)  /* VMMate: patch 0070, a console write may complete at once */
+     {
+         req &= ~VMM_REQ_NOWAIT;

@@ -1,0 +1,77 @@
+CON4 lane patch (docs/designs/con4-srv-shm.md), on top of CON3's lane patch 0003: vmmate-server's four shared
+files (vmmate-registry, vmmate-ring, vmmate-user, vmmate-user-rw) can be objects the servers make and hand out
+(crates/vmmate-server shmobj.rs tags 6 to 9: unresizable shared memory, the two mirrors read-only for clients)
+instead of files in the server directory that any process could ftruncate under every mapping or replace. Glue
+only: ntdll maps this process's objects with vmm_srv_shm_adopt (Rust) right before CON3's vmm_shared_fds_close, so
+the lazy opens (regfast, the native server's ring, userfast) find them; the wineserver takes the native
+vmmate-server's ready byte with vmm_srv_native_ready (Rust), which receives the mirror's and the ring's descriptors
+on the control socket and publishes them. Everything else is decided in Rust: vmm_regm_create, vmm_userm_create,
+the native server's start, vmm_regfast_open, vmm_srv_open and vmm_userfast_open keep their signatures. With the
+switch the native server leaves one 4 KiB file, vmmate-registry, holding only the change counter the controller
+reads (crates/vmmate/src/warm.rs), written and never mapped. Switch: VMMATE_SRV_SHM=1, default off; kills
+VMMATE_NT_OFF=srv_shm_registry, srv_shm_user (servers and clients alike). Without the switch the wineserver reads
+the plain ready byte as before and nothing is asked or adopted.
+Also CON-rename: NtSetInformationFile's rename (FileRenameInformation and its Ex form) asks Rust
+(srvguard.rs vmm_srvdir_rename_refused) about the source handle's Unix descriptor and refuses a source that is the
+server directory, dosdevices or an ancestor of either; only while vmm_srvdir_rename_wanted() (the drive check is on),
+so without the switch no descriptor is asked for.
+vmm_srv_shm_adopt( dir, server_start_time ) first checks that the process's switch matches the wineserver's (a
+switch-on wineserver sends tag 10, and tag 11 when its registry family is on, in the hand-off, and leaves the
+vmmate-srv-shm marker for switch-off processes, written by vmm_srv_shm_mark( server_start_time ) in fd.c's main_loop
+at server start); on a mismatch the process prints both sides and exits with status 1 instead of reading an empty
+registry.
+Licence: LGPL-2.1-or-later (Wine code; the Rust modules are LGPL-2.1-or-later too).
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -6164,6 +6164,17 @@
+             name_str.MaximumLength = info->FileNameLength + sizeof(WCHAR);
+             InitializeObjectAttributes( &attr, &name_str, OBJ_CASE_INSENSITIVE, info->RootDirectory, NULL );
+             status = get_nt_and_unix_names( &attr, &nt_name, &unix_name, FILE_OPEN_IF, TRUE );
++            /* VMMate: CON-rename (con4-srv-shm.md), the server directory, dosdevices and their ancestors never move */
++            if ((status == STATUS_SUCCESS || status == STATUS_NO_SUCH_FILE) && vmm_srvdir_rename_wanted())
++            {
++                int vmm_fd, vmm_close;
++                if (server_get_unix_fd( handle, 0, &vmm_fd, &vmm_close, NULL, NULL )) status = STATUS_ACCESS_DENIED;
++                else
++                {
++                    if (vmm_srvdir_rename_refused( vmm_fd )) status = STATUS_ACCESS_DENIED;
++                    if (vmm_close) close( vmm_fd );
++                }
++            }
+             /* VMMate: patch 0089 (K4.3-wide), a rename to a name that does not exist, in the process */
+             if (status == STATUS_NO_SUCH_FILE && !attr.RootDirectory &&
+                 (vmm_nt_file_features() & (VMM_FILE_LOCAL_LINK | VMM_FILE_VERIFY)) == VMM_FILE_LOCAL_LINK &&
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -3663,6 +3663,7 @@
+     if (vmm_obj && vmm_conring_wanted()) vmm_conring_setup();
+     vmm_srvdir_set( dir );  /* VMMate: CON2, Unix-namespace names never reach the server directory */
+     vmm_srvdir_prefix( config_dir );  /* VMMate: CON3, nor change a drive letter */
++    vmm_srv_shm_adopt( dir, server_start_time );  /* VMMate: CON4, the switch agrees with the server's; its objects */
+     vmm_shared_fds_close();  /* VMMate: CON3, objects the server sent that nothing took */
+     if (dir != server_dir) free( (char *)dir );
+ }
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -1121,6 +1121,7 @@
+ 
+     set_current_time();
+     server_start_time = current_time;
++    vmm_srv_shm_mark( server_start_time );  /* VMMate: CON4 §9, the marker switch-off processes read */
+     init_registry_mirror();  /* VMMate: patch 0040 */
+     init_user_mirror();      /* VMMate: patch 0049 */
+     init_handle_mirror();    /* VMMate: patch 0065 */
+--- a/server/registry.c
++++ b/server/registry.c
+@@ -524,7 +524,9 @@
+         return 0;
+     }
+     /* loading the hives takes ~0.1 s; a stuck start is given up after 60 s */
+-    if (!vmm_send_init( sv[0] ) || !vmm_wait_byte( sv[0], 'R', 60000 ))
++    /* VMMate: CON4, with VMMATE_SRV_SHM=1 the ready byte carries the mirror's and the ring's descriptors */
++    if (!vmm_send_init( sv[0] ) ||
++        !(vmm_srv_shm() ? vmm_srv_native_ready( sv[0], 60000 ) : vmm_wait_byte( sv[0], 'R', 60000 )))
+     {
+         kill( vmm_native_pid, SIGKILL );
+         waitpid( vmm_native_pid, NULL, 0 );

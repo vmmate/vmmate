@@ -1,0 +1,45 @@
+Engine patch 0192 (inst-v1 lane patch 0004 before the merge): combase starts a COM
+server registered as a service (AppID LocalService) whose service name is longer than a GUID string. The name was read
+into a CHARS_IN_GUID (39-character) buffer, so "GoogleUpdaterInternalService157.0.8089.0" came back ERROR_MORE_DATA
+("No LocalService value"), activation fell through to dllhost.exe as a surrogate and failed (E_NOINTERFACE); Google
+Updater's registration failed (75035), its installer exited 91 and the Chrome enterprise MSI's DoInstall custom action
+failed. The buffer now holds a full service name (256 characters), and the service arguments come from the AppID's
+"ServiceParameters" value, the name Windows uses ("--com-service" for Google Updater), with Wine's "ServiceParams"
+still read when it is absent. Glue only. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/combase/rpc.c
++++ b/dlls/combase/rpc.c
+@@ -424,7 +424,10 @@
+ static HRESULT create_local_service(REFCLSID rclsid)
+ {
+     HRESULT hr;
+-    WCHAR buf[CHARS_IN_GUID];
++    /* vmmate engine patch 0192: a service name is up to 256 characters (was CHARS_IN_GUID: a longer
++     * one, "GoogleUpdaterInternalService157.0.8089.0", read as ERROR_MORE_DATA, "No LocalService value") */
++    WCHAR buf[257];
++    const WCHAR *params_name = L"ServiceParameters";
+     HKEY hkey;
+     LONG r;
+     DWORD type, sz;
+@@ -451,12 +454,19 @@
+          *        REG_MULTI_SZ here, but it's a REG_SZ for the services
+          *        that I'm interested in for the moment.
+          */
+-        r = RegQueryValueExW(hkey, L"ServiceParams", NULL, &type, NULL, &sz);
++        /* vmmate engine patch 0192: the AppID value is "ServiceParameters" on Windows; Wine's older
++         * "ServiceParams" is still read when that is absent */
++        r = RegQueryValueExW(hkey, params_name, NULL, &type, NULL, &sz);
++        if (r != ERROR_SUCCESS)
++        {
++            params_name = L"ServiceParams";
++            r = RegQueryValueExW(hkey, params_name, NULL, &type, NULL, &sz);
++        }
+         if (r == ERROR_SUCCESS && type == REG_SZ && sz)
+         {
+             args[0] = calloc(1, sz);
+             num_args++;
+-            RegQueryValueExW(hkey, L"ServiceParams", NULL, &type, (LPBYTE)args[0], &sz);
++            RegQueryValueExW(hkey, params_name, NULL, &type, (LPBYTE)args[0], &sz);
+         }
+         r = start_local_service(buf, num_args, (LPCWSTR *)args);
+         if (r != ERROR_SUCCESS)

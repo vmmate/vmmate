@@ -1,0 +1,46 @@
+{"app_name":"wine","timestamp":"2026-10-27 10:00:35.00 +0100","app_version":"","slice_uuid":"904e9bdf-b088-3a34-9eb1-5dbe68f1e423","build_version":"","platform":1,"bundleID":"com.oleg.vmmate.xarch","share_with_app_devs":0,"is_first_party":0,"bug_type":"309","os_version":"macOS 27.2 (26B118)","roots_installed":0,"name":"wine","incident_id":"0488B64D-170B-4F58-BA76-C591999D8E0B"}
+{
+  "uptime" : 170000,
+  "procRole" : "Unspecified",
+  "version" : 2,
+  "userID" : 501,
+  "modelCode" : "Mac14,15",
+  "captureTime" : "2026-10-27 10:00:35.1132 +0100",
+  "incident" : "0488B64D-170B-4F58-BA76-C591999D8E0B",
+  "pid" : 81826,
+  "translated" : false,
+  "cpuType" : "ARM-64",
+  "procLaunch" : "2026-10-27 10:00:34.7564 +0100",
+  "procName" : "wine",
+  "procPath" : "\/Users\/USER\/*\/Wine.app\/Contents\/Resources\/wine\/lib\/wine\/aarch64-unix\/wine.app\/Contents\/MacOS\/wine",
+  "bundleInfo" : {"CFBundleIdentifier":"com.oleg.vmmate.xarch"},
+  "storeInfo" : {"deviceIdentifierForVendor":"00000000-0000-0000-0000-000000000000","thirdParty":true},
+  "parentProc" : "wine",
+  "parentPid" : 81825,
+  "coalitionName" : "com.apple.Terminal",
+  "crashReporterKey" : "REDACTED",
+  "exception" : {"codes":"0x0000000000000001, 0x0000020014eda3a8","rawCodes":[1,2199374373800],"type":"EXC_BREAKPOINT","signal":"SIGKILL"},
+  "termination" : {"namespace":"FOUNDATION","flags":2,"code":1},
+  "asi" : {"libsystem_platform.dylib":["BUG IN CLIENT OF LIBPLATFORM: Trying to recursively lock an os_unfair_lock"]},
+  "faultingThread" : 1,
+  "threads" : [
+    {"id":1,"queue":"com.apple.main-thread","frames":[{"imageOffset":4000,"symbol":"mach_msg2_trap","symbolLocation":8,"imageIndex":3}]},
+    {"triggered":true,"id":2,"name":"wine_sechost_service","threadState":{"pc":{"value":8736199592},"far":{"value":0},"lr":{"value":1},"sp":{"value":2},"fp":{"value":3},"cpsr":{"value":0},"esr":{"value":4060086273,"description":"(Breakpoint) brk 1"},"flavor":"ARM_THREAD_STATE64","x":[]},
+     "frames":[
+      {"imageOffset":33704,"symbol":"_os_unfair_lock_recursive_abort","symbolLocation":36,"imageIndex":2},
+      {"imageOffset":7788,"symbol":"small_malloc_should_clear","symbolLocation":132,"imageIndex":4},
+      {"imageOffset":371184,"sourceLine":3953,"sourceFile":"virtual.c","symbol":"get_mapping_info","imageIndex":1,"symbolLocation":232},
+      {"imageOffset":405324,"imageIndex":1},
+      {"imageOffset":1000,"imageIndex":0}
+     ]}
+  ],
+  "usedImages" : [
+    {"source":"P","arch":"arm64","base":4373360640,"CFBundleIdentifier":"com.oleg.vmmate.xarch","size":16384,"uuid":"904e9bdf-b088-3a34-9eb1-5dbe68f1e423","path":"\/Users\/USER\/*\/Wine.app\/Contents\/Resources\/wine\/lib\/wine\/aarch64-unix\/wine.app\/Contents\/MacOS\/wine","name":"wine"},
+    {"source":"P","arch":"arm64","base":8736165888,"size":983040,"uuid":"33253781-6ec6-33ca-9d03-189334a4ef5b","path":"\/Users\/USER\/*\/Wine.app\/Contents\/Resources\/wine\/lib\/wine\/aarch64-unix\/ntdll.so","name":"ntdll.so"},
+    {"source":"P","arch":"arm64e","base":6000000000,"size":40000,"uuid":"11111111-2222-3333-4444-555555555555","path":"\/usr\/lib\/system\/libsystem_platform.dylib","name":"libsystem_platform.dylib"},
+    {"source":"P","arch":"arm64e","base":6100000000,"size":40000,"uuid":"21111111-2222-3333-4444-555555555555","path":"\/usr\/lib\/system\/libsystem_kernel.dylib","name":"libsystem_kernel.dylib"},
+    {"source":"P","arch":"arm64e","base":6200000000,"size":40000,"uuid":"31111111-2222-3333-4444-555555555555","path":"\/usr\/lib\/system\/libsystem_malloc.dylib","name":"libsystem_malloc.dylib"},
+    {"size":0,"source":"A","base":0,"uuid":"00000000-0000-0000-0000-000000000000"}
+  ],
+  "bug_type" : "309"
+}

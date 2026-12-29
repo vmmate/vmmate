@@ -1,0 +1,675 @@
+vmmate lane patch (NPIPE, K4b.2, docs/designs/npipe-ring.md; lane number 0069, the lead renumbers): a connected
+byte-mode pipe's data moves through a ring in shared memory, so a synchronous ReadFile/WriteFile/PeekNamedPipe/
+FlushFileBuffers on it needs no wineserver request.
+
+Before, every read and write on a pipe (a child's redirected stdout, a build tool's compiler pipes) was one or two
+wineserver requests that copied the bytes through the server.
+
+Server (named_pipe.c): new request vmm_npipe_ring (appended after the last request; SERVER_PROTOCOL_VERSION stays).
+op 1 makes a ring for a connection that is connected, eligible (byte mode, both ends synchronous and not alertable,
+blocking, byte read mode; vmm_npipe_srv_eligible) and quiet (no queued data, no pending read or write on either
+end): a POSIX shm object (/mvg prefix, as 0039's), sized once by the server, mapped, initialised by
+vmm_npipe_srv_init and kept in a record both ends point to (struct vmm_npipe_conn); op 0 and 1 send its descriptor
+for the handle before the reply (kind 2) while the ring owns the data; op 2 demotes. The request marks the process
+as one that knows rings (process->vmm_npipe). While a ring owns the data the server serves none of it: read, write,
+flush and FSCTL_PIPE_PEEK answer VMM_STATUS_NPIPE_RING (0xE0004E50, customer bit) to a process that knows rings
+(vmmate-nt redoes the call in the ring) and demote first for any other; the available byte counts of
+FilePipeLocalInformation/FileStandardInformation add the ring's unread bytes (vmm_npipe_srv_avail, clamped) for
+every process; a read or completion mode change demotes first. The request needs a handle with FILE_READ_DATA or
+FILE_WRITE_DATA access. Demotion (vmm_npipe_srv_demote, lock-free) hands each direction's unread
+bytes over as the oldest message of its reader's queue, then reselects both ends' queues. FSCTL_PIPE_DISCONNECT
+tells the ring and both ends let go of the record; a closing end tells the ring which end went away. async.c
+exports create_iosb as vmm_create_iosb for the handed-over bytes.
+ntdll (sync.c): the npipe host table next to the port host's (vmm_npipe_init): the request, the descriptor received
+under fd_cache_mutex and mapped (a ring this process cannot map is demoted at once), and Wine's
+virtual_check_buffer_for_read/_for_write. Logic in Rust: vmmate-nt src/file/npipe/{ring,srv,client}.rs, linked
+through vmmate-ntmem's staticlib in ntdll.so and the wineserver.
+Switches: VMMATE_NPIPE_INPROC=0 or VMMATE_NT_OFF=pipe_ring in the wineserver's environment (no ring is ever made,
+everything as before) and in each process (it never asks, so the server demotes any ring before serving it).
+LGPL-2.1-or-later, like the files it changes. Glue; Rust destination: vmmate-server's named pipes.
+Applies on top of patches-arm64ec/0068.
+
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -3818,8 +3818,80 @@
+     return ret;
+ }
+ 
++/* VMMate NPIPE (docs/designs/npipe-ring.md, crates/vmmate-nt src/file/npipe/client.rs): op (0 get, 1 promote,
++ * 2 demote) on pipe end h's connection. kind 2: the server sent the ring's shm object for h before the reply
++ * (received under fd_cache_mutex, as every descriptor from the server); mapped here read-write,
++ * vmm_npipe_srv_size(cap) bytes (vmmate-nt keeps or unmaps it). A ring that cannot be mapped is demoted here, so
++ * the connection's data never stays with a ring this process cannot reach. */
++static uint32_t vmm_npipe_ring( uint64_t h, uint32_t op, uint32_t *kind, uint32_t *end, uint32_t *cap,
++                                uint64_t *addr )
++{
++    obj_handle_t fd_handle, handle = wine_server_obj_handle( (HANDLE)(ULONG_PTR)h );
++    sigset_t sigset;
++    unsigned int ret;
++    uint64_t size;
++    int fd = -1;
++    void *p = MAP_FAILED;
++
++    *kind = *end = *cap = 0;
++    *addr = 0;
++    server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
++    SERVER_START_REQ( vmm_npipe_ring )
++    {
++        req->handle = handle;
++        req->op     = op;
++        if (!(ret = wine_server_call( req )))
++        {
++            *kind = reply->kind;
++            *end  = reply->end;
++            *cap  = reply->cap;
++            if (*kind == 2)
++            {
++                fd = wine_server_receive_fd( &fd_handle );
++                /* (not req->handle: the reply overwrote the request) */
++                if (fd != -1 && fd_handle != handle)
++                {
++                    close( fd );
++                    fd = -1;
++                }
++            }
++        }
++    }
++    SERVER_END_REQ;
++    if (!ret && *kind == 2)
++    {
++        size = vmm_npipe_srv_size( *cap );
++        if (fd != -1 && size) p = mmap( NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 );
++        if (fd != -1) close( fd );
++    }
++    server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
++    if (ret || *kind != 2) return ret;
++    if (p == MAP_FAILED)
++    {
++        *kind = 0;
++        SERVER_START_REQ( vmm_npipe_ring )
++        {
++            req->handle = handle;
++            req->op     = 2;
++            wine_server_call( req );
++        }
++        SERVER_END_REQ;
++        return STATUS_NO_MEMORY;
++    }
++    *addr = (ULONG_PTR)p;
++    return STATUS_SUCCESS;
++}
++
++/* VMMate NPIPE: user memory is probed before a ring publishes anything (client.rs) */
++static int32_t vmm_npipe_check( const void *ptr, uint64_t size, int32_t write )
++{
++    return write ? virtual_check_buffer_for_write( (void *)ptr, size ) : virtual_check_buffer_for_read( ptr, size );
++}
++
+ void vmm_port_host_init(void)
+ {
++    static const struct vmm_npipe_host npipe_host = { sizeof(struct vmm_npipe_host), vmm_npipe_ring, vmm_npipe_check };
++
+     static const struct vmm_sync_port_host host =
+     {
+         sizeof(struct vmm_sync_port_host), vmm_port_create, vmm_port_post, vmm_port_default_keyed,
+@@ -3827,6 +3899,7 @@
+         vmm_data_copy, vmm_data_release,  /* VMMate k9g stage A (file.c) */
+     };
+     vmm_sync_port_init( &host );
++    vmm_npipe_init( &npipe_host );  /* VMMate NPIPE */
+ }
+ 
+ /***********************************************************************
+--- a/include/wine/server_protocol.h
++++ b/include/wine/server_protocol.h
+@@ -6361,6 +6361,30 @@
+     struct reply_header __header;
+ };
+ 
++/* VMMate NPIPE (docs/designs/npipe-ring.md, crates/vmmate-nt src/file/npipe): the ring of a pipe end's connection.
++ * op 0: kind 2 when the connection has a ring that owns its data (the shm object's descriptor is sent for the
++ * handle before this reply), else 0, or 1 when it is connected but can never have one (not eligible, or demoted).
++ * op 1: the same after the server made a ring for a connected, eligible (byte mode, both ends synchronous and not
++ * alertable, blocking, byte read mode) and quiet connection. op 2: demote (the ring's unread bytes go to Wine's
++ * queues; kind 0). Marks the process as one that knows rings: the server then answers its data requests on a ring
++ * with VMM_STATUS_NPIPE_RING instead of demoting. Appended after the last request: the others keep their numbers
++ * and SERVER_PROTOCOL_VERSION stays. */
++struct vmm_npipe_ring_request
++{
++    struct request_header __header;
++    obj_handle_t   handle;
++    unsigned int   op;
++    char __pad_20[4];
++};
++struct vmm_npipe_ring_reply
++{
++    struct reply_header __header;
++    unsigned int   kind;
++    unsigned int   end;
++    unsigned int   cap;
++    char __pad_20[4];
++};
++
+ 
+ enum request
+ {
+@@ -6680,6 +6704,7 @@
+     REQ_vmm_msgq_detach,
+     REQ_vmm_msgq_shadow,
+     REQ_vmm_lock_area,
++    REQ_vmm_npipe_ring,
+     REQ_NB_REQUESTS
+ };
+ 
+@@ -7003,6 +7028,7 @@
+     struct vmm_msgq_detach_request vmm_msgq_detach_request;
+     struct vmm_msgq_shadow_request vmm_msgq_shadow_request;
+     struct vmm_lock_area_request vmm_lock_area_request;
++    struct vmm_npipe_ring_request vmm_npipe_ring_request;
+ };
+ union generic_reply
+ {
+@@ -7324,6 +7350,7 @@
+     struct vmm_msgq_detach_reply vmm_msgq_detach_reply;
+     struct vmm_msgq_shadow_reply vmm_msgq_shadow_reply;
+     struct vmm_lock_area_reply vmm_lock_area_reply;
++    struct vmm_npipe_ring_reply vmm_npipe_ring_reply;
+ };
+ 
+ #define SERVER_PROTOCOL_VERSION 1813
+--- a/server/async.c
++++ b/server/async.c
+@@ -1143,6 +1143,12 @@
+     return iosb;
+ }
+ 
++/* VMMate NPIPE: an iosb carrying in_data, for data a pipe ring hands back to Wine's queue (named_pipe.c) */
++struct iosb *vmm_create_iosb( const void *in_data, data_size_t in_size, data_size_t out_size )
++{
++    return create_iosb( in_data, in_size, out_size );
++}
++
+ /* create an async associated with iosb for async-based requests
+  * returned async must be passed to async_handoff */
+ struct async *create_request_async( struct fd *fd, unsigned int comp_flags, const struct async_data *data, int is_system )
+--- a/server/file.h
++++ b/server/file.h
+@@ -291,6 +291,7 @@
+ extern struct completion *fd_get_completion( struct fd *fd, apc_param_t *p_key );
+ extern void fd_copy_completion( struct fd *src, struct fd *dst );
+ extern struct iosb *async_get_iosb( struct async *async );
++extern struct iosb *vmm_create_iosb( const void *in_data, data_size_t in_size, data_size_t out_size );  /* VMMate NPIPE */
+ /* VMMate: patch 0070 */
+ extern int vmm_req_nowait;
+ extern int vmm_req_iodone;  /* VMMate: K4b */
+--- a/server/named_pipe.c
++++ b/server/named_pipe.c
+@@ -23,10 +23,14 @@
+ #include "config.h"
+ 
+ #include <assert.h>
++#include <errno.h>
++#include <fcntl.h>
+ #include <string.h>
+ #include <stdarg.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <unistd.h>
++#include <sys/mman.h>
+ #include <sys/types.h>
+ 
+ #include "ntstatus.h"
+@@ -67,6 +71,7 @@
+     struct list          message_queue;
+     struct async_queue   read_q;     /* read queue */
+     struct async_queue   write_q;    /* write queue */
++    struct vmm_npipe_conn *vmm_conn; /* VMMate NPIPE: the connection's ring, or NULL */
+ };
+ 
+ struct pipe_server
+@@ -470,12 +475,105 @@
+     free( message );
+ }
+ 
++/* VMMate NPIPE (docs/designs/npipe-ring.md, crates/vmmate-nt src/file/npipe/srv.rs): a connected byte-mode
++ * pipe's ring. The shm object is made here and its descriptor sent for each handle that asks (vmm_npipe_ring);
++ * both ends point to the record until they close or the server end disconnects. While the ring owns the data
++ * this file serves none of it (vmm_npipe_guard). */
++struct vmm_npipe_conn
++{
++    struct vmm_npipe_srv srv;
++    int                  fd;      /* the shm object (sent with send_client_fd per asking handle) */
++    size_t               size;    /* bytes of the server's mapping of it */
++    int                  refs;    /* ends pointing here */
++    struct pipe_end     *end[2];  /* 0 server end, 1 client end */
++};
++
++static void reselect_read_queue( struct pipe_end *pipe_end, int reselect_write );
++
++static void vmm_npipe_release( struct vmm_npipe_conn *conn, int which )
++{
++    if (!conn->end[which]) return;
++    conn->end[which]->vmm_conn = NULL;
++    conn->end[which] = NULL;
++    if (--conn->refs) return;
++    munmap( conn->srv.ring, conn->size );
++    close( conn->fd );
++    free( conn );
++}
++
++/* the ring's unread bytes of one direction become the oldest message of its reader's queue */
++static void vmm_npipe_emit( void *ctx, uint32_t dir, const uint8_t *a, uint64_t alen, const uint8_t *b, uint64_t blen )
++{
++    struct vmm_npipe_conn *conn = ctx;
++    struct pipe_end *reader = conn->end[dir ? 0 : 1];
++    struct pipe_message *message;
++    struct iosb *iosb;
++    char *buf;
++
++    if (!reader || alen > conn->srv.cap || blen > conn->srv.cap - alen || !(alen + blen)) return;
++    /* one copy: the iosb owns the buffer (iosb_destroy frees in_data) */
++    if (!(iosb = vmm_create_iosb( NULL, 0, 0 )) || !(buf = malloc( alen + blen )))
++    {
++        fprintf( stderr, "wineserver: vmmate NPIPE: out of memory, %llu unread pipe bytes dropped\n",
++                 (unsigned long long)(alen + blen) );
++        if (iosb) release_object( iosb );
++        return;
++    }
++    memcpy( buf, a, alen );
++    if (blen) memcpy( buf + alen, b, blen );
++    iosb->in_data = buf;
++    iosb->in_size = alen + blen;
++    if ((message = queue_message( reader, iosb )))
++    {
++        list_remove( &message->entry );
++        list_add_head( &reader->message_queue, &message->entry );
++        message->async = NULL;
++    }
++    release_object( iosb );
++}
++
++/* demote: the data is Wine's from now on; reads queued since and writers held by quotas are served */
++static void vmm_npipe_settle( struct vmm_npipe_conn *conn )
++{
++    struct pipe_end *server = conn->end[0], *client = conn->end[1];
++
++    vmm_npipe_srv_demote( &conn->srv, conn, vmm_npipe_emit );
++    if (server) reselect_read_queue( server, 1 );
++    if (client) reselect_read_queue( client, 1 );
++}
++
++/* at the top of every data operation Wine serves: 1 when the caller stops (VMM_STATUS_NPIPE_RING for a process
++ * that knows rings: it redoes the call in the ring); a process that does not know rings demotes the ring first */
++static int vmm_npipe_guard( struct pipe_end *pipe_end )
++{
++    if (!pipe_end->vmm_conn || !vmm_npipe_srv_owns( &pipe_end->vmm_conn->srv )) return 0;
++    if (current && current->process->vmm_npipe)
++    {
++        set_error( VMM_STATUS_NPIPE_RING );
++        return 1;
++    }
++    vmm_npipe_settle( pipe_end->vmm_conn );
++    return 0;
++}
++
+ static void pipe_end_disconnect( struct pipe_end *pipe_end, unsigned int status )
+ {
+     struct pipe_end *connection = pipe_end->connection;
+     struct pipe_message *message, *next;
+     struct async *async;
+ 
++    /* VMMate NPIPE: FSCTL_PIPE_DISCONNECT drops the connection's data, the ring's too; both ends let go of it
++     * (a close, STATUS_PIPE_BROKEN, changes nothing here: pipe_end_destroy told the ring) */
++    if (status == STATUS_PIPE_DISCONNECTED && pipe_end->vmm_conn)
++    {
++        struct vmm_npipe_conn *conn = pipe_end->vmm_conn;
++        struct pipe_end *client = conn->end[1];
++
++        vmm_npipe_srv_disconnect( &conn->srv );
++        vmm_npipe_release( conn, 0 );
++        if (client) vmm_npipe_release( conn, 1 );
++    }
++
+     pipe_end->connection = NULL;
+ 
+     pipe_end->state = status == STATUS_PIPE_DISCONNECTED
+@@ -504,6 +602,14 @@
+     struct pipe_end *pipe_end = (struct pipe_end *)obj;
+     struct pipe_message *message;
+ 
++    if (pipe_end->vmm_conn)  /* VMMate NPIPE: this end's last handle went away */
++    {
++        struct vmm_npipe_conn *conn = pipe_end->vmm_conn;
++        int which = conn->end[0] == pipe_end ? 0 : 1;
++
++        vmm_npipe_srv_closed( &conn->srv, which );
++        vmm_npipe_release( conn, which );
++    }
+     pipe_end_disconnect( pipe_end, STATUS_PIPE_BROKEN );
+ 
+     while (!list_empty( &pipe_end->message_queue ))
+@@ -742,6 +848,7 @@
+ {
+     struct pipe_end *pipe_end = get_fd_user( fd );
+ 
++    if (vmm_npipe_guard( pipe_end )) return;  /* VMMate NPIPE */
+     if (!pipe_end->pipe)
+     {
+         set_error( STATUS_PIPE_DISCONNECTED );
+@@ -766,6 +873,16 @@
+     return avail;
+ }
+ 
++/* VMMate NPIPE: the unread bytes the ring holds for this end's reader, for every caller (Wine's queue is empty
++ * while the ring owns the data; the count is clamped to the ring's capacity by the server's own record) */
++static data_size_t vmm_npipe_avail( struct pipe_end *pipe_end )
++{
++    struct vmm_npipe_conn *conn = pipe_end->vmm_conn;
++
++    if (!conn || !vmm_npipe_srv_owns( &conn->srv )) return 0;
++    return vmm_npipe_srv_avail( &conn->srv, conn->end[0] == pipe_end ? 1 : 0 );
++}
++
+ static void pipe_end_get_file_info( struct fd *fd, obj_handle_t handle, unsigned int info_class )
+ {
+     struct pipe_end *pipe_end = get_fd_user( fd );
+@@ -875,7 +992,7 @@
+             pipe_info->CurrentInstances    = pipe->instances;
+             pipe_info->InboundQuota        = pipe->insize;
+ 
+-            pipe_info->ReadDataAvailable   = pipe_end_get_avail( pipe_end );
++            pipe_info->ReadDataAvailable   = pipe_end_get_avail( pipe_end ) + vmm_npipe_avail( pipe_end );  /* VMMate NPIPE */
+ 
+             pipe_info->OutboundQuota       = pipe->outsize;
+             pipe_info->NamedPipeState      = pipe_end->state;
+@@ -911,7 +1028,7 @@
+ 
+             if (!(std_info = set_reply_data_size( sizeof(*std_info) ))) return;
+             std_info->AllocationSize.QuadPart = pipe->outsize + pipe->insize;
+-            std_info->EndOfFile.QuadPart      = pipe_end_get_avail( pipe_end );
++            std_info->EndOfFile.QuadPart      = pipe_end_get_avail( pipe_end ) + vmm_npipe_avail( pipe_end );  /* VMMate NPIPE */
+             std_info->NumberOfLinks           = 1; /* FIXME */
+             std_info->DeletePending           = 0; /* FIXME */
+             std_info->Directory               = 0;
+@@ -1102,6 +1219,8 @@
+ {
+     struct pipe_end *pipe_end = get_fd_user( fd );
+ 
++    if (vmm_npipe_guard( pipe_end )) return;  /* VMMate NPIPE */
++
+     switch (pipe_end->state)
+     {
+     case FILE_PIPE_CONNECTED_STATE:
+@@ -1134,6 +1253,7 @@
+     struct pipe_message *message;
+     struct iosb *iosb;
+ 
++    if (vmm_npipe_guard( pipe_end )) return;  /* VMMate NPIPE */
+     switch (pipe_end->state)
+     {
+     case FILE_PIPE_CONNECTED_STATE:
+@@ -1317,6 +1437,7 @@
+         break;
+ 
+     case FSCTL_PIPE_PEEK:
++        if (vmm_npipe_guard( pipe_end )) break;  /* VMMate NPIPE */
+         pipe_end_peek( pipe_end );
+         break;
+ 
+@@ -1424,6 +1545,7 @@
+     pipe_end->flags = pipe_flags;
+     pipe_end->connection = NULL;
+     pipe_end->buffer_size = buffer_size;
++    pipe_end->vmm_conn = NULL;  /* VMMate NPIPE */
+     init_async_queue( &pipe_end->read_q );
+     init_async_queue( &pipe_end->write_q );
+     list_init( &pipe_end->message_queue );
+@@ -1723,8 +1845,130 @@
+     }
+     else
+     {
++        /* VMMate NPIPE: a ring serves only blocking byte reads: a mode change makes the data Wine's first */
++        if (req->flags != pipe_end->flags && pipe_end->vmm_conn && vmm_npipe_srv_owns( &pipe_end->vmm_conn->srv ))
++            vmm_npipe_settle( pipe_end->vmm_conn );
+         pipe_end->flags = req->flags;
+     }
+ 
+     release_object( pipe_end );
+ }
++
++/* VMMate NPIPE: whether the connection of end (which: 0 server end, 1 client end) can have a ring */
++static int vmm_npipe_eligible( struct pipe_end *end, int which )
++{
++    struct pipe_end *server, *client;
++
++    if (end->state != FILE_PIPE_CONNECTED_STATE || !end->connection || !end->pipe) return 0;
++    server = which ? end->connection : end;
++    client = which ? end : end->connection;
++    return vmm_npipe_srv_eligible( end->pipe->message_mode, server->flags, client->flags,
++                                   ((struct pipe_server *)server)->options, get_fd_options( client->fd ) );
++}
++
++/* VMMate NPIPE: no data and no I/O in flight on this end */
++static int vmm_npipe_quiet( struct pipe_end *end )
++{
++    return list_empty( &end->message_queue ) && !async_queued( &end->read_q ) && !async_queued( &end->write_q );
++}
++
++/* VMMate NPIPE: the connection's ring in a POSIX shm object the server makes and sizes (as patches-arm64ec 0039's
++ * vmm_ring_shm: macOS sizes a shm object once, so no process can shrink it under the mappings). Any failure: no ring. */
++static void vmm_npipe_create( struct pipe_end *server, struct pipe_end *client )
++{
++    static unsigned int counter, generation;
++    struct vmm_npipe_conn *conn;
++    uint32_t cap = vmm_npipe_srv_cap( server->pipe->insize, server->pipe->outsize );
++    uint64_t size = vmm_npipe_srv_size( cap );
++    char name[32];
++    void *map;
++    int fd = -1, tries;
++
++    if (!size) return;
++    for (tries = 0; tries < 8 && fd == -1; tries++)
++    {
++        /* vmmate's sandbox allows shm names starting with /mvg (crates/vmmate/src/policy.rs IPC_PREFIX) */
++        snprintf( name, sizeof(name), "/mvg%u.n%u.%x", (unsigned int)getpid(), counter++, arc4random() );
++        fd = shm_open( name, O_RDWR | O_CREAT | O_EXCL, 0600 );
++        if (fd == -1 && errno != EEXIST) return;
++    }
++    if (fd == -1) return;
++    shm_unlink( name );
++    fcntl( fd, F_SETFD, FD_CLOEXEC );
++    if (ftruncate( fd, size ) == -1
++        || (map = mmap( NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 )) == MAP_FAILED)
++    {
++        close( fd );
++        return;
++    }
++    if (!(conn = malloc( sizeof(*conn) ))
++        || vmm_npipe_srv_init( &conn->srv, map, cap, ((struct pipe_server *)server)->options,
++                               get_fd_options( client->fd ), client->buffer_size, server->buffer_size, ++generation ))
++    {
++        free( conn );
++        munmap( map, size );
++        close( fd );
++        return;
++    }
++    conn->fd = fd;
++    conn->size = size;
++    conn->refs = 2;
++    conn->end[0] = server;
++    conn->end[1] = client;
++    server->vmm_conn = client->vmm_conn = conn;
++}
++
++/* VMMate NPIPE (docs/designs/npipe-ring.md, crates/vmmate-nt src/file/npipe/client.rs): op 0 the ring of a pipe
++ * end's connection (its descriptor sent for the handle before the reply), 1 the same after making one when the
++ * connection is connected, eligible and quiet, 2 demote. Marks the process as one that knows rings. */
++DECL_HANDLER(vmm_npipe_ring)
++{
++    struct pipe_end *end;
++    struct vmm_npipe_conn *conn;
++    int which, eligible;
++
++    if (req->op > 2)
++    {
++        set_error( STATUS_INVALID_PARAMETER );
++        return;
++    }
++    if (!(end = (struct pipe_end *)get_handle_obj( current->process, req->handle, 0, NULL ))) return;
++    if (end->obj.ops != &pipe_server_ops && end->obj.ops != &pipe_client_ops)
++    {
++        set_error( STATUS_OBJECT_TYPE_MISMATCH );
++        release_object( end );
++        return;
++    }
++    /* a handle that can neither read nor write the pipe's data maps no ring and demotes nothing */
++    if (!(get_handle_access( current->process, req->handle ) & (FILE_READ_DATA | FILE_WRITE_DATA)))
++    {
++        set_error( STATUS_ACCESS_DENIED );
++        release_object( end );
++        return;
++    }
++    current->process->vmm_npipe = 1;
++    which = end->obj.ops == &pipe_server_ops ? 0 : 1;
++    reply->kind = 0;
++    reply->end  = which;
++    reply->cap  = 0;
++    if (req->op == 2)
++    {
++        if (end->vmm_conn) vmm_npipe_settle( end->vmm_conn );
++        release_object( end );
++        return;
++    }
++    eligible = vmm_npipe_eligible( end, which );
++    if (req->op == 1 && eligible && !end->vmm_conn && vmm_npipe_srv_wanted()
++        && vmm_npipe_quiet( end ) && vmm_npipe_quiet( end->connection ))
++        vmm_npipe_create( which ? end->connection : end, which ? end : end->connection );
++    if ((conn = end->vmm_conn) && vmm_npipe_srv_owns( &conn->srv ))
++    {
++        send_client_fd( current->process, conn->fd, req->handle );
++        reply->kind = 2;
++        reply->cap  = conn->srv.cap;
++    }
++    /* a demoted connection never gets another ring: kind 1, so the process backs off */
++    else if (end->state == FILE_PIPE_CONNECTED_STATE)
++        reply->kind = eligible && !conn ? 0 : 1;
++    release_object( end );
++}
+--- a/server/process.c
++++ b/server/process.c
+@@ -875,6 +875,7 @@
+     process->vmm_lease_area  = NULL;  /* VMMate kernel-diet */
+     list_init( &process->vmm_leases );
+     process->vmm_msgq        = NULL;  /* VMMate msgq */
++    process->vmm_npipe       = 0;     /* VMMate NPIPE */
+     process->rawinput_device_count = 0;
+     process->rawinput_mouse  = NULL;
+     process->rawinput_kbd    = NULL;
+--- a/server/process.h
++++ b/server/process.h
+@@ -95,6 +95,7 @@
+     struct list          vmm_leases;      /* VMMate kernel-diet: its leased fds (fd.c) */
+     struct vmm_afd_srv  *vmm_afd;         /* VMMate afdfast: the process's AFD table (sock.c vmm_sock_fast), or NULL */
+     struct vmm_msgq_srv *vmm_msgq;        /* VMMate msgq: the process's areas (queue.c vmm_msgq_area), or NULL */
++    int                  vmm_npipe;       /* VMMate NPIPE: 1 once it sent vmm_npipe_ring (it knows pipe rings) */
+ };
+ 
+ /* process functions */
+--- a/server/protocol.def
++++ b/server/protocol.def
+@@ -4414,3 +4414,20 @@
+  * the process's fd socket, tagged 1 */
+ @REQ(vmm_lock_area)
+ @END
++
++/* VMMate NPIPE (docs/designs/npipe-ring.md, crates/vmmate-nt src/file/npipe): the ring of a pipe end's connection.
++ * op 0: kind 2 when the connection has a ring that owns its data (the shm object's descriptor is sent for the
++ * handle before this reply), else 0, or 1 when it is connected but can never have one (not eligible, or demoted).
++ * op 1: the same after the server made a ring for a connected, eligible (byte mode, both ends synchronous and not
++ * alertable, blocking, byte read mode) and quiet connection. op 2: demote (the ring's unread bytes go to Wine's
++ * queues; kind 0). Marks the process as one that knows rings: the server then answers its data requests on a ring
++ * with VMM_STATUS_NPIPE_RING instead of demoting. Appended after the last request: the others keep their numbers
++ * and SERVER_PROTOCOL_VERSION stays. */
++@REQ(vmm_npipe_ring)
++    obj_handle_t   handle;         /* a pipe end */
++    unsigned int   op;             /* 0 get, 1 promote, 2 demote */
++@REPLY
++    unsigned int   kind;           /* 0 no ring, 1 no ring: connected but not eligible, 2 ring */
++    unsigned int   end;            /* 0 server end, 1 client end */
++    unsigned int   cap;            /* the ring's data area per direction (kind 2) */
++@END
+--- a/server/request_handlers.h
++++ b/server/request_handlers.h
+@@ -323,6 +323,7 @@
+ DECL_HANDLER(vmm_msgq_detach);
+ DECL_HANDLER(vmm_msgq_shadow);
+ DECL_HANDLER(vmm_lock_area);
++DECL_HANDLER(vmm_npipe_ring);
+ 
+ typedef void (*req_handler)( const void *req, void *reply );
+ static const req_handler req_handlers[REQ_NB_REQUESTS] =
+@@ -643,6 +644,7 @@
+     (req_handler)req_vmm_msgq_detach,
+     (req_handler)req_vmm_msgq_shadow,
+     (req_handler)req_vmm_lock_area,
++    (req_handler)req_vmm_npipe_ring,
+ };
+ 
+ C_ASSERT( sizeof(abstime_t) == 8 );
+@@ -2462,3 +2464,10 @@
+ C_ASSERT( offsetof(struct vmm_msgq_shadow_reply, same) == 8 );
+ C_ASSERT( sizeof(struct vmm_msgq_shadow_reply) == 16 );
+ C_ASSERT( sizeof(struct vmm_lock_area_request) == 16 );
++C_ASSERT( offsetof(struct vmm_npipe_ring_request, handle) == 12 );
++C_ASSERT( offsetof(struct vmm_npipe_ring_request, op) == 16 );
++C_ASSERT( sizeof(struct vmm_npipe_ring_request) == 24 );
++C_ASSERT( offsetof(struct vmm_npipe_ring_reply, kind) == 8 );
++C_ASSERT( offsetof(struct vmm_npipe_ring_reply, end) == 12 );
++C_ASSERT( offsetof(struct vmm_npipe_ring_reply, cap) == 16 );
++C_ASSERT( sizeof(struct vmm_npipe_ring_reply) == 24 );
+--- a/server/request_trace.h
++++ b/server/request_trace.h
+@@ -3636,6 +3636,19 @@
+ {
+ }
+ 
++static void dump_vmm_npipe_ring_request( const struct vmm_npipe_ring_request *req )
++{
++    fprintf( stderr, " handle=%04x", req->handle );
++    fprintf( stderr, ", op=%08x", req->op );
++}
++
++static void dump_vmm_npipe_ring_reply( const struct vmm_npipe_ring_reply *req )
++{
++    fprintf( stderr, " kind=%08x", req->kind );
++    fprintf( stderr, ", end=%08x", req->end );
++    fprintf( stderr, ", cap=%08x", req->cap );
++}
++
+ typedef void (*dump_func)( const void *req );
+ 
+ static const dump_func req_dumpers[REQ_NB_REQUESTS] =
+@@ -3956,6 +3969,7 @@
+     (dump_func)dump_vmm_msgq_detach_request,
+     (dump_func)dump_vmm_msgq_shadow_request,
+     (dump_func)dump_vmm_lock_area_request,
++    (dump_func)dump_vmm_npipe_ring_request,
+ };
+ 
+ static const dump_func reply_dumpers[REQ_NB_REQUESTS] =
+@@ -4276,6 +4290,7 @@
+     NULL,
+     (dump_func)dump_vmm_msgq_shadow_reply,
+     NULL,
++    (dump_func)dump_vmm_npipe_ring_reply,
+ };
+ 
+ static const char * const req_names[REQ_NB_REQUESTS] =
+@@ -4596,6 +4611,7 @@
+     "vmm_msgq_detach",
+     "vmm_msgq_shadow",
+     "vmm_lock_area",
++    "vmm_npipe_ring",
+ };
+ 
+ static const struct

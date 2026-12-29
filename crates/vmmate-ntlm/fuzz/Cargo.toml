@@ -1,0 +1,39 @@
+# cargo-fuzz targets for vmmate-ntlm (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). The helper parses a network peer's NTLMSSP
+# messages (a server's CHALLENGE; a client's AUTHENTICATE in server mode): untrusted bytes.
+#   cd crates/vmmate-ntlm/fuzz && cargo +nightly fuzz run -a ntlm_helper -- -max_len=20000 -timeout=10
+# Targets (bodies in ../tests/fuzz_bodies, also run on fixed seeds by `cargo test --test fuzz_bodies`):
+# ntlm_msg (the three parsers, av_get, encode/parse round trips, NTLMv2 verify and session keys),
+# ntlm_helper (msv1_0's line protocol through read_line in client and server mode, with macro
+# lines expanding to genuine messages; replies stay one well-formed line, no logon without a
+# genuine response, the local key only for this environment). Host code: x86_64 only.
+# Seeds: VMMATE_FUZZ_SEEDS=<dir> cargo test -p vmmate-ntlm --test fuzz_bodies write_seeds (run-fuzz.sh).
+[package]
+name = "vmmate-ntlm-fuzz"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-ntlm = { path = ".." }
+
+[workspace]
+
+[[bin]]
+name = "ntlm_msg"
+path = "fuzz_targets/ntlm_msg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ntlm_helper"
+path = "fuzz_targets/ntlm_helper.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,230 @@
+# Coverage-guided fuzzing (cargo-fuzz / libFuzzer, nightly) of the shader bytecode parsers and
+# translators (and vmmate-crypto's signature verifiers: crypto_verify): DXBC container + SM4/5 decoder + MSL translator (vmmate-dxbc), DXIL container +
+# LLVM bitcode reader + MSL translator (vmmate-dxil), D3D9 SM1-3 measure/parse/translate
+# (vmmate-d3d9: d3d9_sm, d3d9_gen; D3D8 declarations d3d8_decl, D3D9 vertex declarations d3d9_vdecl,
+# DirectDraw surface descriptions ddraw_surface), the GPU command decoder (gpucmd_decode, vmmate-gpucmd), vmmate-compatdb's installer/PE inspector (compatdb) and installer intel (installer_intel) and root signatures (vmmate-d3d12, vmmate-dxil); D3D12 mesh-shader linkage, DISPATCH_MESH signatures and gpucmd records (d3d12_mesh); vmmate-d2dgeom's C ABI (d2dgeom_abi, with ASan);
+# the Dock icon decoder and composer (dock_icon: default sanitizer, it inflates through zlib);
+# Its seeds: the golden .icos the controller's ignored present::golden::contact_sheet writes.
+# vmmate-pe's resource reader, with the partial read of a huge resource section (pe_resources).
+# vmmate-media's built-in MPEG-2 and VP8 video decoders (mpeg2dec, vp8dec), and its decoding
+# parser's AVI/MP4 demultiplexing under VMMATE_MEDIA_GAPS (decodebin).
+# vmmate-gpucmd's ring record decoder (gpucmd_records; Ext::Timestamp).
+# vmmate-omaha's Omaha offline manifest scan of a Windows Installer package (omaha_manifest).
+# Not a workspace member.
+#
+#   cargo run --release --example seeds -- corpus     # seed corpora (catalog shaders, asm, .cso)
+#   cargo +nightly fuzz run -s none <target> corpus/<target> -- -max_total_time=600 -rss_limit_mb=2048
+#
+# The fuzzed crates contain no unsafe code, so no sanitizer is needed (`-s none`): an
+# out-of-bounds access is a bounds-check panic, which libFuzzer reports as a crash.
+[package]
+name = "vmmate-shader-fuzz"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-dxbc = { path = "../crates/vmmate-dxbc" }
+vmmate-dxil = { path = "../crates/vmmate-dxil" }
+vmmate-d3d9 = { path = "../crates/vmmate-d3d9" }
+vmmate-d3d12 = { path = "../crates/vmmate-d3d12" }
+vmmate-gpucmd = { path = "../crates/vmmate-gpucmd" }
+vmmate-crypto = { path = "../crates/vmmate-crypto" }
+vmmate-d2dgeom = { path = "../crates/vmmate-d2dgeom" }
+vmmate-compatdb = { path = "../crates/vmmate-compatdb" }
+vmmate-dockicon = { path = "../crates/vmmate-dockicon" }
+vmmate-pe = { path = "../crates/vmmate-pe" }
+vmmate-omaha = { path = "../crates/vmmate-omaha" }
+libc = "=0.2.177"
+vmmate-media = { path = "../crates/vmmate-media" }
+
+# Its own workspace: keeps libfuzzer-sys out of the main lockfile and build.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[example]]
+name = "seeds"
+path = "examples/seeds.rs"
+
+[[bin]]
+name = "dxbc_container"
+path = "fuzz_targets/dxbc_container.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dxbc_decode"
+path = "fuzz_targets/dxbc_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dxbc_msl"
+path = "fuzz_targets/dxbc_msl.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dxil_parse"
+path = "fuzz_targets/dxil_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dxil_msl"
+path = "fuzz_targets/dxil_msl.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "d3d9_sm"
+path = "fuzz_targets/d3d9_sm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "d3d9_gen"
+path = "fuzz_targets/d3d9_gen.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "d3d9_caps"
+path = "fuzz_targets/d3d9_caps.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rootsig"
+path = "fuzz_targets/rootsig.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gpucmd_records"
+path = "fuzz_targets/gpucmd_records.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crypto_verify"
+path = "fuzz_targets/crypto_verify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "d2dgeom_abi"
+path = "fuzz_targets/d2dgeom_abi.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "compatdb"
+path = "fuzz_targets/compatdb.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dock_icon"
+path = "fuzz_targets/dock_icon.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mpeg2dec"
+path = "fuzz_targets/mpeg2dec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vp8dec"
+path = "fuzz_targets/vp8dec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decodebin"
+path = "fuzz_targets/decodebin.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "color_convert"
+path = "fuzz_targets/color_convert.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "installer_intel"
+path = "fuzz_targets/installer_intel.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "d3d8_decl"
+path = "fuzz_targets/d3d8_decl.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "d3d12_mesh"
+path = "fuzz_targets/d3d12_mesh.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "d3d9_vdecl"
+path = "fuzz_targets/d3d9_vdecl.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ddraw_surface"
+path = "fuzz_targets/ddraw_surface.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pe_resources"
+path = "fuzz_targets/pe_resources.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "omaha_manifest"
+path = "fuzz_targets/omaha_manifest.rs"
+test = false
+doc = false
+bench = false

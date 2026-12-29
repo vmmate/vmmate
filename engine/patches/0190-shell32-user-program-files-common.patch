@@ -1,0 +1,20 @@
+Engine patch 0190 (inst-v1 lane patch 0002 before the merge): shell32's known
+folder UserProgramFilesCommon ({BCBD3057-CA5C-4622-B42D-BC56DB0AE516}) is %LOCALAPPDATA%\Programs\Common, as on
+Windows; Wine marked it disallowed, so SHGetKnownFolderPath failed with E_INVALIDARG. Inno Setup's {autocf} /
+{usercf} in a per-user install expands through it: TreeSize Free 4.8.1 stopped with "Internal error: Failed to
+expand shell folder constant "autocf"" (exit 4). Glue only (one known-folder table entry). LGPL-2.1-or-later, like
+the file it changes.
+
+--- a/dlls/shell32/shellpath.c
++++ b/dlls/shell32/shellpath.c
+@@ -2047,7 +2047,9 @@
+     },
+     { /* 0x6f */
+         .id         = &FOLDERID_UserProgramFilesCommon,
+-        .type       = CSIDL_Type_Disallowed, /* FIXME */
++        /* vmmate engine patch 0190: %LOCALAPPDATA%\Programs\Common, as on Windows (Inno Setup's
++         * {usercf}/{autocf} in a per-user install) */
++        .type       = CSIDL_Type_User,
+         .category   = KF_CATEGORY_PERUSER,
+         .name       = L"UserProgramFilesCommon",
+         .parent     = &FOLDERID_UserProgramFiles,

@@ -1,0 +1,1222 @@
+{
+ "_doc": "vmmate compatibility suite (scripts/compat.py). Every download is pinned to a sha256 the PUBLISHER published (hash_source); the runner refuses anything else. kind: zip (extracted on the Mac, safe paths only) | file (copied in; optional setup run inside the sandbox) | inno (an Inno Setup installer unpacked on the Mac by innoextract, never run; its {app} tree is installed). unpack_as: share another entry's unpacked tree (same download, run another way). exe: file name searched under the install/setup tree (case-insensitive). check: window (regex on a top-level window title) or cli (args + regex on output). display: headless (default, Wine null driver: no macOS windows, half the memory) or desktop (real Mac windows; OpenGL/Vulkan/Direct3D apps until winemagic renders off screen). dismiss: [{window: regex, click: [x, y] client coords | button: regex on a control caption}] steps an agent would take on first-run dialogs before the main-window check. d3d11: wine (default) | vmmate. extras: [{id, url, sha256, hash_source, kind: zip}] further hash-pinned downloads installed as C:\\apps\\<id> (a game's data). scoreboard: {api, scene, scene_s} marks the gaming scoreboard's games (scripts/scoreboard.py): the graphics API the game uses by default on Windows, the steady scene measured and the seconds from its main window to that scene. files: [{src, dest}] repo-tracked inputs (a probe script, an ini) copied in before setup. note: free text for humans. Professional tools (docs/compat/pro-tools.md): hash_source \"TOFU: ...\" = the vendor publishes no hash, pinned on the first HTTPS download from the vendor URL. base: the base the app needs (win64-v2-pro = Microsoft .NET Framework 4.8 + MFC 4.2, scripts/base-pro.py). locale: Windows locale for setup and launch (\"en-US\"). setup.exe: the installer inside a zip. setup.drive: vmmate presses the wizard's own buttons (setup.buttons first); a licence page only with setup.accept_licence (logged in docs/compat/licences.md), its text sha256 lands in the result; setup.cancel / setup.untick: windows to cancel and options to untick (driver installers). dismiss.button: press the dialog's button by caption instead of click coordinates. check.control: the main window must show a control with this caption (a splash with the same title does not count).",
+ "apps": [
+  {
+   "id": "notepadpp",
+   "name": "Notepad++ 8.9.8.1",
+   "category": "editor",
+   "toolkit": "Win32/Scintilla",
+   "url": "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.8.1/npp.8.9.8.1.portable.x64.zip",
+   "sha256": "beddf5548e75c97930d1575ba1c7d113e6e2b33d0a200310e734ca08e225f414",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "exe": "notepad++.exe",
+   "check": {
+    "window": "Notepad\\+\\+"
+   }
+  },
+  {
+   "id": "7zip",
+   "name": "7-Zip 26.04",
+   "category": "utility",
+   "toolkit": "Win32",
+   "url": "https://github.com/ip7z/7zip/releases/download/26.04/7z2604-x64.exe",
+   "sha256": "d54bf805f9f3704d1e8db2fa3498ae7ef2df0312b40b558e7c71c734430a665d",
+   "hash_source": "GitHub release asset digest",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/S"
+    ],
+    "timeout_ms": 120000
+   },
+   "exe": "7zFM.exe",
+   "check": {
+    "window": "."
+   }
+  },
+  {
+   "id": "putty",
+   "name": "PuTTY 0.85",
+   "category": "network",
+   "toolkit": "Win32",
+   "url": "https://the.earth.li/~sgtatham/putty/0.85/w64/putty.exe",
+   "sha256": "d01fdb5aae8f112526040a39b0bfb9e27d813003178645e65f8d1cfdb2a26c87",
+   "hash_source": "the.earth.li 0.85/sha256sums",
+   "kind": "file",
+   "exe": "putty.exe",
+   "check": {
+    "window": "PuTTY Configuration"
+   }
+  },
+  {
+   "id": "winmerge",
+   "name": "WinMerge 2.16.58.2",
+   "category": "developer",
+   "toolkit": "MFC",
+   "url": "https://github.com/WinMerge/winmerge/releases/download/v2.16.58.2/winmerge-2.16.58.2-x64-exe.zip",
+   "sha256": "5732474add39283f44bd20c66e57503d26f435e695feabc4140ba2f91d2e7804",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "exe": "WinMergeU.exe",
+   "check": {
+    "window": "WinMerge"
+   }
+  },
+  {
+   "id": "heidisql",
+   "name": "HeidiSQL 12.21",
+   "category": "developer",
+   "toolkit": "Delphi VCL",
+   "url": "https://github.com/HeidiSQL/HeidiSQL/releases/download/v12.21/HeidiSQL_12.21_64_Portable.zip",
+   "sha256": "fecb76a69e29a53ea05b1d57fc2f7b7aaed5b8f889556c6eca545e2a800df1ab",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "exe": "heidisql.exe",
+   "check": {
+    "window": "Session manager|HeidiSQL"
+   }
+  },
+  {
+   "id": "keepassxc",
+   "name": "KeePassXC 2.7.12",
+   "category": "security",
+   "toolkit": "Qt",
+   "url": "https://github.com/keepassxreboot/keepassxc/releases/download/2.7.12/KeePassXC-2.7.12-Win64.zip",
+   "sha256": "958234b0669d757b53eacf42bdd5de0fa1cc1ab7527709ddf4f7e29c06a8305f",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "exe": "KeePassXC.exe",
+   "check": {
+    "window": "KeePassXC"
+   }
+  },
+  {
+   "id": "mpchc",
+   "name": "MPC-HC 2.8.3",
+   "category": "media",
+   "toolkit": "MFC/DirectShow",
+   "url": "https://github.com/clsid2/mpc-hc/releases/download/2.8.3/MPC-HC.2.8.3.x64.zip",
+   "sha256": "b7f63edfa2bc5a68936ae126a960fca2630abeb8797d0b95a12227aafe1470c2",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "exe": "mpc-hc64.exe",
+   "check": {
+    "window": "MPC-HC|Media Player Classic"
+   }
+  },
+  {
+   "id": "vlc",
+   "name": "VLC 3.0.24",
+   "category": "media",
+   "toolkit": "Qt5",
+   "url": "https://get.videolan.org/vlc/3.0.24/win64/vlc-3.0.24-win64.zip",
+   "sha256": "fcf30850371ad10c9373cc4f0f4501e7dee49e3e9ae9f20c72fb2661a1ca6323",
+   "hash_source": "get.videolan.org .sha256",
+   "kind": "zip",
+   "exe": "vlc.exe",
+   "check": {
+    "window": "VLC|Privacy"
+   }
+  },
+  {
+   "id": "audacity",
+   "name": "Audacity 4.0.1",
+   "category": "media",
+   "toolkit": "Qt6/QML",
+   "url": "https://github.com/audacity/audacity/releases/download/Audacity-4.0.1/audacity-win-4.0.1-x86_64.msi",
+   "sha256": "efb652bf04168f5d4893f28b7cefaaf5ef385d9251544540ac774e3bf54793a3",
+   "hash_source": "GitHub release asset digest",
+   "kind": "file",
+   "setup": {
+    "msi": true,
+    "timeout_ms": 300000
+   },
+   "exe": "Audacity4.exe",
+   "check": {
+    "window": "Audacity"
+   },
+   "d3d11": "vmmate"
+  },
+  {
+   "id": "qbittorrent",
+   "name": "qBittorrent 5.2.4",
+   "category": "network",
+   "toolkit": "Qt6",
+   "url": "https://github.com/qbittorrent/qBittorrent/releases/download/release-5.2.4/qbittorrent_5.2.4_x64_setup.exe",
+   "sha256": "ef6efe581d80efeb0a77df281d93f93021fbdcc48e4d8f7b341dc864f53c30dd",
+   "hash_source": "GitHub release asset digest",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/S"
+    ],
+    "timeout_ms": 180000
+   },
+   "exe": "qbittorrent.exe",
+   "check": {
+    "window": "qBittorrent|Legal Notice"
+   }
+  },
+  {
+   "id": "firefox",
+   "name": "Firefox 157.0.1",
+   "category": "browser",
+   "toolkit": "Gecko",
+   "url": "https://archive.mozilla.org/pub/firefox/releases/157.0.1/win64/en-US/Firefox%20Setup%20157.0.1.exe",
+   "sha256": "71dc620e7749bb65be6df67b99261a303805a804f9c787b76b81c095cfa7d9ca",
+   "hash_source": "archive.mozilla.org 157.0.1/SHA256SUMS",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/S"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "firefox.exe",
+   "check": {
+    "window": "Firefox|Mozilla",
+    "min_colours": 120
+   }
+  },
+  {
+   "id": "powershell",
+   "name": "PowerShell 7.6.6",
+   "category": "developer-cli",
+   "toolkit": ".NET (self-contained)",
+   "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.6.6/PowerShell-7.6.6-win-x64.zip",
+   "sha256": "02fe458be20493fbdf43f61ea20610b811ee6c738ab1676c61b9cfcd1a33c860",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "exe": "pwsh.exe",
+   "check": {
+    "cli": {
+     "args": [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Write-Output (\"vmmate-ok \" + $PSVersionTable.PSVersion + \" \" + (6*7))"
+     ],
+     "expect": "vmmate-ok 7\\.6\\.6 42"
+    }
+   }
+  },
+  {
+   "id": "git",
+   "name": "Git for Windows 2.56.0.2 (portable)",
+   "category": "developer-cli",
+   "toolkit": "MSYS2",
+   "url": "https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.2/PortableGit-2.56.0.2-64-bit.7z.exe",
+   "sha256": "075e158ef8e1f0ab80b347e245405d3eca735c2dc88fd8e032e137d0ca61f61b",
+   "hash_source": "GitHub release asset digest",
+   "kind": "7z-sfx",
+   "exe": "git.exe",
+   "exe_under": "cmd",
+   "check": {
+    "cli": {
+     "args": [
+      "--version"
+     ],
+     "expect": "git version 2\\.56"
+    }
+   }
+  },
+  {
+   "id": "vscodium",
+   "name": "VSCodium 1.135",
+   "category": "developer",
+   "toolkit": "Electron/Chromium",
+   "url": "https://github.com/VSCodium/vscodium/releases/download/1.135.06055/VSCodium-win32-x64-1.135.06055.zip",
+   "sha256": "0bec978f201238624bc9ad43966f5e201ed8afacc37d77035a822252d9c9c200",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "exe": "VSCodium.exe",
+   "check": {
+    "window": "VSCodium|Welcome"
+   },
+   "ready_s": 60
+  },
+  {
+   "id": "obs",
+   "name": "OBS Studio 32.2.2",
+   "category": "media",
+   "toolkit": "Qt6 + Direct3D 11",
+   "url": "https://github.com/obsproject/obs-studio/releases/download/32.2.2/OBS-Studio-32.2.2-Windows-x64.zip",
+   "sha256": "4d6e40e3ab155f56b30de517380566a206d74b63cdf5ad49aa596924768f97e1",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "exe": "obs64.exe",
+   "check": {
+    "window": "^OBS \\d"
+   },
+   "ready_s": 45,
+   "d3d11": "vmmate",
+   "dismiss": [
+    {
+     "window": "^Wine detected$",
+     "click": [
+      349,
+      142
+     ],
+     "note": "OBS warns about Wine; 'Launch Anyway'"
+    }
+   ]
+  },
+  {
+   "id": "luanti",
+   "name": "Luanti 5.17.0 (game)",
+   "category": "game",
+   "toolkit": "Irrlicht/OpenGL",
+   "url": "https://github.com/luanti-org/luanti/releases/download/5.17.0/luanti-5.17.0-win64.zip",
+   "sha256": "3ce20c77f5c206a988d7a6b883439e2759e3cf67428c9dbcf99ecd2936da631c",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "exe": "luanti.exe",
+   "check": {
+    "window": "Luanti"
+   },
+   "ready_s": 45,
+   "scoreboard": {
+    "api": "OpenGL",
+    "scene": "main menu (animated clouds)",
+    "scene_s": 15
+   }
+  },
+  {
+   "id": "cdda",
+   "name": "Cataclysm: Dark Days Ahead 0.I (game)",
+   "category": "game",
+   "toolkit": "SDL2 tiles",
+   "url": "https://github.com/CleverRaven/Cataclysm-DDA/releases/download/0.I-1/cdda-windows-with-graphics-x64-2026-09-19-2324.zip",
+   "sha256": "c0a90bfc78e5319733abea1c10ea0c0bd7e7e05a842566e9d6da90c5486e01da",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "exe": "cataclysm-tiles.exe",
+   "check": {
+    "window": "Cataclysm"
+   },
+   "ready_s": 60
+  },
+  {
+   "id": "supertux",
+   "name": "SuperTux 0.7.0 (game)",
+   "category": "game",
+   "toolkit": "SDL2/OpenGL",
+   "url": "https://github.com/SuperTux/supertux/releases/download/v0.7.0/SuperTux-v0.7.0-win64-portable.zip",
+   "sha256": "d637f79e8a77fc4d42982cfea40f74f812d5050b9d6d53309b287dae734e1970",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "exe": "supertux2.exe",
+   "check": {
+    "window": "SuperTux"
+   },
+   "ready_s": 60,
+   "scoreboard": {
+    "api": "OpenGL (SDL2)",
+    "scene": "title screen (scrolling demo level)",
+    "scene_s": 15
+   }
+  },
+  {
+   "id": "endlesssky",
+   "name": "Endless Sky 0.11.2 (game)",
+   "category": "game",
+   "toolkit": "SDL2/OpenGL 3",
+   "url": "https://github.com/endless-sky/endless-sky/releases/download/v0.11.2/EndlessSky-win64-v0.11.2.zip",
+   "sha256": "28c7069175923b345308b1bc74b1a853b5bdc9e125888f6d38f33fc2c500a4f7",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "exe": "Endless Sky.exe",
+   "check": {
+    "window": "Endless Sky"
+   },
+   "ready_s": 60,
+   "scoreboard": {
+    "api": "OpenGL 3",
+    "scene": "main menu (moving star field)",
+    "scene_s": 20
+   }
+  },
+  {
+   "id": "brogue",
+   "name": "Brogue CE 1.15.1 (game)",
+   "category": "game",
+   "toolkit": "SDL2 renderer/Direct3D 9",
+   "url": "https://github.com/tmewett/BrogueCE/releases/download/v1.15.1/BrogueCE-1.15.1-windows-x86_64.zip",
+   "sha256": "29dcbae1791156a040c9125d0a28ae97d67a09b22a52266af1c65e2918bede5f",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "exe": "brogue.exe",
+   "check": {
+    "window": "Brogue"
+   },
+   "ready_s": 45,
+   "scoreboard": {
+    "api": "D3D9",
+    "scene": "title screen (animated flames)",
+    "scene_s": 8
+   }
+  },
+  {
+   "id": "woof",
+   "name": "Woof! 16.0.0 + Freedoom 0.13.0 (game)",
+   "category": "game",
+   "toolkit": "SDL3 renderer/Direct3D 11",
+   "url": "https://github.com/fabiangreffrath/woof/releases/download/woof_16.0.0/Woof-16.0.0-win64.zip",
+   "sha256": "1c7fd0afe9b1ab9517ab900fc4b4974282430e50cb57fe3291d6218f125ccd31",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "extras": [
+    {
+     "id": "freedoom",
+     "url": "https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip",
+     "sha256": "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59",
+     "hash_source": "freedoom-0.13.0-CHECKSUM (PGP-signed, same release)",
+     "kind": "zip"
+    }
+   ],
+   "exe": "woof.exe",
+   "args": [
+    "-window",
+    "-iwad",
+    "C:\\apps\\freedoom\\freedoom-0.13.0\\freedoom1.wad"
+   ],
+   "check": {
+    "window": "Woof|Freedoom|DOOM"
+   },
+   "ready_s": 45,
+   "d3d11": "vmmate",
+   "scoreboard": {
+    "api": "D3D11",
+    "scene": "attract-mode demo loop (DEMO1, in-game view)",
+    "scene_s": 12
+   }
+  },
+  {
+   "id": "paintdotnet",
+   "name": "Paint.NET 5.1.12 (portable)",
+   "category": "graphics",
+   "toolkit": ".NET 9 WinForms + Direct2D/D3D11",
+   "url": "https://github.com/paintdotnet/release/releases/download/v5.1.12/paint.net.5.1.12.portable.x64.zip",
+   "sha256": "d5ae7043f2fb9d365b48dfe243a2aca1c74924de99b04b6445916c95354aefa3",
+   "hash_source": "GitHub release asset digest (getpaint.net links here)",
+   "kind": "zip",
+   "exe": "paintdotnet.exe",
+   "check": {
+    "window": "paint\\.net"
+   },
+   "ready_s": 90,
+   "note": "Needs engine patch 0029 (dxgi DXGIDeclareAdapterRemovalSupport, EnumWarpAdapter); then blocked by Direct2D effects."
+  },
+  {
+   "id": "autohotkey",
+   "name": "AutoHotkey 2.0.30",
+   "category": "automation",
+   "toolkit": "Win32 (hooks, SendInput, hotkeys)",
+   "url": "https://github.com/AutoHotkey/AutoHotkey/releases/download/v2.0.30/AutoHotkey_2.0.30.zip",
+   "sha256": "1e0ece7ecb2d5646e55758150472677996a57f9db5c83d2996d8b47b9e2f31a4",
+   "hash_source": "GitHub release asset digest (autohotkey.com links here)",
+   "kind": "zip",
+   "files": [
+    {
+     "src": "tests/compat/files/ahk-probe.ahk",
+     "dest": "C:\\apps\\ahkprobe\\ahk-probe.ahk"
+    }
+   ],
+   "exe": "AutoHotkey64.exe",
+   "args": [
+    "C:\\apps\\ahkprobe\\ahk-probe.ahk"
+   ],
+   "check": {
+    "window": "AHK probe send=yes hook=yes reg=yes"
+   },
+   "ready_s": 30
+  },
+  {
+   "id": "everything",
+   "name": "Everything 1.4.1.1032 (portable)",
+   "category": "utility",
+   "toolkit": "Win32 (NTFS MFT/USN index)",
+   "url": "https://www.voidtools.com/Everything-1.4.1.1032.x64.zip",
+   "sha256": "698df475ec44e638f66f1b6a32d28fea613cec78d3b6310e6abe53431eeb940c",
+   "hash_source": "voidtools.com Everything-1.4.1.1032.sha256",
+   "kind": "zip",
+   "files": [
+    {
+     "src": "tests/compat/files/everything.ini",
+     "dest": "C:\\apps\\everything\\Everything.ini"
+    }
+   ],
+   "exe": "Everything.exe",
+   "check": {
+    "window": "Everything",
+    "min_colours": 16
+   },
+   "note": "Folder index of C:\\apps (Everything.ini): its NTFS index needs the MFT/USN journal, which APFS-backed drives do not have."
+  },
+  {
+   "id": "sharex",
+   "name": "ShareX 21.0.0 (portable)",
+   "category": "utility",
+   "toolkit": ".NET WinForms (screen capture, hotkeys)",
+   "url": "https://github.com/ShareX/ShareX/releases/download/v21.0.0/ShareX-21.0.0-portable-x64.zip",
+   "sha256": "8124938fa718d702bb08ef29292f0140052bdad03d23b3041b5015054ff1c230",
+   "hash_source": "GitHub release asset digest (getsharex.com links here)",
+   "kind": "zip",
+   "exe": "ShareX.exe",
+   "check": {
+    "window": "ShareX"
+   },
+   "ready_s": 90,
+   "note": ".NET 9 + Avalonia; exits at its single-instance check: a .NET special user APC ends an alertable mutex wait. Past that Microsoft.Data.Sqlite needs ApplicationData.Current to fail with 0x80073D54 for an unpackaged app: engine patch 0028."
+  },
+  {
+   "id": "vkquake",
+   "name": "vkQuake 1.37.0 + LibreQuake 0.09 (game)",
+   "category": "game",
+   "toolkit": "SDL2/Vulkan",
+   "url": "https://github.com/Novum/vkQuake/releases/download/1.37.0/vkQuake-1.37.0_windows_x64.zip",
+   "sha256": "c2f9a6c591c119681ada626aed029719871790bd8208bbae08b58185b62a7d83",
+   "hash_source": "GitHub release asset digest",
+   "kind": "zip",
+   "extras": [
+    {
+     "id": "librequake",
+     "url": "https://github.com/lavenderdotpet/LibreQuake/releases/download/v0.09-beta/lite.zip",
+     "sha256": "428e736b2f01d953e09a08c60bee975bdc4a0ac2219e97fa095c8af41754da83",
+     "hash_source": "GitHub release asset digest (BSD-licensed free Quake data; id's shareware pak0 has no official host left)",
+     "kind": "zip"
+    }
+   ],
+   "exe": "vkQuake.exe",
+   "args": [
+    "-basedir",
+    "C:\\apps\\librequake\\lite",
+    "-window",
+    "-width",
+    "1280",
+    "-height",
+    "720"
+   ],
+   "check": {
+    "window": "vkQuake|Quake"
+   },
+   "display": "desktop",
+   "ready_s": 60,
+   "note": "Vulkan through winevulkan + MoltenVK; LibreQuake (BSD) replaces id's shareware pak0, whose official host is gone.",
+   "scoreboard": {
+    "api": "Vulkan",
+    "scene": "attract-mode demo loop behind the main menu (x64, 1280x720 window, no input)",
+    "scene_s": 20
+   }
+  },
+  {
+   "id": "tmnf",
+   "name": "TrackMania Nations Forever (game)",
+   "category": "game",
+   "toolkit": "Direct3D 9",
+   "url": "https://nadeo-download.cdn.ubi.com/trackmaniaforever/tmnationsforever_setup.exe",
+   "sha256": "2f659138ed4409da404970841e18f03d29921beaf6a424824c8312ddb20f6355",
+   "hash_source": "sha256 of the download from Ubisoft's CDN (nadeo-download.cdn.ubi.com), 2026-10-14 (no published checksum)",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-"
+    ],
+    "timeout_ms": 600000
+   },
+   "exe": "TmForever.exe",
+   "scoreboard": {"api": "D3D9", "scene": "menu: rotating globe behind the 'You are not online' dialog (32-bit, no input)", "scene_s": 30},
+   "check": {
+    "window": "^TmForever$"
+   },
+   "ready_s": 120,
+   "dismiss": [
+    {
+     "window": "^TmForever Network check$",
+     "button": "^&?Ok$",
+     "note": "first start: network check dialog, Ok (the sandbox has no network)"
+    }
+   ],
+   "note": "D3D9 -> wined3d -> OpenGL. Starts in exclusive fullscreen without a user config file (off-screen frame capture requires windowed mode via TmForeverLauncher > Configure); a time-critical audio thread also spins one core."
+  },
+  {
+   "id": "osu",
+   "name": "osu! (stable) installer",
+   "category": "game",
+   "toolkit": ".NET Framework 4 + OpenGL/D3D",
+   "url": "https://m1.ppy.sh/r/osu!install.exe",
+   "sha256": "3adc2d001aacced5f92ba8ae24121980d5e23f5653f37d14cf4765bca1abd9f9",
+   "hash_source": "sha256 of the download from osu.ppy.sh/home/download's link (m1.ppy.sh), 2026-10-14 (no published checksum; the installer itself downloads the game)",
+   "kind": "file",
+   "exe": "osu!install.exe",
+   "check": {
+    "window": "osu!"
+   },
+   "ready_s": 60,
+   "note": "The installer is an online updater: it downloads the game, so it stops at 'check your internet connection' in the sandbox (no network)."
+  },
+  {
+   "id": "ffxivbench",
+   "name": "FINAL FANTASY XIV: Dawntrail benchmark v1.1 (D3D11)",
+   "category": "game",
+   "toolkit": "Direct3D 11",
+   "url": "https://download.finalfantasyxiv.com/Z27rsYvWfCa3iTaM/ffxiv-dawntrail-bench_v11.zip",
+   "sha256": "3d4cfc38cf97c0d31f468356c2bd29a53b49840f22d21618cac19bc6c105e74a",
+   "hash_source": "sha256 of the download behind na.finalfantasyxiv.com/benchmark/download/ (sqex.to/ffxiv-bench redirect), 2026-10-14 (Square Enix publishes no checksum)",
+   "kind": "zip",
+   "exe": "ffxiv-dawntrail-bench.exe",
+   "d3d11": "vmmate",
+   "display": "desktop",
+   "check": {
+    "window": "FINAL FANTASY XIV"
+   },
+   "ready_s": 90,
+   "note": "64-bit D3D11 benchmark behind a WPF (Wine Mono) launcher; the launcher shows its licence screen on first start so a person must accept it, its adapter probe needs FL 11_0 (vmmate d3d11), and WPF then fails on the host-font path of Tahoma."
+  },
+  {
+   "id": "heaven-d3d11",
+   "name": "Unigine Heaven 4.0 (Direct3D11)",
+   "toolkit": "Unigine/Direct3D 11 (32-bit)",
+   "category": "game",
+   "url": "https://assets.unigine.com/d/Unigine_Heaven-4.0.exe",
+   "sha256": "497865a09af205a7d2e8812bfc2dd54870216cc1e95541b63cef89a4433b0e5f",
+   "hash_source": "sha256 of the download from benchmark.unigine.com's own link, 2026-10-14 (Unigine publishes no checksum)",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "Heaven.exe",
+   "ready_s": 120,
+   "args": [
+    "-project_name",
+    "Heaven",
+    "-data_path",
+    "../",
+    "-engine_config",
+    "../data/heaven_4.0.cfg",
+    "-system_script",
+    "heaven/unigine.cpp",
+    "-sound_app",
+    "null",
+    "-video_app",
+    "direct3d11",
+    "-video_multisample",
+    "0",
+    "-video_fullscreen",
+    "0",
+    "-video_mode",
+    "-1",
+    "-video_width",
+    "1280",
+    "-video_height",
+    "720",
+    "-extern_define",
+    "PHONG_RENDERING,RELEASE,LANGUAGE_EN,QUALITY_MEDIUM,TESSELLATION_DISABLED"
+   ],
+   "check": {
+    "window": "Heaven Benchmark 4\\.0.*\\(Direct3D11\\)"
+   },
+   "note": "The window title names the renderer Heaven actually runs; the API is checked there and with a +loaddll trace (d3d11/d3d9 -> wined3d, or opengl32). headless: GL/D3D frames are captured from winemagic's frame file (desktop capture of these windows is black). 32-bit: VMMate's own Direct3D 11 (i686 vmmate_d3d.dll in syswow64), not Wine's d3d11 on MoltenVK.",
+   "d3d11": "vmmate",
+   "scoreboard": {
+    "api": "D3D11",
+    "scene": "Heaven's flythrough after loading (no input), 1280x720 Medium, tessellation off; 32-bit (WoW64) on VMMate's own Direct3D 11",
+    "scene_s": 60
+   }
+  },
+  {
+   "id": "heaven-d3d9",
+   "name": "Unigine Heaven 4.0 (Direct3D9)",
+   "toolkit": "Unigine/Direct3D 9 (32-bit)",
+   "category": "game",
+   "url": "https://assets.unigine.com/d/Unigine_Heaven-4.0.exe",
+   "sha256": "497865a09af205a7d2e8812bfc2dd54870216cc1e95541b63cef89a4433b0e5f",
+   "hash_source": "sha256 of the download from benchmark.unigine.com's own link, 2026-10-14 (Unigine publishes no checksum)",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "Heaven.exe",
+   "ready_s": 120,
+   "args": [
+    "-project_name",
+    "Heaven",
+    "-data_path",
+    "../",
+    "-engine_config",
+    "../data/heaven_4.0.cfg",
+    "-system_script",
+    "heaven/unigine.cpp",
+    "-sound_app",
+    "null",
+    "-video_app",
+    "direct3d9",
+    "-video_multisample",
+    "0",
+    "-video_fullscreen",
+    "0",
+    "-video_mode",
+    "-1",
+    "-video_width",
+    "1280",
+    "-video_height",
+    "720",
+    "-extern_define",
+    "PHONG_RENDERING,RELEASE,LANGUAGE_EN,QUALITY_MEDIUM,TESSELLATION_DISABLED"
+   ],
+   "scoreboard": {"api": "D3D9", "scene": "benchmark camera flight (32-bit, Medium, 1280x720, no input; loading takes 50-90 s under Rosetta)", "scene_s": 120},
+   "check": {
+    "window": "Heaven Benchmark 4\\.0.*\\(Direct3D9\\)"
+   },
+   "note": "The window title names the renderer Heaven actually runs; the API is checked there and with a +loaddll trace (d3d11/d3d9 -> wined3d, or opengl32). headless: GL/D3D frames are captured from winemagic's frame file (desktop capture of these windows is black)."
+  },
+  {
+   "id": "heaven-gl",
+   "name": "Unigine Heaven 4.0 (OpenGL)",
+   "toolkit": "Unigine/OpenGL 4 (32-bit)",
+   "category": "game",
+   "url": "https://assets.unigine.com/d/Unigine_Heaven-4.0.exe",
+   "sha256": "497865a09af205a7d2e8812bfc2dd54870216cc1e95541b63cef89a4433b0e5f",
+   "hash_source": "sha256 of the download from benchmark.unigine.com's own link, 2026-10-14 (Unigine publishes no checksum)",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "Heaven.exe",
+   "ready_s": 120,
+   "args": [
+    "-project_name",
+    "Heaven",
+    "-data_path",
+    "../",
+    "-engine_config",
+    "../data/heaven_4.0.cfg",
+    "-system_script",
+    "heaven/unigine.cpp",
+    "-sound_app",
+    "null",
+    "-video_app",
+    "opengl",
+    "-video_multisample",
+    "0",
+    "-video_fullscreen",
+    "0",
+    "-video_mode",
+    "-1",
+    "-video_width",
+    "1280",
+    "-video_height",
+    "720",
+    "-extern_define",
+    "PHONG_RENDERING,RELEASE,LANGUAGE_EN,QUALITY_MEDIUM,TESSELLATION_DISABLED"
+   ],
+   "check": {
+    "window": "Heaven Benchmark 4\\.0.*\\(OpenGL\\)"
+   },
+   "note": "The window title names the renderer Heaven actually runs; the API is checked there and with a +loaddll trace (d3d11/d3d9 -> wined3d, or opengl32). headless: GL/D3D frames are captured from winemagic's frame file (desktop capture of these windows is black)."
+  },
+  {
+   "id": "missionplanner",
+   "name": "Mission Planner 1.3.83",
+   "category": "pro-drone",
+   "toolkit": ".NET Framework WinForms + OpenTK GL",
+   "url": "https://firmware.ardupilot.org/Tools/MissionPlanner/MissionPlanner-1.3.83.zip",
+   "sha256": "ff3694f7a9038caf756545049dd7aef74e3d0d8fe3586e87aa881045704dd6f9",
+   "hash_source": "TOFU: no publisher sha256 (ArduPilot's checksums.txt has MD5s of the upgrade files only); pinned on the first HTTPS download from the vendor URL, 2026-10-14",
+   "kind": "zip",
+   "base": "win64-v2-pro2",
+   "exe": "MissionPlanner.exe",
+   "check": {
+    "window": "^Mission Planner \\d",
+    "control": "^(Quick|Actions|Messages)$"
+   },
+   "ready_s": 240,
+   "dismiss": [
+    {
+     "window": "^Altitude Angel Plugin$",
+     "button": "^No$",
+     "note": "first run: enable the Altitude Angel airspace plugin? (needs the network)"
+    },
+    {
+     "window": "^$",
+     "button": "^OK$",
+     "note": "first run: 'Restart Mission Planner to enable Drone ID Tab'"
+    }
+   ]
+  },
+  {
+   "id": "forscan",
+   "name": "FORScan 2.3.71",
+   "category": "pro-automotive",
+   "toolkit": "native C++ (FOX toolkit)",
+   "url": "https://forscan.org/download/FORScanSetup2.3.71.release.exe",
+   "sha256": "f5046e612851369979f60d74101762aead7afa8cf62e37e3e82d3b581458e4d6",
+   "hash_source": "TOFU: no publisher sha256; pinned on the first HTTPS download from forscan.org/download.html, 2026-10-14",
+   "kind": "file",
+   "licence": "EULA accepted for local testing (docs/compat/licences.md); Inno Setup /VERYSILENT accepts it",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "FORScan.exe",
+   "check": {
+    "window": "^FORScan v2"
+   },
+   "ready_s": 60,
+   "dismiss": [
+    {
+     "window": "^Warning$",
+     "click": [
+      179,
+      102
+     ],
+     "note": "'Using a computer while operating a vehicle is not safe': OK (FOX dialog, no child controls)"
+    }
+   ]
+  },
+  {
+   "id": "sunnyexplorer",
+   "name": "SMA Sunny Explorer 2.01.21",
+   "category": "pro-solar",
+   "toolkit": ".NET Framework WinForms + .NET Remoting services",
+   "url": "https://d3yvy865gav9f.cloudfront.net/asset/851725204959/other_aa3vckgigd6j5986uidon28d2u/SunnyExplorerSetup-v2.01.21.R.zip?content-disposition=inline",
+   "sha256": "77ef348468c3ea0e689b0512d2055ae2afb1fc53d03bd72b45f69f498beb4526",
+   "hash_source": "zip: TOFU on the first HTTPS download (link on sma.de/en/products/energy-management/sunny-explorer), 2026-10-14; the setup .exe inside matches SMA's published sha256 A43F89AB...8A00 (READ-ME.txt in the same zip)",
+   "kind": "zip",
+   "base": "win64-v2-pro",
+   "licence": "SMA EULA + Microsoft VC++ 2010 redistributable EULA accepted for local testing (docs/compat/licences.md)",
+   "setup": {
+    "exe": "SunnyExplorerSetup-v2.01.21.R.exe",
+    "drive": true,
+    "accept_licence": true,
+    "note": "silent (/exenoui /qn) never returned within 10 min (2026-10-14); the wizard completes in ~3 min when driven",
+    "timeout_ms": 900000
+   },
+   "exe": "SunnyExplorer.exe",
+   "check": {
+    "window": "^(Sunny Explorer|Plant assistant$)",
+    "note": "first run shows the Plant assistant (Sunny Explorer needs a plant; Cancel ends the app). Before the loopback namespace (engine 0034/0035) it failed with 'Failed to start ODB services. Result code: -300'"
+   },
+   "ready_s": 90
+  },
+  {
+   "id": "click",
+   "name": "AutomationDirect CLICK Programming Software 3.92",
+   "category": "pro-plc",
+   "toolkit": "native C++/MFC 4.2 + ADO",
+   "url": "https://cdn.automationdirect.com/static/software/clicksoftware_v392.zip",
+   "sha256": "5cc187ccb08c7319433c90bb218c24f8a618432f546f6b8fea72eb04bb638d8e",
+   "hash_source": "TOFU: no publisher sha256; URL from AutomationDirect's download API (automationdirect.com/rest/downloads/template/softwarecode/CLICK), pinned on the first HTTPS download, 2026-10-14",
+   "kind": "zip",
+   "base": "win64-v2-pro2",
+   "licence": "EULA accepted for local testing (docs/compat/licences.md); the InstallScript MSI installer has no documented silent mode without a recorded response file, so vmmate drives its pages",
+   "setup": {
+    "exe": "CLICK_Setup.exe",
+    "drive": true,
+    "accept_licence": true,
+    "cancel": "USB Driver Installer",
+    "untick": "USB Driver",
+    "timeout_ms": 1500000
+   },
+   "exe": "CLICK.exe",
+   "check": {
+    "window": "CLICK"
+   },
+   "ready_s": 90
+  },
+  {
+   "id": "nextion",
+   "name": "Nextion Editor 1.68.2",
+   "category": "pro-hmi",
+   "toolkit": ".NET Framework 2.0 WinForms",
+   "url": "https://nextion.tech/download/nextion-setup-v1-68-2.exe",
+   "sha256": "e5e121d00691ffaa0b344c61099fa511e3273b0e57c0f0f611e3ddab2b6edcaf",
+   "hash_source": "TOFU: no publisher sha256; pinned on the first HTTPS download from nextion.tech/nextion-editor, 2026-10-14",
+   "kind": "file",
+   "base": "win64-v2-pro2",
+   "licence": "no licence page in the installer",
+   "setup": {
+    "args": [
+     "/exenoui",
+     "/qn"
+    ],
+    "timeout_ms": 300000
+   },
+   "exe": "Nextion Editor.exe",
+   "check": {
+    "window": "Nextion Editor"
+   },
+   "ready_s": 60
+  },
+  {
+   "id": "tallyprime",
+   "name": "TallyPrime 7.2 (educational mode)",
+   "category": "pro-accounting",
+   "toolkit": "native C++",
+   "url": "https://tallymirror.tallysolutions.com/download_centre/Rel7.2/TP/Full/setup.exe",
+   "sha256": "55e2668a5f625bd216c5139cdd3aeb5095cf5793f3326bbb1c02e3d69be96627",
+   "hash_source": "TOFU: no publisher sha256; URL = resource 970 'Offline Installer' of tallysolutions.com/download (DownloadUtility-india.js), pinned on the first HTTPS download, 2026-10-14",
+   "kind": "file",
+   "licence": "no licence page before the install step; educational mode only, never activated",
+   "setup": {
+    "drive": true,
+    "buttons": [
+     "I: Install"
+    ],
+    "timeout_ms": 600000
+   },
+   "exe": "tally.exe",
+   "check": {
+    "window": "TallyPrime"
+   },
+   "ready_s": 60
+  },
+  {
+   "id": "powerbi",
+   "name": "Power BI Desktop 2.158.1304 (stretch)",
+   "category": "pro-bi",
+   "toolkit": ".NET Framework 4.8 WPF/WinForms + WebView2 + local Analysis Services (msmdsrv)",
+   "url": "https://download.microsoft.com/download/8/8/0/880bca75-79dd-466a-927d-1abf1f5454b0/PBIDesktopSetup_x64.exe",
+   "sha256": "689537832709fd276b6c5287218a9d43b1b7c8c2b348d02288551c8f41a1f189",
+   "hash_source": "TOFU: Microsoft Download Center publishes no sha256 for it; pinned on the first HTTPS download from download.microsoft.com, 2026-10-14",
+   "kind": "file",
+   "base": "win64-v2-pro",
+   "locale": "en-US",
+   "deps": [
+    "webview2"
+   ],
+   "licence": "Microsoft Software License Terms for Power BI Desktop accepted for local testing (docs/compat/licences.md); no sign-in",
+   "setup": {
+    "drive": true,
+    "accept_licence": true,
+    "timeout_ms": 1800000
+   },
+   "exe": "PBIDesktop.exe",
+   "check": {
+    "window": "Power BI Desktop"
+   },
+   "ready_s": 180
+  },
+  {
+   "id": "ffxivbench-dx11",
+   "name": "FINAL FANTASY XIV: Dawntrail benchmark v1.1, DX11 client (benchmark)",
+   "category": "game",
+   "toolkit": "Direct3D 11 (Square Enix engine)",
+   "url": "https://download.finalfantasyxiv.com/Z27rsYvWfCa3iTaM/ffxiv-dawntrail-bench_v11.zip",
+   "sha256": "3d4cfc38cf97c0d31f468356c2bd29a53b49840f22d21618cac19bc6c105e74a",
+   "hash_source": "sha256 of the download behind na.finalfantasyxiv.com/benchmark/download/ (sqex.to/ffxiv-bench redirect), 2026-10-14 (Square Enix publishes no checksum); same download as `ffxivbench`",
+   "kind": "zip",
+   "unpack_as": "ffxivbench",
+   "exe": "ffxiv_dx11.exe",
+   "exe_under": "game",
+   "args": [
+    "DAT:C:\\apps\\ffxivbench-dx11\\data\\s20261014000000.dat",
+    "SYS.Language=1",
+    "SYS.Region=3",
+    "SYS.Fps=0",
+    "SYS.ScreenMode=0",
+    "SYS.ScreenWidth=1280",
+    "SYS.ScreenHeight=720",
+    "SYS.Tessellation_DX11=0",
+    "Bench.ScaleUI=1"
+   ],
+   "check": {
+    "window": "FINAL FANTASY XIV"
+   },
+   "ready_s": 90,
+   "d3d11": "vmmate",
+   "scoreboard": {
+    "api": "D3D11",
+    "scene": "benchmark flythrough (fixed camera path; the client launched as its .NET launcher does, which Wine-Mono cannot run), 1280x720 windowed, tessellation off",
+    "scene_s": 150
+   }
+  },
+  {
+   "id": "superposition",
+   "name": "Unigine Superposition 1.1 Basic (benchmark)",
+   "category": "game",
+   "toolkit": "Unigine 2 / Direct3D 11",
+   "url": "https://assets.unigine.com/d/Unigine_Superposition-1.1.exe",
+   "sha256": "de5dbf4f7ad284b709c5db318dbedc1b025a41e50326595a444ee9cbd4a17182",
+   "hash_source": "sha256 of the download from benchmark.unigine.com's own link, 2026-10-14 (Unigine publishes no checksum); equals winget-pkgs Unigine.SuperpositionBenchmark 1.1 InstallerSha256",
+   "kind": "inno",
+   "exe": "superposition.exe",
+   "exe_under": "bin",
+   "args": [
+    "-preset",
+    "0",
+    "-video_app",
+    "direct3d11",
+    "-shaders_quality",
+    "1",
+    "-textures_quality",
+    "1",
+    "-dof",
+    "1",
+    "-motion_blur",
+    "1",
+    "-video_vsync",
+    "0",
+    "-video_mode",
+    "-1",
+    "-video_width",
+    "1280",
+    "-video_height",
+    "720",
+    "-video_fullscreen",
+    "0",
+    "-sound",
+    "0",
+    "-mode",
+    "0",
+    "-edition",
+    "0",
+    "-project_name",
+    "Superposition",
+    "-extern_plugin",
+    "GPUMonitor",
+    "-console_command",
+    "world_load superposition/superposition && render_manager_create_textures 1"
+   ],
+   "check": {
+    "window": "UNIGINE|Superposition"
+   },
+   "ready_s": 120,
+   "d3d11": "vmmate",
+   "scoreboard": {
+    "api": "D3D11",
+    "scene": "engine started as the launcher does (arguments read from launcher.exe); the scene after world load, 1280x720 Medium",
+    "scene_s": 60
+   }
+  },
+  {
+   "id": "valley",
+   "name": "Unigine Valley 1.0 (benchmark, 32-bit)",
+   "category": "game",
+   "toolkit": "Unigine 1 / Direct3D 11 (x86)",
+   "url": "https://assets.unigine.com/d/Unigine_Valley-1.0.exe",
+   "sha256": "312b2a4363da3e7e4401ab97a3329d656cb0c00a9ae4e84b189653676c5eed75",
+   "hash_source": "sha256 of the download from benchmark.unigine.com's own link, 2026-10-14 (Unigine publishes no checksum); equals winget-pkgs Unigine.ValleyBenchmark 1.0 InstallerSha256",
+   "kind": "inno",
+   "exe": "Valley.exe",
+   "exe_under": "bin",
+   "args": [
+    "-project_name",
+    "Valley",
+    "-data_path",
+    "../",
+    "-engine_config",
+    "../data/valley_1.0.cfg",
+    "-system_script",
+    "valley/unigine.cpp",
+    "-sound_app",
+    "null",
+    "-video_app",
+    "direct3d11",
+    "-video_mode",
+    "-1",
+    "-video_width",
+    "1280",
+    "-video_height",
+    "720",
+    "-video_fullscreen",
+    "0",
+    "-extern_define",
+    "PHORONIX,RELEASE"
+   ],
+   "check": {
+    "window": "Unigine|Valley"
+   },
+   "ready_s": 120,
+   "scoreboard": {
+    "api": "D3D11",
+    "scene": "benchmark flythrough (PHORONIX define starts it); 32-bit (WoW64) on VMMate's own Direct3D 11",
+    "scene_s": 60
+   },
+   "d3d11": "vmmate"
+  },
+  {
+   "id": "superposition-gl",
+   "name": "Unigine Superposition 1.1 Basic (benchmark, OpenGL)",
+   "category": "game",
+   "toolkit": "Unigine 2 / OpenGL 4.5",
+   "url": "https://assets.unigine.com/d/Unigine_Superposition-1.1.exe",
+   "sha256": "de5dbf4f7ad284b709c5db318dbedc1b025a41e50326595a444ee9cbd4a17182",
+   "hash_source": "sha256 of the download from benchmark.unigine.com's own link, 2026-10-14 (Unigine publishes no checksum); equals winget-pkgs Unigine.SuperpositionBenchmark 1.1 InstallerSha256",
+   "kind": "inno",
+   "exe": "superposition.exe",
+   "exe_under": "bin",
+   "args": [
+    "-preset",
+    "0",
+    "-video_app",
+    "opengl",
+    "-shaders_quality",
+    "1",
+    "-textures_quality",
+    "1",
+    "-dof",
+    "1",
+    "-motion_blur",
+    "1",
+    "-video_vsync",
+    "0",
+    "-video_mode",
+    "-1",
+    "-video_width",
+    "1280",
+    "-video_height",
+    "720",
+    "-video_fullscreen",
+    "0",
+    "-sound",
+    "0",
+    "-mode",
+    "0",
+    "-edition",
+    "0",
+    "-project_name",
+    "Superposition",
+    "-extern_plugin",
+    "GPUMonitor",
+    "-console_command",
+    "world_load superposition/superposition && render_manager_create_textures 1"
+   ],
+   "check": {
+    "window": "UNIGINE|Superposition"
+   },
+   "ready_s": 120,
+   "scoreboard": {
+    "api": "OpenGL",
+    "scene": "engine started as the launcher does (arguments read from launcher.exe); the scene after world load, 1280x720 Medium",
+    "scene_s": 60
+   },
+   "unpack_as": "superposition",
+   "note": "Same download and tree as `superposition` (unpack_as), run on its OpenGL renderer."
+  },
+  {
+   "id": "cinebench",
+   "name": "Maxon Cinebench 2026 (x86_64, CPU render benchmark)",
+   "category": "benchmark",
+   "toolkit": "Cinema 4D core / Redshift CPU (x86-64)",
+   "url": "https://mx-app-blob-prod.maxon.net/mx-package-production/website/windows/maxon/cinebench/Cinebench2026_win_x86_64.zip",
+   "sha256": "a781ab88cbb7fa65855b4a997ab22f432e4db0fbdf9240114cf5486d8d4efb2d",
+   "hash_source": "TOFU: sha256 of the HTTPS download linked from maxon.net/en/downloads/cinebench-2024-downloads (now Cinebench 2026), 2026-10-20 (Maxon publishes no checksum)",
+   "kind": "zip",
+   "exe": "Cinebench.exe",
+   "d3d11": "vmmate",
+   "check": {
+    "window": "Cinebench"
+   },
+   "ready_s": 120,
+   "bench": {
+    "tests": {
+     "cpu1": {"args": ["g_cinebenchCpu1Test=true", "g_cinebenchMinimumTestDuration=1", "g_logFile=C:\\bench\\bench.log"], "log": "bench.log", "score": "^CB (?P<score>[0-9.,]+)", "timeout_s": 3600},
+     "cpux": {"args": ["g_cinebenchCpuXTest=true", "g_cinebenchMinimumTestDuration=1", "g_logFile=C:\\bench\\bench.log"], "log": "bench.log", "score": "^CB (?P<score>[0-9.,]+)", "timeout_s": 3600}
+    }
+   },
+   "note": "4.1 GB unpacked, 29,410 files. Needs AVX (emu-avx, x86-emulator.md 10.24), MOVNTI and d3d12.dll's D3D12GetInterface (cinebench lane, 10.26): with those it loads and renders at ~700 % CPU, but the multi-core pass did not finish within 3 h (2026-10-21; half the CPU in interpreter-helper forms, INSERTPS first: docs/compat/benchmarks.md). `cinebench-arm64` is the native build. Command-line tests per Maxon (g_cinebench*). In parentconsole mode Cinebench reopens stdout on CONOUT$, so the scores come from its g_logFile (bench.log; scripts/cpu-bench.py `log`). Its render was serialized on the emulator's translation lock until the cine lane (x86-emulator.md 10.33). Maxon EULA logged in docs/compat/licences.md."
+  },
+  {
+   "id": "cinebench-arm64",
+   "name": "Maxon Cinebench 2026 (ARM64 Windows build, CPU render benchmark)",
+   "category": "benchmark",
+   "toolkit": "Cinema 4D core / Redshift CPU (native ARM64)",
+   "url": "https://mx-app-blob-prod.maxon.net/mx-package-production/website/windows/maxon/cinebench/Cinebench2026_win_arm64.zip",
+   "sha256": "cb6c765f80d53e1fe702de145b6da1c67af5b37d5a399c8f3396a7ecfed78159",
+   "hash_source": "TOFU: sha256 of the HTTPS ARM64 download linked from maxon.net/en/downloads/cinebench-2024-downloads (now Cinebench 2026), 2026-10-20 (Maxon publishes no checksum)",
+   "kind": "zip",
+   "exe": "Cinebench.exe",
+   "d3d11": "vmmate",
+   "check": {
+    "window": "Cinebench"
+   },
+   "ready_s": 120,
+   "bench": {
+    "tests": {
+     "cpu1": {
+      "args": [
+       "g_cinebenchCpu1Test=true",
+       "g_cinebenchMinimumTestDuration=1",
+       "g_logFile=C:\\bench\\bench.log"
+      ],
+      "log": "bench.log",
+      "progress": {
+       "path": "users/*/AppData/Roaming/Maxon/cinebench-arm64_*/Redshift/Log/Log.Latest.0/log.html",
+       "regex": "Block (?P<done>\\d+)/(?P<total>\\d+) "
+      },
+      "score": "^CB (?P<score>[0-9.,]+)",
+      "timeout_s": 3600
+     },
+     "cpux": {
+      "args": [
+       "g_cinebenchCpuXTest=true",
+       "g_cinebenchMinimumTestDuration=1",
+       "g_logFile=C:\\bench\\bench.log"
+      ],
+      "log": "bench.log",
+      "progress": {
+       "path": "users/*/AppData/Roaming/Maxon/cinebench-arm64_*/Redshift/Log/Log.Latest.0/log.html",
+       "regex": "Block (?P<done>\\d+)/(?P<total>\\d+) "
+      },
+      "score": "^CB (?P<score>[0-9.,]+)",
+      "timeout_s": 3600
+     }
+    }
+   },
+   "note": "Maxon's Windows-on-ARM build of the same release: runs natively on the arm64 engine (no x86 emulation). One pass is long: Maxon's own ranking files put a native M2 CPU X pass at about 8.5 min and CPU 1 at 10-14 min, and Redshift renders the frame in 60 blocks; `progress` reads its block lines. Maxon EULA logged in docs/compat/licences.md."
+  },
+  {
+   "id": "geekbench6",
+   "name": "Geekbench 6.7.1 for Windows (CPU benchmark, offline)",
+   "category": "benchmark",
+   "toolkit": "native C++ (ARM64: the installer installs only its aarch64 build on an arm64 Windows)",
+   "url": "https://cdn.geekbench.com/Geekbench-6.7.1-WindowsSetup.exe",
+   "sha256": "283a6c9f8722f38017219e4ed825b326104cecaa83cb2e31f8a124ece09f7ae0",
+   "hash_source": "TOFU: sha256 of the HTTPS download from Primate Labs' CDN (cdn.geekbench.com), 2026-10-20 (Primate Labs publishes no checksum)",
+   "kind": "file",
+   "setup": {
+    "args": ["/S"],
+    "timeout_ms": 600000
+   },
+   "exe": "geekbench_aarch64.exe",
+   "check": {
+    "window": "Geekbench"
+   },
+   "ready_s": 60,
+   "bench": {
+    "tests": {
+     "cpu": {"args": ["--cpu"], "score": "^\\s*(?P<name>Single-Core|Multi-Core) Score\\s+(?P<score>\\d+)", "timeout_s": 3600}
+    }
+   },
+   "note": "NSIS installer run silently (/S, no licence page). Environments have no IP network, so results are never uploaded. EXPECTED FAIL of the `cpu` test: the free build prints its scores only after uploading them (it ends with WinHttpSendRequest ERROR_WINHTTP_NAME_NOT_RESOLVED), so a run completes with no score; local scores need a paid licence (2026-10-20). Geekbench 6 EULA logged in docs/compat/licences.md."
+  }
+ ]
+}

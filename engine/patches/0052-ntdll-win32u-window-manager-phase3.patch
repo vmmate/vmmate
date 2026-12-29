@@ -1,0 +1,213 @@
+vmmate: window manager phase 3 fixes and trims.
+
+1. Kept requests (patch 0050) are sent before this thread can make another thread see its
+   effects through an in-process sync object: NtSetEvent, NtPulseEvent, NtReleaseSemaphore,
+   NtReleaseMutant and NtAlertThreadByThreadId (critical sections, SRW locks, WaitOnAddress) flush
+   them like the waits do. With msync those calls never reach the wineserver, so before this a
+   thread woken by them could read a window state without the waker's InvalidateRect/SetTimer.
+2. The known-timer table (patch 0050) is one per process: another thread's KillTimer of a timer
+   removes it, so the owner thread's later KillTimer asks the server and fails as on Windows
+   (0050's known limit).
+3. win32u asks NtUserWindowFromPoint for the display driver's owner_hint only when the driver uses
+   it: not for winemagic.drv nor the null driver (one get_window_children_from_point round trip
+   per window move: 0.9 per character typed into Notepad++, its autocomplete popup).
+Bridge; Rust destination: the window manager in vmmate-server.
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -1152,6 +1152,7 @@
+     unsigned int ret;
+ 
+     TRACE( "handle %p, count %u, prev_count %p\n", handle, count, previous );
++    vmm_server_flush();  /* VMMate: patch 0052, kept requests go before another thread can see this */
+ 
+     if ((ret = inproc_release_semaphore( handle, count, previous )) != STATUS_NOT_IMPLEMENTED)
+         return ret;
+@@ -1439,6 +1440,7 @@
+     unsigned int ret;
+ 
+     TRACE( "handle %p, prev_state %p\n", handle, prev_state );
++    vmm_server_flush();  /* VMMate: patch 0052, kept requests go before another thread can see this */
+ 
+     if ((ret = inproc_set_event( handle, prev_state )) != STATUS_NOT_IMPLEMENTED)
+         return ret;
+@@ -1541,6 +1543,7 @@
+     unsigned int ret;
+ 
+     TRACE( "handle %p, prev_state %p\n", handle, prev_state );
++    vmm_server_flush();  /* VMMate: patch 0052, kept requests go before another thread can see this */
+ 
+     if ((ret = inproc_pulse_event( handle, prev_state )) != STATUS_NOT_IMPLEMENTED)
+         return ret;
+@@ -1674,6 +1677,7 @@
+     unsigned int ret;
+ 
+     TRACE( "handle %p, prev_count %p\n", handle, prev_count );
++    vmm_server_flush();  /* VMMate: patch 0052, kept requests go before another thread can see this */
+ 
+     if ((ret = inproc_release_mutex( handle, prev_count )) != STATUS_NOT_IMPLEMENTED)
+         return ret;
+@@ -3898,6 +3902,7 @@
+     union tid_alert_entry *entry = get_tid_alert_entry( tid );
+ 
+     TRACE( "%p\n", tid );
++    vmm_server_flush();  /* VMMate: patch 0052, kept requests go before another thread can see this */
+ 
+     if (!entry) return STATUS_INVALID_CID;
+ 
+--- a/dlls/win32u/driver.c
++++ b/dlls/win32u/driver.c
+@@ -939,7 +939,25 @@
+     '\\','V','i','d','e','o','\\','{'
+ };
+ static const WCHAR guid_key_suffixW[] = {'}','\\','0','0','0','0'};
++
++/* VMMate: patch 0052, whether the display driver's WindowPosChanged uses its owner_hint (a
++ * WindowFromPoint per window move otherwise): not winemagic.drv nor the null driver */
++BOOL driver_wants_owner_hint = TRUE;
++
++static BOOL is_driver_name( const WCHAR *data, ULONG len, const char *name )
++{
++    ULONG i, n = strlen( name );
+ 
++    if (len / sizeof(WCHAR) < n) return FALSE;
++    for (i = 0; i < n; i++)
++    {
++        WCHAR c = data[i];
++        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
++        if (c != (unsigned char)name[i]) return FALSE;
++    }
++    return len / sizeof(WCHAR) == n || !data[n];
++}
++
+ static BOOL load_desktop_driver( HWND hwnd )
+ {
+     static const WCHAR guid_nullW[] = {'0','0','0','0','0','0','0','0','-','0','0','0','0','-','0','0','0','0','-',
+@@ -991,10 +1009,13 @@
+             void *ret_ptr;
+             ULONG ret_len;
+             ret = !KeUserModeCallback( NtUserLoadDriver, info->Data, info->DataLength, &ret_ptr, &ret_len );
++            if (ret && is_driver_name( (const WCHAR *)info->Data, info->DataLength, "winemagic.drv" ))
++                driver_wants_owner_hint = FALSE;
+         }
+         else
+         {
+             __wine_set_user_driver( &null_user_driver, WINE_GDI_DRIVER_VERSION );
++            driver_wants_owner_hint = FALSE;
+             ret = TRUE;
+         }
+     }
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -25,6 +25,7 @@
+ #endif
+ 
+ #include <assert.h>
++#include <pthread.h>
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+ #include "winternl.h"
+@@ -2970,20 +2971,26 @@
+     deferred_timer.absent_id = id;
+ }
+ 
+-/* VMMate: patch 0050, window timers this thread set on its own windows and has not killed
+- * since: the server has them, so a KillTimer of one succeeds and need not wait for its reply
+- * (it goes with the thread's next request, dlls/ntdll/unix/server.c). A timer of a destroyed
+- * window is not one (is_current_thread_window fails). */
+-static __thread struct { HWND hwnd; UINT_PTR id; UINT msg; } known_timers[16];
++/* VMMate: patch 0050, window timers the process's threads set on their own windows and nobody
++ * killed since: the server has them, so the owner thread's KillTimer of one succeeds and need not
++ * wait for its reply (it goes with the thread's next request, dlls/ntdll/unix/server.c). A timer
++ * of a destroyed window is not one (is_current_thread_window fails). One table per process
++ * (patch 0052): another thread's KillTimer of the timer removes it, so the owner's later KillTimer
++ * asks the server and fails as on Windows. */
++static struct { HWND hwnd; UINT_PTR id; UINT msg; } known_timers[64];
++static pthread_mutex_t known_timers_lock = PTHREAD_MUTEX_INITIALIZER;
+ 
+ static void known_timer_set( HWND hwnd, UINT_PTR id, UINT msg, BOOL present )
+ {
+     int i, free = -1;
++
++    pthread_mutex_lock( &known_timers_lock );
+     for (i = 0; i < ARRAY_SIZE(known_timers); i++)
+     {
+         if (known_timers[i].hwnd == hwnd && known_timers[i].id == id && known_timers[i].msg == msg)
+         {
+             if (!present) known_timers[i].hwnd = 0;
++            pthread_mutex_unlock( &known_timers_lock );
+             return;
+         }
+         if (!known_timers[i].hwnd && free == -1) free = i;
+@@ -2994,14 +3001,26 @@
+         known_timers[free].id = id;
+         known_timers[free].msg = msg;
+     }
++    pthread_mutex_unlock( &known_timers_lock );
+ }
+ 
+-static BOOL known_timer( HWND hwnd, UINT_PTR id, UINT msg )
++/* the timer is known and this thread owns the window: take it out of the table (the kill) */
++static BOOL known_timer_take( HWND hwnd, UINT_PTR id, UINT msg )
+ {
++    BOOL ret = FALSE;
+     int i;
++
++    if (!is_current_thread_window( hwnd )) return FALSE;
++    pthread_mutex_lock( &known_timers_lock );
+     for (i = 0; i < ARRAY_SIZE(known_timers); i++)
+-        if (known_timers[i].hwnd == hwnd && known_timers[i].id == id && known_timers[i].msg == msg) return TRUE;
+-    return FALSE;
++        if (known_timers[i].hwnd == hwnd && known_timers[i].id == id && known_timers[i].msg == msg)
++        {
++            known_timers[i].hwnd = 0;
++            ret = TRUE;
++            break;
++        }
++    pthread_mutex_unlock( &known_timers_lock );
++    return ret;
+ }
+ 
+ /***********************************************************************
+@@ -4784,8 +4803,7 @@
+         req->msg = WM_TIMER;
+         req->id  = id;
+         /* VMMate: patch 0050, a timer the server has: the kill succeeds */
+-        if (hwnd && known_timer( hwnd, id, WM_TIMER ) && is_current_thread_window( hwnd ))
+-            __req.u.req.request_header.req |= VMM_REQ_DEFER;
++        if (hwnd && known_timer_take( hwnd, id, WM_TIMER )) __req.u.req.request_header.req |= VMM_REQ_DEFER;
+         ret = !wine_server_call_err( req );
+     }
+     SERVER_END_REQ;
+@@ -4808,8 +4826,7 @@
+         req->msg = WM_SYSTIMER;
+         req->id  = id;
+         /* VMMate: patch 0050, a timer the server has: the kill succeeds */
+-        if (hwnd && known_timer( hwnd, id, WM_SYSTIMER ) && is_current_thread_window( hwnd ))
+-            __req.u.req.request_header.req |= VMM_REQ_DEFER;
++        if (hwnd && known_timer_take( hwnd, id, WM_SYSTIMER )) __req.u.req.request_header.req |= VMM_REQ_DEFER;
+         ret = !wine_server_call_err( req );
+     }
+     SERVER_END_REQ;
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -341,6 +341,7 @@
+ extern HKEY hkcu_key;
+ 
+ /* driver.c */
++extern BOOL driver_wants_owner_hint;  /* VMMate patch 0052 */
+ extern const struct user_driver_funcs *user_driver;
+ extern struct client_surface *nulldrv_client_surface_create( HWND hwnd );
+ 
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2434,7 +2434,9 @@
+ 
+         owner_hint = NtUserGetWindowRelative(hwnd, GW_OWNER);
+         /* fallback to any window that is right below our top left corner */
+-        if (!owner_hint) owner_hint = NtUserWindowFromPoint(new_rects->window.left - 1, new_rects->window.top - 1);
++        /* VMMate: patch 0052, a driver that ignores the hint (winemagic, null) costs no hit test */
++        if (!owner_hint && driver_wants_owner_hint)
++            owner_hint = NtUserWindowFromPoint(new_rects->window.left - 1, new_rects->window.top - 1);
+         if (owner_hint) owner_hint = NtUserGetAncestor(owner_hint, GA_ROOT);
+ 
+         user_driver->pWindowPosChanged( hwnd, insert_after, owner_hint, swp_flags, &monitor_rects,

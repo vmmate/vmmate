@@ -1,0 +1,38 @@
+From: vmmate
+Subject: ntdll: hand a plain file's open options to vmmate-nt's caching hints (VMMATE_NT_ON=io_hints)
+
+Routing glue only: as a descriptor enters the K2 descriptor cache (get_handle_fd, a pushed create_file
+descriptor, a K4.3 local open), server.c calls vmmate-nt's vmm_io_hints (crates/vmmate-nt/src/io/hints.rs)
+with the descriptor, whether it is FD_TYPE_FILE and the open's options. Rust decides and sets the hints
+Wine drops on macOS (no posix_fadvise): FILE_NO_INTERMEDIATE_BUFFERING -> F_NOCACHE 1,
+FILE_RANDOM_ACCESS -> F_RDAHEAD 0, FILE_SEQUENTIAL_ONLY -> F_RDAHEAD 1. Both are per open file description,
+so they reach every duplicate and the server's descriptor of that open (Windows: per file object, the same
+scope). Off by default (VMMATE_NT_ON=io_hints): an unbuffered asset read then misses
+the cache on a warm relaunch, which Windows also does but Wine and CrossOver do not, so the flip needs a cold
+and a warm launch A/B.
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -3694,6 +3694,7 @@
+             if (p->msg.handle != handle) continue;
+             fd = p->fd;
+             vmm_nt_obj_pushed( fd != -1 );
++            if (fd != -1) vmm_io_hints( fd, p->msg.type == FD_TYPE_FILE, p->msg.options );  /* VMMate OPT-PLAT-SYS */
+             if (fd != -1 && !vmm_nt_fd_add( handle, vmm_nt_handle_gen( handle ), fd, p->msg.type,
+                                             p->msg.access, p->msg.options ))
+                 close( fd );
+@@ -3719,6 +3720,7 @@
+     sigset_t sigset;
+     int cached;
+ 
++    vmm_io_hints( fd, type == FD_TYPE_FILE, options );  /* VMMate OPT-PLAT-SYS: io/hints.rs */
+     server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
+     cached = vmm_nt_fd_add( handle, vmm_nt_handle_gen( handle ), fd, type, access, options );
+     server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
+@@ -3804,6 +3806,7 @@
+                 if ((fd = wine_server_receive_fd( &fd_handle )) != -1)
+                 {
+                     assert( wine_server_ptr_handle(fd_handle) == handle );
++                    vmm_io_hints( fd, reply->type == FD_TYPE_FILE, reply->options );  /* VMMate OPT-PLAT-SYS */
+                     *needs_close = (!reply->cacheable ||
+                                     !add_fd_to_cache( handle, gen, fd, reply->type,
+                                                       reply->access, reply->options ));

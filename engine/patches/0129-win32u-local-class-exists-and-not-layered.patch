@@ -1,0 +1,216 @@
+vmmate engine patch 0129 (window-manager round trips, docs/designs/user-handles.md "Window-manager traffic"):
+two refusals win32u can give without the wineserver. Generated against main fb502d7
+(0002-0116, arm64, arm64ec); numbered 0129 at merge (applies after 0002-0128).
+Notepad++ opens and closes an autocompletion popup about once per typed word. Each time it registered its
+popup class again (the server refused: ERROR_CLASS_ALREADY_EXISTS) and the window surface code asked for the
+popup's layered attributes (the server refused: not layered). Neither request carries the thread's kept
+requests, so each cost two round trips: 4 of the popup's ~17.
+- win32u NtUserRegisterClassExWOW: a class this process already has under the name and instance and of the
+  same scope (local/global) is refused locally with ERROR_CLASS_ALREADY_EXISTS, as the server's create_class
+  does after its find_class: the same matching, in the same order (local classes first), the first match
+  deciding. It runs on copies of the name and instance kept in the CLASS at registration (and updated by
+  SetClassLongPtr GCLP_HMODULE), never on the class's shared object: a first version used find_class,
+  which reads that object, and spun for good in explorer.exe /desktop when another thread was unregistering
+  the class. Names are compared in full, case-folded, without stopping at an embedded NUL (the server
+  compares whole atoms). Integral-atom names always ask.
+- win32u get_shared_class: a class object the server freed (a concurrent UnregisterClass) has id 0, which the
+  function took as "not acquired yet" and returned STATUS_PENDING for good, so its caller looped under
+  user_lock (explorer.exe /desktop spun 30 min in the first build's A/B; lldb). It now answers
+  STATUS_INVALID_HANDLE. find_class (one caller, GetClassInfoEx, which had the same hazard) skips such a class
+  before reading its freed name, and GetClassInfoEx releases user_lock on that error (ERROR_CLASS_DOES_NOT_EXIST)
+  instead of returning with it held. get_class_instance, now unused, goes.
+- win32u NtUserGetLayeredWindowAttributes: the server answers only from layered info, which only a
+  WS_EX_LAYERED window can have (set_window_layered_info refuses others; dropping the style clears it). This
+  process's own window without the style is refused locally with ERROR_INVALID_WINDOW_HANDLE; other
+  processes' windows ask the server.
+Engine probe wmtrims (tests/engine/wmtrims.c). LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/win32u/class.c
++++ b/dlls/win32u/class.c
+@@ -57,6 +57,12 @@
+     HBRUSH       hbrBackground; /* Default background */
+     struct client_menu_name menu_name; /* Default menu name */
+     const shared_object_t *shared; /* class object in session shared memory */
++    /* vmmate: patch 0129, the name and instance the class was registered with, kept here: the
++     * registration shortcut reads no shared object (one another thread is unregistering is freed,
++     * id 0, its name memory gone) */
++    UINT_PTR     vmmate_instance;
++    USHORT       vmmate_name_len;  /* bytes; 0xffff: unknown, the shortcut is off */
++    WCHAR        vmmate_name[256];
+ } CLASS;
+ 
+ /* Built-in class descriptor */
+@@ -397,7 +403,9 @@
+     {
+         shared_object_acquire_seqlock( object, &lock->seq );
+         *class_shm = &object->shm.class;
+-        lock->id = object->id;
++        /* vmmate: patch 0129, a class the server freed (UnregisterClass in another thread) has id 0:
++         * taken as "not acquired yet", it looped here for good under user_lock */
++        if (!(lock->id = object->id)) return STATUS_INVALID_HANDLE;
+         return STATUS_PENDING;
+     }
+ 
+@@ -443,19 +451,6 @@
+     const WCHAR *class_name = (WCHAR *)class->shared->shm.class.name;
+     UINT len = class->shared->shm.class.name_len;
+     return name->Length == len && !wcsnicmp( class_name, name->Buffer, len / sizeof(WCHAR) );
+-}
+-
+-static UINT_PTR get_class_instance( CLASS *class )
+-{
+-    struct object_lock lock = OBJECT_LOCK_INIT;
+-    const class_shm_t *class_shm;
+-    UINT_PTR instance = 0;
+-    NTSTATUS status;
+-
+-    while ((status = get_shared_class( class, &lock, &class_shm )) == STATUS_PENDING)
+-        instance = class_shm->instance;
+-    if (status) return 0;
+-    return instance;
+ }
+ 
+ static CLASS *find_class( HINSTANCE module, UNICODE_STRING *name )
+@@ -467,7 +462,16 @@
+     user_lock();
+     LIST_FOR_EACH_ENTRY( class, &class_list, CLASS, entry )
+     {
+-        UINT_PTR class_instance = get_class_instance( class );
++        struct object_lock lock = OBJECT_LOCK_INIT;
++        const class_shm_t *class_shm;
++        UINT_PTR class_instance = 0;
++        NTSTATUS status;
++
++        /* vmmate: patch 0129, a class the server already freed (another thread is between its
++         * destroy_class and the list removal) is skipped before its freed name is read */
++        while ((status = get_shared_class( class, &lock, &class_shm )) == STATUS_PENDING)
++            class_instance = class_shm->instance;
++        if (status) continue;
+         if (!class_name_matches( class, name )) continue;
+         is_win16 = !(class_instance >> 16);
+         if (!instance || !class->local || class_instance == instance ||
+@@ -479,6 +483,45 @@
+     }
+     user_unlock();
+     return NULL;
++}
++
++/* every character of both, case-folded (no stop at an embedded NUL: the server compares the whole atom) */
++static BOOL vmmate_names_equal( const WCHAR *a, const UNICODE_STRING *b )
++{
++    UINT i;
++    for (i = 0; i < b->Length / sizeof(WCHAR); i++)
++        if (towupper( a[i] ) != towupper( b->Buffer[i] )) return FALSE;
++    return TRUE;
++}
++
++/* vmmate: patch 0129, would the server's create_class refuse this registration as an existing class?
++ * The server's find_class over this process's classes, in the same order (local ones first), on the
++ * copies kept at registration; its first match decides, by scope. Any class with an unknown copy
++ * turns the answer into "ask the server". */
++static BOOL vmmate_class_exists( HINSTANCE module, UNICODE_STRING *name, BOOL local )
++{
++    UINT_PTR instance = (UINT_PTR)module;
++    CLASS *class;
++    BOOL ret = FALSE;
++
++    user_lock();
++    LIST_FOR_EACH_ENTRY( class, &class_list, CLASS, entry )
++    {
++        UINT_PTR ci = class->vmmate_instance;
++        BOOL is_win16;
++
++        if (class->vmmate_name_len == 0xffff) { ret = FALSE; break; }
++        if (class->vmmate_name_len != name->Length || !vmmate_names_equal( class->vmmate_name, name )) continue;
++        is_win16 = !(ci >> 16);
++        if (!instance || !class->local || ci == instance ||
++            (!is_win16 && ((ci & ~0xffff) == (instance & ~0xffff))))
++        {
++            ret = !class->local == !local;
++            break;
++        }
++    }
++    user_unlock();
++    return ret;
+ }
+ 
+ /***********************************************************************
+@@ -543,6 +586,15 @@
+         WARN( "Class extra bytes %d is > 40\n", wc->cbClsExtra);
+     if (wc->cbWndExtra > 40)  /* Extra bytes are limited to 40 in Win32 */
+         WARN("Win extra bytes %d is > 40\n", wc->cbWndExtra );
++
++    /* vmmate: patch 0129, a class this process already has under this name and instance, of the
++     * same scope, is refused here as the server would refuse it */
++    if (!IS_INTRESOURCE( name->Buffer ) && name->Length &&
++        vmmate_class_exists( instance, name, !is_builtin && !(wc->style & CS_GLOBALCLASS) ))
++    {
++        RtlSetLastWin32Error( ERROR_CLASS_ALREADY_EXISTS );
++        return 0;
++    }
+ 
+     if (!(class = calloc( 1, sizeof(*class) ))) return 0;
+ 
+@@ -590,6 +642,13 @@
+                              get_system_metrics( SM_CYSMICON ),
+                              LR_COPYFROMRESOURCE );
+ 
++    class->vmmate_instance = (UINT_PTR)instance;
++    if (!IS_INTRESOURCE( name->Buffer ) && name->Length < sizeof(class->vmmate_name))
++    {
++        memcpy( class->vmmate_name, name->Buffer, name->Length );
++        class->vmmate_name_len = name->Length;
++    }
++    else class->vmmate_name_len = 0xffff;
+     user_lock();
+     if (class->local) list_add_head( &class_list, &class->entry );
+     else list_add_tail( &class_list, &class->entry );
+@@ -682,7 +741,13 @@
+         }
+         atom = class_shm->atom;
+     }
+-    if (status) return 0;
++    if (status)
++    {
++        /* vmmate: patch 0129, freed meanwhile: the class is gone, and find_class's lock goes */
++        release_class_ptr( class );
++        RtlSetLastWin32Error( ERROR_CLASS_DOES_NOT_EXIST );
++        return 0;
++    }
+ 
+     if (menu_name) *menu_name = class->menu_name;
+     release_class_ptr( class );
+@@ -916,6 +981,7 @@
+         break;
+     case GCLP_HMODULE:
+         if (!set_server_info( hwnd, offset, newval, size, &retval )) break;
++        class->vmmate_instance = newval;  /* vmmate: patch 0129, the registration shortcut's copy */
+         break;
+     case GCL_CBCLSEXTRA:  /* cannot change this one */
+         RtlSetLastWin32Error( ERROR_INVALID_PARAMETER );
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2649,8 +2649,23 @@
+  */
+ BOOL WINAPI NtUserGetLayeredWindowAttributes( HWND hwnd, COLORREF *key, BYTE *alpha, DWORD *flags )
+ {
++    WND *win;
+     BOOL ret;
+ 
++    /* vmmate: patch 0129, the server answers from layered info that only a WS_EX_LAYERED window
++     * can have (set_window_layered_info refuses others, dropping the style clears it): this
++     * process's own window without the style fails here, as the server would */
++    if ((win = get_win_ptr( hwnd )) && win != WND_OTHER_PROCESS && win != WND_DESKTOP)
++    {
++        BOOL layered = !!(win->dwExStyle & WS_EX_LAYERED);
++        release_win_ptr( win );
++        if (!layered)
++        {
++            RtlSetLastWin32Error( ERROR_INVALID_WINDOW_HANDLE );
++            return FALSE;
++        }
++    }
++
+     SERVER_START_REQ( get_window_layered_info )
+     {
+         req->handle = wine_server_user_handle( hwnd );

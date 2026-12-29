@@ -1,0 +1,27 @@
+[package]
+name = "vmmate-urlbroker"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's URL broker core (block U1, docs/designs/url-broker.md): the wire format winebrowser speaks, URL parse and normalise, the per-launcher policy, rate limits, the loopback relay with its peer check, and the prompt copy. Behind VMMATE_URL_BROKER=1 (default off)."
+publish = false
+
+[dependencies]
+# Peer credentials (SO_PEERCRED / LOCAL_PEERPID) and the wineserver lock query (F_GETLK) of the
+# loopback relay; the workspace's pinned version.
+libc = "=0.2.177"
+
+[features]
+# The fake OAuth test profile (src/testprofile.rs, VMMATE_URL_BROKER_TEST=1) in a release build, for
+# a release-mode engine test only. Debug builds have it anyway; scripts/package.sh never turns it on
+# (a test reads package.sh), so a shipped controller has neither the profile nor the fake opener.
+test-profile = []
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "Own one-line wire protocol (src/wire.rs:1-22) spoken by patched winebrowser (LGPL patch 0261) over TCP loopback; 'port of' (src/server.rs:81) is a TCP port; tls_openssl_hello.hex is OpenSSL-generated test data."

@@ -1,0 +1,213 @@
+K5.9 lane patch 0001 (merged as arm64ec/0020 at integ-1030a; docs/designs/k5-sections.md §21.9-21.10):
+a remote write's code check without the APC, and K5.8 review leftovers. Applies after engine patch
+patches-arm64ec/0016 (and patches-arm64/0019's NtWriteVirtualMemory code check).
+- ntdll virtual.c NtWriteVirtualMemory: after a write into another process that fully succeeded on its
+  first try, vmm_code_word_clean reads the target's PEB word (SpareUlongs[2], 0x34c) through the control
+  port this process holds (crates/vmmate-nt/src/xproc.rs vmm_xp_code_word; the PEB from the handle's
+  kept facts, else one ProcessBasicInformation) and skips arm64/0019's vmm_is_code (an APC into the
+  target, ~150 us) and its notice when the word is VMM_CODE_CLEAN. The target's x86 emulator keeps the
+  word (crates/vmmate-x86 jit/codeword.rs: clean while every page with live translations is
+  write-protected and no invalidation of a remote protection change is queued); a process that runs no
+  x86 code gets it clean at start (vmm_code_word_init, from loader.c before server_init_process_done).
+  vmm_peb_code_word (exported) hands the emulator the word's address. Verify mode
+  (VMMATE_NT_VERIFY=SECTION) runs the check anyway and counts the writes the word cleared that the
+  check called code (xp-code-redundant). Switch VMMATE_NT_OFF=xproc_code.
+- server mach.c vmm_send_task_port: the read-port leftovers go (the dead `send != task` deallocations;
+  only the control port is ever sent, as a copy of the server's own send right).
+- K5.9 review: vmm_remote_protect_notify taints the code word (+0x10000 once) at the first VMM_PROT_RETRY
+  change (the retried page stays writable while the emulator counts it protected); NtWriteVirtualMemory
+  sends the code check and notice after any write with bytes written, a partial retry included.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/server/mach.c
++++ b/server/mach.c
+@@ -553,10 +553,11 @@
+     return (ret == KERN_SUCCESS);
+ }
+ 
+-/* VMMate K5.7 (engine patch arm64ec/0016, crates/vmmate-nt/src/xproc.rs): sends `target`'s task port (its read
+- * port unless `write`) to `client`'s receive right `name`: a send-once right made from the client's own
+- * receive right through its task port, so only the client can be the destination. The caller checked
+- * the handle's access. */
++/* VMMate K5.7 (engine patch arm64ec/0016, crates/vmmate-nt/src/xproc.rs): sends `target`'s task control
++ * port to `client`'s receive right `name`: a send-once right made from the client's own receive right
++ * through its task port, so only the client can be the destination. The caller checked the handle's
++ * access. Only the control port is ever sent (K5.8; K5.9 dropped the read-port leftovers): a task's
++ * read port is an immovable right, its send raises EXC_GUARD ILLEGAL_MOVE. */
+ int vmm_send_task_port( struct process *client, unsigned int name, struct process *target, int write,
+                         obj_handle_t handle )
+ {
+@@ -571,7 +572,7 @@
+         unsigned int                pad;
+     } msg;
+     mach_port_t task = get_process_port( target ), client_task = get_process_port( client );
+-    mach_port_t dest = MACH_PORT_NULL, send;
++    mach_port_t dest = MACH_PORT_NULL;
+     mach_msg_type_name_t type;
+     kern_return_t kr;
+ 
+@@ -580,16 +581,13 @@
+         set_error( STATUS_ACCESS_DENIED );
+         return 0;
+     }
+-    /* only the control port (K5.8): a task's read port is immovable, its send raises EXC_GUARD */
+     if (!write)
+     {
+         set_error( STATUS_NOT_SUPPORTED );
+         return 0;
+     }
+-    send = task;
+     if (mach_port_extract_right( client_task, name, MACH_MSG_TYPE_MAKE_SEND_ONCE, &dest, &type ) != KERN_SUCCESS)
+     {
+-        if (send != task) mach_port_deallocate( mach_task_self(), send );
+         set_error( STATUS_INVALID_PARAMETER );
+         return 0;
+     }
+@@ -599,11 +597,12 @@
+     msg.header.msgh_remote_port = dest;
+     msg.header.msgh_id = 0x766d6d54;  /* "vmmT" */
+     msg.body.msgh_descriptor_count = 1;
+-    msg.port.name = send;
+-    msg.port.disposition = send == task ? MACH_MSG_TYPE_COPY_SEND : MACH_MSG_TYPE_MOVE_SEND;
++    /* a copy of the server's own send right to the task (it keeps its reference) */
++    msg.port.name = task;
++    msg.port.disposition = MACH_MSG_TYPE_COPY_SEND;
+     msg.port.type = MACH_MSG_PORT_DESCRIPTOR;
+     msg.handle = handle;
+-    msg.write = !!write;
++    msg.write = 1;
+     msg.unix_pid = target->unix_pid;
+     /* a send-once right ignores the queue limit: no wait */
+     kr = mach_msg( &msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(msg), 0, MACH_PORT_NULL, 0,
+@@ -611,7 +610,6 @@
+     if (kr != MACH_MSG_SUCCESS)
+     {
+         mach_port_deallocate( mach_task_self(), dest );
+-        if (send != task) mach_port_deallocate( mach_task_self(), send );
+         set_error( STATUS_UNSUCCESSFUL );
+         return 0;
+     }
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -6744,7 +6744,19 @@
+     const ULONG write = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+     wine_emulator_protect_hook hook = __atomic_load_n( &emulator_protect_hook, __ATOMIC_ACQUIRE );
+ 
+-    if (!hook || (new_prot & VMM_PROT_RETRY)) return;
++    /* VMMate K5.9: vmm_write_retry's re-applied protection leaves a page the emulator still counts
++     * as write-protected writable (its slot stays PROTECTED and a retranslation does not protect it
++     * again): from now on no remote write into this process may skip the code check. The code word
++     * (PEB 0x34c, see vmm_code_word_clean) goes off VMM_CODE_CLEAN for good (0x10000 added once; an
++     * emulator that attaches later finds it non-zero and leaves it). */
++    if (new_prot & VMM_PROT_RETRY)
++    {
++        static int tainted;
++        if (peb && !__atomic_exchange_n( &tainted, 1, __ATOMIC_SEQ_CST ))
++            __atomic_fetch_add( (LONG *)((char *)peb + 0x34c), 0x10000, __ATOMIC_SEQ_CST );
++        return;
++    }
++    if (!hook) return;
+     if ((new_prot & exec) && !(new_prot & write) && !(new_prot & PAGE_GUARD)) return;
+     hook( addr, size, old_prot, new_prot );
+ }
+@@ -8513,9 +8525,50 @@
+         p = (const char *)info.BaseAddress + info.RegionSize;
+     }
+     return FALSE;
++}
++
++/* VMMate K5.9 (engine lane patch, docs/designs/k5-sections.md §21.9, crates/vmmate-nt/src/xproc.rs
++ * vmm_xp_code_word): after a write into another process that fully succeeded on its first try, the
++ * target's PEB word (SpareUlongs[2], 0x34c) says whether any page with live x86 translations could
++ * have taken it: its emulator (vmmate_x86 jit/codeword.rs) keeps it VMM_CODE_CLEAN while every
++ * such page is write-protected (a write there fails and takes vmm_write_retry and the notice) and
++ * no invalidation of another process's protection change is still queued; a process that runs no
++ * x86 code has it clean from its start (vmm_code_word_init). 1: skip vmm_is_code and the notice;
++ * 2: verify mode (check anyway and report); 0: check. */
++static int vmm_code_word_clean( HANDLE process )
++{
++    PROCESS_BASIC_INFORMATION pbi;
++    uint64_t peb64 = 0;
++    uint16_t machine;
++
++    if (!(vmm_sec_features() & VMM_SEC_XP_CODE)) return 0;
++    if (!vmm_xp_info_get( (ULONG_PTR)process, &peb64, &machine ))
++    {
++        /* once per handle with xproc_info (process.c keeps the answer) */
++        if (NtQueryInformationProcess( process, ProcessBasicInformation, &pbi, sizeof(pbi), NULL )) return 0;
++        peb64 = (ULONG_PTR)pbi.PebBaseAddress;
++    }
++    return vmm_xp_code_word( (ULONG_PTR)process, peb64 );
+ }
+ #endif
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++/* VMMate K5.9: the code word of this process's PEB (see vmm_code_word_clean), for its x86 emulator
++ * (found with dlsym; it stores VMM_CODE_CLEAN at its init when it keeps the word) */
++DECLSPEC_EXPORT volatile LONG *vmm_peb_code_word(void)
++{
++    return peb ? (volatile LONG *)((char *)peb + 0x34c) : NULL;
++}
++
++/* VMMate K5.9: at process start (the main image known): a process that runs no x86 code has no
++ * translations, so writes into it never need the code check */
++void vmm_code_word_init(void)
++{
++    if (peb && !vmm_emulated_process())
++        __atomic_store_n( (LONG *)((char *)peb + 0x34c), (LONG)VMM_CODE_CLEAN, __ATOMIC_RELEASE );
++}
++#endif
++
+ NTSTATUS WINAPI NtWriteVirtualMemory( HANDLE process, void *addr, const void *buffer,
+                                       SIZE_T size, SIZE_T *bytes_written )
+ {
+@@ -8525,6 +8578,7 @@
+     {
+ #ifdef __aarch64__
+         SIZE_T total = size;
++        BOOL whole;
+ #endif
+         /* VMMate K5.7: through the task port in the process when it fully succeeds */
+         if (!vmm_xp_write_local( process, addr, buffer, size )) status = STATUS_SUCCESS;
+@@ -8549,11 +8603,23 @@
+         {
+             BOOL self = vmm_is_self( process );
+ 
++            /* VMMate K5.9: the first write took the whole range (no page refused it) */
++            whole = !status && size == total;
+             if (status == STATUS_PARTIAL_COPY)
+                 status = self ? vmm_write_self( addr, buffer, total, &size )
+                               : vmm_write_retry( process, addr, buffer, total, &size );
+-            if (!status && size && !self && vmm_is_code( process, addr, size ))
+-                vmm_remote_code_changed( process );
++            /* (K5.9: also after a retry that stopped partway: the bytes it wrote reach the emulator) */
++            if (size && !self && (!status || status == STATUS_PARTIAL_COPY))
++            {
++                int clean = whole ? vmm_code_word_clean( process ) : 0;
++
++                if (clean != 1)
++                {
++                    BOOL code = vmm_is_code( process, addr, size );
++                    if (clean == 2) vmm_xp_code_note( code );
++                    if (code) vmm_remote_code_changed( process );
++                }
++            }
+         }
+ #endif
+ 
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -2613,6 +2613,13 @@
+         }
+     }
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++    {
++        /* VMMate K5.9: the PEB's code word, clean in a process that runs no x86 code (virtual.c) */
++        extern void vmm_code_word_init(void);
++        vmm_code_word_init();
++    }
++#endif
+     server_init_process_done();
+ }
+ 

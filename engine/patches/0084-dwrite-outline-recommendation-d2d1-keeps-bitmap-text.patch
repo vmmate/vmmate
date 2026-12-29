@@ -1,0 +1,46 @@
+vmmate: dwrite's IDWriteFontFace::GetRecommendedRenderingMode recommends OUTLINE from 100 ppem
+again, as Windows does; CodeWeavers' workaround for d2d's outline glyph path (their bugs 14558 and
+14721, a CXHACK in dwrite that never recommended OUTLINE) moves into d2d1's draw_glyph_run, which
+turns an OUTLINE recommendation into the bitmap mode the measuring mode gives: exactly the mode the
+hack produced, so d2d's text rendering does not change. Apps calling dwrite directly get Windows'
+answer. Wine's dwrite:font tests 4,749 -> 0 failures (x86_64 and i386, 392,743 checks).
+
+--- a/dlls/dwrite/font.c
++++ b/dlls/dwrite/font.c
+@@ -1251,8 +1251,9 @@
+ 
+     ppem = emSize * ppdip;
+ 
+-    /* CXHACK: disable outline rendering mode to workaround d2d issue, see bug 14558, bug 14721 */
+-    if (0 && ppem >= RECOMMENDED_OUTLINE_AA_THRESHOLD) {
++    /* VMMate: the outline recommendation as Windows gives it; CodeWeavers' workaround for d2d's
++     * outline glyph path (their bugs 14558, 14721) is in d2d1's draw_glyph_run now. */
++    if (ppem >= RECOMMENDED_OUTLINE_AA_THRESHOLD) {
+         *mode = DWRITE_RENDERING_MODE_OUTLINE;
+         return S_OK;
+     }
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -1623,6 +1623,22 @@
+         {
+             ERR("Failed to get recommended rendering mode, hr %#lx.\n", hr);
+             rendering_mode = DWRITE_RENDERING_MODE_OUTLINE;
++        }
++        /* VMMate: CodeWeavers' workaround for d2d's outline glyph path (their bugs 14558 and
++         * 14721), moved here from dwrite's IDWriteFontFace::GetRecommendedRenderingMode, which
++         * now answers as Windows does: a recommended (not an explicitly requested) OUTLINE keeps
++         * the bitmap path with the mode the hack gave, the measuring mode's. */
++        else if (rendering_mode == DWRITE_RENDERING_MODE_OUTLINE
++                && IDWriteRenderingParams_GetRenderingMode(rendering_params) == DWRITE_RENDERING_MODE_DEFAULT)
++        {
++            if (measuring_mode == DWRITE_MEASURING_MODE_NATURAL)
++                rendering_mode = DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
++            else if (measuring_mode == DWRITE_MEASURING_MODE_GDI_CLASSIC)
++                rendering_mode = DWRITE_RENDERING_MODE_GDI_CLASSIC;
++            else if (measuring_mode == DWRITE_MEASURING_MODE_GDI_NATURAL)
++                rendering_mode = DWRITE_RENDERING_MODE_GDI_NATURAL;
++            else
++                rendering_mode = DWRITE_RENDERING_MODE_DEFAULT;
+         }
+     }
+ 

@@ -1,0 +1,592 @@
+K6e/K6f lane patch (docs/designs/k6-threads-signals.md §11 and §11.1;
+docs/compat/mac-crashes-20261030.md #1/#2): system APCs never run on top of host library code a SIGUSR1 interrupted,
+and a thread held that way still answers an injector before its resume.
+- The wineserver hands a system APC (another process mapping a view, allocating or freeing memory, duplicating a
+  handle in this one) to a thread in an interruptible wait or suspended, else it sends one SIGUSR1. Wine's
+  handler ran the APCs inside wait_suspend's SELECT_INTERRUPTIBLE select, on top of whatever the thread was doing:
+  inside a system call that can be free() (NtClose -> vmm_dir_unref), malloc() (a directory read) or snprintf()
+  (+syscall trace, the request log), and the APC's own malloc/snprintf took the same os_unfair_lock again: macOS
+  aborted the process ("Trying to recursively lock an os_unfair_lock", 17 reports 10-27..10-30).
+- susp_op_wait_syscall asks vmmate-nt (vmm_kapc_safe, crates/vmmate-nt/src/fault/kapc.rs) whether every
+  interrupted frame (pc, lr, the frame records up to the syscall frame) is in ntdll.so, libsystem_kernel or
+  libsystem_platform. If not, wait_suspend_no_kapc waits the suspension out (the context is still reported)
+  without SELECT_INTERRUPTIBLE and sets thread_data->vmm_kapc_pending (0x39c, a former padding word); the
+  syscall and unix-call dispatchers check it on the way out and run vmm_kapc_syscall_exit (a zero-timeout
+  interruptible select: the queued system APCs, outside any signal handler).
+- server/thread.c: a thread suspended in a wait without SELECT_INTERRUPTIBLE ("held") is not "in an APC wait";
+  queue_apc signals another thread first.
+- K6f: when only held threads are left (an injector on a process it suspended: VirtualAllocEx, CreateRemoteThread
+  before ResumeThread), queue_apc queues on a held thread without a signal and check_wait ends the hold with
+  VMM_STATUS_KAPC_ROLL (0x104); ntdll sets vmm_kapc_pending = 2, the thread finishes its system call and
+  vmm_kapc_syscall_exit waits the suspension out there (context reported, SELECT_INTERRUPTIBLE: the APCs run),
+  which is where Windows stops a thread inside a system call. The thread-specific path sends a held thread no
+  signal either (blocked until the resume); queueing ends the hold.
+- context_from_server_verify counts a span over its 2048-byte copy (vmm_context_skip_big; K6d review low).
+- K6h (review of K6e-K6g, design §11.2): vmm_kapc_safe is a deny list now (libsystem_malloc/c/info, libdyld, dyld,
+  libobjc; libsystem_pthread above anything but a trap). wait_suspend_no_kapc selects with VMM_SELECT_KAPC_DEFER:
+  the server marks the thread (vmm_kapc_defer) and moves its process-wide system APCs to another thread
+  (vmm_reroute_system_apcs; queue_apc skips marked threads); a marked thread back at an interruptible select takes
+  those left with other marked threads (vmm_take_deferred_apcs). A thread blocked in a unix library no longer
+  holds up a foreign VirtualAllocEx/CreateRemoteThread (tests/engine/kapcunix.c). A second deferral keeps
+  vmm_kapc_pending = 2 (roll). msync's get_shm_slow holds shm_addrs_lock with server signals blocked; its ulock
+  waits poll through vmm_kapc_wait_begin/end (K3's gates; a deferral after the poll is polled too,
+  and a SIGUSR1 between the poll and the trap runs the APCs in place).
+- K6k (review of K6e-K6j): patch 0090's dying-thread path (vmm_requeue_async_apcs) also requeues the process-wide
+  system APCs (vmm_is_process_apc): one parked on a deferring thread that dies goes to another thread instead of
+  being dropped (the injector's VirtualAllocEx got an empty result: NULL). APC_BREAK_PROCESS is no apc_type here
+  (DbgUiIssueRemoteBreakin creates a thread: APC_CREATE_THREAD). vmm_kapc_safe: libsystem_c/info frames defer only
+  outside a kernel trap, and in a trap means pc right after an svc #0x80 in libsystem_kernel; a frame pointer into
+  the kernel stack's guard bytes defers.
+- VMMATE_NT_KAPC=0 (or VMMATE_NT=0) restores Wine's behaviour (the decision says "safe" everywhere).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -126,6 +126,7 @@
+     int                       wait_fd[2];    /* fd for sleeping server requests */
+     int                       alert_fd;      /* inproc sync fd for user apc alerts */
+     BOOL                      allow_writes;  /* ThreadAllowWrites flags */
++    int                       vmm_kapc_pending; /* vmmate K6e: run system APCs when the syscall returns */
+     pthread_t                 pthread_id;    /* pthread thread id */
+     void                     *kernel_stack;  /* stack for thread startup and kernel syscalls */
+     struct list               entry;         /* entry in TEB list */
+@@ -141,6 +142,7 @@
+ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct ntdll_thread_data, syscall_table ) == 0x370 );
+ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct ntdll_thread_data, syscall_frame ) == 0x378 );
+ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct ntdll_thread_data, syscall_trace ) == 0x380 );
++C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct ntdll_thread_data, vmm_kapc_pending ) == 0x39c );  /* vmmate K6e: the dispatchers read it */
+ #else
+ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct ntdll_thread_data, syscall_table ) == 0x214 );
+ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct ntdll_thread_data, syscall_frame ) == 0x218 );
+@@ -320,6 +322,9 @@
+ extern void DECLSPEC_NORETURN abort_process( int status );
+ extern void DECLSPEC_NORETURN exit_process( int status );
+ extern void wait_suspend( CONTEXT *context );
++extern void wait_suspend_no_kapc( CONTEXT *context );  /* vmmate K6e (thread.c) */
++extern void vmm_kapc_syscall_exit(void);
++extern void vmm_kapc_poll(void);  /* vmmate K6f (thread.c) */
+ extern NTSTATUS send_debug_event( EXCEPTION_RECORD *rec, CONTEXT *context, BOOL first_chance, BOOL exception );
+ extern NTSTATUS set_thread_context( HANDLE handle, const void *context, BOOL *self, USHORT machine );
+ extern NTSTATUS get_thread_context( HANDLE handle, void *context, BOOL *self, USHORT machine );
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -1108,7 +1108,11 @@
+     size_t span = vmm_context_span( dst, machine );
+     NTSTATUS ret, rret = 0;
+ 
+-    if (span > sizeof(rust)) span = 0;
++    if (span > sizeof(rust))
++    {
++        vmm_context_skip_big( span, machine );  /* vmmate K6e: counted, no comparison */
++        span = 0;
++    }
+     if (span)
+     {
+         memcpy( rust, dst, span );
+@@ -1671,15 +1675,95 @@
+  *
+  * Wait until the thread is no longer suspended.
+  */
+-void wait_suspend( CONTEXT *context )
++static unsigned int wait_suspend_flags( CONTEXT *context, UINT flags )
+ {
+     int saved_errno = errno;
+     struct context_data server_contexts[2];
++    unsigned int ret;
+ 
+     contexts_to_server( server_contexts, context );
+     /* wait with 0 timeout, will only return once the thread is no longer suspended */
+-    server_select( NULL, 0, SELECT_INTERRUPTIBLE, 0, server_contexts, NULL );
++    ret = server_select( NULL, 0, flags, 0, server_contexts, NULL );
+     contexts_from_server( context, server_contexts );
++    errno = saved_errno;
++    return ret;
++}
++
++void wait_suspend( CONTEXT *context )
++{
++    wait_suspend_flags( context, SELECT_INTERRUPTIBLE );
++}
++
++/* vmmate K6e (fault::kapc): the SIGUSR1 handler interrupted host library code inside a system call (the
++ * allocator, snprintf, ...), where a system APC's own malloc or snprintf would take the same lock again.
++ * The suspension is waited out as above, but without SELECT_INTERRUPTIBLE: the server hands this wait no
++ * system APC and routes new ones to other threads (server/thread.c is_in_apc_wait). Those queued for this
++ * thread run in vmm_kapc_syscall_exit when the system call or unix call returns.
++ * vmmate K6f: when a system APC has no other thread to go to (an injector working on a process whose
++ * threads are all suspended: VirtualAllocEx, CreateRemoteThread before its ResumeThread), the server ends
++ * this wait with VMM_STATUS_KAPC_ROLL while the thread is still suspended: the thread runs on to the end of
++ * its system call and suspends there (vmm_kapc_syscall_exit), where it takes the APCs. Windows suspends a
++ * thread in a system call at the same point (the suspend APC runs on its way back to user mode). */
++#define VMM_STATUS_KAPC_ROLL 0x00000104
++/* vmmate K6h: this select defers; the server hands the process-wide system APCs queued for this thread to another
++ * thread and sends this one no new signal for them until its next interruptible select (server/thread.c
++ * vmm_reroute_system_apcs). A thread that defers on its way into a long unix-library wait (pthread_cond_wait in a
++ * driver, CFRunLoop, a socket poll) would otherwise sit on a foreign VirtualAllocEx or CreateRemoteThread until
++ * that wait ends. */
++#define VMM_SELECT_KAPC_DEFER 0x40000000
++void wait_suspend_no_kapc( CONTEXT *context )
++{
++    struct ntdll_thread_data *data = ntdll_get_thread_data();
++
++    vmm_kapc_set_poll( vmm_kapc_poll );  /* K6f: from the first deferral on, blocking waits run them */
++    /* K6h (review): a roll still to finish (2: suspend at the syscall exit) is not undone by a later deferral */
++    if (data->vmm_kapc_pending != 2) data->vmm_kapc_pending = 1;
++    if (wait_suspend_flags( context, VMM_SELECT_KAPC_DEFER ) == VMM_STATUS_KAPC_ROLL)
++        data->vmm_kapc_pending = 2;
++}
++
++/* vmmate K6f: a blocking wait (K3's kevent and address waits, msync's ulock waits) is a safe point too: a thread
++ * whose system APCs were deferred while it was on its way into a long wait (a frame outside the allowed images
++ * when the signal came, clock_gettime, a unix library) runs them before it blocks, instead of after the wait
++ * (debuggee_x64: the debugger's VirtualQueryEx waited for the debuggee's Sleep) */
++void vmm_kapc_poll(void)
++{
++    sigset_t cur;
++
++    if (!ntdll_get_thread_data()->vmm_kapc_pending) return;
++    /* not with server signals blocked: inside a signal handler (the SIGUSR1 handler sets the flag before its
++     * own wait) or an uninterrupted section (a lock an APC may take); the syscall exit runs them then */
++    pthread_sigmask( SIG_BLOCK, NULL, &cur );
++    if (sigismember( &cur, SIGUSR1 )) return;
++    vmm_kapc_syscall_exit();
++}
++
++/* vmmate K6e: called by __wine_syscall_dispatcher and __wine_unix_call_dispatcher on the way out when
++ * vmm_kapc_pending is set; outside any signal handler, so the APCs may allocate and lock.
++ * K6f: 2, a hold ended by an APC: the suspension (if still on) is waited out here, with the context
++ * reported and SELECT_INTERRUPTIBLE, as the SIGUSR1 handler would have */
++void vmm_kapc_syscall_exit(void)
++{
++    int saved_errno = errno;
++    int roll = ntdll_get_thread_data()->vmm_kapc_pending == 2;
++
++    ntdll_get_thread_data()->vmm_kapc_pending = 0;
++    if (roll)
++    {
++        CONTEXT context;
++        sigset_t old_set;
++
++        /* signals blocked as in the SIGUSR1 handler: a SIGUSR1 (a context request) inside this suspend wait
++         * would nest a second one, which the server refuses (INVALID_PARAMETER: it holds this wait's context)
++         * and whose reply read then takes this wait's wakeup (K6f: kapcstress hung so) */
++        pthread_sigmask( SIG_BLOCK, &server_block_set, &old_set );
++        context.ContextFlags = CONTEXT_FULL | CONTEXT_EXCEPTION_REQUEST;
++        NtGetContextThread( GetCurrentThread(), &context );
++        wait_suspend( &context );
++        NtSetContextThread( GetCurrentThread(), &context );
++        pthread_sigmask( SIG_SETMASK, &old_set, NULL );
++    }
++    else server_select( NULL, 0, SELECT_INTERRUPTIBLE, 0, NULL, NULL );
+     errno = saved_errno;
+ }
+ 
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1781,12 +1781,18 @@
+ static void susp_op_wait_syscall( void *p )
+ {
+     struct susp_cx *cx = p;
++    ucontext_t *uc = cx->sigcontext;
+     CONTEXT context;
++    BOOL kapc;
+ 
+     susp_end( cx, susp_begin( cx, VMM_SSTAGE_WAIT_SYSCALL ), 0 );
++    /* vmmate K6e (fault::kapc): system APCs only where the interrupted frames hold no host library lock */
++    kapc = vmm_kapc_safe( PC_sig(uc), LR_sig(uc), FP_sig(uc), (ULONG_PTR)ntdll_get_thread_data()->kernel_stack,
++                          (ULONG_PTR)get_syscall_frame() );
+     context.ContextFlags = CONTEXT_FULL | CONTEXT_EXCEPTION_REQUEST;
+     NtGetContextThread( GetCurrentThread(), &context );
+-    wait_suspend( &context );
++    if (kapc) wait_suspend( &context );
++    else wait_suspend_no_kapc( &context );
+     NtSetContextThread( GetCurrentThread(), &context );
+ }
+ 
+@@ -2300,6 +2306,15 @@
+                    "blr x23\n\t"
+                    "mov sp, x22\n"
+                    __ASM_CFI_CFA_IS_AT2(sp, 0x98, 0x02) /* frame->syscall_cfa */
++                   /* vmmate K6e: system APCs a SIGUSR1 left for the return (thread_data->vmm_kapc_pending) */
++                   __ASM_LOCAL_LABEL("vmm_kapc_check") ":\n\t"
++#ifdef __APPLE__
++                   LOAD_TEB("x16")
++                   "ldr w16, [x16, #0x39c]\n\t"
++#else
++                   "ldr w16, [x18, #0x39c]\n\t"
++#endif
++                   "cbnz w16, " __ASM_LOCAL_LABEL("vmm_kapc_syscall") "\n"
+                    __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_return") ":\n\t"
+                    "ldr w16, [sp, #0x10c]\n\t"  /* frame->restore_flags */
+                    "tbz x16, #1, 2f\n\t"        /* CONTEXT_INTEGER */
+@@ -2376,7 +2391,13 @@
+                    "mov x1, x21\n\t"            /* retval */
+                    "bl " __ASM_NAME("trace_sysret") "\n\t"
+                    "mov x0, x21\n\t"            /* retval */
+-                   "b " __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_return") "\n"
++                   "b " __ASM_LOCAL_LABEL("vmm_kapc_check") "\n"
++
++                   __ASM_LOCAL_LABEL("vmm_kapc_syscall") ":\n\t"
++                   "mov x21, x0\n\t"            /* retval (x21 is restored from the frame) */
++                   "bl " __ASM_NAME("vmm_kapc_syscall_exit") "\n\t"
++                   "mov x0, x21\n\t"
++                   "b " __ASM_LOCAL_LABEL("vmm_kapc_check") "\n"  /* a SIGUSR1 during the call may have set it again */
+ 
+                    __ASM_LOCAL_LABEL("bad_syscall") ":\n\t"
+                    "mov x0, #0xc0000000\n\t"    /* STATUS_INVALID_SYSTEM_SERVICE */
+@@ -2439,7 +2460,22 @@
+                    "ldr x16, [x0, x1, lsl 3]\n\t"
+                    "mov x0, x2\n\t"             /* args */
+                    "blr x16\n\t"
+-                   "ldr w16, [sp, #0x10c]\n\t"  /* frame->restore_flags */
++                   __ASM_CFI_CFA_IS_AT2(sp, 0x98, 0x02) /* frame->syscall_cfa (sp == x19, which is used below) */
++                   /* vmmate K6e: system APCs a SIGUSR1 left for the return (thread_data->vmm_kapc_pending);
++                    * x19 holds the result, it is restored from the frame below */
++                   "2:\t"
++#ifdef __APPLE__
++                   LOAD_TEB("x16")
++                   "ldr w16, [x16, #0x39c]\n\t"
++#else
++                   "ldr w16, [x18, #0x39c]\n\t"
++#endif
++                   "cbz w16, 1f\n\t"
++                   "mov x19, x0\n\t"
++                   "bl " __ASM_NAME("vmm_kapc_syscall_exit") "\n\t"
++                   "mov x0, x19\n\t"
++                   "b 2b\n"
++                   "1:\tldr w16, [sp, #0x10c]\n\t"  /* frame->restore_flags */
+                    "cbnz w16, " __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_return") "\n\t"
+                    __ASM_CFI_CFA_IS_AT2(sp, 0x98, 0x02) /* frame->syscall_cfa */
+                    "ldp x18, x19, [sp, #0x90]\n\t"
+--- a/dlls/ntdll/unix/msync.c
++++ b/dlls/ntdll/unix/msync.c
+@@ -108,9 +108,12 @@
+ {
+     int ret, err;
++    size_t kapc;
+ 
+     vmm_idle_enter();
++    kapc = vmm_kapc_wait_begin();  /* vmmate K6f: deferred system APCs before the thread blocks */
+     ret = ulock_wait_raw( operation, addr, value, timeout_ns );
+     err = errno;
++    vmm_kapc_wait_end( kapc );
+     vmm_idle_leave();
+     errno = err;
+     return ret;
+@@ -532,8 +535,13 @@
+ {
+     int entry  = (idx * 16) / pagesize;
+     int offset = (idx * 16) % pagesize;
+-    void *ret;
++    void *ret = NULL;
++    sigset_t sigset;
+ 
++    /* vmmate K6h: server signals blocked while the lock is held (mmap, a server request): a system APC that the
++     * SIGUSR1 handler ran on top of this section would take the lock again ("Trying to recursively lock an
++     * os_unfair_lock"); the signal is taken when the lock is released */
++    pthread_sigmask( SIG_BLOCK, &server_block_set, &sigset );
+     os_unfair_lock_lock( &shm_addrs_lock );
+ 
+     /* VMMate: patch 0069. One slot per page of the 28-bit index space, mapped once (untouched slots cost
+@@ -547,8 +555,7 @@
+         if (table == MAP_FAILED)
+         {
+             ERR( "Failed to map the shm page table.\n" );
+-            os_unfair_lock_unlock( &shm_addrs_lock );
+-            return NULL;
++            goto done;
+         }
+         shm_addrs = table;
+         __atomic_store_n( &shm_addrs_size, size, __ATOMIC_RELEASE );
+@@ -556,8 +563,7 @@
+     if (entry >= shm_addrs_size)
+     {
+         ERR( "shm index %u out of range.\n", idx );
+-        os_unfair_lock_unlock( &shm_addrs_lock );
+-        return NULL;
++        goto done;
+     }
+ 
+     if (!shm_addrs[entry])
+@@ -574,8 +580,9 @@
+ 
+     ret = (void *)((unsigned long)shm_addrs[entry] + offset);
+ 
++done:
+     os_unfair_lock_unlock( &shm_addrs_lock );
+-
++    pthread_sigmask( SIG_SETMASK, &sigset, NULL );
+     return ret;
+ }
+ 
+--- a/server/thread.h
++++ b/server/thread.h
+@@ -81,6 +81,7 @@
+     int                    unix_tid;      /* Unix tid of client */
+     struct context        *context;       /* current context */
+     client_ptr_t           suspend_cookie;/* wait cookie of suspending select */
++    int                    vmm_kapc_defer;/* vmmate K6h: deferred system APCs (thread.c vmm_reroute_system_apcs) */
+     client_ptr_t           teb;           /* TEB address (in client address space) */
+     client_ptr_t           entry_point;   /* entry point (in client address space) */
+     affinity_t             affinity;      /* affinity mask */
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -429,6 +429,7 @@
+     thread->entry_point     = 0;
+     thread->system_regs     = 0;
+     thread->queue           = NULL;
++    thread->vmm_kapc_defer  = 0;  /* vmmate K6h */
+     thread->wait            = NULL;
+     thread->error           = 0;
+     thread->req_data        = NULL;
+@@ -1183,6 +1184,9 @@
+     return ret;
+ }
+ 
++/* vmmate K6f: the status that ends a K6e hold (ntdll/unix/thread.c wait_suspend_no_kapc) */
++#define VMM_STATUS_KAPC_ROLL 0x00000104
++
+ /* check if the thread waiting condition is satisfied */
+ static int check_wait( struct thread *thread )
+ {
+@@ -1194,6 +1198,11 @@
+ 
+     if ((wait->flags & SELECT_INTERRUPTIBLE) && !list_empty( &thread->system_apc ))
+         return STATUS_KERNEL_APC;
++    /* vmmate K6f: a thread held suspended without system APCs (ntdll's wait_suspend_no_kapc) that has one
++     * queued now (no other thread could take it): end the hold, the thread runs on to the end of its system
++     * call and suspends there, where it takes the APCs (an injector waits on them before it resumes) */
++    if (!(wait->flags & SELECT_INTERRUPTIBLE) && is_thread_suspended( thread ) && !list_empty( &thread->system_apc ))
++        return VMM_STATUS_KAPC_ROLL;
+ 
+     /* Suspended threads may not acquire locks, but they can run system APCs */
+     if (is_thread_suspended( thread )) return -1;
+@@ -1444,9 +1453,23 @@
+ /* check if thread is currently waiting for a (system) apc */
+ static inline int is_in_apc_wait( struct thread *thread )
+ {
++    /* vmmate K6e: a suspended thread whose wait is not interruptible runs no system APC before it is resumed
++     * (ntdll's SIGUSR1 handler waits that way when it interrupted host library code, wait_suspend_no_kapc) */
++    if (thread->wait && !(thread->wait->flags & SELECT_INTERRUPTIBLE)) return 0;
+     return (is_thread_suspended( thread ) || (thread->wait && (thread->wait->flags & SELECT_INTERRUPTIBLE)));
+ }
+ 
++/* vmmate K6e: suspended in such a wait: a signal reaches it only after it is resumed */
++static inline int is_in_kapc_hold( struct thread *thread )
++{
++    return thread->wait && !(thread->wait->flags & SELECT_INTERRUPTIBLE) && is_thread_suspended( thread );
++}
++
++/* vmmate K6h: the select flag of a deferring suspend wait (ntdll/unix/thread.c wait_suspend_no_kapc) */
++#define VMM_SELECT_KAPC_DEFER 0x40000000
++/* vmmate K6h: the thread whose system APCs vmm_reroute_system_apcs is moving (NULL otherwise) */
++static struct thread *vmm_rerouting;
++
+ /* queue an existing APC to a given thread */
+ static int queue_apc( struct process *process, struct thread *thread, struct thread_apc *apc )
+ {
+@@ -1463,6 +1486,8 @@
+         LIST_FOR_EACH_ENTRY( candidate, &process->thread_list, struct thread, proc_entry )
+         {
+             if (candidate->state == TERMINATED) continue;
++            /* vmmate K6h: a deferring thread only in an interruptible wait (that select clears the mark) */
++            if (candidate->vmm_kapc_defer && !candidate->wait) continue;
+             if (is_in_apc_wait( candidate ))
+             {
+                 thread = candidate;
+@@ -1471,17 +1496,50 @@
+         }
+         if (!thread)
+         {
+-            /* then use the first one that accepts a signal */
++            /* then use the first one that accepts a signal (vmmate K6e: preferably one that is not held
++             * suspended without system APCs, which would answer only after its resume; K6h: nor one that
++             * deferred them and has not been back to a safe point since) */
+             LIST_FOR_EACH_ENTRY( candidate, &process->thread_list, struct thread, proc_entry )
+             {
+                 if (candidate->state == TERMINATED) continue;  /* VMMate: patch 0090, a dying thread */
++                if (is_in_kapc_hold( candidate )) continue;
++                if (candidate->vmm_kapc_defer) continue;
+                 if (send_thread_signal( candidate, SIGUSR1 ))
++                {
++                    thread = candidate;
++                    break;
++                }
++            }
++        }
++        if (!thread)
++        {
++            /* vmmate K6f: only held threads left: no signal (it would wait for the resume); queued below, the
++             * APC ends the hold (check_wait VMM_STATUS_KAPC_ROLL) */
++            LIST_FOR_EACH_ENTRY( candidate, &process->thread_list, struct thread, proc_entry )
++            {
++                if (candidate->state == TERMINATED) continue;
++                if (is_in_kapc_hold( candidate ))
+                 {
+                     thread = candidate;
+                     break;
+                 }
+             }
+         }
++        if (!thread)
++        {
++            /* vmmate K6h: only deferring threads left. Rerouting: they stay with the thread that just deferred
++             * (no signal: it would only come back here), which runs them at its syscall exit or before its next
++             * blocking wait. Otherwise the first one, signalled (it may be at a safe point by now). Whichever
++             * deferring thread gets to an interruptible select first takes them (vmm_take_deferred_apcs). */
++            if (vmm_rerouting && vmm_rerouting->process == process) thread = vmm_rerouting;
++            else LIST_FOR_EACH_ENTRY( candidate, &process->thread_list, struct thread, proc_entry )
++            {
++                if (candidate->state == TERMINATED || !candidate->vmm_kapc_defer) continue;
++                if (list_empty( &candidate->system_apc )) send_thread_signal( candidate, SIGUSR1 );
++                thread = candidate;
++                break;
++            }
++        }
+         if (!thread) return 0;  /* nothing found */
+         if (!(queue = get_apc_queue( thread, apc->call.type ))) return 1;
+     }
+@@ -1490,7 +1548,8 @@
+         if (thread->state == TERMINATED) return 0;
+         if (!(queue = get_apc_queue( thread, apc->call.type ))) return 1;
+         /* send signal for system APCs if needed */
+-        if (queue == &thread->system_apc && list_empty( queue ) && !is_in_apc_wait( thread ))
++        if (queue == &thread->system_apc && list_empty( queue ) && !is_in_apc_wait( thread )
++            && !is_in_kapc_hold( thread ))  /* vmmate K6f: the APC ends the hold below (check_wait) */
+         {
+             if (!send_thread_signal( thread, SIGUSR1 ))
+             {
+@@ -1519,6 +1578,32 @@
+     }
+ 
+     return 1;
++}
++
++/* vmmate K6h: the system APC types another process queues on this one as a whole (DECL_HANDLER(queue_apc)): any
++ * thread of the process may run them. (K6k: APC_BREAK_PROCESS is no apc_type in this tree, only a stale
++ * apc_result member: DbgUiIssueRemoteBreakin creates a thread, APC_CREATE_THREAD.) */
++static int vmm_is_process_apc( enum apc_type type )
++{
++    switch (type)
++    {
++    case APC_VIRTUAL_ALLOC:
++    case APC_VIRTUAL_ALLOC_EX:
++    case APC_VIRTUAL_FREE:
++    case APC_VIRTUAL_QUERY:
++    case APC_VIRTUAL_PROTECT:
++    case APC_VIRTUAL_FLUSH:
++    case APC_VIRTUAL_LOCK:
++    case APC_VIRTUAL_UNLOCK:
++    case APC_UNMAP_VIEW:
++    case APC_MAP_VIEW:
++    case APC_MAP_VIEW_EX:
++    case APC_CREATE_THREAD:
++    case APC_DUP_HANDLE:
++        return 1;
++    default:
++        return 0;
++    }
+ }
+ 
+ /* VMMate: patch 0090. A thread that dies with an I/O completion APC still queued (APC_ASYNC_IO:
+@@ -1526,7 +1611,7 @@
+  * the async with STATUS_ALERTED: a background send (a non-blocking socket's queued remainder, which
+  * Windows keeps sending after the thread is gone) lost its data, and the deferred shutdown went out
+  * early. Such APCs go to another thread of the process instead, as an APC queued after the thread's
+- * death already does (queue_apc). */
++ * death already does (queue_apc). vmmate K6k: the process-wide system APCs too. */
+ static void vmm_requeue_async_apcs( struct thread *thread )
+ {
+     struct thread_apc *apc, *next;
+@@ -1536,7 +1621,10 @@
+     /* take them off the dying thread's queue first: requeueing walks no list it changes */
+     LIST_FOR_EACH_ENTRY_SAFE( apc, next, &thread->system_apc, struct thread_apc, entry )
+     {
+-        if (apc->call.type != APC_ASYNC_IO || !apc->owner) continue;
++        /* vmmate K6k: and the process-wide system APCs (a foreign VirtualAllocEx, MapViewOfSection,
++         * CreateRemoteThread): left on a thread that deferred them (vmm_reroute_system_apcs: no other
++         * thread could take them) or queued just before its exit, they would be dropped with it */
++        if (!(apc->call.type == APC_ASYNC_IO && apc->owner) && !vmm_is_process_apc( apc->call.type )) continue;
+         list_remove( &apc->entry );
+         list_add_tail( &moving, &apc->entry );
+     }
+@@ -1552,6 +1640,61 @@
+     }
+ }
+ 
++/* vmmate K6h (review of K6e-K6g): a thread whose SIGUSR1 handler deferred its system APCs (ntdll's
++ * wait_suspend_no_kapc: host library code under the signal) and that is not suspended goes straight back to what
++ * it was doing, which can be a long unix-library wait (pthread_cond_wait in an audio or HID driver, a CFRunLoop,
++ * a Metal present): the APCs queued on it waited for that wait's end, and so did the foreign VirtualAllocEx,
++ * MapViewOfSection or CreateRemoteThread that queued them. The deferring select marks the thread (no system APC
++ * is routed to it until its next interruptible select, which runs them) and moves the process-wide ones it holds
++ * to another thread. With no other thread they come back to it, without a signal. */
++static void vmm_reroute_system_apcs( struct thread *thread )
++{
++    struct thread_apc *apc, *next;
++    struct list moving = LIST_INIT( moving );
++
++    thread->vmm_kapc_defer = 1;
++    if (!thread->process) return;
++    LIST_FOR_EACH_ENTRY_SAFE( apc, next, &thread->system_apc, struct thread_apc, entry )
++    {
++        if (!vmm_is_process_apc( apc->call.type )) continue;
++        list_remove( &apc->entry );
++        list_add_tail( &moving, &apc->entry );
++    }
++    vmm_rerouting = thread;
++    LIST_FOR_EACH_ENTRY_SAFE( apc, next, &moving, struct thread_apc, entry )
++    {
++        list_remove( &apc->entry );
++        if (!queue_apc( thread->process, NULL, apc ))
++        {
++            apc->executed = 1;  /* not reached: this thread itself is a candidate */
++            signal_sync( apc->sync );
++        }
++        release_object( apc );  /* the queue's reference (queue_apc took its own) */
++    }
++    vmm_rerouting = NULL;
++}
++
++/* vmmate K6h: a deferring thread back at a safe point (an interruptible select: its syscall exit, a blocking wait)
++ * takes the process-wide system APCs that were left with other deferring threads (queue_apc's last resort: every
++ * thread was deferring); one of those may be blocked in a unix library for good */
++static void vmm_take_deferred_apcs( struct thread *thread )
++{
++    struct thread *other;
++    struct thread_apc *apc, *next;
++
++    if (!thread->process) return;
++    LIST_FOR_EACH_ENTRY( other, &thread->process->thread_list, struct thread, proc_entry )
++    {
++        if (other == thread || !other->vmm_kapc_defer) continue;
++        LIST_FOR_EACH_ENTRY_SAFE( apc, next, &other->system_apc, struct thread_apc, entry )
++        {
++            if (!vmm_is_process_apc( apc->call.type )) continue;
++            list_remove( &apc->entry );
++            list_add_tail( &thread->system_apc, &apc->entry );  /* the queue's reference moves with it */
++        }
++    }
++}
++
+ /* queue an async procedure call */
+ int thread_queue_apc( struct process *process, struct thread *thread, struct object *owner, const union apc_call *call_data )
+ {
+@@ -2087,7 +2230,16 @@
+         release_object( apc );
+     }
+ 
+-    reply->signaled = select_on( &select_op, op_size, req->cookie, req->flags, req->timeout );
++    /* vmmate K6h: an interruptible select runs the thread's system APCs; a deferring one (ntdll
++     * wait_suspend_no_kapc) hands them to other threads */
++    if (req->flags & SELECT_INTERRUPTIBLE)
++    {
++        if (current->vmm_kapc_defer) vmm_take_deferred_apcs( current );
++        current->vmm_kapc_defer = 0;
++    }
++    else if (req->flags & VMM_SELECT_KAPC_DEFER) vmm_reroute_system_apcs( current );
++
++    reply->signaled = select_on( &select_op, op_size, req->cookie, req->flags & ~VMM_SELECT_KAPC_DEFER, req->timeout );
+ 
+     if (get_error() == STATUS_USER_APC && get_reply_max_size() >= sizeof(union apc_call))
+     {

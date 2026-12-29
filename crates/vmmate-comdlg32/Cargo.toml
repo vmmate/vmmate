@@ -1,0 +1,28 @@
+[package]
+name = "vmmate-comdlg32"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's comdlg32.dll (docs/designs/file-dialogs.md): GetOpenFileName, GetSaveFileName and the file dialog COM classes through the Mac panel; hooks, templates and everything else go to Wine's comdlg32 (comdlg32_wine.dll)"
+publish = false
+
+[lib]
+name = "vmmate_comdlg32"
+# rlib for the host tests; the DLL is built per face by scripts/build-module.py comdlg32
+crate-type = ["rlib"]
+
+[dependencies]
+vmmate-modrt = { path = "../vmmate-modrt" }
+vmmate-filewire = { path = "../vmmate-filewire" }
+
+[package.metadata.vmmate-module]
+module = "comdlg32"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "Talks to Wine's IFileDialog object only through public COM vtable slots (src/com.rs:197-218) and Wine's exports by name (com.rs:960); deps vmmate-modrt (own-shared, LGPL-2.1-or-later) and vmmate-filewire (own)."

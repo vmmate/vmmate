@@ -1,0 +1,7 @@
+The *.dxbc files in this directory are shader bytecode arrays copied byte for byte from
+Wine's Direct3D 11 conformance tests, dlls/d3d11/tests/d3d11.c (https://www.winehq.org,
+the copy in the CrossOver 26.3 source drop), copyright the Wine project authors as listed
+in that file's header. They are licensed under the GNU Lesser General Public License,
+version 2.1 or (at your option) any later version; the licence text is in
+crates/vmmate-ndll-wine/LICENSE. They are test data: only the tests of vmmate-dxbc and
+vmmate-gpu (tests/dxbc_tessellation.rs) read them at run time; no binary links or embeds them.

@@ -1,0 +1,110 @@
+From: vmmate <noreply@anthropic.com>
+Subject: [PATCH] d2d1: DC render target starts from the DC's bits on the device context's BeginDraw too
+
+Lane patch 0011 (after 0010; lead renumbers). Wine's d2d1 bug, independent of vmmate: the DC render target
+copied the bound DC's bits into its surface only in its own ID2D1DCRenderTarget::BeginDraw. An app that draws
+through the ID2D1DeviceContext it gets with QueryInterface (Paint.NET 5.1's toolbar labels: WinForms copies the
+toolstrip background into the item DC, Paint.NET binds a GDI_COMPATIBLE DC target to the label rect and draws
+the text without Clear) started from an empty surface, and the present BitBlt wrote a black box over the
+background. Native D2D starts the target from the DC on either interface. The copy moves to a new optional
+d2d_device_context_ops hook that the inner device context's outermost BeginDraw calls, only while the target is
+still the bitmap BindDC made (an app may SetTarget the device context elsewhere).
+Regression check: vmmate-fixture --d2d-rt (dc_render_target_offset, passes without Clear).
+Licence: LGPL-2.1-or-later (Wine's d2d1; the patch is Wine code).
+---
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -141,9 +141,14 @@
+     struct d2d_vec4 transform_rty;
+ };
+ 
++struct d2d_device_context;
++
+ struct d2d_device_context_ops
+ {
+     HRESULT (*device_context_present)(IUnknown *outer_unknown);
++    /* Optional. Called by the outermost BeginDraw on the inner device context, so an app that draws through
++     * the ID2D1DeviceContext of a DC render target (QueryInterface) gets the DC's bits as well. */
++    void (*device_context_begin_draw)(IUnknown *outer_unknown, struct d2d_device_context *context);
+ };
+ 
+ enum d2d_device_context_sampler_limits
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -2091,6 +2091,9 @@
+ 
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+         d2d_command_list_begin_draw(context->target.command_list, context);
++    else if (!context->drawing && context->ops && context->ops->device_context_begin_draw)
++        /* a nested BeginDraw keeps what was drawn since the first one */
++        context->ops->device_context_begin_draw(context->outer_unknown, context);
+ 
+     memset(&context->error, 0, sizeof(context->error));
+     context->drawing = TRUE;
+--- a/dlls/d2d1/dc_render_target.c
++++ b/dlls/d2d1/dc_render_target.c
+@@ -583,24 +583,45 @@
+     ID2D1RenderTarget_Clear(render_target->dxgi_target, color);
+ }
+ 
+-static void STDMETHODCALLTYPE d2d_dc_render_target_BeginDraw(ID2D1DCRenderTarget *iface)
++/* The target starts from the bound DC's bits, whichever interface BeginDraw comes through: the DC
++ * render target itself or the ID2D1DeviceContext an app gets from it with QueryInterface (Paint.NET 5
++ * draws its toolbar labels that way over the toolstrip background WinForms copied into the DC). */
++static void d2d_dc_render_target_begin_draw(IUnknown *outer_unknown, struct d2d_device_context *context)
+ {
+-    struct d2d_dc_render_target *render_target = impl_from_ID2D1DCRenderTarget(iface);
++    struct d2d_dc_render_target *render_target = impl_from_IUnknown(outer_unknown);
+     const RECT *dst_rect = &render_target->dst_rect;
++    IDXGISurface1 *surface;
++    BOOL ours;
+     HDC hdc;
+-
+-    TRACE("iface %p.\n", iface);
+ 
+-    if (render_target->dxgi_surface)
++    if (!render_target->dxgi_surface || !render_target->hdc)
++        return;
++    /* only while the target is still the bitmap BindDC made: an app may SetTarget the device context to
++     * another image (compared by DXGI surface, which this render target holds a reference to) */
++    if (context->target.type != D2D_TARGET_BITMAP || !context->target.bitmap->resource)
++        return;
++    if (FAILED(ID3D11Resource_QueryInterface(context->target.bitmap->resource, &IID_IDXGISurface1, (void **)&surface)))
++        return;
++    ours = surface == render_target->dxgi_surface;
++    IDXGISurface1_Release(surface);
++    if (!ours)
++        return;
++
++    if (SUCCEEDED(IDXGISurface1_GetDC(render_target->dxgi_surface, TRUE, &hdc)))
+     {
+-        if (SUCCEEDED(IDXGISurface1_GetDC(render_target->dxgi_surface, TRUE, &hdc)))
+-        {
+-            BitBlt(hdc, 0, 0, dst_rect->right - dst_rect->left, dst_rect->bottom - dst_rect->top,
+-                    render_target->hdc, dst_rect->left, dst_rect->top, SRCCOPY);
+-            IDXGISurface1_ReleaseDC(render_target->dxgi_surface, NULL);
+-        }
++        BitBlt(hdc, 0, 0, dst_rect->right - dst_rect->left, dst_rect->bottom - dst_rect->top,
++                render_target->hdc, dst_rect->left, dst_rect->top, SRCCOPY);
++        IDXGISurface1_ReleaseDC(render_target->dxgi_surface, NULL);
+     }
++}
++
++static void STDMETHODCALLTYPE d2d_dc_render_target_BeginDraw(ID2D1DCRenderTarget *iface)
++{
++    struct d2d_dc_render_target *render_target = impl_from_ID2D1DCRenderTarget(iface);
++
++    TRACE("iface %p.\n", iface);
+ 
++    /* the inner BeginDraw calls d2d_dc_render_target_begin_draw() */
+     ID2D1RenderTarget_BeginDraw(render_target->dxgi_target);
+ }
+ 
+@@ -832,6 +853,7 @@
+ static const struct d2d_device_context_ops d2d_dc_render_target_ops =
+ {
+     d2d_dc_render_target_present,
++    d2d_dc_render_target_begin_draw,
+ };
+ 
+ HRESULT d2d_dc_render_target_init(struct d2d_dc_render_target *render_target, ID2D1Factory1 *factory,

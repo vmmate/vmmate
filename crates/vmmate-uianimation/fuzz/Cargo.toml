@@ -1,0 +1,32 @@
+# cargo-fuzz targets for vmmate-uianimation (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). The engine takes an app's doubles into curves,
+# storyboards and schedules; the DLL is panic=abort, so a panic or hang is the app's crash.
+#   cd crates/vmmate-uianimation/fuzz && cargo +nightly fuzz run -a uianim_engine -- -timeout=10
+# Target (body in ../tests/fuzz_bodies, also run on fixed seeds by `cargo test --test fuzz_bodies`):
+# uianim_engine (logic::Engine call sequences with com.rs's argument checks: variables, library
+# and interpolator transitions, key frames, loops, holds, schedule with the app's decisions,
+# update, conclude, finish, abandon, pause, shutdown; values stay inside their bounds, round
+# follows the rounding modes, the schedule and busy state stay consistent, update terminates).
+# The DLL ships x86_64 only (scripts/package.sh), so there is no i686 pass.
+[package]
+name = "vmmate-uianimation-fuzz"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-uianimation = { path = ".." }
+
+[workspace]
+
+[[bin]]
+name = "uianim_engine"
+path = "fuzz_targets/uianim_engine.rs"
+test = false
+doc = false
+bench = false

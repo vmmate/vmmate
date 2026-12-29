@@ -1,0 +1,485 @@
+vmmate: window writes predicted in the client (window manager phase 4b).
+
+A thread's set_window_pos (no Z-order change, or HWND_TOP / HWND_BOTTOM), set_window_info and
+init_window_info on its own windows are kept in patch 0050's batch with the reply the server
+would send, computed in process from the window records (crates/vmmate-server
+user_overlay.rs: the handlers' state changes and replies ported: rectangles, WS_VISIBLE,
+client paint flags, link_window's sibling order and WS_EX_TOPMOST, fix_window_ex_style /
+set_window_ex_style, ids, user data, unicode, extra bytes, the surface window through
+get_top_clipping_window and is_visible). Their effect goes into the thread's overlay
+(VMM_OVERLAY_SIZE bytes in the batch: up to 16 windows and 4 reordered children lists, each
+list tied to the children record it came from), which the thread's reads (window info, tree,
+lists, shape/surface/visible regions) apply over the records until the batch is sent; the
+overlay is emptied then. A prediction that fails leaves the overlay unchanged and the request
+goes to the server. Not predicted: other Z-order changes, a parent mirrored right to left,
+pixel-format or layered windows, a missing record, error cases, a full overlay.
+win32u marks these requests VMM_REQ_DEFER for its own thread's windows; the server accepts
+them anywhere in a batch. The wineserver also publishes a window's record when it is created,
+after set_window_info / init_window_info, its parent's children after set_window_pos and at
+creation, and a window's properties after set/remove_window_property, so the next prediction
+or read is answered in process.
+VMMATE_USERFAST_VERIFY=1 (batching off) predicts every such write, sends it and reports a
+reply the server does not give; VMMATE_USERFAST_VERIFY=2 keeps batching on and asks the
+server every read answered over kept writes after sending them. The stats line counts
+predictions (14 ops); the request log (VMMATE_HS_REQLOG) records each set_window_pos /
+set_window_info's arguments and each move not predicted ("X": handle, flags, paint, stage).
+Bridge; Rust destination: the window manager in vmmate-server (phase 4).
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -324,15 +324,15 @@
+  * (by request number: include/wine/server_protocol.h enum request), one line */
+ static int userfast_dump_line( char *line, int size )
+ {
+-    unsigned long long st[22] = { 0 };  /* patch 0053: + surface and visible regions */
++    unsigned long long st[28] = { 0 };  /* 0053: + surface and visible regions; 0054: + predictions */
+     int i, n = 0;
+ 
+     if (size < 400) return 0;
+-    vmm_userfast_stats( st, 22 );
++    vmm_userfast_stats( st, 28 );
+     n += snprintf( line + n, size - n, "userfast-stats pid=%04x hits=", (unsigned int)GetCurrentProcessId() );
+-    for (i = 0; i < 11; i++) n += snprintf( line + n, size - n, i ? ",%llu" : "%llu", st[i] );
++    for (i = 0; i < 14; i++) n += snprintf( line + n, size - n, i ? ",%llu" : "%llu", st[i] );
+     n += snprintf( line + n, size - n, " misses=" );
+-    for (i = 11; i < 22; i++) n += snprintf( line + n, size - n, i > 11 ? ",%llu" : "%llu", st[i] );
++    for (i = 14; i < 28; i++) n += snprintf( line + n, size - n, i > 14 ? ",%llu" : "%llu", st[i] );
+     n += snprintf( line + n, size - n, " verify_bad=%u batch=%u,%u,%u events=%u,%u,%u reqs", userfast_bad,
+                    vmm_batch_counts[0], vmm_batch_counts[1], vmm_batch_counts[2],
+                    vmm_ev_stats[0], vmm_ev_stats[1], vmm_ev_stats[2] );  /* patch 0051: recycled, kept, created */
+@@ -1003,7 +1003,7 @@
+  * (and traces, +userfast) any difference. Bridge; Rust destination: vmmate-server's client
+  * transport. */
+ static int userfast_state;  /* 0 not tried, 1 on, -1 off */
+-C_ASSERT( sizeof(struct vmm_user_call) == 208 );  /* user_reader.rs UserCall (patch 0053: + 24) */
++C_ASSERT( sizeof(struct vmm_user_call) == 296 );  /* user_reader.rs UserCall (0053: + 24, 0054: + 88) */
+ static int userfast_verify;
+ #define VMM_HOOK_LOCAL_FINISH 0x40000000
+ 
+@@ -1025,7 +1025,9 @@
+ 
+     if (env && !strcmp( env, "0" )) return userfast_state = -1;
+     env = getenv( "VMMATE_USERFAST_VERIFY" );
+-    userfast_verify = env && !strcmp( env, "1" );
++    /* 1: every answered read is asked on the server too; 2 (patch 0054): also with requests
++     * kept, flushing them first (checks the reads answered over the thread's overlay) */
++    userfast_verify = env && !strcmp( env, "1" ) ? 1 : env && !strcmp( env, "2" ) ? 2 : 0;
+     if (!dir && config_dir && !stat( config_dir, &st )) dir = init_server_dir( st.st_dev, st.st_ino );
+     if (!dir) return userfast_state = -1;
+     path = rw = NULL;
+@@ -1213,6 +1215,8 @@
+ }
+ 
+ static int vmm_batch_win_dirty(void);  /* patch 0050 */
++static void *vmm_batch_overlay(void);  /* patch 0054 */
++static void vmm_batch_flush_send(void);
+ 
+ static int userfast_call( struct __server_request_info *req, unsigned int *ret )
+ {
+@@ -1303,6 +1307,17 @@
+         c.handle = req->u.req.get_window_list_request.handle;
+         c.filter_tid = req->u.req.get_window_list_request.tid;
+         c.flags = req->u.req.get_window_list_request.children;
++        if (!c.handle)
++        {
++            /* patch 0054: the top-level windows of the thread's desktop: its desktop window is
++             * win32u's struct ntuser_thread_info top_window (offset 40 of Win32ClientInfo) */
++            const char *info = (const char *)NtCurrentTeb()->Win32ClientInfo;
++            unsigned int top;
++            memcpy( &top, info + 40, sizeof(top) );
++            if (!top) return 0;
++            c.handle = top;
++            c.size = 1;
++        }
+         break;
+     case REQ_get_window_region:
+         if (req->data_count) return 0;
+@@ -1317,11 +1332,14 @@
+         c.flags = req->u.req.get_visible_region_request.flags;
+         break;
+     }
++    c.overlay = vmm_batch_overlay();  /* patch 0054 */
+     if (userfast_verify)
+     {
+         orig = req->u.req;
+-        /* hook lookups may post out-of-context events: only side-effect-free reads are asked twice */
+-        if (code != REQ_start_hook_chain && code != REQ_get_hook_info) userfast_snap( req, &orig, &before );
++        /* hook lookups may post out-of-context events: only side-effect-free reads are asked twice;
++         * with requests kept (verify 2) the server is asked only after they are sent */
++        if (code != REQ_start_hook_chain && code != REQ_get_hook_info && !c.overlay)
++            userfast_snap( req, &orig, &before );
+     }
+     if (!vmm_userfast_call( &c ))
+     {
+@@ -1335,6 +1353,7 @@
+     if (code == REQ_start_hook_chain && c.local) vmm_chain_push( index, 1 );
+     if (userfast_verify)
+     {
++        if (c.overlay) vmm_batch_flush_send();  /* verify 2: the server gets the kept writes first */
+         userfast_check( req, &orig, index, &before );
+         free( before.data );
+         *ret = req->u.reply.reply_header.error;
+@@ -1388,8 +1407,10 @@
+     unsigned int count;
+     unsigned int used;
+     unsigned int busy;
+-    unsigned int win_dirty;  /* a kept request changes a window record */
++    unsigned int win_dirty;  /* a kept request changes a window record the overlay does not hold */
+     char buf[VMM_BATCH_MAX];
++    /* patch 0054: the kept window writes' effects (user_overlay.rs), what this thread's reads see */
++    unsigned long long overlay[VMM_OVERLAY_SIZE / 8];
+ };
+ static __thread struct vmm_batch *vmm_batch;
+ static int vmm_batch_state;  /* 0 not decided, 1 on, -1 off */
+@@ -1402,7 +1423,8 @@
+     if (userfast_state == 0) userfast_init();
+     {
+         const char *env = getenv( "VMMATE_BATCH" );
+-        if ((env && !strcmp( env, "0" )) || userfast_state <= 0 || userfast_verify ||
++        if ((env && !strcmp( env, "0" )) || userfast_state <= 0 || userfast_verify == 1 ||
++            vmm_userfast_overlay_size() != VMM_OVERLAY_SIZE ||
+             !(vmm_userfast_features() & VMM_USER_FEAT_BATCH))
+             vmm_batch_state = -1;
+         else vmm_batch_state = 1;
+@@ -1468,6 +1490,7 @@
+         write( reqlog_fd, line, n );
+     }
+     b->count = b->used = b->win_dirty = 0;
++    b->overlay[0] = 0;  /* patch 0054: the server has the writes now */
+     if (!ret && br.u.reply.reply_header.reply_size >= sizeof(union generic_reply) && req)
+     {
+         data_size_t size = br.u.reply.reply_header.reply_size - sizeof(union generic_reply);
+@@ -1482,6 +1505,109 @@
+ }
+ 
+ /* keep a request win32u marked: 1 when it is kept (its reply is what the server would send) */
++/* patch 0054: the reply a kept set_window_pos / set_window_info / init_window_info gets, and its
++ * effect in the thread's overlay (user_overlay.rs); 0: the server must answer it */
++static int vmm_predict( void *overlay, struct __server_request_info *req, union generic_reply *reply )
++{
++    struct vmm_user_call c;
++    unsigned int code = req->u.req.request_header.req, n;
++
++    memset( &c, 0, sizeof(c) );
++    c.pid = GetCurrentProcessId();
++    c.tid = GetCurrentThreadId();
++    c.overlay = overlay;
++    switch (code)
++    {
++    case REQ_set_window_pos:
++        if (req->data_count > 1) return 0;
++        c.op = VMM_USER_PREDICT_SWP;
++        c.handle = req->u.req.set_window_pos_request.handle;
++        c.flags = req->u.req.set_window_pos_request.swp_flags;
++        c.offset = req->u.req.set_window_pos_request.paint_flags;
++        c.atom = req->u.req.set_window_pos_request.previous;
++        memcpy( c.in_rects, &req->u.req.set_window_pos_request.window, sizeof(struct rectangle) );
++        memcpy( c.in_rects + 4, &req->u.req.set_window_pos_request.client, sizeof(struct rectangle) );
++        n = req->data_count ? req->data[0].size / sizeof(struct rectangle) : 0;
++        if (n) memcpy( c.in_rects + 8, req->data[0].ptr, min( n, 2 ) * sizeof(struct rectangle) );
++        c.in_len = n;
++        if (!vmm_userfast_predict( &c ))
++        {
++            if (reqlog_fd != -1)  /* the request log: why a move was not predicted */
++            {
++                char line[96];
++                int len = snprintf( line, sizeof(line), "%04x 0 0 X %x %x %x %d %x\n", (unsigned int)GetCurrentThreadId(),
++                                    c.handle, c.flags, c.offset, c.r_id, c.atom );
++                write( reqlog_fd, line, len );
++            }
++            return 0;
++        }
++        reply->set_window_pos_reply.new_style = c.r_flags;
++        reply->set_window_pos_reply.new_ex_style = c.r_size;
++        reply->set_window_pos_reply.surface_win = c.r_handle;
++        return 1;
++    case REQ_set_window_info:
++        if (req->data_count) return 0;
++        c.op = VMM_USER_PREDICT_INFO;
++        c.handle = req->u.req.set_window_info_request.handle;
++        c.offset = req->u.req.set_window_info_request.offset;
++        c.size = req->u.req.set_window_info_request.size;
++        c.in_value = req->u.req.set_window_info_request.new_info;
++        if (!vmm_userfast_predict( &c )) return 0;
++        reply->set_window_info_reply.old_info = c.r_data;
++        return 1;
++    case REQ_init_window_info:
++        c.op = VMM_USER_PREDICT_INIT;
++        c.handle = req->u.req.init_window_info_request.handle;
++        c.flags = req->u.req.init_window_info_request.style;
++        c.size = req->u.req.init_window_info_request.ex_style;
++        c.in_value = req->u.req.init_window_info_request.is_unicode;
++        return vmm_userfast_predict( &c );
++    }
++    return 0;
++}
++
++/* VMMATE_USERFAST_VERIFY=1 (batching off): predict a window write the batch would keep, send it,
++ * and report a prediction the server does not answer with (patch 0054) */
++static int vmm_predict_verify( struct __server_request_info *req, unsigned int *ret )
++{
++    static __thread unsigned long long ov[VMM_OVERLAY_SIZE / 8];
++    union generic_reply want;
++    unsigned int code = req->u.req.request_header.req;
++    unsigned int a[3];
++
++    if (code != REQ_set_window_pos && code != REQ_set_window_info) return 0;
++    if (vmm_userfast_overlay_size() != VMM_OVERLAY_SIZE) return 0;
++    ov[0] = 0;
++    memset( &want, 0, sizeof(want) );
++    a[0] = req->u.req.set_window_pos_request.handle;  /* (handle first in both) */
++    a[1] = code == REQ_set_window_info ? (unsigned int)req->u.req.set_window_info_request.offset
++                                       : req->u.req.set_window_pos_request.swp_flags;
++    a[2] = 0;
++    if (code == REQ_set_window_info) a[0] = req->u.req.set_window_info_request.handle;
++    if (!vmm_predict( ov, req, &want )) return 0;
++    *ret = vmm_send( req );
++    if (*ret) return 1;
++    if (code == REQ_set_window_pos ?
++        (want.set_window_pos_reply.new_style != req->u.reply.set_window_pos_reply.new_style ||
++         want.set_window_pos_reply.new_ex_style != req->u.reply.set_window_pos_reply.new_ex_style ||
++         want.set_window_pos_reply.surface_win != req->u.reply.set_window_pos_reply.surface_win) :
++        want.set_window_info_reply.old_info != req->u.reply.set_window_info_reply.old_info)
++    {
++        __atomic_fetch_add( &userfast_bad, 1, __ATOMIC_RELAXED );
++        ERR_(userfast)( "verify: predicted request %u (%08x %08x) answered differently: mine %08x %08x %08x server %08x %08x %08x\n",
++                        code, a[0], a[1], want.set_window_pos_reply.new_style, want.set_window_pos_reply.new_ex_style,
++                        want.set_window_pos_reply.surface_win, req->u.reply.set_window_pos_reply.new_style,
++                        req->u.reply.set_window_pos_reply.new_ex_style, req->u.reply.set_window_pos_reply.surface_win );
++    }
++    return 1;
++}
++
++static int vmm_batch_fits( const struct vmm_batch *b, const struct __server_request_info *req )
++{
++    data_size_t size = sizeof(data_size_t) + sizeof(union generic_request) + req->u.req.request_header.request_size;
++    return ((size + 7) & ~7) <= VMM_BATCH_MAX - b->used;
++}
++
+ static int vmm_batch_defer( struct __server_request_info *req )
+ {
+     struct vmm_batch *b = vmm_batch;
+@@ -1490,6 +1616,9 @@
+ 
+     if (!b && !(b = vmm_batch = calloc( 1, sizeof(*b) ))) return 0;
+     if (b->busy) return 0;
++    /* room first: sending the batch empties the overlay a prediction writes */
++    if (!vmm_batch_fits( b, req )) vmm_batch_send( b, NULL );
++    if (!vmm_batch_fits( b, req )) return 0;
+     memset( &reply, 0, sizeof(reply) );
+     switch (code)
+     {
+@@ -1503,18 +1632,18 @@
+         if (!req->u.req.kill_win_timer_request.win) return 0;
+         break;
+     case REQ_init_window_info:
+-        b->win_dirty = 1;
++        if (!vmm_predict( b->overlay, req, &reply )) b->win_dirty = 1;
+         break;
++    case REQ_set_window_pos:  /* patch 0054: predicted, applied to the overlay */
++    case REQ_set_window_info:
++        if (!vmm_predict( b->overlay, req, &reply )) return 0;
++        break;
+     case REQ_set_window_text:
+         break;
+     default:
+         return 0;
+     }
+-    if (!vmm_batch_append( b, req, 0 ))
+-    {
+-        vmm_batch_send( b, NULL );
+-        if (!vmm_batch_append( b, req, 0 )) return 0;
+-    }
++    vmm_batch_append( b, req, 0 );  /* room checked above */
+     __atomic_fetch_add( &vmm_batch_counts[0], 1, __ATOMIC_RELAXED );
+     req->u.reply = reply;
+     return 1;
+@@ -1557,6 +1686,13 @@
+     vmm_batch_flush_send();
+ }
+ 
++/* the thread's overlay while it keeps requests, else NULL */
++static void *vmm_batch_overlay(void)
++{
++    struct vmm_batch *b = vmm_batch;
++    return b && b->count ? b->overlay : NULL;
++}
++
+ static int vmm_batch_win_dirty(void)
+ {
+     struct vmm_batch *b = vmm_batch;
+@@ -1613,6 +1749,27 @@
+         }
+     }
+     free( path );
++}
++
++static __thread unsigned int reqlog_pre[4];  /* patch 0054: request fields logged with the reply */
++
++static void reqlog_note( const struct __server_request_info *req )
++{
++    switch (req->u.req.request_header.req)
++    {
++    case REQ_set_window_pos:
++        reqlog_pre[0] = req->u.req.set_window_pos_request.handle;
++        reqlog_pre[1] = req->u.req.set_window_pos_request.previous;
++        reqlog_pre[2] = req->u.req.set_window_pos_request.swp_flags;
++        reqlog_pre[3] = req->u.req.set_window_pos_request.paint_flags;
++        break;
++    case REQ_set_window_info:
++        reqlog_pre[0] = req->u.req.set_window_info_request.handle;
++        reqlog_pre[1] = req->u.req.set_window_info_request.offset;
++        reqlog_pre[2] = req->u.req.set_window_info_request.size;
++        reqlog_pre[3] = 0;
++        break;
++    }
+ }
+ 
+ static void reqlog_write( unsigned int code, const struct __server_request_info *req, unsigned int ret )
+@@ -1622,6 +1779,9 @@
+     if (code == REQ_get_message && !ret)
+         n = snprintf( line, sizeof(line), "%04x %u M %x %x\n", (unsigned int)GetCurrentThreadId(), code,
+                       req->u.reply.get_message_reply.msg, req->u.reply.get_message_reply.win );
++    else if (code == REQ_set_window_pos || code == REQ_set_window_info)  /* patch 0054: the request too */
++        n = snprintf( line, sizeof(line), "%04x %u %x S %x %x %x %x\n", (unsigned int)GetCurrentThreadId(), code, ret,
++                      reqlog_pre[0], reqlog_pre[1], reqlog_pre[2], reqlog_pre[3] );
+     else
+         n = snprintf( line, sizeof(line), "%04x %u %x\n", (unsigned int)GetCurrentThreadId(), code, ret );
+     write( reqlog_fd, line, n );
+@@ -1648,6 +1808,7 @@
+         code &= ~VMM_REQ_DEFER;
+         req->u.req.request_header.req = code;
+         if (vmm_batch_on() && vmm_batch_defer( req )) return STATUS_SUCCESS;
++        if (userfast_verify == 1 && userfast_state > 0 && vmm_predict_verify( req, &ret )) return ret;
+     }
+     if (regfast_state >= 0 && regfast_call( req_ptr, &ret )) return ret;
+     if (vmmsrv_state >= 0 && vmmsrv_serve( req, &ret )) return ret;  /* VMMate: patch 0046 */
+@@ -1660,6 +1821,7 @@
+         np_parent = req->u.req.new_process_request.parent_process;
+         np_handles = req->u.req.new_process_request.handles_size;
+     }
++    if (reqlog_fd != -1) reqlog_note( req );
+     pthread_sigmask( SIG_BLOCK, &server_block_set, &old_set );
+     ret = server_call_unlocked( req_ptr );
+     pthread_sigmask( SIG_SETMASK, &old_set, NULL );
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -1312,6 +1312,8 @@
+         req->handle = wine_server_user_handle( hwnd );
+         req->offset = GWL_STYLE;
+         req->new_info = style.styleNew;
++        /* VMMate: patch 0054, ntdll predicts the reply for a thread's own window */
++        if (is_current_thread_window( hwnd )) __req.u.req.request_header.req |= VMM_REQ_DEFER;
+         if ((ok = !wine_server_call( req )))
+         {
+             style.styleOld = reply->old_info;
+@@ -1510,6 +1512,8 @@
+         req->offset = offset;
+         req->new_info = newval;
+         req->size = size;
++        /* VMMate: patch 0054, ntdll predicts the reply for a thread's own window */
++        if (is_current_thread_window( hwnd )) __req.u.req.request_header.req |= VMM_REQ_DEFER;
+         if ((ok = !wine_server_call_err( req )))
+         {
+             switch (offset)
+@@ -2314,6 +2318,8 @@
+         if (new_surface) req->paint_flags |= SET_WINPOS_PAINT_SURFACE;
+         if (is_layered) req->paint_flags |= SET_WINPOS_LAYERED_WINDOW;
+         if (win->clip_clients) req->paint_flags |= SET_WINPOS_PIXEL_FORMAT;
++        /* VMMate: patch 0054, ntdll predicts the reply of a thread's own window's move */
++        if (is_current_thread_window( hwnd )) __req.u.req.request_header.req |= VMM_REQ_DEFER;
+ 
+         if ((ret = !wine_server_call( req )))
+         {
+--- a/server/request.c
++++ b/server/request.c
+@@ -340,6 +340,8 @@
+     case REQ_kill_win_timer:
+     case REQ_init_window_info:
+     case REQ_set_window_text:
++    case REQ_set_window_pos:   /* patch 0054: predicted in the client */
++    case REQ_set_window_info:
+         return 1;
+     case REQ_get_message:
+     case REQ_send_message:
+@@ -350,8 +352,6 @@
+     case REQ_get_update_region:
+     case REQ_get_visible_region:
+     case REQ_get_window_region:
+-    case REQ_set_window_pos:
+-    case REQ_set_window_info:
+     case REQ_get_window_info:
+     case REQ_get_window_tree:
+     case REQ_get_window_list:
+--- a/server/window.c
++++ b/server/window.c
+@@ -2497,6 +2497,11 @@
+     reply->owner       = win->owner;
+     reply->extra       = win->nb_extra_bytes;
+     reply->class_ptr   = get_class_client_ptr( win->class );
++    /* VMMate: patch 0054, the new window's first writes (init_window_info, its moves) are
++     * predicted in the client from its record and its siblings' */
++    vmm_publish_win( win );
++    vmm_publish_props( win );  /* none yet: a GetProp is answered in the client */
++    if (win->parent) vmm_publish_children( win->parent );
+ }
+ 
+ static BOOL in_private_data_range( const struct window *win, int offset, int size )
+@@ -2656,6 +2661,7 @@
+ 
+     /* changing window style triggers a non-client paint */
+     win->paint_flags |= PAINT_NONCLIENT;
++    vmm_publish_win( win );  /* VMMate: patch 0054, the next writes are predicted from it */
+ }
+ 
+ 
+@@ -2716,6 +2722,7 @@
+         memcpy( win->extra_bytes + req->offset, &req->new_info, req->size );
+         break;
+     }
++    vmm_publish_win( win );  /* VMMate: patch 0054, the next writes are predicted from it */
+ }
+ 
+ 
+@@ -2765,6 +2772,15 @@
+     }
+ 
+     max_count = min( max_count, MAX_USER_HANDLES );
++    if (!win && !desktop && vmm_userm_active())  /* VMMate: patch 0054, the current desktop's top-level list */
++    {
++        struct window *top = get_desktop_window( current );
++        if (top)
++        {
++            vmm_publish_win( top );
++            vmm_publish_children( top );
++        }
++    }
+     if (win && !desktop)  /* VMMate: patch 0049 */
+     {
+         vmm_publish_win( win );
+@@ -2991,8 +3007,9 @@
+     top = get_top_clipping_window( win );
+     if (is_visible( top ) && (top->paint_flags & PAINT_HAS_SURFACE)) reply->surface_win = top->handle;
+     /* VMMate: patch 0050, the window's next reads (its shape for the surface, the next move)
+-     * are answered from the mirror */
++     * are answered from the mirror; patch 0054: and its siblings' order (Z-order predictions) */
+     vmm_publish_win( win );
++    if (win->parent) vmm_publish_children( win->parent );
+ }
+ 
+ 
+@@ -3365,6 +3382,7 @@
+         }
+     }
+     else set_property( win, req->atom, req->data, PROP_TYPE_ATOM );
++    vmm_publish_props( win );  /* VMMate: patch 0054, the next read is answered in the client */
+ }
+ 
+ 
+@@ -3379,6 +3397,7 @@
+     {
+         atom_t atom = name.len ? find_atom( table, &name ) : req->atom;
+         if (atom) reply->data = remove_property( win, atom );
++        vmm_publish_props( win );  /* VMMate: patch 0054 */
+     }
+ }
+ 

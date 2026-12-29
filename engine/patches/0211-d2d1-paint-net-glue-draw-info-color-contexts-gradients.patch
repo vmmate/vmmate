@@ -1,0 +1,1519 @@
+app-v8 lane patch 0010 (merged as 0211 at integ-1030a): Direct2D glue for Paint.NET 5, on top of 0207 (lane 0006), until a
+Rust Direct2D effects renderer replaces d2d1's effects (nothing renders effect graphs yet). Each item was hit
+during Paint.NET 5 start-up, in this order:
+- ID2D1DrawInfo keeps what a draw transform sets in SetDrawInfo instead of E_NOTIMPL: SetOutputBuffer
+  (validated precision/depth), SetCached, SetInstructionCountHint, Set{Pixel,Vertex}ShaderConstantBuffer
+  (copied, at most 64 KiB), SetInputDescription and SetResourceTexture (accepted); ID2D1Blend/Border
+  Transform::SetOutputBuffer validate and accept. (Custom draw transforms fail on SetOutputBuffer returning E_NOTIMPL.)
+- ID2D1EffectContext::CreateResourceTexture/FindResourceTexture: a resource texture (1-3 dimensions, at most
+  4096 per dimension and 64 MiB) whose data is kept (Update checks extents and strides); one made with an
+  id is found again on the same effect context.
+- ID2D1CommandList::Close of a list that never recorded (set as the target inside BeginDraw/EndDraw) closes
+  it empty with S_OK, as on Windows (Wine's own test is todo_wine); D2DERR_WRONG_STATE stays otherwise.
+- Color contexts (ID2D1ColorContext1) instead of E_NOTIMPL: CreateColorContext (sRGB: Wine's sRGB profile,
+  mscms's srgb2014.icc as installed in system32\spool\drivers\color; scRGB: an ICC v2 linear-sRGB matrix
+  profile; custom: the given bytes), ...FromFilename, ...FromWicColorContext (ICC bytes; EXIF 1 = sRGB,
+  EXIF 2 = an Adobe RGB (1998) compatible matrix/TRC profile built from its published primaries and gamma
+  563/256), ...FromDxgiColorSpace and ...FromSimpleColorProfile. Profiles at most 16 MiB; built profiles
+  are generated from primaries, not copied. Paint.NET hashes the sRGB and scRGB profiles (>= 128 bytes).
+- ID2D1EffectContext::CreateTransformNodeFromEffect: a transform node holding the effect (its input count);
+  transform graph setup skips nodes that need no draw info (blend, border, offset, bounds, effect nodes)
+  instead of failing with E_NOTIMPL.
+- CLSID_D2D1ColorManagement is registered with its properties (Source/DestinationColorContext,
+  Source/DestinationRenderingIntent, AlphaMode, Quality), readable and settable (a color context property
+  holds a reference, released with the effect; AlphaMode defaults to premultiplied); Paint.NET reads and
+  sets them.
+- Gradient stop collections answer ID2D1GradientStopCollection1 (one vtable), keep gamma and extend mode
+  for their getters, and ID2D1DeviceContext::CreateGradientStopCollection (the ...1 form) makes one (drawn
+  in the gamma form; spaces, precision and interpolation mode kept for the getters).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/d2d1/brush.c
++++ b/dlls/d2d1/brush.c
+@@ -20,21 +20,23 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(d2d);
+ 
+-static inline struct d2d_gradient *impl_from_ID2D1GradientStopCollection(ID2D1GradientStopCollection *iface)
++static inline struct d2d_gradient *impl_from_ID2D1GradientStopCollection1(ID2D1GradientStopCollection1 *iface)
+ {
+-    return CONTAINING_RECORD(iface, struct d2d_gradient, ID2D1GradientStopCollection_iface);
++    return CONTAINING_RECORD(iface, struct d2d_gradient, ID2D1GradientStopCollection1_iface);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d2d_gradient_QueryInterface(ID2D1GradientStopCollection *iface,
++static HRESULT STDMETHODCALLTYPE d2d_gradient_QueryInterface(ID2D1GradientStopCollection1 *iface,
+         REFIID iid, void **out)
+ {
+     TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
+ 
+-    if (IsEqualGUID(iid, &IID_ID2D1GradientStopCollection)
++    /* vmmate (engine patch): ID2D1GradientStopCollection1 too (Paint.NET 5's gradient wrapper asks it) */
++    if (IsEqualGUID(iid, &IID_ID2D1GradientStopCollection1)
++            || IsEqualGUID(iid, &IID_ID2D1GradientStopCollection)
+             || IsEqualGUID(iid, &IID_ID2D1Resource)
+             || IsEqualGUID(iid, &IID_IUnknown))
+     {
+-        ID2D1GradientStopCollection_AddRef(iface);
++        ID2D1GradientStopCollection1_AddRef(iface);
+         *out = iface;
+         return S_OK;
+     }
+@@ -45,9 +47,9 @@
+     return E_NOINTERFACE;
+ }
+ 
+-static ULONG STDMETHODCALLTYPE d2d_gradient_AddRef(ID2D1GradientStopCollection *iface)
++static ULONG STDMETHODCALLTYPE d2d_gradient_AddRef(ID2D1GradientStopCollection1 *iface)
+ {
+-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
++    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
+     ULONG refcount = InterlockedIncrement(&gradient->refcount);
+ 
+     TRACE("%p increasing refcount to %lu.\n", iface, refcount);
+@@ -55,9 +57,9 @@
+     return refcount;
+ }
+ 
+-static ULONG STDMETHODCALLTYPE d2d_gradient_Release(ID2D1GradientStopCollection *iface)
++static ULONG STDMETHODCALLTYPE d2d_gradient_Release(ID2D1GradientStopCollection1 *iface)
+ {
+-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
++    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
+     ULONG refcount = InterlockedDecrement(&gradient->refcount);
+ 
+     TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
+@@ -73,50 +75,78 @@
+     return refcount;
+ }
+ 
+-static void STDMETHODCALLTYPE d2d_gradient_GetFactory(ID2D1GradientStopCollection *iface, ID2D1Factory **factory)
++static void STDMETHODCALLTYPE d2d_gradient_GetFactory(ID2D1GradientStopCollection1 *iface, ID2D1Factory **factory)
+ {
+-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
++    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
+ 
+     TRACE("iface %p, factory %p.\n", iface, factory);
+ 
+     ID2D1Factory_AddRef(*factory = gradient->factory);
+ }
+ 
+-static UINT32 STDMETHODCALLTYPE d2d_gradient_GetGradientStopCount(ID2D1GradientStopCollection *iface)
++static UINT32 STDMETHODCALLTYPE d2d_gradient_GetGradientStopCount(ID2D1GradientStopCollection1 *iface)
+ {
+-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
++    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
+ 
+     TRACE("iface %p.\n", iface);
+ 
+     return gradient->stop_count;
+ }
+ 
+-static void STDMETHODCALLTYPE d2d_gradient_GetGradientStops(ID2D1GradientStopCollection *iface,
++static void STDMETHODCALLTYPE d2d_gradient_GetGradientStops(ID2D1GradientStopCollection1 *iface,
+         D2D1_GRADIENT_STOP *stops, UINT32 stop_count)
+ {
+-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
++    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
+ 
+     TRACE("iface %p, stops %p, stop_count %u.\n", iface, stops, stop_count);
+ 
+     memcpy(stops, gradient->stops, min(gradient->stop_count, stop_count) * sizeof(*stops));
+ }
+ 
+-static D2D1_GAMMA STDMETHODCALLTYPE d2d_gradient_GetColorInterpolationGamma(ID2D1GradientStopCollection *iface)
++static D2D1_GAMMA STDMETHODCALLTYPE d2d_gradient_GetColorInterpolationGamma(ID2D1GradientStopCollection1 *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
++    TRACE("iface %p.\n", iface);
+ 
+-    return D2D1_GAMMA_1_0;
++    return impl_from_ID2D1GradientStopCollection1(iface)->gamma;
+ }
+ 
+-static D2D1_EXTEND_MODE STDMETHODCALLTYPE d2d_gradient_GetExtendMode(ID2D1GradientStopCollection *iface)
++static D2D1_EXTEND_MODE STDMETHODCALLTYPE d2d_gradient_GetExtendMode(ID2D1GradientStopCollection1 *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
++    TRACE("iface %p.\n", iface);
+ 
+-    return D2D1_EXTEND_MODE_CLAMP;
++    return impl_from_ID2D1GradientStopCollection1(iface)->extend_mode;
+ }
+ 
+-static const struct ID2D1GradientStopCollectionVtbl d2d_gradient_vtbl =
++static void STDMETHODCALLTYPE d2d_gradient_GetGradientStops1(ID2D1GradientStopCollection1 *iface,
++        D2D1_GRADIENT_STOP *stops, UINT32 stop_count)
++{
++    /* the stops as given (no conversion between color spaces is made) */
++    d2d_gradient_GetGradientStops(iface, stops, stop_count);
++}
++
++static D2D1_COLOR_SPACE STDMETHODCALLTYPE d2d_gradient_GetPreInterpolationSpace(ID2D1GradientStopCollection1 *iface)
++{
++    return impl_from_ID2D1GradientStopCollection1(iface)->pre_space;
++}
++
++static D2D1_COLOR_SPACE STDMETHODCALLTYPE d2d_gradient_GetPostInterpolationSpace(ID2D1GradientStopCollection1 *iface)
++{
++    return impl_from_ID2D1GradientStopCollection1(iface)->post_space;
++}
++
++static D2D1_BUFFER_PRECISION STDMETHODCALLTYPE d2d_gradient_GetBufferPrecision(ID2D1GradientStopCollection1 *iface)
++{
++    return impl_from_ID2D1GradientStopCollection1(iface)->precision;
++}
++
++static D2D1_COLOR_INTERPOLATION_MODE STDMETHODCALLTYPE d2d_gradient_GetColorInterpolationMode(
++        ID2D1GradientStopCollection1 *iface)
+ {
++    return impl_from_ID2D1GradientStopCollection1(iface)->interpolation_mode;
++}
++
++static const struct ID2D1GradientStopCollection1Vtbl d2d_gradient_vtbl =
++{
+     d2d_gradient_QueryInterface,
+     d2d_gradient_AddRef,
+     d2d_gradient_Release,
+@@ -125,6 +155,11 @@
+     d2d_gradient_GetGradientStops,
+     d2d_gradient_GetColorInterpolationGamma,
+     d2d_gradient_GetExtendMode,
++    d2d_gradient_GetGradientStops1,
++    d2d_gradient_GetPreInterpolationSpace,
++    d2d_gradient_GetPostInterpolationSpace,
++    d2d_gradient_GetBufferPrecision,
++    d2d_gradient_GetColorInterpolationMode,
+ };
+ 
+ HRESULT d2d_gradient_create(ID2D1Factory *factory, ID3D11Device1 *device, const D2D1_GRADIENT_STOP *stops,
+@@ -198,7 +233,14 @@
+     if (extend_mode != D2D1_EXTEND_MODE_CLAMP)
+         FIXME("Ignoring extend mode %#x.\n", extend_mode);
+ 
+-    gradient->ID2D1GradientStopCollection_iface.lpVtbl = &d2d_gradient_vtbl;
++    gradient->ID2D1GradientStopCollection1_iface.lpVtbl = &d2d_gradient_vtbl;
++    /* what GradientStopCollection1 reports for a gradient made with a gamma (Windows' mapping) */
++    gradient->gamma = gamma;
++    gradient->extend_mode = extend_mode;
++    gradient->pre_space = gamma == D2D1_GAMMA_1_0 ? D2D1_COLOR_SPACE_SCRGB : D2D1_COLOR_SPACE_SRGB;
++    gradient->post_space = D2D1_COLOR_SPACE_SRGB;
++    gradient->precision = D2D1_BUFFER_PRECISION_8BPC_UNORM_SRGB;
++    gradient->interpolation_mode = D2D1_COLOR_INTERPOLATION_MODE_STRAIGHT;
+     gradient->refcount = 1;
+     ID2D1Factory_AddRef(gradient->factory = factory);
+     gradient->view = view;
+@@ -221,7 +263,7 @@
+ {
+     if (!iface)
+         return NULL;
+-    assert(iface->lpVtbl == &d2d_gradient_vtbl);
++    assert((const void *)iface->lpVtbl == (const void *)&d2d_gradient_vtbl);
+     return CONTAINING_RECORD(iface, struct d2d_gradient, ID2D1GradientStopCollection_iface);
+ }
+ 
+--- a/dlls/d2d1/command_list.c
++++ b/dlls/d2d1/command_list.c
+@@ -473,10 +473,22 @@
+ {
+     struct d2d_command_list *command_list = impl_from_ID2D1CommandList(iface);
+ 
+-    FIXME("iface %p stub.\n", iface);
++    TRACE("iface %p, state %u.\n", iface, command_list->state);
+ 
++    /* vmmate (engine patch): a command list that never recorded (no BeginDraw while it was the target,
++     * e.g. set as the target inside a BeginDraw/EndDraw pair) closes empty, as on Windows (Wine's own
++     * test of Close on a new command list is todo_wine). Apps such as Paint.NET 5 close an unused
++     * command list and fail on D2DERR_WRONG_STATE here. */
++    if (command_list->state == D2D_COMMAND_LIST_STATE_INITIAL)
++    {
++        command_list->state = D2D_COMMAND_LIST_STATE_CLOSED;
++        return S_OK;
++    }
+     if (command_list->state != D2D_COMMAND_LIST_STATE_OPEN)
++    {
++        WARN("Command list %p in state %u.\n", iface, command_list->state);
+         return D2DERR_WRONG_STATE;
++    }
+ 
+     command_list->state = D2D_COMMAND_LIST_STATE_CLOSED;
+ 
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -305,13 +305,23 @@
+ 
+ struct d2d_gradient
+ {
+-    ID2D1GradientStopCollection ID2D1GradientStopCollection_iface;
++    /* vmmate (engine patch): one vtable serves ID2D1GradientStopCollection and ...1 */
++    union
++    {
++        ID2D1GradientStopCollection ID2D1GradientStopCollection_iface;
++        ID2D1GradientStopCollection1 ID2D1GradientStopCollection1_iface;
++    };
+     LONG refcount;
+ 
+     ID2D1Factory *factory;
+     ID3D11ShaderResourceView *view;
+     D2D1_GRADIENT_STOP *stops;
+     UINT32 stop_count;
++    D2D1_GAMMA gamma;
++    D2D1_EXTEND_MODE extend_mode;
++    D2D1_COLOR_SPACE pre_space, post_space;
++    D2D1_BUFFER_PRECISION precision;
++    D2D1_COLOR_INTERPOLATION_MODE interpolation_mode;
+ };
+ 
+ HRESULT d2d_gradient_create(ID2D1Factory *factory, ID3D11Device1 *device, const D2D1_GRADIENT_STOP *stops,
+@@ -665,6 +675,8 @@
+     LONG refcount;
+ 
+     struct d2d_device_context *device_context;
++    /* vmmate (engine patch): the resource textures made through this context, by id. */
++    struct list resource_textures;
+ };
+ 
+ void d2d_effect_context_init(struct d2d_effect_context *effect_context,
+@@ -784,6 +796,16 @@
+ 
+     unsigned int mask;
+     GUID pixel_shader;
++    /* vmmate (engine patch): what a draw transform sets, kept for a renderer (none draws effect
++     * graphs yet). */
++    D2D1_BUFFER_PRECISION output_precision;
++    D2D1_CHANNEL_DEPTH output_depth;
++    BOOL cached;
++    UINT32 instruction_count_hint;
++    BYTE *ps_constants;
++    UINT32 ps_constants_size;
++    BYTE *vs_constants;
++    UINT32 vs_constants_size;
+ };
+ 
+ struct d2d_transform_node
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -18,6 +18,7 @@
+ 
+ #include "d2d1_private.h"
+ #include <d3dcompiler.h>
++#include "wincodec.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(d2d);
+ 
+@@ -2162,33 +2163,439 @@
+ 
+     if (SUCCEEDED(hr = d2d_bitmap_create_from_wic_bitmap(context, bitmap_source, desc, &object)))
+         *bitmap = &object->ID2D1Bitmap1_iface;
++
++    return hr;
++}
++
++/* vmmate (engine patch): color contexts (Paint.NET 5's color management makes an sRGB one at start and reads
++ * its ICC profile). An sRGB context's profile is Wine's sRGB profile (mscms's srgb2014.icc, installed as
++ * system32\spool\drivers\color\sRGB Color Space Profile.icm); scRGB's is a generated ICC v2 linear-sRGB
++ * matrix profile (Windows has one too; Paint.NET hashes it); a custom one keeps the given bytes (at most
++ * 16 MiB). Nothing converts colors with them yet. */
++struct d2d_color_context
++{
++    ID2D1ColorContext1 ID2D1ColorContext1_iface;
++    LONG refcount;
++
++    ID2D1Factory *factory;
++    D2D1_COLOR_CONTEXT_TYPE type;
++    D2D1_COLOR_SPACE space;
++    DXGI_COLOR_SPACE_TYPE dxgi_space;
++    D2D1_SIMPLE_COLOR_PROFILE simple;
++    BYTE *profile;
++    UINT32 profile_size;
++};
++
++#define D2D_MAX_COLOR_PROFILE_SIZE (16u * 1024 * 1024)
++
++static inline struct d2d_color_context *impl_from_ID2D1ColorContext1(ID2D1ColorContext1 *iface)
++{
++    return CONTAINING_RECORD(iface, struct d2d_color_context, ID2D1ColorContext1_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_color_context_QueryInterface(ID2D1ColorContext1 *iface, REFIID iid, void **out)
++{
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualGUID(iid, &IID_ID2D1ColorContext1) || IsEqualGUID(iid, &IID_ID2D1ColorContext)
++            || IsEqualGUID(iid, &IID_ID2D1Resource) || IsEqualGUID(iid, &IID_IUnknown))
++    {
++        ID2D1ColorContext1_AddRef(iface);
++        *out = iface;
++        return S_OK;
++    }
++
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE d2d_color_context_AddRef(ID2D1ColorContext1 *iface)
++{
++    struct d2d_color_context *context = impl_from_ID2D1ColorContext1(iface);
++
++    return InterlockedIncrement(&context->refcount);
++}
++
++static ULONG STDMETHODCALLTYPE d2d_color_context_Release(ID2D1ColorContext1 *iface)
++{
++    struct d2d_color_context *context = impl_from_ID2D1ColorContext1(iface);
++    ULONG refcount = InterlockedDecrement(&context->refcount);
++
++    if (!refcount)
++    {
++        ID2D1Factory_Release(context->factory);
++        free(context->profile);
++        free(context);
++    }
++    return refcount;
++}
++
++static void STDMETHODCALLTYPE d2d_color_context_GetFactory(ID2D1ColorContext1 *iface, ID2D1Factory **factory)
++{
++    struct d2d_color_context *context = impl_from_ID2D1ColorContext1(iface);
++
++    TRACE("iface %p, factory %p.\n", iface, factory);
++
++    ID2D1Factory_AddRef(*factory = context->factory);
++}
++
++static D2D1_COLOR_SPACE STDMETHODCALLTYPE d2d_color_context_GetColorSpace(ID2D1ColorContext1 *iface)
++{
++    return impl_from_ID2D1ColorContext1(iface)->space;
++}
++
++static UINT32 STDMETHODCALLTYPE d2d_color_context_GetProfileSize(ID2D1ColorContext1 *iface)
++{
++    return impl_from_ID2D1ColorContext1(iface)->profile_size;
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_color_context_GetProfile(ID2D1ColorContext1 *iface, BYTE *profile, UINT32 size)
++{
++    struct d2d_color_context *context = impl_from_ID2D1ColorContext1(iface);
++
++    TRACE("iface %p, profile %p, size %u.\n", iface, profile, size);
++
++    if (size < context->profile_size)
++        return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
++    if (context->profile_size && !profile)
++        return E_INVALIDARG;
++    if (context->profile_size)
++        memcpy(profile, context->profile, context->profile_size);
++    return S_OK;
++}
++
++static D2D1_COLOR_CONTEXT_TYPE STDMETHODCALLTYPE d2d_color_context_GetColorContextType(ID2D1ColorContext1 *iface)
++{
++    return impl_from_ID2D1ColorContext1(iface)->type;
++}
++
++static DXGI_COLOR_SPACE_TYPE STDMETHODCALLTYPE d2d_color_context_GetDXGIColorSpace(ID2D1ColorContext1 *iface)
++{
++    return impl_from_ID2D1ColorContext1(iface)->dxgi_space;
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_color_context_GetSimpleColorProfile(ID2D1ColorContext1 *iface,
++        D2D1_SIMPLE_COLOR_PROFILE *simple)
++{
++    struct d2d_color_context *context = impl_from_ID2D1ColorContext1(iface);
++
++    TRACE("iface %p, simple %p.\n", iface, simple);
++
++    if (!simple)
++        return E_INVALIDARG;
++    if (context->type != D2D1_COLOR_CONTEXT_TYPE_SIMPLE)
++        return D2DERR_INVALID_PROPERTY;
++    *simple = context->simple;
++    return S_OK;
++}
+ 
++static const ID2D1ColorContext1Vtbl d2d_color_context_vtbl =
++{
++    d2d_color_context_QueryInterface,
++    d2d_color_context_AddRef,
++    d2d_color_context_Release,
++    d2d_color_context_GetFactory,
++    d2d_color_context_GetColorSpace,
++    d2d_color_context_GetProfileSize,
++    d2d_color_context_GetProfile,
++    d2d_color_context_GetColorContextType,
++    d2d_color_context_GetDXGIColorSpace,
++    d2d_color_context_GetSimpleColorProfile,
++};
++
++static HRESULT d2d_read_color_profile(const WCHAR *path, BYTE **data, UINT32 *size)
++{
++    LARGE_INTEGER file_size;
++    DWORD read;
++    HANDLE file;
++    HRESULT hr = S_OK;
++
++    if ((file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL)) == INVALID_HANDLE_VALUE)
++        return HRESULT_FROM_WIN32(GetLastError());
++    if (!GetFileSizeEx(file, &file_size))
++        hr = HRESULT_FROM_WIN32(GetLastError());
++    else if (!file_size.QuadPart || file_size.QuadPart > D2D_MAX_COLOR_PROFILE_SIZE)
++        hr = E_INVALIDARG;
++    else if (!(*data = malloc(file_size.QuadPart)))
++        hr = E_OUTOFMEMORY;
++    else if (!ReadFile(file, *data, file_size.QuadPart, &read, NULL) || read != file_size.QuadPart)
++    {
++        hr = E_FAIL;
++        free(*data);
++        *data = NULL;
++    }
++    else
++        *size = read;
++    CloseHandle(file);
+     return hr;
+ }
+ 
++static HRESULT d2d_color_context_create(struct d2d_device_context *context, D2D1_COLOR_CONTEXT_TYPE type,
++        D2D1_COLOR_SPACE space, const BYTE *profile, UINT32 profile_size, struct d2d_color_context **out)
++{
++    struct d2d_color_context *object;
++
++    *out = NULL;
++    if (profile_size > D2D_MAX_COLOR_PROFILE_SIZE || (profile_size && !profile))
++        return E_INVALIDARG;
++    if (!(object = calloc(1, sizeof(*object))))
++        return E_OUTOFMEMORY;
++    object->ID2D1ColorContext1_iface.lpVtbl = &d2d_color_context_vtbl;
++    object->refcount = 1;
++    object->type = type;
++    object->space = space;
++    object->dxgi_space = space == D2D1_COLOR_SPACE_SRGB ? DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
++            : space == D2D1_COLOR_SPACE_SCRGB ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 : DXGI_COLOR_SPACE_CUSTOM;
++    if (profile_size)
++    {
++        if (!(object->profile = malloc(profile_size)))
++        {
++            free(object);
++            return E_OUTOFMEMORY;
++        }
++        memcpy(object->profile, profile, profile_size);
++        object->profile_size = profile_size;
++    }
++    ID2D1Factory_AddRef(object->factory = context->factory);
++    *out = object;
++    return S_OK;
++}
++
++static HRESULT d2d_build_matrix_profile(const double colorants[9], USHORT gamma, const char *name,
++        BYTE **out, UINT32 *out_size);
++
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateColorContext(ID2D1DeviceContext6 *iface,
+         D2D1_COLOR_SPACE space, const BYTE *profile, UINT32 profile_size, ID2D1ColorContext **color_context)
+ {
+-    FIXME("iface %p, space %#x, profile %p, profile_size %u, color_context %p stub!\n",
++    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    struct d2d_color_context *object;
++    WCHAR path[MAX_PATH];
++    BYTE *srgb = NULL;
++    UINT32 srgb_size = 0;
++    HRESULT hr;
++
++    TRACE("iface %p, space %#x, profile %p, profile_size %u, color_context %p.\n",
+             iface, space, profile, profile_size, color_context);
+ 
+-    return E_NOTIMPL;
++    if (!color_context)
++        return E_POINTER;
++    *color_context = NULL;
++    switch (space)
++    {
++        case D2D1_COLOR_SPACE_CUSTOM:
++            if (!profile || !profile_size)
++                return E_INVALIDARG;
++            break;
++        case D2D1_COLOR_SPACE_SRGB:
++        case D2D1_COLOR_SPACE_SCRGB:
++            if (profile || profile_size)
++                return E_INVALIDARG;
++            break;
++        default:
++            return E_INVALIDARG;
++    }
++    if (space == D2D1_COLOR_SPACE_SRGB)
++    {
++        GetSystemDirectoryW(path, ARRAY_SIZE(path) - 64);
++        wcscat(path, L"\\spool\\drivers\\color\\sRGB Color Space Profile.icm");
++        if (FAILED(hr = d2d_read_color_profile(path, &srgb, &srgb_size)))
++            WARN("No sRGB profile (%s), hr %#lx.\n", debugstr_w(path), hr);
++        profile = srgb;
++        profile_size = srgb_size;
++    }
++    else if (space == D2D1_COLOR_SPACE_SCRGB)
++    {
++        /* linear sRGB: sRGB's D50-adapted colorants, gamma 1.0 (Paint.NET hashes this profile too) */
++        static const double srgb_colorants[9] =
++        {
++            0.4360747, 0.3850649, 0.1430804,
++            0.2225045, 0.7168786, 0.0606169,
++            0.0139322, 0.0971045, 0.7141733,
++        };
++
++        if (FAILED(hr = d2d_build_matrix_profile(srgb_colorants, 0x0100, "scRGB (linear sRGB)", &srgb, &srgb_size)))
++            return hr;
++        profile = srgb;
++        profile_size = srgb_size;
++    }
++    hr = d2d_color_context_create(context, D2D1_COLOR_CONTEXT_TYPE_ICC, space, profile, profile_size, &object);
++    free(srgb);
++    if (FAILED(hr))
++        return hr;
++    *color_context = (ID2D1ColorContext *)&object->ID2D1ColorContext1_iface;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateColorContextFromFilename(ID2D1DeviceContext6 *iface,
+         const WCHAR *filename, ID2D1ColorContext **color_context)
+ {
+-    FIXME("iface %p, filename %s, color_context %p stub!\n", iface, debugstr_w(filename), color_context);
++    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    struct d2d_color_context *object;
++    BYTE *data = NULL;
++    UINT32 size = 0;
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, filename %s, color_context %p.\n", iface, debugstr_w(filename), color_context);
++
++    if (!color_context)
++        return E_POINTER;
++    *color_context = NULL;
++    if (!filename)
++        return E_INVALIDARG;
++    if (FAILED(hr = d2d_read_color_profile(filename, &data, &size)))
++        return hr;
++    hr = d2d_color_context_create(context, D2D1_COLOR_CONTEXT_TYPE_ICC, D2D1_COLOR_SPACE_CUSTOM, data, size, &object);
++    free(data);
++    if (FAILED(hr))
++        return hr;
++    *color_context = (ID2D1ColorContext *)&object->ID2D1ColorContext1_iface;
++    return S_OK;
+ }
+ 
++static void d2d_icc_put32(BYTE *p, UINT32 v)
++{
++    p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v;
++}
++
++static void d2d_icc_put_xyz(BYTE *p, double x, double y, double z)
++{
++    memcpy(p, "XYZ ", 4);
++    d2d_icc_put32(p + 4, 0);
++    d2d_icc_put32(p + 8, (UINT32)(INT32)floor(x * 65536.0 + 0.5));
++    d2d_icc_put32(p + 12, (UINT32)(INT32)floor(y * 65536.0 + 0.5));
++    d2d_icc_put32(p + 16, (UINT32)(INT32)floor(z * 65536.0 + 0.5));
++}
++
++/* An ICC v2 RGB display profile from D50-adapted colorants and one gamma (u8Fixed8): header, 9 tags
++ * (desc, cprt, wtpt, r/g/bXYZ, r/g/bTRC sharing one curve). Built from the color space's published
++ * primaries, not copied from any profile file. */
++static HRESULT d2d_build_matrix_profile(const double colorants[9], USHORT gamma, const char *name,
++        BYTE **out, UINT32 *out_size)
++{
++    static const char copyright[] = "No copyright, use freely";
++    UINT32 desc_size = 12 + strlen(name) + 1 + 4 + 4 + 2 + 1 + 67;
++    UINT32 cprt_size = 8 + sizeof(copyright);
++    UINT32 offset, size, tags = 9, i;
++    UINT32 desc_off, cprt_off, wtpt_off, xyz_off, trc_off;
++    BYTE *p;
++
++#define ALIGN4(x) (((x) + 3) & ~3u)
++    desc_off = 128 + 4 + tags * 12;
++    cprt_off = ALIGN4(desc_off + desc_size);
++    wtpt_off = ALIGN4(cprt_off + cprt_size);
++    xyz_off = wtpt_off + 20;
++    trc_off = xyz_off + 3 * 20;
++    size = trc_off + 14;
++    size = ALIGN4(size);
++#undef ALIGN4
++
++    if (!(p = calloc(1, size)))
++        return E_OUTOFMEMORY;
++    d2d_icc_put32(p, size);
++    d2d_icc_put32(p + 8, 0x02100000);
++    memcpy(p + 12, "mntr", 4);
++    memcpy(p + 16, "RGB ", 4);
++    memcpy(p + 20, "XYZ ", 4);
++    memcpy(p + 36, "acsp", 4);
++    /* rendering intent 0 (perceptual); PCS illuminant D50 */
++    d2d_icc_put32(p + 68, 0x0000f6d6);
++    d2d_icc_put32(p + 72, 0x00010000);
++    d2d_icc_put32(p + 76, 0x0000d32d);
++
++    d2d_icc_put32(p + 128, tags);
++    i = 0;
++#define TAG(sig, off, len) do { memcpy(p + 132 + i * 12, sig, 4); d2d_icc_put32(p + 136 + i * 12, off); \
++        d2d_icc_put32(p + 140 + i * 12, len); ++i; } while (0)
++    TAG("desc", desc_off, desc_size);
++    TAG("cprt", cprt_off, cprt_size);
++    TAG("wtpt", wtpt_off, 20);
++    TAG("rXYZ", xyz_off, 20);
++    TAG("gXYZ", xyz_off + 20, 20);
++    TAG("bXYZ", xyz_off + 40, 20);
++    TAG("rTRC", trc_off, 14);
++    TAG("gTRC", trc_off, 14);
++    TAG("bTRC", trc_off, 14);
++#undef TAG
++
++    memcpy(p + desc_off, "desc", 4);
++    d2d_icc_put32(p + desc_off + 8, strlen(name) + 1);
++    memcpy(p + desc_off + 12, name, strlen(name));
++    memcpy(p + cprt_off, "text", 4);
++    memcpy(p + cprt_off + 8, copyright, sizeof(copyright));
++    d2d_icc_put_xyz(p + wtpt_off, 0.9642, 1.0, 0.8249);
++    for (offset = xyz_off, i = 0; i < 3; ++i, offset += 20)
++        d2d_icc_put_xyz(p + offset, colorants[i], colorants[3 + i], colorants[6 + i]);
++    memcpy(p + trc_off, "curv", 4);
++    d2d_icc_put32(p + trc_off + 8, 1);
++    p[trc_off + 12] = gamma >> 8;
++    p[trc_off + 13] = gamma & 0xff;
++
++    *out = p;
++    *out_size = size;
++    return S_OK;
++}
++
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateColorContextFromWicColorContext(ID2D1DeviceContext6 *iface,
+         IWICColorContext *wic_color_context, ID2D1ColorContext **color_context)
+ {
+-    FIXME("iface %p, wic_color_context %p, color_context %p stub!\n", iface, wic_color_context, color_context);
++    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    struct d2d_color_context *object;
++    WICColorContextType type;
++    UINT exif = 0, size = 0;
++    BYTE *data;
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, wic_color_context %p, color_context %p.\n", iface, wic_color_context, color_context);
++
++    if (!color_context)
++        return E_POINTER;
++    *color_context = NULL;
++    if (!wic_color_context)
++        return E_INVALIDARG;
++    if (FAILED(hr = IWICColorContext_GetType(wic_color_context, &type)))
++        return hr;
++    if (type == WICColorContextExifColorSpace)
++    {
++        if (FAILED(hr = IWICColorContext_GetExifColorSpace(wic_color_context, &exif)))
++            return hr;
++        /* 1: sRGB; 2: Adobe RGB (1998), a matrix/TRC profile built from its primaries (D50-adapted
++         * colorants; gamma 563/256) */
++        if (exif == 1)
++            return d2d_device_context_CreateColorContext(iface, D2D1_COLOR_SPACE_SRGB, NULL, 0, color_context);
++        if (exif == 2)
++        {
++            static const double adobe_rgb[9] =
++            {
++                /* X of r, g, b */ 0.60974, 0.20528, 0.14919,
++                /* Y */            0.31111, 0.62567, 0.06322,
++                /* Z */            0.01947, 0.06087, 0.74457,
++            };
++
++            if (FAILED(hr = d2d_build_matrix_profile(adobe_rgb, 0x0233, "Adobe RGB (1998) compatible", &data, &size)))
++                return hr;
++            hr = d2d_color_context_create(context, D2D1_COLOR_CONTEXT_TYPE_ICC, D2D1_COLOR_SPACE_CUSTOM, data, size, &object);
++            free(data);
++            if (FAILED(hr))
++                return hr;
++            *color_context = (ID2D1ColorContext *)&object->ID2D1ColorContext1_iface;
++            return S_OK;
++        }
++        FIXME("EXIF color space %u.\n", exif);
++        return E_INVALIDARG;
++    }
++    if (FAILED(hr = IWICColorContext_GetProfileBytes(wic_color_context, 0, NULL, &size)))
++        return hr;
++    if (!size || size > D2D_MAX_COLOR_PROFILE_SIZE)
++        return E_INVALIDARG;
++    if (!(data = malloc(size)))
++        return E_OUTOFMEMORY;
++    if (SUCCEEDED(hr = IWICColorContext_GetProfileBytes(wic_color_context, size, data, &size)))
++        hr = d2d_color_context_create(context, D2D1_COLOR_CONTEXT_TYPE_ICC, D2D1_COLOR_SPACE_CUSTOM, data, size, &object);
++    free(data);
++    if (FAILED(hr))
++        return hr;
++    *color_context = (ID2D1ColorContext *)&object->ID2D1ColorContext1_iface;
++    return S_OK;
+ }
+ 
+ static BOOL d2d_bitmap_check_options_with_surface(unsigned int options, unsigned int surface_options)
+@@ -2292,12 +2699,31 @@
+         D2D1_BUFFER_PRECISION buffer_precision, D2D1_EXTEND_MODE extend_mode,
+         D2D1_COLOR_INTERPOLATION_MODE color_interpolation_mode, ID2D1GradientStopCollection1 **gradient)
+ {
+-    FIXME("iface %p, stops %p, stop_count %u, preinterpolation_space %#x, postinterpolation_space %#x, "
+-            "buffer_precision %#x, extend_mode %#x, color_interpolation_mode %#x, gradient %p stub!\n",
++    struct d2d_device_context *render_target = impl_from_ID2D1DeviceContext(iface);
++    struct d2d_gradient *object;
++    HRESULT hr;
++
++    TRACE("iface %p, stops %p, stop_count %u, preinterpolation_space %#x, postinterpolation_space %#x, "
++            "buffer_precision %#x, extend_mode %#x, color_interpolation_mode %#x, gradient %p.\n",
+             iface, stops, stop_count, preinterpolation_space, postinterpolation_space,
+             buffer_precision, extend_mode, color_interpolation_mode, gradient);
+ 
+-    return E_NOTIMPL;
++    /* vmmate (engine patch): drawn as the gamma form (interpolation in the pre-interpolation space's
++     * gamma); the spaces, precision and mode are kept for GradientStopCollection1's getters */
++    if (!gradient)
++        return E_POINTER;
++    *gradient = NULL;
++    if (preinterpolation_space == D2D1_COLOR_SPACE_CUSTOM || postinterpolation_space == D2D1_COLOR_SPACE_CUSTOM)
++        return E_INVALIDARG;
++    if (FAILED(hr = d2d_gradient_create(render_target->factory, render_target->d3d_device, stops, stop_count,
++            preinterpolation_space == D2D1_COLOR_SPACE_SCRGB ? D2D1_GAMMA_1_0 : D2D1_GAMMA_2_2, extend_mode, &object)))
++        return hr;
++    object->pre_space = preinterpolation_space;
++    object->post_space = postinterpolation_space;
++    object->precision = buffer_precision;
++    object->interpolation_mode = color_interpolation_mode;
++    *gradient = &object->ID2D1GradientStopCollection1_iface;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateImageBrush(ID2D1DeviceContext6 *iface,
+@@ -3062,17 +3488,45 @@
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateColorContextFromDxgiColorSpace(
+         ID2D1DeviceContext6 *iface, DXGI_COLOR_SPACE_TYPE color_space, ID2D1ColorContext1 **color_context)
+ {
+-    FIXME("iface %p, color_space %u, color_context %p stub!\n", iface, color_space, color_context);
++    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    struct d2d_color_context *object;
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, color_space %u, color_context %p.\n", iface, color_space, color_context);
++
++    if (!color_context)
++        return E_POINTER;
++    *color_context = NULL;
++    if (color_space == DXGI_COLOR_SPACE_CUSTOM)
++        return E_INVALIDARG;
++    if (FAILED(hr = d2d_color_context_create(context, D2D1_COLOR_CONTEXT_TYPE_DXGI, D2D1_COLOR_SPACE_CUSTOM,
++            NULL, 0, &object)))
++        return hr;
++    object->dxgi_space = color_space;
++    *color_context = &object->ID2D1ColorContext1_iface;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateColorContextFromSimpleColorProfile(
+         ID2D1DeviceContext6 *iface, const D2D1_SIMPLE_COLOR_PROFILE *simple_profile, ID2D1ColorContext1 **color_context)
+ {
+-    FIXME("iface %p, simple_profile %p, color_context %p stub!\n", iface, simple_profile, color_context);
++    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    struct d2d_color_context *object;
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, simple_profile %p, color_context %p.\n", iface, simple_profile, color_context);
++
++    if (!color_context)
++        return E_POINTER;
++    *color_context = NULL;
++    if (!simple_profile)
++        return E_INVALIDARG;
++    if (FAILED(hr = d2d_color_context_create(context, D2D1_COLOR_CONTEXT_TYPE_SIMPLE, D2D1_COLOR_SPACE_CUSTOM,
++            NULL, 0, &object)))
++        return hr;
++    object->simple = *simple_profile;
++    *color_context = &object->ID2D1ColorContext1_iface;
++    return S_OK;
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_BlendImage(ID2D1DeviceContext6 *iface, ID2D1Image *image,
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -271,14 +271,24 @@
+     TRACE("iface %p.\n", iface);
+ 
+     return transform->input_count;
++}
++
++static HRESULT d2d_check_output_buffer(D2D1_BUFFER_PRECISION precision, D2D1_CHANNEL_DEPTH depth)
++{
++    /* vmmate (engine patch): Windows' accepted values; the output format is not used (no effect
++     * graph is rendered). */
++    if (precision > D2D1_BUFFER_PRECISION_32BPC_FLOAT
++            || (depth != D2D1_CHANNEL_DEPTH_DEFAULT && depth != D2D1_CHANNEL_DEPTH_1 && depth != D2D1_CHANNEL_DEPTH_4))
++        return E_INVALIDARG;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_blend_transform_SetOutputBuffer(ID2D1BlendTransform *iface,
+         D2D1_BUFFER_PRECISION precision, D2D1_CHANNEL_DEPTH depth)
+ {
+-    FIXME("iface %p, precision %u, depth %u stub.\n", iface, precision, depth);
++    TRACE("iface %p, precision %u, depth %u.\n", iface, precision, depth);
+ 
+-    return E_NOTIMPL;
++    return d2d_check_output_buffer(precision, depth);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_blend_transform_SetCached(ID2D1BlendTransform *iface,
+@@ -395,9 +405,9 @@
+ static HRESULT STDMETHODCALLTYPE d2d_border_transform_SetOutputBuffer(
+         ID2D1BorderTransform *iface, D2D1_BUFFER_PRECISION precision, D2D1_CHANNEL_DEPTH depth)
+ {
+-    FIXME("iface %p, precision %u, depth %u stub.\n", iface, precision, depth);
++    TRACE("iface %p, precision %u, depth %u.\n", iface, precision, depth);
+ 
+-    return E_NOTIMPL;
++    return d2d_check_output_buffer(precision, depth);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_border_transform_SetCached(
+@@ -940,6 +950,8 @@
+ {
+     ID2D1EffectImpl ID2D1EffectImpl_iface;
+     LONG refcount;
++    /* vmmate (engine patch): releases what the properties block holds (color contexts). */
++    void (*cleanup)(void *props);
+ 
+     /* Followed by properties block, its size and format depends on particular effect. */
+ };
+@@ -978,7 +990,10 @@
+     LONG refcount = InterlockedDecrement(&effect->refcount);
+ 
+     if (!refcount)
++    {
++        if (effect->cleanup) effect->cleanup(effect + 1);
+         free(effect);
++    }
+ 
+     return refcount;
+ }
+@@ -2104,7 +2119,105 @@
+     <Inputs>                                                              \
+       <Input name='Source'/>                                              \
+     </Inputs>                                                             \
++    <Property name='SourceColorContext' type='colorcontext'/>             \
++    <Property name='SourceRenderingIntent' type='enum'/>                  \
++    <Property name='DestinationColorContext' type='colorcontext'/>        \
++    <Property name='DestinationRenderingIntent' type='enum'/>             \
++    <Property name='AlphaMode' type='enum'/>                              \
++    <Property name='Quality' type='enum'/>                                \
+   </Effect>";
++
++/* vmmate (engine patch): the properties are kept (Paint.NET sets both color contexts); nothing converts
++ * colors yet. Defaults as Windows documents them: perceptual intents, premultiplied alpha, normal
++ * quality, no contexts. A context property holds a reference; GetValue hands out one of its own. */
++struct color_management_properties
++{
++    ID2D1ColorContext *source_context;
++    UINT32 source_intent;
++    ID2D1ColorContext *destination_context;
++    UINT32 destination_intent;
++    UINT32 alpha_mode;
++    UINT32 quality;
++};
++
++EFFECT_PROPERTY_RW(color_management, source_intent, ENUM)
++EFFECT_PROPERTY_RW(color_management, destination_intent, ENUM)
++EFFECT_PROPERTY_RW(color_management, alpha_mode, ENUM)
++EFFECT_PROPERTY_RW(color_management, quality, ENUM)
++
++static HRESULT color_management_context_set(ID2D1ColorContext **slot, const BYTE *data, UINT32 data_size)
++{
++    ID2D1ColorContext *context;
++
++    if (data_size != sizeof(context))
++        return E_INVALIDARG;
++    memcpy(&context, data, sizeof(context));
++    if (context) ID2D1ColorContext_AddRef(context);
++    if (*slot) ID2D1ColorContext_Release(*slot);
++    *slot = context;
++    return S_OK;
++}
++
++static HRESULT color_management_context_get(ID2D1ColorContext *context, BYTE *data, UINT32 data_size,
++        UINT32 *actual_size)
++{
++    if (actual_size) *actual_size = sizeof(context);
++    if (!data) return S_OK;
++    if (data_size != sizeof(context))
++        return E_INVALIDARG;
++    if (context) ID2D1ColorContext_AddRef(context);
++    memcpy(data, &context, sizeof(context));
++    return S_OK;
++}
++
++#define COLOR_MANAGEMENT_CONTEXT(prop) \
++    static HRESULT __stdcall color_management_##prop##_set(IUnknown *iface, const BYTE *data, UINT32 data_size) \
++    { \
++        struct d2d_effect_impl *effect = impl_from_ID2D1EffectImpl((ID2D1EffectImpl *)iface); \
++        struct color_management_properties *props = (struct color_management_properties *)(effect + 1); \
++        return color_management_context_set(&props->prop, data, data_size); \
++    } \
++    static HRESULT __stdcall color_management_##prop##_get(const IUnknown *iface, BYTE *data, \
++            UINT32 data_size, UINT32 *actual_size) \
++    { \
++        struct d2d_effect_impl *effect = impl_from_ID2D1EffectImpl((ID2D1EffectImpl *)iface); \
++        struct color_management_properties *props = (struct color_management_properties *)(effect + 1); \
++        return color_management_context_get(props->prop, data, data_size, actual_size); \
++    }
++
++COLOR_MANAGEMENT_CONTEXT(source_context)
++COLOR_MANAGEMENT_CONTEXT(destination_context)
++
++static const D2D1_PROPERTY_BINDING color_management_bindings[] =
++{
++    { L"SourceColorContext", BINDING_RW(color_management, source_context) },
++    { L"SourceRenderingIntent", BINDING_RW(color_management, source_intent) },
++    { L"DestinationColorContext", BINDING_RW(color_management, destination_context) },
++    { L"DestinationRenderingIntent", BINDING_RW(color_management, destination_intent) },
++    { L"AlphaMode", BINDING_RW(color_management, alpha_mode) },
++    { L"Quality", BINDING_RW(color_management, quality) },
++};
++
++static void color_management_cleanup(void *data)
++{
++    struct color_management_properties *props = data;
++
++    if (props->source_context) ID2D1ColorContext_Release(props->source_context);
++    if (props->destination_context) ID2D1ColorContext_Release(props->destination_context);
++}
++
++static HRESULT __stdcall color_management_factory(IUnknown **effect)
++{
++    static const struct color_management_properties properties =
++    {
++        .alpha_mode = 1, /* D2D1_COLORMANAGEMENT_ALPHA_MODE_PREMULTIPLIED */
++    };
++    HRESULT hr;
++
++    if (SUCCEEDED(hr = d2d_effect_create_impl(effect, &properties, sizeof(properties))))
++        impl_from_ID2D1EffectImpl((ID2D1EffectImpl *)*effect)->cleanup = color_management_cleanup;
++    return hr;
++}
+ 
+ static const WCHAR ycbcr_description[] =
+ L"<?xml version='1.0'?>                                                   \
+@@ -2446,7 +2559,7 @@
+         { &CLSID_D2D1Tile, tile_description, stub_effect_factory },
+         { &CLSID_D2D1Turbulence, turbulence_description, stub_effect_factory },
+         { &CLSID_D2D1UnPremultiply, unpremultiply_description, stub_effect_factory },
+-        { &CLSID_D2D1ColorManagement, color_management_description, stub_effect_factory },
++        { &CLSID_D2D1ColorManagement, X2(color_management) },
+         { &CLSID_D2D1YCbCr, ycbcr_description, stub_effect_factory },
+         { &CLSID_D2D13DTransform, _3d_transform_description, stub_effect_factory },
+         { &CLSID_D2D1Atlas, atlas_description, stub_effect_factory },
+@@ -2909,7 +3022,33 @@
+ 
+     return refcount;
+ }
++
++struct d2d_resource_texture
++{
++    ID2D1ResourceTexture ID2D1ResourceTexture_iface;
++    LONG refcount;
++
++    struct list entry; /* in the effect context's list while it has an id */
++    struct d2d_effect_context *owner;
++    GUID id;
++    BOOL has_id;
++    UINT32 dimensions;
++    UINT32 extents[3];
++    D2D1_BUFFER_PRECISION precision;
++    D2D1_CHANNEL_DEPTH depth;
++    BYTE *data;
++    UINT32 data_size;
++};
+ 
++static CRITICAL_SECTION d2d_resource_texture_cs;
++static CRITICAL_SECTION_DEBUG d2d_resource_texture_cs_debug =
++{
++    0, 0, &d2d_resource_texture_cs,
++    { &d2d_resource_texture_cs_debug.ProcessLocksList, &d2d_resource_texture_cs_debug.ProcessLocksList },
++      0, 0, { (DWORD_PTR)(__FILE__ ": d2d_resource_texture_cs") }
++};
++static CRITICAL_SECTION d2d_resource_texture_cs = { &d2d_resource_texture_cs_debug, -1, 0, 0, 0, 0 };
++
+ static ULONG STDMETHODCALLTYPE d2d_effect_context_Release(ID2D1EffectContext *iface)
+ {
+     struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
+@@ -2919,6 +3058,16 @@
+ 
+     if (!refcount)
+     {
++        struct d2d_resource_texture *t, *next;
++
++        /* textures the effect still holds outlive the context: they leave its list */
++        EnterCriticalSection(&d2d_resource_texture_cs);
++        LIST_FOR_EACH_ENTRY_SAFE(t, next, &effect_context->resource_textures, struct d2d_resource_texture, entry)
++        {
++            list_remove(&t->entry);
++            t->owner = NULL;
++        }
++        LeaveCriticalSection(&d2d_resource_texture_cs);
+         ID2D1DeviceContext6_Release(&effect_context->device_context->ID2D1DeviceContext6_iface);
+         free(effect_context);
+     }
+@@ -2972,12 +3121,87 @@
+     return found ? S_OK : D2DERR_INSUFFICIENT_DEVICE_CAPABILITIES;
+ }
+ 
++/* vmmate (engine patch): an effect as a node of another effect's transform graph (apps such as
++ * Paint.NET 5 wrap built-in effects this way). The node holds the effect and has its inputs;
++ * nothing renders effect graphs yet. */
++struct d2d_effect_transform_node
++{
++    ID2D1TransformNode ID2D1TransformNode_iface;
++    LONG refcount;
++    ID2D1Effect *effect;
++};
++
++static inline struct d2d_effect_transform_node *impl_from_effect_ID2D1TransformNode(ID2D1TransformNode *iface)
++{
++    return CONTAINING_RECORD(iface, struct d2d_effect_transform_node, ID2D1TransformNode_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_effect_transform_node_QueryInterface(ID2D1TransformNode *iface,
++        REFIID iid, void **out)
++{
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualGUID(iid, &IID_ID2D1TransformNode) || IsEqualGUID(iid, &IID_IUnknown))
++    {
++        ID2D1TransformNode_AddRef(iface);
++        *out = iface;
++        return S_OK;
++    }
++
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE d2d_effect_transform_node_AddRef(ID2D1TransformNode *iface)
++{
++    return InterlockedIncrement(&impl_from_effect_ID2D1TransformNode(iface)->refcount);
++}
++
++static ULONG STDMETHODCALLTYPE d2d_effect_transform_node_Release(ID2D1TransformNode *iface)
++{
++    struct d2d_effect_transform_node *node = impl_from_effect_ID2D1TransformNode(iface);
++    ULONG refcount = InterlockedDecrement(&node->refcount);
++
++    if (!refcount)
++    {
++        ID2D1Effect_Release(node->effect);
++        free(node);
++    }
++    return refcount;
++}
++
++static UINT32 STDMETHODCALLTYPE d2d_effect_transform_node_GetInputCount(ID2D1TransformNode *iface)
++{
++    return ID2D1Effect_GetInputCount(impl_from_effect_ID2D1TransformNode(iface)->effect);
++}
++
++static const ID2D1TransformNodeVtbl d2d_effect_transform_node_vtbl =
++{
++    d2d_effect_transform_node_QueryInterface,
++    d2d_effect_transform_node_AddRef,
++    d2d_effect_transform_node_Release,
++    d2d_effect_transform_node_GetInputCount,
++};
++
+ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateTransformNodeFromEffect(ID2D1EffectContext *iface,
+         ID2D1Effect *effect, ID2D1TransformNode **node)
+ {
+-    FIXME("iface %p, effect %p, node %p stub!\n", iface, effect, node);
++    struct d2d_effect_transform_node *object;
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, effect %p, node %p.\n", iface, effect, node);
++
++    if (!node)
++        return E_POINTER;
++    *node = NULL;
++    if (!effect)
++        return E_INVALIDARG;
++    if (!(object = calloc(1, sizeof(*object))))
++        return E_OUTOFMEMORY;
++    object->ID2D1TransformNode_iface.lpVtbl = &d2d_effect_transform_node_vtbl;
++    object->refcount = 1;
++    ID2D1Effect_AddRef(object->effect = effect);
++    *node = &object->ID2D1TransformNode_iface;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateBlendTransform(ID2D1EffectContext *iface,
+@@ -3103,22 +3327,215 @@
+     return d2d_device_get_indexed_object(&device->shaders, shader_id, NULL);
+ }
+ 
++/* vmmate (engine patch): resource textures (Paint.NET 5's lookup-table effects make them). The data is
++ * kept (up to 3 dimensions, 4096 entries per dimension, 64 MiB); nothing samples it yet. A texture made
++ * with an id is found again by FindResourceTexture on the same effect context. */
++static inline struct d2d_resource_texture *impl_from_ID2D1ResourceTexture(ID2D1ResourceTexture *iface)
++{
++    return CONTAINING_RECORD(iface, struct d2d_resource_texture, ID2D1ResourceTexture_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_resource_texture_QueryInterface(ID2D1ResourceTexture *iface,
++        REFIID iid, void **out)
++{
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualGUID(iid, &IID_ID2D1ResourceTexture) || IsEqualGUID(iid, &IID_IUnknown))
++    {
++        ID2D1ResourceTexture_AddRef(iface);
++        *out = iface;
++        return S_OK;
++    }
++
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE d2d_resource_texture_AddRef(ID2D1ResourceTexture *iface)
++{
++    struct d2d_resource_texture *texture = impl_from_ID2D1ResourceTexture(iface);
++
++    return InterlockedIncrement(&texture->refcount);
++}
++
++static ULONG STDMETHODCALLTYPE d2d_resource_texture_Release(ID2D1ResourceTexture *iface)
++{
++    struct d2d_resource_texture *texture = impl_from_ID2D1ResourceTexture(iface);
++    ULONG refcount;
++
++    /* under the lock: FindResourceTexture must not hand out a texture that is going away */
++    EnterCriticalSection(&d2d_resource_texture_cs);
++    refcount = InterlockedDecrement(&texture->refcount);
++    if (!refcount && texture->owner)
++        list_remove(&texture->entry);
++    LeaveCriticalSection(&d2d_resource_texture_cs);
++
++    if (!refcount)
++    {
++        free(texture->data);
++        free(texture);
++    }
++    return refcount;
++}
++
++static UINT32 d2d_resource_texture_bytes_per_element(D2D1_BUFFER_PRECISION precision, D2D1_CHANNEL_DEPTH depth)
++{
++    UINT32 channels = depth == D2D1_CHANNEL_DEPTH_1 ? 1 : 4;
++
++    switch (precision)
++    {
++        case D2D1_BUFFER_PRECISION_16BPC_UNORM:
++        case D2D1_BUFFER_PRECISION_16BPC_FLOAT: return 2 * channels;
++        case D2D1_BUFFER_PRECISION_32BPC_FLOAT: return 4 * channels;
++        default: return channels;
++    }
++}
++
++static HRESULT d2d_resource_texture_store(struct d2d_resource_texture *texture, const UINT32 *min_extents,
++        const UINT32 *max_extents, const UINT32 *strides, UINT32 dimensions, const BYTE *data, UINT32 data_size)
++{
++    UINT32 i, element = d2d_resource_texture_bytes_per_element(texture->precision, texture->depth);
++    UINT64 needed = element;
++
++    if (dimensions != texture->dimensions || !data)
++        return E_INVALIDARG;
++    for (i = 0; i < dimensions; ++i)
++    {
++        UINT32 lo = min_extents ? min_extents[i] : 0, hi = max_extents ? max_extents[i] : texture->extents[i];
++
++        if (lo >= hi || hi > texture->extents[i])
++            return E_INVALIDARG;
++        if (i > 0 && (!strides || strides[i - 1] < needed))
++            return E_INVALIDARG;
++        needed = i > 0 ? (UINT64)strides[i - 1] * (hi - lo - 1) + needed : (UINT64)element * (hi - lo);
++    }
++    if (needed > data_size)
++        return E_INVALIDARG;
++    /* the region is kept as given (a full update is the common case) */
++    if (!min_extents && !max_extents)
++    {
++        BYTE *copy;
++
++        if (!(copy = malloc(data_size)))
++            return E_OUTOFMEMORY;
++        memcpy(copy, data, data_size);
++        free(texture->data);
++        texture->data = copy;
++        texture->data_size = data_size;
++    }
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_resource_texture_Update(ID2D1ResourceTexture *iface,
++        const UINT32 *min_extents, const UINT32 *max_extents, const UINT32 *strides, UINT32 dimensions,
++        const BYTE *data, UINT32 data_size)
++{
++    struct d2d_resource_texture *texture = impl_from_ID2D1ResourceTexture(iface);
++    HRESULT hr;
++
++    TRACE("iface %p, min_extents %p, max_extents %p, strides %p, dimensions %u, data %p, data_size %u.\n",
++            iface, min_extents, max_extents, strides, dimensions, data, data_size);
++
++    EnterCriticalSection(&d2d_resource_texture_cs);
++    hr = d2d_resource_texture_store(texture, min_extents, max_extents, strides, dimensions, data, data_size);
++    LeaveCriticalSection(&d2d_resource_texture_cs);
++    return hr;
++}
++
++static const ID2D1ResourceTextureVtbl d2d_resource_texture_vtbl =
++{
++    d2d_resource_texture_QueryInterface,
++    d2d_resource_texture_AddRef,
++    d2d_resource_texture_Release,
++    d2d_resource_texture_Update,
++};
++
+ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateResourceTexture(ID2D1EffectContext *iface,
+         const GUID *id,  const D2D1_RESOURCE_TEXTURE_PROPERTIES *texture_properties,
+         const BYTE *data, const UINT32 *strides, UINT32 data_size, ID2D1ResourceTexture **texture)
+ {
+-    FIXME("iface %p, id %s, texture_properties %p, data %p, strides %p, data_size %u, texture %p stub!\n",
++    struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
++    struct d2d_resource_texture *object;
++    UINT64 total = 1;
++    UINT32 i;
++    HRESULT hr;
++
++    TRACE("iface %p, id %s, texture_properties %p, data %p, strides %p, data_size %u, texture %p.\n",
+             iface, debugstr_guid(id), texture_properties, data, strides, data_size, texture);
+ 
+-    return E_NOTIMPL;
++    if (!texture)
++        return E_POINTER;
++    *texture = NULL;
++    if (!texture_properties || !texture_properties->extents || !texture_properties->dimensions
++            || texture_properties->dimensions > 3 || FAILED(d2d_check_output_buffer(
++            texture_properties->bufferPrecision, texture_properties->channelDepth))
++            || texture_properties->bufferPrecision == D2D1_BUFFER_PRECISION_UNKNOWN)
++        return E_INVALIDARG;
++    for (i = 0; i < texture_properties->dimensions; ++i)
++    {
++        if (!texture_properties->extents[i] || texture_properties->extents[i] > 4096)
++            return E_INVALIDARG;
++        total *= texture_properties->extents[i];
++    }
++    if (total * d2d_resource_texture_bytes_per_element(texture_properties->bufferPrecision,
++            texture_properties->channelDepth) > 64 * 1024 * 1024)
++        return E_INVALIDARG;
++
++    if (!(object = calloc(1, sizeof(*object))))
++        return E_OUTOFMEMORY;
++    object->ID2D1ResourceTexture_iface.lpVtbl = &d2d_resource_texture_vtbl;
++    object->refcount = 1;
++    object->dimensions = texture_properties->dimensions;
++    for (i = 0; i < object->dimensions; ++i)
++        object->extents[i] = texture_properties->extents[i];
++    object->precision = texture_properties->bufferPrecision;
++    object->depth = texture_properties->channelDepth;
++    if (data && FAILED(hr = d2d_resource_texture_store(object, NULL, NULL, strides, object->dimensions,
++            data, data_size)))
++    {
++        free(object);
++        return hr;
++    }
++
++    if (id)
++    {
++        object->id = *id;
++        object->has_id = TRUE;
++        object->owner = effect_context;
++        EnterCriticalSection(&d2d_resource_texture_cs);
++        list_add_tail(&effect_context->resource_textures, &object->entry);
++        LeaveCriticalSection(&d2d_resource_texture_cs);
++    }
++
++    *texture = &object->ID2D1ResourceTexture_iface;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_effect_context_FindResourceTexture(ID2D1EffectContext *iface,
+         const GUID *id, ID2D1ResourceTexture **texture)
+ {
+-    FIXME("iface %p, id %s, texture %p stub!\n", iface, debugstr_guid(id), texture);
++    struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
++    struct d2d_resource_texture *t;
++    HRESULT hr = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, id %s, texture %p.\n", iface, debugstr_guid(id), texture);
++
++    if (!id || !texture)
++        return E_INVALIDARG;
++    *texture = NULL;
++    EnterCriticalSection(&d2d_resource_texture_cs);
++    LIST_FOR_EACH_ENTRY(t, &effect_context->resource_textures, struct d2d_resource_texture, entry)
++    {
++        if (IsEqualGUID(&t->id, id))
++        {
++            ID2D1ResourceTexture_AddRef(&t->ID2D1ResourceTexture_iface);
++            *texture = &t->ID2D1ResourceTexture_iface;
++            hr = S_OK;
++            break;
++        }
++    }
++    LeaveCriticalSection(&d2d_resource_texture_cs);
++    return hr;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateVertexBuffer(ID2D1EffectContext *iface,
+@@ -3315,6 +3732,7 @@
+     effect_context->ID2D1EffectContext_iface.lpVtbl = &d2d_effect_context_vtbl.base;
+     effect_context->refcount = 1;
+     effect_context->device_context = device_context;
++    list_init(&effect_context->resource_textures);
+     ID2D1DeviceContext6_AddRef(&device_context->ID2D1DeviceContext6_iface);
+ }
+ 
+@@ -3969,60 +4387,108 @@
+     TRACE("iface %p refcount %lu.\n", iface, refcount);
+ 
+     if (!refcount)
++    {
++        free(render_info->ps_constants);
++        free(render_info->vs_constants);
+         free(render_info);
++    }
+ 
+     return refcount;
+ }
+ 
++/* vmmate (engine patch): the draw info setters a draw transform calls in SetDrawInfo keep what they
++ * are given (apps such as Paint.NET 5 call SetOutputBuffer in custom transforms and fail on
++ * E_NOTIMPL); no renderer reads them yet. */
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetInputDescription(ID2D1DrawInfo *iface,
+         UINT32 index, D2D1_INPUT_DESCRIPTION description)
+ {
+-    FIXME("iface %p, index %u stub.\n", iface, index);
++    TRACE("iface %p, index %u, filter %#x, level_of_detail_count %u.\n", iface, index,
++            description.filter, description.levelOfDetailCount);
+ 
+-    return E_NOTIMPL;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetOutputBuffer(ID2D1DrawInfo *iface,
+         D2D1_BUFFER_PRECISION precision, D2D1_CHANNEL_DEPTH depth)
+ {
+-    FIXME("iface %p, precision %u, depth %u stub.\n", iface, precision, depth);
++    struct d2d_render_info *render_info = impl_from_ID2D1DrawInfo(iface);
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, precision %u, depth %u.\n", iface, precision, depth);
++
++    if (FAILED(hr = d2d_check_output_buffer(precision, depth)))
++        return hr;
++    render_info->output_precision = precision;
++    render_info->output_depth = depth;
++    return S_OK;
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_draw_info_SetCached(ID2D1DrawInfo *iface, BOOL is_cached)
+ {
+-    FIXME("iface %p, is_cached %d stub.\n", iface, is_cached);
++    struct d2d_render_info *render_info = impl_from_ID2D1DrawInfo(iface);
++
++    TRACE("iface %p, is_cached %d.\n", iface, is_cached);
++
++    render_info->cached = is_cached;
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_draw_info_SetInstructionCountHint(ID2D1DrawInfo *iface,
+         UINT32 count)
+ {
+-    FIXME("iface %p, count %u stub.\n", iface, count);
++    struct d2d_render_info *render_info = impl_from_ID2D1DrawInfo(iface);
++
++    TRACE("iface %p, count %u.\n", iface, count);
++
++    render_info->instruction_count_hint = count;
+ }
+ 
++static HRESULT d2d_draw_info_set_constants(BYTE **dst, UINT32 *dst_size, const BYTE *buffer, UINT32 size)
++{
++    BYTE *copy = NULL;
++
++    if (size && !buffer)
++        return E_INVALIDARG;
++    /* D3D11's constant buffer limit (4096 vectors) */
++    if (size > 4096 * 16)
++        return E_INVALIDARG;
++    if (size && !(copy = malloc(size)))
++        return E_OUTOFMEMORY;
++    if (size)
++        memcpy(copy, buffer, size);
++    free(*dst);
++    *dst = copy;
++    *dst_size = size;
++    return S_OK;
++}
++
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetPixelShaderConstantBuffer(ID2D1DrawInfo *iface,
+         const BYTE *buffer, UINT32 size)
+ {
+-    FIXME("iface %p, buffer %p, size %u stub.\n", iface, buffer, size);
++    struct d2d_render_info *render_info = impl_from_ID2D1DrawInfo(iface);
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, buffer %p, size %u.\n", iface, buffer, size);
++
++    return d2d_draw_info_set_constants(&render_info->ps_constants, &render_info->ps_constants_size, buffer, size);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetResourceTexture(ID2D1DrawInfo *iface,
+         UINT32 index, ID2D1ResourceTexture *texture)
+ {
+-    FIXME("iface %p, index %u, texture %p stub.\n", iface, index, texture);
++    TRACE("iface %p, index %u, texture %p.\n", iface, index, texture);
+ 
+-    return E_NOTIMPL;
++    if (!texture)
++        return E_INVALIDARG;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetVertexShaderConstantBuffer(ID2D1DrawInfo *iface,
+         const BYTE *buffer, UINT32 size)
+ {
+-    FIXME("iface %p, buffer %p, size %u stub.\n", iface, buffer, size);
++    struct d2d_render_info *render_info = impl_from_ID2D1DrawInfo(iface);
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, buffer %p, size %u.\n", iface, buffer, size);
++
++    return d2d_draw_info_set_constants(&render_info->vs_constants, &render_info->vs_constants_size, buffer, size);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetPixelShader(ID2D1DrawInfo *iface,
+@@ -4127,11 +4593,16 @@
+                 return hr;
+             }
+         }
+-        else
++        else if (node->render_info)
+         {
++            /* vmmate (engine patch): source and compute transforms get no setup yet (nothing renders) */
+             FIXME("Unsupported node %p.\n", node);
+-            return E_NOTIMPL;
+         }
++        else
++        {
++            /* vmmate (engine patch): blend, border, offset, bounds and effect nodes need no draw info */
++            TRACE("Node %p needs no draw info.\n", node);
++        }
+     }
+ 
+     return S_OK;

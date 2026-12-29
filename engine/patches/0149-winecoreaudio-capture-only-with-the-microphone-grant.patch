@@ -1,0 +1,72 @@
+vmmate engine patch 0149 (capture lane patch 0002 before the merge; docs/designs/mac-file-grants.md 1.4),
+on top of 0145: winecoreaudio captures audio only in an environment the person granted the microphone. 0145
+turned capture off with capture_enabled() always FALSE; this patch makes capture_enabled() that controller-owned switch
+and keeps 0145's checks (get_endpoint_ids, create_stream, get_mix_format, is_format_supported) as they are. The
+controller computes VMMATE_CAPTURE (a comma list of the environment's device grants: "mic", "camera") and writes the
+child environment, so a guest cannot set it; a missing value means none. Without "mic": get_endpoint_ids lists no
+capture endpoint (S_OK, zero devices), get_audiounit opens no input unit (every capture path goes through it),
+get_mix_format refuses a capture device, and create_stream and is_format_supported refuse capture with
+AUDCLNT_E_DEVICE_INVALIDATED before CoreAudio_request_capture_authorization is reached. Apps see a machine without a
+microphone and macOS never asks. Playback is untouched. LGPL-2.1-or-later, like the file it changes.
+The variable alone is not trusted (a guest can promote variables into a child's unix environment, CW Hack 24717;
+patch 0150 also limits that promotion): the process's own sandbox must also allow device-microphone (sandbox_check),
+which the controller's profile does only with the grant; an unsandboxed process (the test runners, which never set
+the variable) is allowed.
+
+--- a/dlls/winecoreaudio.drv/coreaudio.c
++++ b/dlls/winecoreaudio.drv/coreaudio.c
+@@ -229,8 +229,31 @@
+  * apps see a machine without a microphone; playback is untouched. Not switchable from the process
+  * environment: a guest can put variables into it (WINEDEBUG, __CX_UNIX_*). A per-environment
+  * microphone grant would come with its own controller-owned switch. */
++/* vmmate (patch 0149): that switch. Capture only in an environment the person granted the
++ * microphone (docs/designs/mac-file-grants.md 1.4). The controller computes VMMATE_CAPTURE, a
++ * comma list ("mic", "camera") of the environment's device grants, and writes the child
++ * environment, so a guest cannot set it; a missing value means none. Without "mic" there are no
++ * capture endpoints and a capture stream is refused before any authorization request, so apps
++ * see a machine without a microphone and macOS is never asked. Playback is untouched. */
++int sandbox_check( pid_t pid, const char *operation, int type, ... );
++extern const int SANDBOX_CHECK_NO_REPORT;
++
+ static BOOL capture_enabled(void)
+ {
++    const char *v = getenv( "VMMATE_CAPTURE" ), *p;
++    size_t n;
++
++    if (!v) return FALSE;
++    /* A guest can put variables into a child's unix environment (CW Hack 24717's __CX_UNIX_
++     * promotion), so the variable alone is not trusted: the process's own sandbox must allow the
++     * microphone too, which the controller's profile does only with the grant (an unsandboxed
++     * process is allowed: the test runners, which never set the variable). */
++    if (sandbox_check( getpid(), "device-microphone", SANDBOX_CHECK_NO_REPORT ) != 0) return FALSE;
++    for (p = v; *p; p += n + (p[n] == ','))
++    {
++        n = strcspn( p, "," );
++        if (n == 3 && !strncmp( p, "mic", 3 )) return TRUE;
++    }
+     return FALSE;
+ }
+ 
+@@ -524,6 +547,11 @@
+     AudioComponentDescription desc;
+     OSStatus sc;
+ 
++    /* vmmate: no input unit at all without the microphone grant (every capture path opens one
++     * here) */
++    if(dataflow == eCapture && !capture_enabled())
++        return NULL;
++
+     memset(&desc, 0, sizeof(desc));
+     desc.componentType = kAudioUnitType_Output;
+     desc.componentSubType = kAudioUnitSubType_HALOutput;
+@@ -1164,6 +1192,10 @@
+     }
+ 
+     unit = get_audiounit(params->flow, dev_id);
++    if(!unit){
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
+ 
+     converter = NULL;
+     params->result = ca_setup_audiounit(params->flow, unit, params->fmt_in, &dev_desc, &converter);

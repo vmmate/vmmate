@@ -1,0 +1,283 @@
+Engine patch arm64ec/0094: the Rust address-space map is the only view map
+for lookups and the reserved-area questions; Wine's free ranges are no longer kept. Applies after arm64ec/0093.
+
+Every view lived in four structures: Wine's rb-tree, the free-range array (one memmove per create/delete inside a
+reserved area, found by a walk of the reserved-area list), and the Rust map (crates/vmmate-ntmem vmspace.rs).
+While VMMATE_RUST_VM is on and the map has never refused a
+change (vmm_owns_views()), find_view and find_view_range ask the map (vmspace.rs find_span / find_range, which return
+the struct file_view pointer stored with each view), mmap_is_in_reserved_area and map_reserved_area read the copy of the
+reserved-area list the map keeps (vmplace.rs Areas, refreshed after every list change), and register_view /
+unregister_view only update the tree and the map. The tree stays for the walks that step through neighbours
+(rb_next/rb_prev, WINE_RB_FOR_EACH; docs/designs/v2-one-view-map.md lists them). If a map hook ever returns 0 (out of
+memory, an inconsistency, more than 1024 reserved areas) the free ranges are rebuilt from the tree once and Wine's code
+answers for the rest of the process. VMMATE_RUST_VM=verify keeps Wine's structures and compares every find_view,
+find_view_range and mmap_is_in_reserved_area answer with the map's (vmmate-vm: verify find ...); =0 is Wine alone.
+map_free_area's Rust search also stops once the map is disowned (it searched a stale map before). 64-bit only.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -102,6 +102,20 @@
+  * address-space map mirrors the views below and answers NtQueryVirtualMemory; VMMATE_RUST_VM=0
+  * keeps Wine's code alone, =verify runs both and reports differences. */
+ static int vmm_vm_mode;
++/* VMMate V2 (patch arm64ec/0094, docs/designs/v2-one-view-map.md): while the Rust map owns the
++ * views it answers find_view, find_view_range and the reserved-area questions, and the free ranges
++ * are not kept; the first change the map refuses disowns it for good and rebuilds them */
++static int vmm_vm_disowned;
++static void vmm_views_lost(void);
++/* the map's own flag (vmm_vm_owned) decides, so a refusal no hook reported still disowns it here,
++ * before the answer is used */
++static inline int vmm_owns_views(void)
++{
++    if (vmm_vm_mode != VMM_VM_ON || vmm_vm_disowned) return 0;
++    if (vmm_vm_owned()) return 1;
++    vmm_views_lost();
++    return 0;
++}
+ #ifdef __aarch64__
+ /* VMMate J1 (engine patch arm64ec/0092, crates/vmmate-nt fault/vmsig.rs, docs/designs/j1-vm-sigmask.md): 1 = holds of
+  * virtual_mutex count a per-thread depth instead of blocking server_block_set; the SIGUSR1, SIGUSR2 and SIGINT handlers
+@@ -683,7 +697,7 @@
+ }
+ #endif
+ 
+-static void mmap_add_reserved_area( void *addr, SIZE_T size )
++static void mmap_add_reserved_area_list( void *addr, SIZE_T size )
+ {
+     struct reserved_area *area;
+     struct list *ptr, *next;
+@@ -736,7 +750,7 @@
+     }
+ }
+ 
+-static void mmap_remove_reserved_area( void *addr, SIZE_T size )
++static void mmap_remove_reserved_area_list( void *addr, SIZE_T size )
+ {
+     struct reserved_area *area;
+     struct list *ptr;
+@@ -796,21 +810,54 @@
+         }
+         ptr = list_next( &reserved_areas, ptr );
+     }
++}
++
++/* VMMate V2: the Rust map keeps a copy of the list, refreshed after each change */
++static void vmm_reserved_sync(void)
++{
++#ifdef _WIN64
++    struct reserved_area *area;
++
++    if (!vmm_vm_mode) return;
++    vmm_vm_reserved_clear();
++    LIST_FOR_EACH_ENTRY( area, &reserved_areas, struct reserved_area, entry )
++        vmm_vm_reserved_push( (size_t)area->base, area->size );
++    vmm_owns_views();  /* a copy the map refused disowns it now */
++#endif
++}
++
++static void mmap_add_reserved_area( void *addr, SIZE_T size )
++{
++    mmap_add_reserved_area_list( addr, size );
++    vmm_reserved_sync();
++}
++
++static void mmap_remove_reserved_area( void *addr, SIZE_T size )
++{
++    mmap_remove_reserved_area_list( addr, size );
++    vmm_reserved_sync();
+ }
+ 
+ static int mmap_is_in_reserved_area( void *addr, SIZE_T size )
+ {
+     struct reserved_area *area;
++    int ret = 0;
+ 
++#ifdef _WIN64
++    if (vmm_owns_views()) return vmm_vm_reserved_in( (size_t)addr, size );
++#endif
+     LIST_FOR_EACH_ENTRY( area, &reserved_areas, struct reserved_area, entry )
+     {
+         if (area->base > addr) break;
+         if ((char *)area->base + area->size <= (char *)addr) continue;
+         /* area must contain block completely */
+-        if ((char *)area->base + area->size < (char *)addr + size) return -1;
+-        return 1;
++        ret = (char *)area->base + area->size < (char *)addr + size ? -1 : 1;
++        break;
+     }
+-    return 0;
++#ifdef _WIN64
++    if (vmm_vm_mode == VMM_VM_VERIFY) vmm_vm_find_verify( 2, (size_t)addr, size, (size_t)(intptr_t)ret );
++#endif
++    return ret;
+ }
+ 
+ 
+@@ -1333,7 +1380,34 @@
+     VIRTUAL_DEBUG_DUMP_RANGES();
+ }
+ 
++#ifdef _WIN64
++/***********************************************************************
++ *           free_ranges_rebuild
++ *
++ * VMMate V2: the free ranges from the view tree once the Rust map stops owning the views.
++ * Inserting every view in base order gives the ranges the incremental updates keep: both are
++ * the granules no view of a reserved area touches.
++ */
++static void free_ranges_rebuild(void)
++{
++    struct file_view *view;
+ 
++    if (!free_ranges) return;  /* before virtual_init sets them up: no views yet */
++    free_ranges[0].base = (void *)0;
++    free_ranges[0].end = (void *)~0;
++    free_ranges_end = free_ranges + 1;
++    WINE_RB_FOR_EACH_ENTRY( view, &views_tree, struct file_view, entry )
++        if (mmap_is_in_reserved_area( view->base, view->size )) free_ranges_insert_view( view );
++}
++
++static void vmm_views_lost(void)
++{
++    vmm_vm_disowned = 1;
++    free_ranges_rebuild();
++}
++#endif
++
++
+ static inline int is_view_valloc( const struct file_view *view )
+ {
+     return !(view->protect & (SEC_FILE | SEC_RESERVE | SEC_COMMIT));
+@@ -1671,7 +1745,7 @@
+  *	View: Success
+  *	NULL: Failure
+  */
+-static struct file_view *find_view( const void *addr, size_t size )
++static struct file_view *find_view_tree( const void *addr, size_t size )
+ {
+     struct wine_rb_entry *ptr = views_tree.root;
+ 
+@@ -1689,7 +1763,21 @@
+     return NULL;
+ }
+ 
++static struct file_view *find_view( const void *addr, size_t size )
++{
++    struct file_view *view;
+ 
++#ifdef _WIN64
++    if (vmm_owns_views()) return (struct file_view *)vmm_vm_view_find( (size_t)addr, size );
++#endif
++    view = find_view_tree( addr, size );
++#ifdef _WIN64
++    if (vmm_vm_mode == VMM_VM_VERIFY) vmm_vm_find_verify( 0, (size_t)addr, size, (size_t)view );
++#endif
++    return view;
++}
++
++
+ /***********************************************************************
+  *           is_write_watch_range
+  */
+@@ -1706,7 +1794,7 @@
+  * Find the first view overlapping at least part of the specified range.
+  * virtual_mutex must be held by caller.
+  */
+-static struct file_view *find_view_range( const void *addr, size_t size )
++static struct file_view *find_view_range_tree( const void *addr, size_t size )
+ {
+     struct wine_rb_entry *ptr = views_tree.root;
+ 
+@@ -1719,6 +1807,20 @@
+         else return view;
+     }
+     return NULL;
++}
++
++static struct file_view *find_view_range( const void *addr, size_t size )
++{
++    struct file_view *view;
++
++#ifdef _WIN64
++    if (vmm_owns_views()) return (struct file_view *)vmm_vm_view_find_range( (size_t)addr, size );
++#endif
++    view = find_view_range_tree( addr, size );
++#ifdef _WIN64
++    if (vmm_vm_mode == VMM_VM_VERIFY) vmm_vm_find_verify( 1, (size_t)addr, size, (size_t)view );
++#endif
++    return view;
+ }
+ 
+ 
+@@ -1901,7 +2003,7 @@
+ static void *vmm_map_free_area( void *base, void *end, size_t size, int top_down, int unix_prot, size_t align_mask )
+ {
+ #if defined(_WIN64) && defined(__APPLE__)
+-    if (vmm_vm_mode == VMM_VM_ON)
++    if (vmm_owns_views())
+     {
+         void *ptr = (void *)vmm_vm_map_free_area( (size_t)base, (size_t)end, size, top_down, unix_prot, align_mask );
+         if (!ptr) ERR( "couldn't map free area in range %p-%p, size %p\n", base, end, (void *)size );
+@@ -2077,6 +2179,14 @@
+  */
+ static void unregister_view( struct file_view *view )
+ {
++#ifdef _WIN64
++    if (vmm_owns_views())
++    {
++        wine_rb_remove( &views_tree, &view->entry );
++        if (!vmm_vm_view_remove( (size_t)view->base )) vmm_views_lost();
++        return;
++    }
++#endif
+     if (mmap_is_in_reserved_area( view->base, view->size ))
+         free_ranges_remove_view( view );
+     wine_rb_remove( &views_tree, &view->entry );
+@@ -2116,11 +2226,19 @@
+  */
+ static void register_view( struct file_view *view )
+ {
++#ifdef _WIN64
++    if (vmm_owns_views())
++    {
++        wine_rb_put( &views_tree, view->base, &view->entry );
++        if (!vmm_vm_view_insert( (size_t)view->base, view->size, view->protect, (size_t)view )) vmm_views_lost();
++        return;
++    }
++#endif
+     wine_rb_put( &views_tree, view->base, &view->entry );
+     if (mmap_is_in_reserved_area( view->base, view->size ))
+         free_ranges_insert_view( view );
+ #ifdef _WIN64
+-    if (vmm_vm_mode) vmm_vm_view_insert( (size_t)view->base, view->size, view->protect );
++    if (vmm_vm_mode) vmm_vm_view_insert( (size_t)view->base, view->size, view->protect, (size_t)view );
+ #endif
+ }
+ 
+@@ -2715,19 +2833,20 @@
+                                     align_mask, host_page_mask, (size_t)preload_reserve_start,
+                                     (size_t)preload_reserve_end };
+ 
+-    if (vmm_vm_mode)
++    if (vmm_owns_views())
+     {
++        req.areas = NULL;  /* the copy of the list the map keeps (patch arm64ec/0094) */
++        ptr = (void *)vmm_vm_reserved_free_area( &req );
++        goto mapped;
++    }
++    if (vmm_vm_mode == VMM_VM_VERIFY)
++    {
+         LIST_FOR_EACH_ENTRY( area, &reserved_areas, struct reserved_area, entry )
+         {
+             if (req.count == 64) break;
+             areas[2 * req.count] = (UINT_PTR)area->base;
+             areas[2 * req.count + 1] = area->size;
+             req.count++;
+-        }
+-        if (req.count < 64 && vmm_vm_mode == VMM_VM_ON)
+-        {
+-            ptr = (void *)vmm_vm_reserved_free_area( &req );
+-            goto mapped;
+         }
+     }
+ #endif

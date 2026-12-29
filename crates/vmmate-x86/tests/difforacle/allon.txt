@@ -1,0 +1,114 @@
+# DEFAULT-ON AUDIT: the translator levers the engine ships on (xtajit
+# config_from_env with no switch set) plus the ones about to go on, as one lever per line for
+# jit::Config::with_levers. tests/difforacle/allon.rs reads it (the oracle's allon tiers and the
+# doa_* tests); vmmate-xtajit's shipping_levers_are_all_in_the_oracle_set test fails when the
+# engine turns a switch on that this list lacks. A name this tree does not know yet (a lane's
+# lever not merged) is skipped, so the list may run ahead of main.
+every
+ic
+fault_flags
+split_lock_exact
+jitapp
+dispatch2
+region
+avxq
+align
+mmx_lazy
+x87_t1
+x87_f64
+x87_range
+x87_static
+x87_static_arith
+x87_short
+flaginl
+t2poll
+t2retfwd
+calllit
+ringfault
+ringkeep
+cc128
+reclaim
+addr32fold
+statemap
+flags2
+ywb
+unit
+tier2_i386
+callinl_unit
+callinl_x87
+simdlower
+shuf1
+maddkeep
+repchunk
+shuf2
+blendm
+intfast
+flagx
+nzcv_carrier
+spinwait
+# about to go on (decided 2026-11-27: correct optimisations default on)
+repbulk
+rmw_pend
+narrow
+flags_nzcv
+shld_fast
+mmxv
+mmxwb
+mmxwarm
+mmxr
+mmxloop
+addr32carry
+# default-on levers of x87-neon, spin-park (pause_isb), opt-rdtsc and opt-div, nzcv-carrier, opt-x64-b3p2, opt-octane-jit
+x87_g1
+x87_neon
+x87_neon_zone
+x87_neon_fcomi
+x87_fpcrfree
+x87_window
+pause_isb
+rdtsc_plain
+smc_trim
+park_range
+carrier_rec
+zeroidiom
+loop_steady
+stage_jit
+# fallsb: default off (=1 opts in); fallsb_back and fallsb_f2 stay on, inert without it
+fallsb_back
+fallsb_f2
+repbulk
+callinl
+callinl_big
+ind_probe
+nanacc2
+# function-seeded tier 2 and its call-outs (t2func_callout sets tier2_func)
+t2func_callout
+# stage B+: indirect call-outs (sets t2func_callout) and the inline frame exit; off in the engine until reviewed
+t2func_icall
+t2func_ret
+# FLAGS2 inside x64 function units
+unit_flags2
+# post-Inl::Ret tail continuation after big leaves
+callinl_tail
+# wide maddubs_keep + 256b ldp/stp q & static align32
+maddkeep_wide
+avx2_fast
+# register-only save_cf stub + inline SHR/4|8 materialize
+savecf_stub
+# J2b exact B.cond retargeting, J2a Op::Ret ring_pop hoist, J1a stub_materialize, J2d leaf_poll, J3b ic_miss_trim, J4 ic_callinl
+bcond_exact
+ret_hoist
+stub_mat
+leaf_poll
+ic_miss_trim
+ic_callinl
+# 32/64-bit SAR/ADD/SHL/DEC/INC/SHR via Stubs::carrier_dyn and redundant carrier mrs/msr trim
+carrier_dyn_ext
+carrier_edge_trim
+# 14-register vector pool (v18..v31)
+vra
+# S-1 JCC_SINK and V8_CODEGEN
+jcc_sink
+v8_codegen
+# the blocks around an exchange before the block that leads to it
+prelock

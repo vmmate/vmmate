@@ -1,0 +1,32 @@
+[package]
+name = "vmmate-offreg"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's offreg.dll: the Offline Registry Library in Rust (regf hive read/write, the OR* exports Office Click-to-Run uses for its App-V virtual registry). Wine has no offreg, so the module has no Wine fallback (scripts/build-module.py --no-fallback)"
+publish = false
+
+[lib]
+name = "vmmate_offreg"
+# rlib for the host tests and the fuzz target; the DLL is built per face by
+# scripts/build-module.py offreg (cargo rustc --crate-type cdylib)
+crate-type = ["rlib"]
+
+[dependencies]
+vmmate-modrt = { path = "../vmmate-modrt" }
+vmmate-regf = { path = "../vmmate-regf" }
+
+[package.metadata.vmmate-module]
+module = "offreg"
+# no <module>_wine.dll: the export table is the crate's own (build-module.py --no-fallback)
+fallback = false
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "Microsoft offreg API docs; regf format through vmmate-regf (own-shared, LGPL-2.1-or-later)"
+evidence = "src/lib.rs:4-9: Wine has no offreg, every export implemented in Rust."

@@ -1,0 +1,4 @@
+The shaders in this directory are DXIL compiled from this repository's own HLSL
+(crates/vmmate-dxil/tests/hlsl/*.hlsl) by tests/hlsl/build.sh with a native build of
+Microsoft DXC v1.9.2609 (https://github.com/microsoft/DirectXShaderCompiler, University of
+Illinois/NCSA licence; the compiler is a build tool here and is not part of the output).

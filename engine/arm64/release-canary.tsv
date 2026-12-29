@@ -1,0 +1,5 @@
+# Content canaries checked against the engine binaries by engine/arm64/engine-stamp.py check --canary.
+# Each row has three tab-separated fields: <path under Contents/Resources/wine>	<literal>	<repo source file>.
+# If the literal is no longer present in the source file at FREEZE, check prints a stale-canary warning and skips it.
+lib/wine/aarch64-unix/xtajit.so	VMMATE_X86_VRA	crates/vmmate-xtajit/src/lib.rs
+lib/wine/aarch64-unix/vmmate_x64.so	VMMATE_X86_VRA	crates/vmmate-xtajit/src/lib.rs

@@ -1,0 +1,58 @@
+vmmate engine patch 0074 (own runtime K3): the wineserver names any request
+that brings it a process-local handle (0x20000004 + 4n, n < 2^20: vmmate-nt's obj::local, K3's unnamed
+sync objects). ntdll promotes such a handle before the server may see it (wine_server_obj_handle, and patch
+0073 for the AFD event-select buffer); one that still arrives came through a path that was missed. The
+request fails with STATUS_INVALID_HANDLE as before, and a line "vmmate: process-local handle ... reached
+the wineserver in <request> (pid ...)" is printed once per request type, so such a path is found at once
+instead of as an unrelated-looking error (WSAEINVAL was the first). LGPL-2.1-or-later, like the files it changes.
+
+--- a/server/handle.c
++++ b/server/handle.c
+@@ -664,6 +664,23 @@
+ }
+ 
+ /* retrieve the object corresponding to a handle, incrementing its refcount */
++/* VMMate: patch 0074 (docs/designs/k3-sync.md 7). Values 0x20000004 + 4n (n < 2^20) are process-local
++ * handles (vmmate-nt's obj::local: K3's unnamed sync objects); ntdll promotes one before the server may
++ * see it (wine_server_obj_handle, and patch 0073 for the AFD event-select buffer). One that arrives here
++ * anyway came through a path that was missed: say which request, once per request type, so it is found
++ * at once instead of as an odd error far away (the request still fails with STATUS_INVALID_HANDLE). */
++static void vmm_local_handle_seen( struct process *process, obj_handle_t handle )
++{
++    extern const char *vmm_request_name(void);
++    static unsigned char told[1024];
++    unsigned int req = current ? current->req.request_header.req : 0;
++
++    if ((handle & ~3u) - 0x20000004u >= (1u << 22)) return;
++    if (req < sizeof(told) && told[req]++) return;
++    fprintf( stderr, "vmmate: process-local handle %04x reached the wineserver in %s (pid %04x); "
++             "its sender must promote it\n", handle, vmm_request_name(), process ? process->id : 0 );
++}
++
+ struct object *get_handle_obj( struct process *process, obj_handle_t handle,
+                                unsigned int access, const struct object_ops *ops )
+ {
+@@ -674,6 +691,7 @@
+     {
+         if (!(entry = get_handle( process, handle )))
+         {
++            vmm_local_handle_seen( process, handle );  /* VMMate: patch 0074 */
+             set_error( STATUS_INVALID_HANDLE );
+             return NULL;
+         }
+--- a/server/trace.c
++++ b/server/trace.c
+@@ -1558,6 +1558,13 @@
+     remove_data( size );
+ }
+ 
++/* VMMate: patch 0074, the current request's name for the local-handle guard in handle.c */
++const char *vmm_request_name(void)
++{
++    enum request req = current ? current->req.request_header.req : REQ_NB_REQUESTS;
++    return req < REQ_NB_REQUESTS ? req_names[req] : "?";
++}
++
+ void trace_request(void)
+ {
+     enum request req = current->req.request_header.req;

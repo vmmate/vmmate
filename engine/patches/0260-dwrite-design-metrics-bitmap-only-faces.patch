@@ -1,0 +1,47 @@
+vmmate: IDWriteFontFace::GetDesignGlyphMetrics returned S_OK with uninitialised metrics for
+bitmap-only faces. Wine's unix side sized the face to upem pixels first, which a face without
+outlines (sbix: the host's Apple Color Emoji, 9 strikes, upem 800) refuses (FT_Set_Pixel_Sizes:
+Invalid_Pixel_Size), and returned before writing; the PE side ignored the status, cached its
+uninitialised stack copy and returned it (x64: advance 28671, lsb -146525596). Qt 6's DirectWrite
+engine sized a glyph image from those numbers: Shotcut 26.9 drawing its Elements dock emoji icons
+filled a ~300 GB QImage and never showed its main window. An unscaled load needs no size
+(FreeType reads hmtx/vmtx: advance 800, lsb -1 for U+1F600), so non-scalable faces skip it, and the
+PE side clears the metrics before every unix call.
+
+--- a/dlls/dwrite/font.c
++++ b/dlls/dwrite/font.c
+@@ -1030,6 +1030,9 @@
+         if (get_cached_glyph_metrics(fontface, glyphs[i], &metrics) != S_OK)
+         {
+             params.glyph = glyphs[i];
++            /* VMMate: a failed unix call left this stack copy as it was and it was cached and
++             * returned with S_OK: Qt sized a glyph image from those bytes (Shotcut). */
++            memset(&metrics, 0, sizeof(metrics));
+             UNIX_CALL(get_design_glyph_metrics, &params);
+             if (FAILED(hr = set_cached_glyph_metrics(fontface, glyphs[i], &metrics))) break;
+         }
+--- a/dlls/dwrite/freetype.c
++++ b/dlls/dwrite/freetype.c
+@@ -208,9 +208,11 @@
+ {
+     struct get_design_glyph_metrics_params *params = args;
+     FT_Face face = FaceFromObject(params->object);
+-    FT_Size size;
++    FT_Size size = NULL;
+ 
+-    if (!(size = freetype_set_face_size(face, params->upem)))
++    /* VMMate: a bitmap-only face (sbix: Apple Color Emoji) has no strike at upem pixels, so
++     * FT_Set_Pixel_Sizes fails there; an unscaled load needs no size and reads hmtx/vmtx. */
++    if (FT_IS_SCALABLE(face) && !(size = freetype_set_face_size(face, params->upem)))
+         return STATUS_UNSUCCESSFUL;
+ 
+     if (!pFT_Load_Glyph(face, params->glyph, FT_LOAD_NO_SCALE))
+@@ -234,7 +236,7 @@
+         }
+     }
+ 
+-    pFT_Done_Size(size);
++    if (size) pFT_Done_Size(size);
+ 
+     return STATUS_SUCCESS;
+ }

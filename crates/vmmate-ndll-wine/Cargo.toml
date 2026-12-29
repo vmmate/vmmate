@@ -1,0 +1,24 @@
+[package]
+name = "vmmate-ndll-wine"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "Native fast paths for i386 system-DLL exports that share Wine's own lock protocol (critical sections, SRW locks), loaded by VMMate's x86 emulator as vmmate_ndll_wine.so (docs/designs/native-dlls.md)"
+publish = false
+
+[lib]
+# rlib for the tests. The shipped cdylib, installed as lib/wine/aarch64-unix/vmmate_ndll_wine.so and
+# dlopen'ed by the own (GPL) emulator (never linked into it), is built by vmmate-xtajit's build.sh with
+# `cargo rustc --crate-type cdylib`: one crate type per build keeps fat LTO. No dependencies.
+crate-type = ["rlib"]
+doctest = false
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "wine-linked"
+wine-sources = ["dlls/ntdll/sync.c (critical section/SRW data layout and wake protocol, observed)"]
+evidence = "lib.rs:2-19: must follow Wine's data layout and wake-up protocol exactly; decided 2026-10-16. LICENSE Scope correct."

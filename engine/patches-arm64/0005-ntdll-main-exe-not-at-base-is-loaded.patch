@@ -1,0 +1,25 @@
+From: vmmate lane A (arm64 Wine phase 5)
+Subject: ntdll: a main exe that is not at its preferred base is loaded, not a start.exe fallback
+
+load_main_exe() returns STATUS_IMAGE_NOT_AT_BASE (0x40000003, a success code) when the main exe
+had to be mapped and relocated away from its preferred base. build_initial_params() treated any
+non-zero status as a failure and relaunched the program through "start.exe /exec", which creates
+the real process and then waits on it for its whole life (an extra 8-10 MB process). Under
+Rosetta x86-64 exes always get 0x140000000; on arm64 macOS that address is sometimes taken, so
+about half the x86-64 launches on the ARM64EC engine went through start.exe
+(docs/designs/arm64-wine.md section 10). Accept the relocated image.
+
+--- a/dlls/ntdll/unix/env.c
++++ b/dlls/ntdll/unix/env.c
+@@ -1918,6 +1918,11 @@
+ 
+     get_full_path( main_argv[1], curdir, &nt_name );
+     status = load_main_exe( &nt_name, 0, module );
++    /* VMMate (arm64-wine.md section 10): a main exe mapped away from its preferred base (the
++     * unix side has relocated it) is loaded, not a failure. On arm64 macOS 0x140000000 is
++     * sometimes taken, and the start.exe fallback below then stayed as a parent waiting on
++     * the real process for its whole life. */
++    if (status == STATUS_IMAGE_NOT_AT_BASE) status = STATUS_SUCCESS;
+     /* fail only if the file contained an explicit path */
+     if (status == STATUS_DLL_NOT_FOUND &&
+         (strpbrk( main_argv[1], "/\\" ) || (main_argv[1][0] && main_argv[1][1] == ':')))

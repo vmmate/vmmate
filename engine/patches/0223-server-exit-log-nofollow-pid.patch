@@ -1,0 +1,48 @@
+vmmate patch (crates/vmmate/src/ntexit.rs): the wineserver's process-exit log
+(CX_WINE_USAGE_LOGFILE, the controller's source of full Windows exit codes) is opened with O_NOFOLLOW and
+O_CLOEXEC and written only when the opened file is a regular file with one link, owned by the server's user:
+the controller makes the file in a directory the sandbox profile does not let the environment write, and a
+server started with another path (a guest can start its own) must still not append to a host file it
+reaches by a symbolic or hard link. Each line also carries the process's Unix pid (`p<pid>` after the
+seconds), so the controller matches the line of the process it started instead of guessing by status, and
+a process whose image name is unknown (our engine maps images in the process) is still logged, with an
+empty name. Line format: `exit <code hex> <seconds> p<unix pid> <prefix inode> <image NT name> <appid>`.
+Glue only: the reader lives in crates/vmmate (ntexit.rs), the file and the sandbox rule in policy.rs.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/server/process.c
++++ b/server/process.c
+@@ -605,10 +605,22 @@
+ 
+     if (!name || name[0] != '/') return;  /* needs to be an absolute path */
+ 
+-    if ((fd = open( name, O_WRONLY | O_APPEND | O_CREAT, 0600 )) == -1) return;
++    /* VMMate: never through a link (the controller makes the file, in a directory the sandbox
++     * does not let the environment write; a server started with another path must still not
++     * append to a file it reaches by a symbolic or hard link), and not into exec'ed children */
++    if ((fd = open( name, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600 )) == -1) return;
++    {
++        struct stat st;
++        if (fstat( fd, &st ) || !S_ISREG( st.st_mode ) || st.st_nlink != 1 || st.st_uid != geteuid())
++            goto done;
++    }
+ 
++    /* VMMate: a process whose image name is unknown is still logged (empty name) */
+     if (!(exe = get_exe_view( process )) || !get_view_nt_name( exe, &nt_name ))
+-        goto done;
++    {
++        nt_name.str = NULL;
++        nt_name.len = 0;
++    }
+ 
+     if (!bottle_inode)
+     {
+@@ -1158,7 +1170,7 @@
+     assert( !process->console );
+ 
+     if (!process->is_system)
+-        log_process_event( process, "exit %x %u ", process->exit_code, (unsigned)((process->end_time-process->start_time)/TICKS_PER_SEC) );
++        log_process_event( process, "exit %x %u p%d ", process->exit_code, (unsigned)((process->end_time-process->start_time)/TICKS_PER_SEC), (int)process->unix_pid ); /* VMMate: the Unix pid */
+ 
+     destroy_process_classes( process );
+     free_mapped_views( process );

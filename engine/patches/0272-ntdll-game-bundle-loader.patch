@@ -1,0 +1,37 @@
+From: vmmate (Game Mode, docs/designs/gm1-game-mode.md)
+Subject: ntdll: start processes from Game Mode's loader bundle when the run asks for it
+
+macOS gives Game Mode to an app whose LaunchServices record carries the games category
+(LSApplicationCategoryType public.app-category.games) when its window enters a fullscreen Space;
+gamepolicyd finds the record through the process's audit token. Every Wine process is exec'd through
+<unix dir>/wine, a symlink to wine.app/Contents/MacOS/wine, which makes CoreFoundation's main bundle
+the unbundled loader (patch 0161), so no bundle's category reaches macOS. With game_bundle in
+VMMATE_NT_ON (the controller adds it with VMMATE_GAMEMODE=1) the loader path for the processes this
+process starts, spares included, becomes <unix dir>/wine-game, a symlink into wine-game.app (as wine
+is into wine.app, so CoreFoundation's main bundle stays the unbundled loader): a second bundle of the
+same loader with the games category (engine/arm64/xarch-dev-sign.sh VMM_LOADER_GAME=1,
+scripts/package.sh VMM_PKG_GAME_LOADER=1). The decision is crates/vmmate-ntmem gameloader.rs
+(vmm_game_loader: the switch, the path, an executable file there, never the bundle's real path);
+without the switch, or without the bundle and its symlink, the call returns 0 and nothing changes. Routing glue only. LGPL-2.1-or-later, like the file
+it changes.
+
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -519,6 +519,17 @@
+         data_dir = build_relative_path( dll_dir, LIBDIR "/wine", DATADIR "/wine" );
+         wineloader = build_path( ntdll_dir, "wine" );
+     }
++#ifdef __APPLE__
++    {
++        /* VMMate: Game Mode's loader bundle (crates/vmmate-ntmem gameloader.rs) */
++        char game[1024];  /* PATH_MAX on Darwin */
++        if (vmm_game_loader( ntdll_dir, getenv( "VMMATE_NT_ON" ), game, sizeof(game) ))
++        {
++            free( (char *)wineloader );
++            wineloader = strdup( game );
++        }
++    }
++#endif
+ 
+     set_dll_path();
+     set_system_dll_path();

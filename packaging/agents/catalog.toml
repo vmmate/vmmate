@@ -1,0 +1,58 @@
+# The agent catalog listings' one source of truth (block AC1, docs/agents/catalogs.md).
+# scripts/agent-catalogs.py --write regenerates packaging/agents/generated/, the launcher's constants
+# (crates/vmmate-mcplaunch/src/catalog.rs) and the generated sections of docs/agents/catalogs.md;
+# without arguments it checks them (the linux-pregate stage). Nothing here is published.
+# Syntax: a TOML subset (tables, strings, arrays of strings), read without a TOML library.
+
+# Product strings: each "text" must be a verbatim substring of "source" (checked), so no listing
+# carries a product string the product does not already hold.
+[strings.name]
+text = "VMMate"
+source = "crates/vmmate-brand/src/lib.rs"
+
+[strings.description]
+text = "VMMate runs Windows apps on this Mac inside a deny-by-default sandbox"
+source = "crates/vmmate/src/mcp.rs"
+
+[app]
+# The installed app and its CLI (scripts/package.sh builds it; the menu's "Connect AI Agent…" uses it).
+bundle = "/Applications/vmmate.app"
+cli = "Contents/MacOS/vmmate"
+args = ["mcp"]
+# Where else the launcher looks, after "bundle".
+fallbacks = ["~/Applications/vmmate.app"]
+# The name agents register the server under (claude mcp add vmmate ...).
+server_key = "vmmate"
+# The app's bundle id and signing team, from scripts/package.sh's defaults (checked).
+bundle_id = "com.oleg.vmmate"
+team_id = "FK4W6G9MQH"
+# The product's variables the launcher passes to the server (it drops every other VMMATE_*).
+env_keep = ["VMMATE_HOME"]
+# The oldest app build the launcher runs: CFBundleVersion, the UTC build stamp package.sh writes
+# (YYYYMMDDHHMM). The lead raises it to the first release build that serves the catalogs.
+min_bundle_version = "202611010000"
+# The product version: the controller crate's (package.sh's VERSION).
+version_from = "crates/vmmate/Cargo.toml"
+
+# What the publisher decides. Every value here is a placeholder until then; --release fails while any
+# entry of [pending] remains or a value still uses the reserved .invalid domain.
+[publisher]
+registry_name = "io.github.vmmate/vmmate"
+download_page = "https://vmmate.invalid/download"
+release_download_base = "https://github.com/vmmate/vmmate-mcp/releases/download"
+marketplace_repo = "vmmate/vmmate-agents"
+marketplace_name = "vmmate"
+author = "VMMate"
+license = "GPL-3.0-or-later"
+privacy_policy = "https://vmmate.invalid/privacy"
+
+[pending]
+registry_name = "MCP Registry namespace: io.github.vmmate (GitHub login) or a domain namespace (DNS or HTTP proof)"
+download_page = "the public download page every listing and the launcher's no-app error point at"
+release_download_base = "a public GitHub or GitLab repository whose releases carry the .mcpb (the source repository is private)"
+marketplace_repo = "a public repository holding the Claude Code plugin marketplace (or none: add it by path)"
+author = "the publisher name on the MCPB manifest and the plugin"
+license = "the licence string the plugin and the MCPB manifest show (the Claude plugin directory blocks without one)"
+privacy_policy = "a privacy policy URL (the Claude plugin directory asks for the data-handling answers)"
+min_bundle_version = "the first release build (CFBundleVersion) the launcher accepts; app.min_bundle_version is a placeholder"
+signing = "sign and notarise vmmate-mcplaunch (Developer ID) before the .mcpb is built for real"

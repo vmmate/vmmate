@@ -1,0 +1,953 @@
+vmmate patch (gap excel-2, docs/compat/excel-recipe.md section 5): security descriptors of
+offline-registry hives. Office Click-to-Run's offreg.dll could not open any hive, not even one it had just
+saved (OROpenHive: ERROR_BADDB 1017), so C2R merged empty virtual-registry hives and the install failed later.
+Root cause: RtlValidRelativeSecurityDescriptor returned the inverse of its answer (it compared the BOOLEAN of
+RtlValidSecurityDescriptor with STATUS_SUCCESS), so offreg rejected every key's security cell. It now checks a
+self-relative descriptor within its length (revision, SE_SELF_RELATIVE, owner/group SIDs and DACL/SACL ACEs
+inside the buffer) and the parts SECURITY_INFORMATION requires.
+Also: RtlNewSecurityObjectEx was a semi-stub (owner and group always Everyone, no SE_DACL_PRESENT, an
+allow-all ACE as the SACL; creator descriptor, parent and token ignored), which offreg calls through
+CreatePrivateObjectSecurityWithMultipleInheritance for every key it creates, and SetPrivateObjectSecurity(Ex)
+did nothing. Now: owner and group from the creator descriptor, else from the parent
+(SEF_DEFAULT_OWNER/GROUP_FROM_PARENT), else from the token (thread, then process, when none is passed); the
+DACL and SACL from an explicit creator ACL (plus the parent's inheritable ACEs, marked INHERITED_ACE, with
+SEF_DACL/SACL_AUTO_INHERIT unless protected), else the parent's inheritable ACEs (container/object inherit,
+no-propagate, inherit-only split for ACEs that need mapping), else a defaulted creator ACL, else the token's
+default DACL. Generic rights are mapped and CREATOR OWNER / CREATOR GROUP replaced in the ACEs that apply to
+the object; object-type (GUID) filtering is not done. RtlSetSecurityObject(Ex) are exported and implemented.
+Tests: ntdll/tests/rtl.c test_RtlNewSecurityObject, test_RtlValidRelativeSecurityDescriptor (run on the lane
+engine as a standalone x64 and arm64 program: 84 checks, 0 failures; the stub engine fails them). Wine glue
+(ntdll and kernelbase are Wine's); LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/kernelbase/security.c
++++ b/dlls/kernelbase/security.c
+@@ -1219,6 +1219,11 @@
+     return set_ntstatus( NtSetSecurityObject( handle, info, descr ));
+ }
+ 
++NTSTATUS WINAPI RtlSetSecurityObject( SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSECURITY_DESCRIPTOR *,
++                                      PGENERIC_MAPPING, HANDLE );
++NTSTATUS WINAPI RtlSetSecurityObjectEx( SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSECURITY_DESCRIPTOR *,
++                                        ULONG, PGENERIC_MAPPING, HANDLE );
++
+ /*************************************************************************
+  * SetPrivateObjectSecurity    (kernelbase.@)
+  */
+@@ -1226,8 +1231,7 @@
+                                       PSECURITY_DESCRIPTOR *obj_descr, PGENERIC_MAPPING mapping,
+                                       HANDLE token )
+ {
+-    FIXME( "0x%08lx %p %p %p %p - stub\n", info, descr, obj_descr, mapping, token );
+-    return TRUE;
++    return set_ntstatus( RtlSetSecurityObject( info, descr, obj_descr, mapping, token ));
+ }
+ 
+ /*************************************************************************
+@@ -1237,8 +1241,7 @@
+                                         PSECURITY_DESCRIPTOR *obj_descr, ULONG flags,
+                                         PGENERIC_MAPPING mapping, HANDLE token )
+ {
+-    FIXME( "0x%08lx %p %p %lu %p %p - stub\n", info, descr, obj_descr, flags, mapping, token );
+-    return TRUE;
++    return set_ntstatus( RtlSetSecurityObjectEx( info, descr, obj_descr, flags, mapping, token ));
+ }
+ 
+ /******************************************************************************
+--- a/dlls/ntdll/ntdll.spec
++++ b/dlls/ntdll/ntdll.spec
+@@ -1032,8 +1032,8 @@
+ @ stdcall RtlSetSaclSecurityDescriptor(ptr long ptr long)
+ @ stdcall RtlSetSearchPathMode(long)
+ # @ stub RtlSetSecurityDescriptorRMControl
+-@ stub RtlSetSecurityObject
+-# @ stub RtlSetSecurityObjectEx
++@ stdcall RtlSetSecurityObject(long ptr ptr ptr long)
++@ stdcall RtlSetSecurityObjectEx(long ptr ptr long ptr long)
+ @ stdcall RtlSetThreadErrorMode(long ptr)
+ # @ stub RtlSetThreadIsCritical
+ @ stdcall RtlSetThreadPreferredUILanguages(long ptr ptr)
+--- a/dlls/ntdll/sec.c
++++ b/dlls/ntdll/sec.c
+@@ -41,24 +41,6 @@
+ #define SELF_RELATIVE_FIELD(sd,field) ((BYTE *)(sd) + ((SECURITY_DESCRIPTOR_RELATIVE *)(sd))->field)
+ 
+ static const SID world_sid = { SID_REVISION, 1, { SECURITY_WORLD_SID_AUTHORITY} , { SECURITY_WORLD_RID } };
+-static const DWORD world_access_acl_size = sizeof(ACL) + sizeof(ACCESS_ALLOWED_ACE) + sizeof(world_sid) - sizeof(DWORD);
+-
+-static void get_world_access_acl( PACL acl )
+-{
+-    PACCESS_ALLOWED_ACE ace = (PACCESS_ALLOWED_ACE)(acl + 1);
+-
+-    acl->AclRevision = ACL_REVISION;
+-    acl->Sbz1 = 0;
+-    acl->AclSize = world_access_acl_size;
+-    acl->AceCount = 1;
+-    acl->Sbz2 = 0;
+-    ace->Header.AceType = ACCESS_ALLOWED_ACE_TYPE;
+-    ace->Header.AceFlags = CONTAINER_INHERIT_ACE;
+-    ace->Header.AceSize = sizeof(ACCESS_ALLOWED_ACE) + sizeof(world_sid) - sizeof(DWORD);
+-    ace->Mask = 0xf3ffffff; /* Everything except reserved bits */
+-    memcpy( &ace->SidStart, &world_sid, sizeof(world_sid) );
+-}
+-
+ /* helper function to retrieve active length of an ACL */
+ static size_t acl_bytesInUse(PACL pAcl)
+ {
+@@ -547,11 +529,67 @@
+ /**************************************************************************
+  * RtlValidRelativeSecurityDescriptor		[NTDLL.@]
+  */
++static BOOL valid_relative_sid( const BYTE *base, ULONG length, DWORD offset )
++{
++    const SID *sid;
++
++    if (offset < sizeof(SECURITY_DESCRIPTOR_RELATIVE) || offset > length ||
++        length - offset < FIELD_OFFSET(SID, SubAuthority))
++        return FALSE;
++    sid = (const SID *)(base + offset);
++    if (sid->Revision != SID_REVISION || sid->SubAuthorityCount > SID_MAX_SUB_AUTHORITIES) return FALSE;
++    return length - offset >= FIELD_OFFSET(SID, SubAuthority) + sid->SubAuthorityCount * sizeof(DWORD);
++}
++
++static BOOL valid_relative_acl( const BYTE *base, ULONG length, DWORD offset )
++{
++    const ACL *acl;
++    const BYTE *pos, *end;
++    WORD i;
++
++    if (offset < sizeof(SECURITY_DESCRIPTOR_RELATIVE) || offset > length || length - offset < sizeof(ACL))
++        return FALSE;
++    acl = (const ACL *)(base + offset);
++    if (acl->AclRevision < MIN_ACL_REVISION || acl->AclRevision > MAX_ACL_REVISION) return FALSE;
++    if (acl->AclSize < sizeof(ACL) || acl->AclSize > length - offset) return FALSE;
++    pos = (const BYTE *)(acl + 1);
++    end = (const BYTE *)acl + acl->AclSize;
++    for (i = 0; i < acl->AceCount; i++)
++    {
++        const ACE_HEADER *ace = (const ACE_HEADER *)pos;
++        if (end - pos < sizeof(ACE_HEADER) || ace->AceSize < sizeof(ACE_HEADER) || ace->AceSize > end - pos)
++            return FALSE;
++        pos += ace->AceSize;
++    }
++    return TRUE;
++}
++
++/* checks a self-relative descriptor of "length" bytes; "info" names the parts that must be present */
+ BOOLEAN WINAPI RtlValidRelativeSecurityDescriptor(PSECURITY_DESCRIPTOR descriptor,
+     ULONG length, SECURITY_INFORMATION info)
+ {
+-    FIXME("%p,%lu,%ld: semi-stub\n", descriptor, length, info);
+-    return RtlValidSecurityDescriptor(descriptor) == STATUS_SUCCESS;
++    const SECURITY_DESCRIPTOR_RELATIVE *sd = descriptor;
++    const BYTE *base = descriptor;
++
++    TRACE("%p,%lu,%#lx\n", descriptor, length, info);
++
++    if (!sd || length < sizeof(*sd)) return FALSE;
++    if (sd->Revision != SECURITY_DESCRIPTOR_REVISION || !(sd->Control & SE_SELF_RELATIVE)) return FALSE;
++    if (sd->Owner) { if (!valid_relative_sid( base, length, sd->Owner )) return FALSE; }
++    else if (info & OWNER_SECURITY_INFORMATION) return FALSE;
++    if (sd->Group) { if (!valid_relative_sid( base, length, sd->Group )) return FALSE; }
++    else if (info & GROUP_SECURITY_INFORMATION) return FALSE;
++    if (sd->Control & SE_DACL_PRESENT)
++    {
++        if (sd->Dacl && !valid_relative_acl( base, length, sd->Dacl )) return FALSE;
++    }
++    else if (info & DACL_SECURITY_INFORMATION) return FALSE;
++    if (sd->Control & SE_SACL_PRESENT)
++    {
++        if (sd->Sacl && !valid_relative_acl( base, length, sd->Sacl )) return FALSE;
++    }
++    else if (info & SACL_SECURITY_INFORMATION) return FALSE;
++    return TRUE;
+ }
+ 
+ /**************************************************************************
+@@ -1109,52 +1147,419 @@
+ 
+ /******************************************************************************
+  *  RtlNewSecurityObjectEx              [NTDLL.@]
+- */
+-NTSTATUS WINAPI RtlNewSecurityObjectEx(PSECURITY_DESCRIPTOR parent, PSECURITY_DESCRIPTOR creator,
+-    PSECURITY_DESCRIPTOR *descr, GUID *type, BOOLEAN is_container, ULONG flags, HANDLE token, PGENERIC_MAPPING mapping )
+-{
+-    SECURITY_DESCRIPTOR_RELATIVE *relative;
+-    DWORD needed, offset;
+-    NTSTATUS status;
+-    BYTE *buffer;
++ *
++ * Builds the security descriptor of a new private object (CreatePrivateObjectSecurityEx):
++ * owner and group from the creator descriptor, else from the parent (SEF_DEFAULT_*_FROM_PARENT),
++ * else from the token; DACL and SACL from the creator descriptor, else the parent's inheritable
++ * ACEs, else the creator's defaulted ACL, else (DACL only) the token's default DACL. Generic rights
++ * are mapped and CREATOR OWNER / CREATOR GROUP are replaced in the ACEs that apply to the object.
++ * Object-type (GUID) inheritance is not filtered: object ACEs are inherited like plain ones.
++ */
++#ifndef SEF_DACL_AUTO_INHERIT
++#define SEF_DACL_AUTO_INHERIT             0x01
++#define SEF_SACL_AUTO_INHERIT             0x02
++#define SEF_DEFAULT_DESCRIPTOR_FOR_OBJECT 0x04
++#define SEF_AVOID_PRIVILEGE_CHECK         0x08
++#define SEF_AVOID_OWNER_CHECK             0x10
++#define SEF_DEFAULT_OWNER_FROM_PARENT     0x20
++#define SEF_DEFAULT_GROUP_FROM_PARENT     0x40
++#endif
+ 
+-    FIXME("%p, %p, %p, %p, %d, %#lx, %p %p - semi-stub\n", parent, creator, descr, type, is_container, flags, token, mapping);
++#ifndef PROTECTED_DACL_SECURITY_INFORMATION
++#define PROTECTED_DACL_SECURITY_INFORMATION   0x80000000
++#define PROTECTED_SACL_SECURITY_INFORMATION   0x40000000
++#define UNPROTECTED_DACL_SECURITY_INFORMATION 0x20000000
++#define UNPROTECTED_SACL_SECURITY_INFORMATION 0x10000000
++#endif
+ 
+-    needed = sizeof(SECURITY_DESCRIPTOR_RELATIVE);
+-    needed += sizeof(world_sid);
+-    needed += sizeof(world_sid);
+-    needed += world_access_acl_size;
+-    needed += world_access_acl_size;
++#define SEC_INHERIT_FLAGS (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE | NO_PROPAGATE_INHERIT_ACE | INHERIT_ONLY_ACE)
++#define SEC_AUDIT_FLAGS   (SUCCESSFUL_ACCESS_ACE_FLAG | FAILED_ACCESS_ACE_FLAG)
+ 
+-    if (!(buffer = RtlAllocateHeap( GetProcessHeap(), 0, needed ))) return STATUS_NO_MEMORY;
+-    relative = (SECURITY_DESCRIPTOR_RELATIVE *)buffer;
+-    if ((status = RtlCreateSecurityDescriptor( relative, SECURITY_DESCRIPTOR_REVISION )))
+-    {
+-        RtlFreeHeap( GetProcessHeap(), 0, buffer );
+-        return status;
+-    }
+-    relative->Control |= SE_SELF_RELATIVE;
+-    offset = sizeof(SECURITY_DESCRIPTOR_RELATIVE);
++static const SID creator_owner_sid = { SID_REVISION, 1, { SECURITY_CREATOR_SID_AUTHORITY }, { SECURITY_CREATOR_OWNER_RID } };
++static const SID creator_group_sid = { SID_REVISION, 1, { SECURITY_CREATOR_SID_AUTHORITY }, { SECURITY_CREATOR_GROUP_RID } };
+ 
+-    memcpy( buffer + offset, &world_sid, sizeof(world_sid) );
+-    relative->Owner = offset;
+-    offset += sizeof(world_sid);
++/* ACE types whose SID directly follows the access mask */
++static BOOL sec_ace_has_plain_sid( BYTE type )
++{
++    return type == ACCESS_ALLOWED_ACE_TYPE || type == ACCESS_DENIED_ACE_TYPE ||
++           type == SYSTEM_AUDIT_ACE_TYPE || type == SYSTEM_ALARM_ACE_TYPE ||
++           type == SYSTEM_MANDATORY_LABEL_ACE_TYPE;
++}
+ 
+-    memcpy( buffer + offset, &world_sid, sizeof(world_sid) );
+-    relative->Group = offset;
+-    offset += sizeof(world_sid);
++/* the SID of a plain ACE, or NULL when it does not fit in the ACE */
++static const SID *sec_ace_sid( const ACE_HEADER *ace )
++{
++    const SID *sid;
++    DWORD len;
+ 
+-    get_world_access_acl( (ACL *)(buffer + offset) );
+-    relative->Dacl = offset;
+-    offset += world_access_acl_size;
+-
+-    get_world_access_acl( (ACL *)(buffer + offset) );
+-    relative->Sacl = offset;
++    if (!sec_ace_has_plain_sid( ace->AceType )) return NULL;
++    if (ace->AceSize < sizeof(ACE_HEADER) + sizeof(ACCESS_MASK) + FIELD_OFFSET(SID, SubAuthority)) return NULL;
++    sid = (const SID *)((const BYTE *)ace + sizeof(ACE_HEADER) + sizeof(ACCESS_MASK));
++    len = FIELD_OFFSET(SID, SubAuthority) + sid->SubAuthorityCount * sizeof(DWORD);
++    if (sizeof(ACE_HEADER) + sizeof(ACCESS_MASK) + len > ace->AceSize) return NULL;
++    return sid;
++}
+ 
+-    *descr = relative;
++static ACCESS_MASK sec_map_mask( ACCESS_MASK mask, const GENERIC_MAPPING *mapping )
++{
++    if (!mapping) return mask;
++    if (mask & GENERIC_READ) mask |= mapping->GenericRead;
++    if (mask & GENERIC_WRITE) mask |= mapping->GenericWrite;
++    if (mask & GENERIC_EXECUTE) mask |= mapping->GenericExecute;
++    if (mask & GENERIC_ALL) mask |= mapping->GenericAll;
++    return mask & ~(GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE | GENERIC_ALL);
++}
++
++struct sec_acl_builder
++{
++    BYTE  *buf;     /* ACL header followed by the ACEs */
++    DWORD  size;    /* bytes allocated */
++    DWORD  used;    /* bytes written, header included */
++    WORD   count;
++};
++
++/* appends ACE "ace" with "flags"; "effective" maps its rights and replaces the creator SIDs */
++static NTSTATUS sec_acl_append( struct sec_acl_builder *b, const ACE_HEADER *ace, BYTE flags, BOOL effective,
++                                const SID *owner, const SID *group, const GENERIC_MAPPING *mapping )
++{
++    const SID *sid = sec_ace_sid( ace ), *subst = NULL;
++    DWORD size = ace->AceSize, sid_len = 0, subst_len = 0;
++    ACE_HEADER *out;
++
++    if (effective && sid)
++    {
++        if (owner && RtlEqualSid( (PSID)sid, (PSID)&creator_owner_sid )) subst = owner;
++        else if (group && RtlEqualSid( (PSID)sid, (PSID)&creator_group_sid )) subst = group;
++        if (subst)
++        {
++            sid_len = RtlLengthSid( (PSID)sid );
++            subst_len = RtlLengthSid( (PSID)subst );
++            size = size - sid_len + subst_len;
++        }
++    }
++    size = (size + 3) & ~3;
++    if (size > 0xffff || b->used + size > 0xffff) return STATUS_INVALID_ACL;
++    if (b->used + size > b->size)
++    {
++        DWORD new_size = max( b->size * 2, b->used + size );
++        BYTE *new_buf = RtlReAllocateHeap( GetProcessHeap(), 0, b->buf, new_size );
++        if (!new_buf) return STATUS_NO_MEMORY;
++        b->buf = new_buf;
++        b->size = new_size;
++    }
++    out = (ACE_HEADER *)(b->buf + b->used);
++    if (subst)
++    {
++        DWORD head = (const BYTE *)sid - (const BYTE *)ace, tail = ace->AceSize - head - sid_len;
++        memcpy( out, ace, head );
++        memcpy( (BYTE *)out + head, subst, subst_len );
++        memcpy( (BYTE *)out + head + subst_len, (const BYTE *)sid + sid_len, tail );
++        memset( (BYTE *)out + head + subst_len + tail, 0, size - (head + subst_len + tail) );
++    }
++    else
++    {
++        memcpy( out, ace, ace->AceSize );
++        memset( (BYTE *)out + ace->AceSize, 0, size - ace->AceSize );
++    }
++    out->AceSize = size;
++    out->AceFlags = flags;
++    if (effective) *(ACCESS_MASK *)(out + 1) = sec_map_mask( *(ACCESS_MASK *)(out + 1), mapping );
++    b->used += size;
++    b->count++;
++    return STATUS_SUCCESS;
++}
++
++/* rights or SID that change when the ACE applies to the object itself */
++static BOOL sec_ace_needs_map( const ACE_HEADER *ace )
++{
++    const SID *sid = sec_ace_sid( ace );
++    ACCESS_MASK mask = *(const ACCESS_MASK *)(ace + 1);
++
++    if (mask & (GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE | GENERIC_ALL)) return TRUE;
++    return sid && (RtlEqualSid( (PSID)sid, (PSID)&creator_owner_sid ) || RtlEqualSid( (PSID)sid, (PSID)&creator_group_sid ));
++}
++
++/* walks the ACEs of "acl"; "inherit" selects the parent's inheritable ACEs, else the creator's
++ * explicit ACEs (those marked INHERITED_ACE are skipped when "skip_inherited") */
++static NTSTATUS sec_acl_add( struct sec_acl_builder *b, const ACL *acl, BOOL inherit, BOOL skip_inherited,
++                             BOOL is_container, BYTE inherited_flag, const SID *owner, const SID *group,
++                             const GENERIC_MAPPING *mapping )
++{
++    const BYTE *pos, *end;
++    NTSTATUS status;
++    WORD i;
++
++    if (!acl) return STATUS_SUCCESS;
++    pos = (const BYTE *)(acl + 1);
++    end = (const BYTE *)acl + acl->AclSize;
++    for (i = 0; i < acl->AceCount; i++)
++    {
++        const ACE_HEADER *ace = (const ACE_HEADER *)pos;
++        BYTE f, keep;
++        BOOL effective, propagate;
++
++        if (pos + sizeof(ACE_HEADER) > end || ace->AceSize < sizeof(ACE_HEADER) + sizeof(ACCESS_MASK) ||
++            pos + ace->AceSize > end)
++            return STATUS_INVALID_ACL;
++        pos += ace->AceSize;
++        f = ace->AceFlags;
++        keep = f & SEC_AUDIT_FLAGS;
++
++        if (!inherit)
++        {
++            if (skip_inherited && (f & INHERITED_ACE)) continue;
++            if ((f & INHERIT_ONLY_ACE) || !sec_ace_needs_map( ace ))
++                status = sec_acl_append( b, ace, f, !(f & INHERIT_ONLY_ACE), owner, group, mapping );
++            else if (is_container && (f & (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)) && !(f & NO_PROPAGATE_INHERIT_ACE))
++            {
++                /* applies to the object and is inherited: an effective copy and an inherit-only original */
++                if (!(status = sec_acl_append( b, ace, f & ~SEC_INHERIT_FLAGS, TRUE, owner, group, mapping )))
++                    status = sec_acl_append( b, ace, f | INHERIT_ONLY_ACE, FALSE, owner, group, mapping );
++            }
++            else status = sec_acl_append( b, ace, f, TRUE, owner, group, mapping );
++            if (status) return status;
++            continue;
++        }
++
++        if (is_container)
++        {
++            if (!(f & (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE))) continue;
++            effective = (f & CONTAINER_INHERIT_ACE) != 0;
++            propagate = !(f & NO_PROPAGATE_INHERIT_ACE);
++            if (!effective && !propagate) continue;
++        }
++        else
++        {
++            if (!(f & OBJECT_INHERIT_ACE)) continue;
++            effective = TRUE;
++            propagate = FALSE;
++        }
++
++        keep |= inherited_flag;
++        if (effective && propagate)
++        {
++            BYTE inh = f & (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE);
++            if (sec_ace_needs_map( ace ))
++            {
++                if ((status = sec_acl_append( b, ace, keep, TRUE, owner, group, mapping ))) return status;
++                status = sec_acl_append( b, ace, keep | inh | INHERIT_ONLY_ACE, FALSE, owner, group, mapping );
++            }
++            else status = sec_acl_append( b, ace, keep | inh, TRUE, owner, group, mapping );
++        }
++        else if (effective)
++            status = sec_acl_append( b, ace, keep, TRUE, owner, group, mapping );
++        else  /* a container passing an object-inherit ACE on to its objects */
++            status = sec_acl_append( b, ace, keep | OBJECT_INHERIT_ACE | INHERIT_ONLY_ACE, FALSE, owner, group, mapping );
++        if (status) return status;
++    }
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS sec_acl_begin( struct sec_acl_builder *b )
++{
++    b->size = 256;
++    b->used = sizeof(ACL);
++    b->count = 0;
++    if (!(b->buf = RtlAllocateHeap( GetProcessHeap(), 0, b->size ))) return STATUS_NO_MEMORY;
+     return STATUS_SUCCESS;
+ }
+ 
++static ACL *sec_acl_end( struct sec_acl_builder *b, BYTE revision )
++{
++    ACL *acl = (ACL *)b->buf;
++    acl->AclRevision = max( revision, ACL_REVISION );
++    acl->Sbz1 = 0;
++    acl->AclSize = b->used;
++    acl->AceCount = b->count;
++    acl->Sbz2 = 0;
++    return acl;
++}
++
++/* the ACL that "inherit" or "creator" give the new object; *out stays NULL with *present FALSE
++ * when neither gives one */
++static NTSTATUS sec_new_acl( PSECURITY_DESCRIPTOR parent, PSECURITY_DESCRIPTOR creator, BOOL sacl,
++                             BOOL is_container, BOOL auto_inherit, const SID *owner, const SID *group,
++                             const GENERIC_MAPPING *mapping, BOOLEAN *present, ACL **out, BOOL *from_parent )
++{
++    BOOLEAN c_present = FALSE, c_defaulted = FALSE, p_present = FALSE, p_defaulted = FALSE;
++    SECURITY_DESCRIPTOR_CONTROL c_control = 0;
++    PACL c_acl = NULL, p_acl = NULL;
++    struct sec_acl_builder b;
++    NTSTATUS status;
++    DWORD revision;
++    BOOL protected;
++
++    *present = FALSE;
++    *out = NULL;
++    *from_parent = FALSE;
++    if (creator)
++    {
++        status = sacl ? RtlGetSaclSecurityDescriptor( creator, &c_present, &c_acl, &c_defaulted )
++                      : RtlGetDaclSecurityDescriptor( creator, &c_present, &c_acl, &c_defaulted );
++        if (status) return status;
++        RtlGetControlSecurityDescriptor( creator, &c_control, &revision );
++    }
++    if (parent)
++    {
++        status = sacl ? RtlGetSaclSecurityDescriptor( parent, &p_present, &p_acl, &p_defaulted )
++                      : RtlGetDaclSecurityDescriptor( parent, &p_present, &p_acl, &p_defaulted );
++        if (status) return status;
++        if (!p_present) p_acl = NULL;
++    }
++    protected = (c_control & (sacl ? SE_SACL_PROTECTED : SE_DACL_PROTECTED)) != 0;
++
++    /* 1. an explicit creator ACL, plus the parent's inheritable ACEs when auto-inheriting */
++    if (c_present && !c_defaulted)
++    {
++        *present = TRUE;
++        if (!c_acl) return STATUS_SUCCESS;  /* NULL ACL */
++        if ((status = sec_acl_begin( &b ))) return status;
++        status = sec_acl_add( &b, c_acl, FALSE, auto_inherit && !protected, is_container, 0, owner, group, mapping );
++        if (!status && auto_inherit && !protected)
++        {
++            WORD own = b.count;
++            status = sec_acl_add( &b, p_acl, TRUE, FALSE, is_container, INHERITED_ACE, owner, group, mapping );
++            if (b.count > own) *from_parent = TRUE;
++        }
++        if (status) { RtlFreeHeap( GetProcessHeap(), 0, b.buf ); return status; }
++        *out = sec_acl_end( &b, c_acl->AclRevision );
++        return STATUS_SUCCESS;
++    }
++
++    /* 2. the parent's inheritable ACEs */
++    if (p_acl)
++    {
++        if ((status = sec_acl_begin( &b ))) return status;
++        status = sec_acl_add( &b, p_acl, TRUE, FALSE, is_container, auto_inherit ? INHERITED_ACE : 0,
++                              owner, group, mapping );
++        if (status) { RtlFreeHeap( GetProcessHeap(), 0, b.buf ); return status; }
++        if (b.count)
++        {
++            *present = TRUE;
++            *from_parent = TRUE;
++            *out = sec_acl_end( &b, p_acl->AclRevision );
++            return STATUS_SUCCESS;
++        }
++        RtlFreeHeap( GetProcessHeap(), 0, b.buf );
++    }
++
++    /* 3. a defaulted creator ACL */
++    if (c_present)
++    {
++        *present = TRUE;
++        if (!c_acl) return STATUS_SUCCESS;
++        if ((status = sec_acl_begin( &b ))) return status;
++        status = sec_acl_add( &b, c_acl, FALSE, FALSE, is_container, 0, owner, group, mapping );
++        if (status) { RtlFreeHeap( GetProcessHeap(), 0, b.buf ); return status; }
++        *out = sec_acl_end( &b, c_acl->AclRevision );
++    }
++    return STATUS_SUCCESS;
++}
++
++static void *sec_query_token( HANDLE token, TOKEN_INFORMATION_CLASS class )
++{
++    ULONG len = 0;
++    void *buf;
++
++    if (NtQueryInformationToken( token, class, NULL, 0, &len ) != STATUS_BUFFER_TOO_SMALL || !len) return NULL;
++    if (!(buf = RtlAllocateHeap( GetProcessHeap(), 0, len ))) return NULL;
++    if (NtQueryInformationToken( token, class, buf, len, &len ))
++    {
++        RtlFreeHeap( GetProcessHeap(), 0, buf );
++        return NULL;
++    }
++    return buf;
++}
++
++NTSTATUS WINAPI RtlNewSecurityObjectEx(PSECURITY_DESCRIPTOR parent, PSECURITY_DESCRIPTOR creator,
++    PSECURITY_DESCRIPTOR *descr, GUID *type, BOOLEAN is_container, ULONG flags, HANDLE token, PGENERIC_MAPPING mapping )
++{
++    TOKEN_OWNER *tok_owner = NULL;
++    TOKEN_PRIMARY_GROUP *tok_group = NULL;
++    TOKEN_DEFAULT_DACL *tok_dacl = NULL;
++    PSID owner = NULL, group = NULL;
++    BOOLEAN defaulted, dacl_present, sacl_present;
++    ACL *dacl = NULL, *sacl = NULL;
++    BOOL dacl_inherited, sacl_inherited, dacl_built = FALSE;
++    SECURITY_DESCRIPTOR_CONTROL c_control = 0, set = 0;
++    SECURITY_DESCRIPTOR sd;
++    HANDLE own_token = 0;
++    DWORD revision, len = 0;
++    NTSTATUS status;
++    BYTE *buffer;
++
++    TRACE("%p, %p, %p, %p, %d, %#lx, %p %p\n", parent, creator, descr, type, is_container, flags, token, mapping);
++    if (type) WARN( "object type %s ignored\n", debugstr_guid( type ) );
++
++    if (!descr) return STATUS_INVALID_PARAMETER;
++    *descr = NULL;
++    if (creator && !RtlValidSecurityDescriptor( creator )) return STATUS_INVALID_SECURITY_DESCR;
++    if (parent && !RtlValidSecurityDescriptor( parent )) return STATUS_INVALID_SECURITY_DESCR;
++
++    if (!token)
++    {
++        if (NtOpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &own_token ))
++            if (NtOpenProcessToken( NtCurrentProcess(), TOKEN_QUERY, &own_token )) own_token = 0;
++        token = own_token;
++    }
++
++    if (creator)
++    {
++        RtlGetOwnerSecurityDescriptor( creator, &owner, &defaulted );
++        RtlGetGroupSecurityDescriptor( creator, &group, &defaulted );
++        RtlGetControlSecurityDescriptor( creator, &c_control, &revision );
++    }
++    if (!owner && parent && (flags & SEF_DEFAULT_OWNER_FROM_PARENT))
++        RtlGetOwnerSecurityDescriptor( parent, &owner, &defaulted );
++    if (!owner && token && (tok_owner = sec_query_token( token, TokenOwner ))) owner = tok_owner->Owner;
++    if (!owner) owner = (PSID)&world_sid;
++    if (!group && parent && (flags & SEF_DEFAULT_GROUP_FROM_PARENT))
++        RtlGetGroupSecurityDescriptor( parent, &group, &defaulted );
++    if (!group && token && (tok_group = sec_query_token( token, TokenPrimaryGroup ))) group = tok_group->PrimaryGroup;
++    if (!group) group = (PSID)&world_sid;
++
++    status = sec_new_acl( parent, creator, FALSE, is_container, (flags & SEF_DACL_AUTO_INHERIT) != 0,
++                          owner, group, mapping, &dacl_present, &dacl, &dacl_inherited );
++    dacl_built = dacl != NULL;
++    if (!status)
++        status = sec_new_acl( parent, creator, TRUE, is_container, (flags & SEF_SACL_AUTO_INHERIT) != 0,
++                              owner, group, mapping, &sacl_present, &sacl, &sacl_inherited );
++    if (status) goto done;
++
++    /* 4. the token's default DACL */
++    if (!dacl_present && token && (tok_dacl = sec_query_token( token, TokenDefaultDacl )) && tok_dacl->DefaultDacl)
++    {
++        dacl_present = TRUE;
++        dacl = tok_dacl->DefaultDacl;
++    }
++
++    RtlCreateSecurityDescriptor( &sd, SECURITY_DESCRIPTOR_REVISION );
++    RtlSetOwnerSecurityDescriptor( &sd, owner, FALSE );
++    RtlSetGroupSecurityDescriptor( &sd, group, FALSE );
++    if (dacl_present) RtlSetDaclSecurityDescriptor( &sd, TRUE, dacl, FALSE );
++    if (sacl_present) RtlSetSaclSecurityDescriptor( &sd, TRUE, sacl, FALSE );
++    if (c_control & SE_DACL_PROTECTED) set |= SE_DACL_PROTECTED;
++    if (c_control & SE_SACL_PROTECTED) set |= SE_SACL_PROTECTED;
++    if ((flags & SEF_DACL_AUTO_INHERIT) && dacl_present) set |= SE_DACL_AUTO_INHERITED;
++    if ((flags & SEF_SACL_AUTO_INHERIT) && sacl_present) set |= SE_SACL_AUTO_INHERITED;
++    if (set) RtlSetControlSecurityDescriptor( &sd, set, set );
++
++    status = RtlMakeSelfRelativeSD( &sd, NULL, &len );
++    if (status != STATUS_BUFFER_TOO_SMALL) goto done;
++    if (!(buffer = RtlAllocateHeap( GetProcessHeap(), 0, len ))) { status = STATUS_NO_MEMORY; goto done; }
++    if ((status = RtlMakeSelfRelativeSD( &sd, buffer, &len ))) RtlFreeHeap( GetProcessHeap(), 0, buffer );
++    else *descr = buffer;
++
++done:
++    if (dacl_built) RtlFreeHeap( GetProcessHeap(), 0, dacl );
++    RtlFreeHeap( GetProcessHeap(), 0, sacl );
++    RtlFreeHeap( GetProcessHeap(), 0, tok_owner );
++    RtlFreeHeap( GetProcessHeap(), 0, tok_group );
++    RtlFreeHeap( GetProcessHeap(), 0, tok_dacl );
++    if (own_token) NtClose( own_token );
++    return status;
++}
++
+ /******************************************************************************
+  *  RtlNewSecurityObjectWithMultipleInheritance        [NTDLL.@]
+  */
+@@ -1162,16 +1567,111 @@
+     PSECURITY_DESCRIPTOR *descr, GUID **types, ULONG count, BOOLEAN is_container, ULONG flags,
+     HANDLE token, PGENERIC_MAPPING mapping )
+ {
+-    FIXME("semi-stub\n");
++    static LONG warned;
++
++    /* called once per key by offline-registry writers: warn once, and only when object types are given */
++    if (count && types && !InterlockedExchange( &warned, 1 )) FIXME( "%lu object types ignored\n", count );
+     return RtlNewSecurityObjectEx(parent, creator, descr, NULL, is_container, flags, token, mapping);
+ }
+ 
+ /******************************************************************************
++ *  RtlSetSecurityObjectEx              [NTDLL.@]
++ *
++ * Replaces the parts named by "info" of the private object descriptor *obj (one that
++ * RtlNewSecurityObject* built) with those of "modify"; *obj is reallocated.
++ */
++NTSTATUS WINAPI RtlSetSecurityObjectEx( SECURITY_INFORMATION info, PSECURITY_DESCRIPTOR modify,
++    PSECURITY_DESCRIPTOR *obj, ULONG flags, PGENERIC_MAPPING mapping, HANDLE token )
++{
++    SECURITY_DESCRIPTOR_CONTROL old_control = 0, new_control = 0, set = 0;
++    BOOLEAN defaulted, dacl_present = FALSE, sacl_present = FALSE, present;
++    PSID owner = NULL, group = NULL;
++    PACL dacl = NULL, sacl = NULL, acl;
++    SECURITY_DESCRIPTOR sd;
++    DWORD revision, len = 0;
++    NTSTATUS status;
++    BYTE *buffer;
++
++    TRACE( "%#lx, %p, %p, %#lx, %p, %p\n", info, modify, obj, flags, mapping, token );
++
++    if (!obj || !*obj || !RtlValidSecurityDescriptor( *obj )) return STATUS_INVALID_SECURITY_DESCR;
++    if (!modify || !RtlValidSecurityDescriptor( modify )) return STATUS_INVALID_SECURITY_DESCR;
++
++    RtlGetControlSecurityDescriptor( *obj, &old_control, &revision );
++    RtlGetControlSecurityDescriptor( modify, &new_control, &revision );
++    RtlGetOwnerSecurityDescriptor( *obj, &owner, &defaulted );
++    RtlGetGroupSecurityDescriptor( *obj, &group, &defaulted );
++    RtlGetDaclSecurityDescriptor( *obj, &dacl_present, &dacl, &defaulted );
++    RtlGetSaclSecurityDescriptor( *obj, &sacl_present, &sacl, &defaulted );
++    set = old_control & (SE_DACL_PROTECTED | SE_SACL_PROTECTED | SE_DACL_AUTO_INHERITED | SE_SACL_AUTO_INHERITED);
++
++    if (info & OWNER_SECURITY_INFORMATION)
++    {
++        RtlGetOwnerSecurityDescriptor( modify, &owner, &defaulted );
++        if (!owner) return STATUS_INVALID_OWNER;
++    }
++    if (info & GROUP_SECURITY_INFORMATION)
++    {
++        RtlGetGroupSecurityDescriptor( modify, &group, &defaulted );
++        if (!group) return STATUS_INVALID_PRIMARY_GROUP;
++    }
++    if (info & DACL_SECURITY_INFORMATION)
++    {
++        RtlGetDaclSecurityDescriptor( modify, &present, &acl, &defaulted );
++        dacl_present = present;
++        dacl = present ? acl : NULL;
++        set &= ~SE_DACL_PROTECTED;
++        set |= new_control & SE_DACL_PROTECTED;
++    }
++    if (info & SACL_SECURITY_INFORMATION)
++    {
++        RtlGetSaclSecurityDescriptor( modify, &present, &acl, &defaulted );
++        sacl_present = present;
++        sacl = present ? acl : NULL;
++        set &= ~SE_SACL_PROTECTED;
++        set |= new_control & SE_SACL_PROTECTED;
++    }
++    if (info & PROTECTED_DACL_SECURITY_INFORMATION) set |= SE_DACL_PROTECTED;
++    if (info & UNPROTECTED_DACL_SECURITY_INFORMATION) set &= ~SE_DACL_PROTECTED;
++    if (info & PROTECTED_SACL_SECURITY_INFORMATION) set |= SE_SACL_PROTECTED;
++    if (info & UNPROTECTED_SACL_SECURITY_INFORMATION) set &= ~SE_SACL_PROTECTED;
++
++    RtlCreateSecurityDescriptor( &sd, SECURITY_DESCRIPTOR_REVISION );
++    if (owner) RtlSetOwnerSecurityDescriptor( &sd, owner, FALSE );
++    if (group) RtlSetGroupSecurityDescriptor( &sd, group, FALSE );
++    if (dacl_present) RtlSetDaclSecurityDescriptor( &sd, TRUE, dacl, FALSE );
++    if (sacl_present) RtlSetSaclSecurityDescriptor( &sd, TRUE, sacl, FALSE );
++    if (set) RtlSetControlSecurityDescriptor( &sd, set, set );
++
++    status = RtlMakeSelfRelativeSD( &sd, NULL, &len );
++    if (status != STATUS_BUFFER_TOO_SMALL) return status;
++    if (!(buffer = RtlAllocateHeap( GetProcessHeap(), 0, len ))) return STATUS_NO_MEMORY;
++    /* the parts still point into *obj, so it is freed only after the copy */
++    if ((status = RtlMakeSelfRelativeSD( &sd, buffer, &len )))
++    {
++        RtlFreeHeap( GetProcessHeap(), 0, buffer );
++        return status;
++    }
++    RtlFreeHeap( GetProcessHeap(), 0, *obj );
++    *obj = buffer;
++    return STATUS_SUCCESS;
++}
++
++/******************************************************************************
++ *  RtlSetSecurityObject                [NTDLL.@]
++ */
++NTSTATUS WINAPI RtlSetSecurityObject( SECURITY_INFORMATION info, PSECURITY_DESCRIPTOR modify,
++    PSECURITY_DESCRIPTOR *obj, PGENERIC_MAPPING mapping, HANDLE token )
++{
++    return RtlSetSecurityObjectEx( info, modify, obj, 0, mapping, token );
++}
++
++/******************************************************************************
+  *  RtlDeleteSecurityObject		[NTDLL.@]
+  */
+ NTSTATUS WINAPI RtlDeleteSecurityObject( PSECURITY_DESCRIPTOR *descr )
+ {
+-    FIXME("%p stub.\n", descr);
++    TRACE("%p\n", descr);
+     RtlFreeHeap( GetProcessHeap(), 0, *descr );
+     return STATUS_SUCCESS;
+ }
+--- a/dlls/ntdll/tests/rtl.c
++++ b/dlls/ntdll/tests/rtl.c
+@@ -5474,8 +5474,206 @@
+ 
+     free( sid );
+     free( group_sid );
++}
++
++static void make_sid( SID *sid, BYTE auth, DWORD rid0, DWORD rid1, BYTE count )
++{
++    SID_IDENTIFIER_AUTHORITY a = { { 0, 0, 0, 0, 0, auth } };
++    RtlInitializeSid( sid, &a, count );
++    sid->SubAuthority[0] = rid0;
++    if (count > 1) sid->SubAuthority[1] = rid1;
++}
++
++static const ACE_HEADER *get_ace_n( const ACL *acl, int n )
++{
++    const ACE_HEADER *ace = (const ACE_HEADER *)(acl + 1);
++    while (n--) ace = (const ACE_HEADER *)((const BYTE *)ace + ace->AceSize);
++    return ace;
++}
++
++#define check_ace(acl, n, fl, m, s) check_ace_(__LINE__, acl, n, fl, m, s)
++static void check_ace_( int line, const ACL *acl, int n, BYTE flags, ACCESS_MASK mask, const SID *sid )
++{
++    const ACCESS_ALLOWED_ACE *ace = (const ACCESS_ALLOWED_ACE *)get_ace_n( acl, n );
++    ok_(__FILE__, line)( ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE, "ace %d: type %u\n", n, ace->Header.AceType );
++    ok_(__FILE__, line)( ace->Header.AceFlags == flags, "ace %d: flags %#x, expected %#x\n", n, ace->Header.AceFlags, flags );
++    ok_(__FILE__, line)( ace->Mask == mask, "ace %d: mask %#lx, expected %#lx\n", n, ace->Mask, mask );
++    ok_(__FILE__, line)( RtlEqualSid( (PSID)&ace->SidStart, (PSID)sid ), "ace %d: wrong sid\n", n );
++}
++
++static void test_RtlNewSecurityObject(void)
++{
++    static GENERIC_MAPPING mapping = { 0x10, 0x20, 0x40, 0x80 };
++    NTSTATUS (WINAPI *pRtlSetSecurityObject)(SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSECURITY_DESCRIPTOR *,
++                                             PGENERIC_MAPPING, HANDLE);
++    struct { SID sid; DWORD extra; } world, users, admins, creator_owner, other;
++    BYTE acl_buf[512], acl2_buf[128], tok_buf[256];
++    SECURITY_DESCRIPTOR parent, creator, mod;
++    PSECURITY_DESCRIPTOR sd;
++    ACL *acl = (ACL *)acl_buf, *acl2 = (ACL *)acl2_buf, *dacl;
++    SECURITY_DESCRIPTOR_CONTROL control;
++    BOOLEAN present, defaulted;
++    TOKEN_OWNER *tok_owner = (TOKEN_OWNER *)tok_buf;
++    PSID owner, group;
++    HANDLE token;
++    DWORD revision;
++    ULONG len;
++    NTSTATUS status;
++
++    make_sid( &world.sid, 1, SECURITY_WORLD_RID, 0, 1 );
++    make_sid( &users.sid, 5, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_USERS, 2 );
++    make_sid( &admins.sid, 5, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS, 2 );
++    make_sid( &creator_owner.sid, 3, SECURITY_CREATOR_OWNER_RID, 0, 1 );
++    make_sid( &other.sid, 5, SECURITY_LOCAL_SYSTEM_RID, 0, 1 );
++
++    status = NtOpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token );
++    ok( !status, "got %#lx\n", status );
++    status = NtQueryInformationToken( token, TokenOwner, tok_buf, sizeof(tok_buf), &len );
++    ok( !status, "got %#lx\n", status );
++    NtClose( token );
++
++    RtlCreateAcl( acl, sizeof(acl_buf), ACL_REVISION );
++    RtlAddAccessAllowedAceEx( acl, ACL_REVISION, CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE, GENERIC_READ, &world.sid );
++    RtlAddAccessAllowedAceEx( acl, ACL_REVISION, OBJECT_INHERIT_ACE, 0x1, &users.sid );
++    RtlAddAccessAllowedAceEx( acl, ACL_REVISION, CONTAINER_INHERIT_ACE | NO_PROPAGATE_INHERIT_ACE, 0x2, &admins.sid );
++    RtlAddAccessAllowedAceEx( acl, ACL_REVISION, 0, 0x4, &world.sid );
++    RtlAddAccessAllowedAceEx( acl, ACL_REVISION, CONTAINER_INHERIT_ACE, 0x8, &creator_owner.sid );
++    RtlCreateSecurityDescriptor( &parent, SECURITY_DESCRIPTOR_REVISION );
++    RtlSetOwnerSecurityDescriptor( &parent, &admins.sid, FALSE );
++    RtlSetGroupSecurityDescriptor( &parent, &admins.sid, FALSE );
++    RtlSetDaclSecurityDescriptor( &parent, TRUE, acl, FALSE );
++
++    /* a container inherits from its parent */
++    sd = NULL;
++    status = RtlNewSecurityObject( &parent, NULL, &sd, TRUE, NULL, &mapping );
++    ok( !status, "got %#lx\n", status );
++    ok( RtlValidSecurityDescriptor( sd ), "invalid descriptor\n" );
++    RtlGetControlSecurityDescriptor( sd, &control, &revision );
++    ok( control & SE_SELF_RELATIVE, "control %#x\n", control );
++    ok( control & SE_DACL_PRESENT, "control %#x\n", control );
++    RtlGetOwnerSecurityDescriptor( sd, &owner, &defaulted );
++    ok( owner && RtlEqualSid( owner, tok_owner->Owner ), "owner is not the token's owner\n" );
++    RtlGetGroupSecurityDescriptor( sd, &group, &defaulted );
++    ok( group != NULL, "no group\n" );
++    RtlGetDaclSecurityDescriptor( sd, &present, &dacl, &defaulted );
++    ok( present && dacl, "no DACL\n" );
++    ok( dacl && dacl->AceCount == 6, "got %u ACEs\n", dacl ? dacl->AceCount : 0 );
++    if (dacl && dacl->AceCount == 6)
++    {
++        check_ace( dacl, 0, 0, 0x10, &world.sid );
++        check_ace( dacl, 1, CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE | INHERIT_ONLY_ACE, GENERIC_READ, &world.sid );
++        check_ace( dacl, 2, OBJECT_INHERIT_ACE | INHERIT_ONLY_ACE, 0x1, &users.sid );
++        check_ace( dacl, 3, 0, 0x2, &admins.sid );
++        check_ace( dacl, 4, 0, 0x8, tok_owner->Owner );
++        check_ace( dacl, 5, CONTAINER_INHERIT_ACE | INHERIT_ONLY_ACE, 0x8, &creator_owner.sid );
++    }
++    RtlDeleteSecurityObject( &sd );
++
++    /* an object inherits only the object-inherit ACEs; owner from the parent on request */
++    sd = NULL;
++    status = RtlNewSecurityObjectEx( &parent, NULL, &sd, NULL, FALSE, 0x20 /* SEF_DEFAULT_OWNER_FROM_PARENT */,
++                                     NULL, &mapping );
++    ok( !status, "got %#lx\n", status );
++    RtlGetOwnerSecurityDescriptor( sd, &owner, &defaulted );
++    ok( owner && RtlEqualSid( owner, &admins.sid ), "owner is not the parent's owner\n" );
++    RtlGetDaclSecurityDescriptor( sd, &present, &dacl, &defaulted );
++    ok( present && dacl, "no DACL\n" );
++    ok( dacl && dacl->AceCount == 2, "got %u ACEs\n", dacl ? dacl->AceCount : 0 );
++    if (dacl && dacl->AceCount == 2)
++    {
++        check_ace( dacl, 0, 0, 0x10, &world.sid );
++        check_ace( dacl, 1, 0, 0x1, &users.sid );
++    }
++    RtlDeleteSecurityObject( &sd );
++
++    /* an explicit creator DACL wins, auto-inherit adds the parent's ACEs after it */
++    RtlCreateAcl( acl2, sizeof(acl2_buf), ACL_REVISION );
++    RtlAddAccessAllowedAceEx( acl2, ACL_REVISION, 0, GENERIC_WRITE, &other.sid );
++    RtlCreateSecurityDescriptor( &creator, SECURITY_DESCRIPTOR_REVISION );
++    RtlSetOwnerSecurityDescriptor( &creator, &users.sid, FALSE );
++    RtlSetDaclSecurityDescriptor( &creator, TRUE, acl2, FALSE );
++    sd = NULL;
++    status = RtlNewSecurityObject( &parent, &creator, &sd, FALSE, NULL, &mapping );
++    ok( !status, "got %#lx\n", status );
++    RtlGetOwnerSecurityDescriptor( sd, &owner, &defaulted );
++    ok( owner && RtlEqualSid( owner, &users.sid ), "owner is not the creator's owner\n" );
++    RtlGetDaclSecurityDescriptor( sd, &present, &dacl, &defaulted );
++    ok( present && dacl && dacl->AceCount == 1, "wrong DACL\n" );
++    if (dacl && dacl->AceCount == 1) check_ace( dacl, 0, 0, 0x20, &other.sid );
++    RtlDeleteSecurityObject( &sd );
++
++    sd = NULL;
++    status = RtlNewSecurityObjectEx( &parent, &creator, &sd, NULL, FALSE, 0x1 /* SEF_DACL_AUTO_INHERIT */,
++                                     NULL, &mapping );
++    ok( !status, "got %#lx\n", status );
++    RtlGetControlSecurityDescriptor( sd, &control, &revision );
++    ok( control & SE_DACL_AUTO_INHERITED, "control %#x\n", control );
++    RtlGetDaclSecurityDescriptor( sd, &present, &dacl, &defaulted );
++    ok( present && dacl && dacl->AceCount == 3, "wrong DACL\n" );
++    if (dacl && dacl->AceCount == 3)
++    {
++        check_ace( dacl, 0, 0, 0x20, &other.sid );
++        check_ace( dacl, 1, INHERITED_ACE, 0x10, &world.sid );
++        check_ace( dacl, 2, INHERITED_ACE, 0x1, &users.sid );
++    }
++
++    /* replacing the owner of a private descriptor */
++    pRtlSetSecurityObject = (void *)GetProcAddress( GetModuleHandleA( "ntdll.dll" ), "RtlSetSecurityObject" );
++    if (pRtlSetSecurityObject)
++    {
++        RtlCreateSecurityDescriptor( &mod, SECURITY_DESCRIPTOR_REVISION );
++        RtlSetOwnerSecurityDescriptor( &mod, &admins.sid, FALSE );
++        status = pRtlSetSecurityObject( OWNER_SECURITY_INFORMATION, &mod, &sd, &mapping, NULL );
++        ok( !status, "got %#lx\n", status );
++        RtlGetOwnerSecurityDescriptor( sd, &owner, &defaulted );
++        ok( owner && RtlEqualSid( owner, &admins.sid ), "owner not replaced\n" );
++        RtlGetDaclSecurityDescriptor( sd, &present, &dacl, &defaulted );
++        ok( present && dacl && dacl->AceCount == 3, "DACL not kept\n" );
++    }
++    else win_skip( "RtlSetSecurityObject not available\n" );
++    RtlDeleteSecurityObject( &sd );
++
++    /* nothing to inherit: the token's default DACL */
++    sd = NULL;
++    status = RtlNewSecurityObject( NULL, NULL, &sd, TRUE, NULL, &mapping );
++    ok( !status, "got %#lx\n", status );
++    RtlGetDaclSecurityDescriptor( sd, &present, &dacl, &defaulted );
++    ok( present, "no DACL\n" );
++    RtlGetOwnerSecurityDescriptor( sd, &owner, &defaulted );
++    ok( owner && RtlEqualSid( owner, tok_owner->Owner ), "owner is not the token's owner\n" );
++    RtlDeleteSecurityObject( &sd );
+ }
+ 
++static void test_RtlValidRelativeSecurityDescriptor(void)
++{
++    static GENERIC_MAPPING mapping = { 0x10, 0x20, 0x40, 0x80 };
++    SECURITY_DESCRIPTOR_RELATIVE *rel;
++    SECURITY_DESCRIPTOR abs_sd;
++    PSECURITY_DESCRIPTOR sd = NULL;
++    NTSTATUS status;
++    ULONG len;
++
++    status = RtlNewSecurityObject( NULL, NULL, &sd, TRUE, NULL, &mapping );
++    ok( !status, "got %#lx\n", status );
++    len = RtlLengthSecurityDescriptor( sd );
++    rel = sd;
++    ok( RtlValidRelativeSecurityDescriptor( sd, len, 0 ), "valid descriptor rejected\n" );
++    ok( RtlValidRelativeSecurityDescriptor( sd, len, OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
++                                            DACL_SECURITY_INFORMATION ), "valid descriptor rejected\n" );
++    ok( !RtlValidRelativeSecurityDescriptor( sd, len, SACL_SECURITY_INFORMATION ), "missing SACL accepted\n" );
++    ok( !RtlValidRelativeSecurityDescriptor( sd, len - 1, 0 ), "truncated descriptor accepted\n" );
++    ok( !RtlValidRelativeSecurityDescriptor( sd, sizeof(*rel) - 1, 0 ), "short descriptor accepted\n" );
++    rel->Owner = len;  /* past the end */
++    ok( !RtlValidRelativeSecurityDescriptor( sd, len, 0 ), "owner offset past the end accepted\n" );
++    rel->Owner = 0;
++    ok( RtlValidRelativeSecurityDescriptor( sd, len, 0 ), "descriptor without owner rejected\n" );
++    ok( !RtlValidRelativeSecurityDescriptor( sd, len, OWNER_SECURITY_INFORMATION ), "missing owner accepted\n" );
++    RtlDeleteSecurityObject( &sd );
++
++    RtlCreateSecurityDescriptor( &abs_sd, SECURITY_DESCRIPTOR_REVISION );
++    ok( !RtlValidRelativeSecurityDescriptor( &abs_sd, sizeof(abs_sd), 0 ), "absolute descriptor accepted\n" );
++}
++
+ START_TEST(rtl)
+ {
+     InitFunctionPtrs();
+@@ -5523,6 +5721,8 @@
+     test_RtlFirstFreeAce();
+     test_RtlInitializeSid();
+     test_RtlValidSecurityDescriptor();
++    test_RtlNewSecurityObject();
++    test_RtlValidRelativeSecurityDescriptor();
+     test_RtlFindExportedRoutineByName();
+     test_RtlGetDeviceFamilyInfoEnum();
+     test_RtlConvertDeviceFamilyInfoToString();

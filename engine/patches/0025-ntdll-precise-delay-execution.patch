@@ -1,0 +1,52 @@
+vmmate patch 0025: precise timed sleeps on macOS.
+NtDelayExecution (Sleep, SleepEx(.., FALSE), SDL_Delay, most runtimes' sleeps) waited with
+select(), whose timeout macOS coalesces (+2.5..+5 ms on a 48 ms sleep under Rosetta); it now
+waits on a one-shot NOTE_CRITICAL kqueue timer (crates/vmmate-ntmem src/delay.rs, +0.03 ms),
+and only a zero timeout yields. Bridge; Rust destination: VMMate's NT wait layer.
+Needs engine/ntmem/vmmate_ntmem.h and libvmmate_ntmem.a, like patch 0014.
+
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -72,6 +72,9 @@
+ #include "wine/server.h"
+ #include "wine/debug.h"
+ #include "unix_private.h"
++#ifdef __APPLE__
++#include "vmmate_ntmem.h"
++#endif
+ #include "msync.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(sync);
+@@ -2598,10 +2601,17 @@
+             when = now.QuadPart - when;
+         }
+ 
++#ifdef __APPLE__
++        /* VMMate: only a zero timeout yields (Sleep(0) semantics). Before a timed
++           sleep the yield is redundant and costs a syscall plus, on macOS (swtch_pri),
++           a priority depression of the sleeping thread */
++        if (!when) return NtYieldExecution();
++#else
+         /* Note that we yield after establishing the desired timeout, but
+            we only care about the result of the yield for zero timeouts */
+         status = NtYieldExecution();
+         if (!when) return status;
++#endif
+ 
+         for (;;)
+         {
+@@ -2609,6 +2619,14 @@
+             NtQuerySystemTime( &now );
+             diff = (when - now.QuadPart + 9) / 10;
+             if (diff <= 0) break;
++#ifdef __APPLE__
++            /* VMMate: a timer macOS does not coalesce (select's oversleeps ~10%) */
++            {
++                int ret = vmm_delay_us( diff );
++                if (ret > 0) break;
++                if (!ret) continue;
++            }
++#endif
+             tv.tv_sec  = diff / 1000000;
+             tv.tv_usec = diff % 1000000;
+             if (select( 0, NULL, NULL, NULL, &tv ) != -1) break;

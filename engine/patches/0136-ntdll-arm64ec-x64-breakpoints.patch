@@ -1,0 +1,96 @@
+vmmate engine patch 0136 (wow-apc32 lane patch 0005 before the merge): the breakpoints x64 code meets in an ARM64EC (x64) process are x64 int3
+instructions, as in an x64 process, so a debugger or anti-debug code that reads the byte at the breakpoint finds 0xcc
+(kernel32:debugger x86_64 1077). dlls/ntdll/signal_x86_64.c, the x64 code Wine already links into the ARM64EC ntdll
+(#pragma makedep arm64ec_x64, beside the x64 KiUserExceptionDispatcher), defines DbgBreakPoint and DbgUserBreakPoint as
+x64 code sees them (their "EXP+#" export entries: int3; ret) and vmmate_process_breakpoint_x64 (int3 under an x64
+handler that steps over it, Wine's x86_64 process_breakpoint). dlls/ntdll/signal_arm64ec.c process_breakpoint, the
+loader's initial breakpoint, calls it through the emulator instead of raising a brk. The ARM64X code map classifies
+this code as X64 (llvm-readobj). ntdll's own ARM64EC callers of DbgBreakPoint (the remote break-in, heap checks) still
+raise a brk, which engine patch 0132 reports at the x64 address (now an int3 there too).
+dlls/ntdll/unix/thread.c NtRaiseException: the emulator raises an int3 with the context after the instruction when a
+debugger is attached (the debugger resumes there with DBG_CONTINUE); when the debugger passes it on, the process's
+handlers now get the context at the instruction, as Wine's x86_64 signal path and Windows give it, so an x64 handler
+that steps over the int3 (Rip + 1) resumes after it instead of one byte too far.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/signal_x86_64.c
++++ b/dlls/ntdll/signal_x86_64.c
+@@ -88,6 +88,22 @@
+                    "call *%rax\n"
+                    "addq $0x28,%rsp\n"
+                    "1:\tret" )
++
++/* vmmate: patch 0136: the breakpoints x64 code meets in an ARM64EC process are
++ * x64 code, as in an x64 process: DbgBreakPoint and DbgUserBreakPoint as x64 code sees them (their
++ * export entries) are int3; ret, and the loader's initial breakpoint runs an x64 int3 under its own
++ * handler (the ARM64EC process_breakpoint calls it), so a debugger finds 0xcc at each address. */
++__ASM_GLOBAL_FUNC( "EXP+#DbgBreakPoint", "int $3\n\tret" )
++__ASM_GLOBAL_FUNC( "EXP+#DbgUserBreakPoint", "int $3\n\tret" )
++__ASM_GLOBAL_FUNC( vmmate_process_breakpoint_x64,
++                   ".seh_endprologue\n\t"
++                   ".seh_handler vmmate_process_breakpoint_x64_handler, @except\n\t"
++                   "int $3\n\t"
++                   "ret\n"
++                   "vmmate_process_breakpoint_x64_handler:\n\t"
++                   "incq 0xf8(%r8)\n\t"  /* context->Rip */
++                   "xorl %eax,%eax\n\t"  /* ExceptionContinueExecution */
++                   "ret" )
+ 
+ #else  /* __arm64ec_x64__ */
+ 
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -2243,23 +2243,21 @@
+ 
+ /***********************************************************************
+  *           process_breakpoint
++ *
++ * vmmate: patch 0136: an x64 process's initial breakpoint is an x64 int3 under its own handler
++ * (signal_x86_64.c, the x64 code of this image), reached through the emulator, so a debugger finds
++ * 0xcc at the breakpoint's address as in an x64 process.
+  */
+-__ASM_GLOBAL_FUNC( "#process_breakpoint",
+-                   ".seh_endprologue\n\t"
+-                   ".seh_handler process_breakpoint_handler, @except\n\t"
+-                   "brk #0xf000\n\t"
+-                   "ret\n"
+-                   "process_breakpoint_handler:\n\t"
+-                   /* vmmate: patch 0132: an ARM64EC handler gets an x64 CONTEXT, whose Rip is at
+-                    * 0xf8 (0x108, ARM64's Pc, is in FltSave): step over the brk there, or a
+-                    * breakpoint the debugger passed on ran the brk again */
+-                   "ldr x4, [x2, #0xf8]\n\t"  /* context->Rip */
+-                   "add x4, x4, #4\n\t"
+-                   "str x4, [x2, #0xf8]\n\t"
+-                   "mov w0, #0\n\t"           /* ExceptionContinueExecution */
+-                   "ret" )
++extern const char vmmate_process_breakpoint_x64[] asm("vmmate_process_breakpoint_x64");
+ 
++void WINAPI process_breakpoint(void)
++{
++    void (WINAPI * volatile func)(void) = (void *)vmmate_process_breakpoint_x64;
+ 
++    func();
++}
++
++
+ /***********************************************************************
+  *		DbgUiRemoteBreakin   (NTDLL.@)
+  */
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -1710,6 +1710,15 @@
+     if (status == DBG_CONTINUE || status == DBG_EXCEPTION_HANDLED)
+         return NtContinue( context, FALSE );
+ 
++#ifdef __aarch64__
++    /* vmmate: patch 0136: an x64 int3 the emulator raised in an ARM64EC
++     * process leaves the context after the instruction for the debugger; the process's own handlers
++     * see it at the instruction (ExceptionAddress), as Wine's x86_64 signal path and Windows have
++     * it, so an x64 handler that steps over the int3 (Rip + 1) resumes after it */
++    if (first_chance && is_arm64ec() && rec->ExceptionCode == EXCEPTION_BREAKPOINT &&
++        (ULONG_PTR)rec->ExceptionAddress == context->Pc - 1)
++        context->Pc--;
++#endif
+     if (first_chance) return call_user_exception_dispatcher( rec, context );
+ 
+     if (rec->ExceptionFlags & EXCEPTION_STACK_INVALID)

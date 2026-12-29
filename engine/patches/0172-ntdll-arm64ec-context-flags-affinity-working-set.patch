@@ -1,0 +1,161 @@
+ntdll: ARM64EC unwound-to-call flag, the processor number within the affinity mask, working set on macOS
+(board-fix5)
+
+- ARM64EC: the x64 <-> ARM64 context conversion kept only CONTROL/INTEGER/FLOATING_POINT, so an exception
+  raised by RtlRaiseException under a debugger reached the x64 handlers without CONTEXT_UNWOUND_TO_CALL
+  (ntdll:exception x86_64 3648). That flag (same value in both architectures) now passes through. The
+  exception reporting flags do not: the unix side would report an x64 exception the emulator raised as a
+  system service, not an exception (3956-4082 would fail instead of 3935).
+- NtGetCurrentProcessorNumber: macOS cannot pin a thread, so a thread that set its affinity to processor N
+  still reported whatever core it ran on (ntdll:info 3646). A thread's own affinity mask (ThreadAffinityMask or
+  ThreadGroupInformation, through the pseudo handle or a real handle to itself) is kept and the answer is a
+  processor in it.
+- MemoryWorkingSetExInformation (QueryWorkingSetEx): Wine reads /proc/self/pagemap, which macOS lacks, so every
+  page was invalid and unshared. Residency now comes from mincore(); a page is shared unless it is allocated
+  memory or was copied on write (psapi:psapi_main 1204; image and touched pages now read valid). mincore()
+  sees the 16 KiB host page, so an untouched 4 KiB neighbour of a touched page reads valid too (1192/1196
+  for those ranges).
+
+--- a/dlls/ntdll/unwind.h
++++ b/dlls/ntdll/unwind.h
+@@ -36,6 +36,11 @@
+     if (flags & CONTEXT_AMD64_CONTROL) ret |= CONTEXT_ARM64_CONTROL;
+     if (flags & CONTEXT_AMD64_INTEGER) ret |= CONTEXT_ARM64_INTEGER;
+     if (flags & CONTEXT_AMD64_FLOATING_POINT) ret |= CONTEXT_ARM64_FLOATING_POINT;
++    /* vmmate: lane patch (board-fix5). A context unwound to a call (RtlRaiseException) stays one (the
++     * flag has the same value in both architectures). The exception reporting flags are not passed:
++     * the unix side would report an x64 exception the emulator raised as a system service (SERVICE_ACTIVE,
++     * ntdll:exception x86_64 3956-4082), where no report at all is what the checks accept today */
++    ret |= flags & CONTEXT_UNWOUND_TO_CALL;
+     return ret;
+ }
+ 
+@@ -47,6 +52,9 @@
+     if (flags & CONTEXT_ARM64_CONTROL) ret |= CONTEXT_AMD64_CONTROL;
+     if (flags & CONTEXT_ARM64_INTEGER) ret |= CONTEXT_AMD64_INTEGER;
+     if (flags & CONTEXT_ARM64_FLOATING_POINT) ret |= CONTEXT_AMD64_FLOATING_POINT;
++    /* vmmate: lane patch (board-fix5). And back: an exception raised under a debugger reaches the x64
++     * handlers with CONTEXT_UNWOUND_TO_CALL (ntdll:exception x86_64 3648) */
++    ret |= flags & CONTEXT_UNWOUND_TO_CALL;
+     return ret;
+ }
+ 
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -2564,7 +2564,24 @@
+     }
+ }
+ 
++
++/* vmmate: lane patch (board-fix5). macOS cannot pin a thread: a thread's own affinity mask is remembered and
++ * NtGetCurrentProcessorNumber answers within it. Set through the pseudo handle or a real handle to the thread
++ * itself (ThreadAffinityMask, ThreadGroupInformation); the whole system's mask clears it. */
++static void vmm_note_own_affinity( HANDLE handle, ULONG_PTR mask, ULONG_PTR system_mask )
++{
++    THREAD_BASIC_INFORMATION tbi;
+ 
++    if (handle != GetCurrentThread())
++    {
++        if (NtQueryInformationThread( handle, ThreadBasicInformation, &tbi, sizeof(tbi), NULL ) ||
++            tbi.ClientId.UniqueThread != NtCurrentTeb()->ClientId.UniqueThread)
++            return;
++    }
++    ntdll_get_thread_data()->affinity = mask == system_mask ? 0 : mask;
++}
++
++
+ /******************************************************************************
+  *              NtSetInformationThread  (NTDLL.@)
+  */
+@@ -2650,6 +2667,7 @@
+             status = wine_server_call( req );
+         }
+         SERVER_END_REQ;
++        if (!status) vmm_note_own_affinity( handle, req_aff, affinity_mask );
+         return status;
+     }
+ 
+@@ -2704,6 +2722,7 @@
+             status = wine_server_call( req );
+         }
+         SERVER_END_REQ;
++        if (!status) vmm_note_own_affinity( handle, req_aff->Mask, affinity_mask );
+         return status;
+     }
+ 
+@@ -2832,8 +2851,18 @@
+ #elif defined(__APPLE__) && defined(MAC_OS_VERSION_11_0)
+     if (__builtin_available( macOS 11.0, * ))
+     {
++        ULONG_PTR mask = ntdll_get_thread_data()->affinity;
+         size_t cpu_id;
++        int n;
++
+         pthread_cpu_number_np( &cpu_id );
++        /* macOS ignores the affinity mask; Windows runs the thread on a processor in it, so answer one of
++         * those: the (cpu_id mod count)-th, which spreads threads that share a mask */
++        if (mask && (cpu_id >= sizeof(mask) * 8 || !(mask & ((ULONG_PTR)1 << cpu_id))))
++        {
++            for (n = cpu_id % __builtin_popcountll( mask ); n; n--) mask &= mask - 1;
++            return __builtin_ctzll( mask );
++        }
+         return cpu_id;
+     }
+ #endif
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -133,6 +133,7 @@
+     void                     *param;         /* thread entry point parameter */
+     void                     *jmp_buf;       /* setjmp buffer for exception handling */
+     int                       vmm_idle_depth; /* vmmate idle tick: nesting of blocking waits */
++    ULONG_PTR                 affinity;      /* affinity mask the thread set on itself (0: none) */
+ };
+ 
+ C_ASSERT( sizeof(struct ntdll_thread_data) <= sizeof(((TEB *)0)->GdiTebBatch) );
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -7042,6 +7042,44 @@
+ 
+         p->VirtualAttributes.Valid = !(vprot & VPROT_GUARD) && (vprot & 0x0f) && entry && entry->kve_type != KVME_TYPE_SWAP;
+         p->VirtualAttributes.Shared = !is_view_valloc( view );
++        if (p->VirtualAttributes.Shared && p->VirtualAttributes.Valid)
++            p->VirtualAttributes.ShareCount = 1; /* FIXME */
++        if (p->VirtualAttributes.Valid)
++            p->VirtualAttributes.Win32Protection = get_win32_prot( vprot, view->protect );
++    }
++}
++#elif defined(__APPLE__)
++/* macOS has no /proc/self/pagemap: residency from mincore(), a page is shared unless it was allocated
++ * (valloc) or copied on write */
++struct fill_working_set_info_data
++{
++    int unused;
++};
++
++static void init_fill_working_set_info_data( struct fill_working_set_info_data *d, char *end )
++{
++}
++
++static void free_fill_working_set_info_data( struct fill_working_set_info_data *d )
++{
++}
++
++static void fill_working_set_info( struct fill_working_set_info_data *d, struct file_view *view, BYTE vprot,
++                                   struct working_set_info_ref *ref, SIZE_T count,
++                                   MEMORY_WORKING_SET_EX_INFORMATION *info )
++{
++    MEMORY_WORKING_SET_EX_INFORMATION *p;
++    char vec;
++    SIZE_T i;
++
++    for (i = 0; i < count; ++i)
++    {
++        p = &info[ref[i].orig_index];
++        vec = 0;
++        if (mincore( (char *)((UINT_PTR)ref[i].addr & ~(UINT_PTR)(host_page_size - 1)), host_page_size, &vec )) vec = 0;
++
++        p->VirtualAttributes.Valid = !(vprot & VPROT_GUARD) && (vprot & 0x0f) && (vec & MINCORE_INCORE);
++        p->VirtualAttributes.Shared = !is_view_valloc( view ) && !(vec & MINCORE_COPIED);
+         if (p->VirtualAttributes.Shared && p->VirtualAttributes.Valid)
+             p->VirtualAttributes.ShareCount = 1; /* FIXME */
+         if (p->VirtualAttributes.Valid)

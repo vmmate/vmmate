@@ -1,0 +1,255 @@
+CON2 lane patch (docs/designs/con2-shm.md), on top of CON1's lane patch 0001: the
+console ring lives in two shared-memory objects the wineserver makes at start (crates/vmmate-nt shmobj.rs: a POSIX
+shm object on macOS, sized once and unlinked at once; a sealed memfd on Linux) instead of <server dir>/vmmate-conring,
+which any process could ftruncate under every mapping. Nobody can resize them and no path names them; the header
+object (routing table, per-slot server words) reaches clients as a read-only descriptor that cannot give a writable
+mapping. Glue only: a new request vmm_shared_fds (after the last stock request, so stock request numbers, which
+vmmate-svchost pins, stay and the patch applies on both series; SERVER_PROTOCOL_VERSION kept) sends the server's
+descriptors on the process's fd socket before its reply (tags 0x7fff0000 | n); ntdll asks for the ring's two at start
+(vmm_obj_setup) and Rust maps them; the server no longer creates or removes a ring file. ntdll also refuses
+Unix-namespace names (\??\unix\..., the unix device) and names relative to a root at or above the server directory
+that resolve into it (crates/vmmate-nt file/srvguard.rs; hygiene: a native syscall is not stopped). Switch: CON1's
+VMMATE_CON_RING=1, default off; kill VMMATE_NT_OFF=console_ring (VMMATE_NT_OFF=srvdir_guard for the refusal alone).
+Without the switch the client never asks, vmm_srvdir_set records nothing and every refusal check returns 0.
+Licence: LGPL-2.1-or-later (Wine code; the Rust modules are LGPL-2.1-or-later too).
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -4417,6 +4417,9 @@
+ 
+     status = lookup_unix_name( AT_FDCWD, attr, nt_name, nt_pos, &unix_name, unix_len,
+                                pos, disposition, open_reparse, is_unix, reparse_count );
++    /* VMMate: CON2, the unix device never reaches the server directory (crates/vmmate-nt file/srvguard.rs) */
++    if (is_unix && (status == STATUS_SUCCESS || status == STATUS_NO_SUCH_FILE) && vmm_srvdir_refused( unix_name ))
++        status = STATUS_ACCESS_DENIED;
+     if (status == STATUS_SUCCESS || status == STATUS_NO_SUCH_FILE)
+     {
+         *unix_name_ret = unix_name;
+@@ -4471,6 +4474,9 @@
+         {
+             status = lookup_unix_name( root_fd, attr, nt_name, 0, &unix_name, unix_len,
+                                        1, disposition, open_reparse, FALSE, 0 );
++            /* VMMate: CON2, nor a name under a root that is the server directory or above it (srvguard.rs) */
++            if ((status == STATUS_SUCCESS || status == STATUS_NO_SUCH_FILE) && vmm_srvdir_refused_at( root_fd, unix_name ))
++                status = STATUS_ACCESS_DENIED;
+             if (needs_close) close( root_fd );
+         }
+     }
+@@ -4981,8 +4987,12 @@
+         if (!unix_name) return STATUS_NO_MEMORY;
+         lenA = ntdll_wcstoumbs( name, lenW, unix_name, lenW * 3, FALSE );
+         for (ULONG i = 0; i < lenA; i++) if (unix_name[i] == '\\') unix_name[i] = '/';
++        unix_name[lenA] = 0;
+ 
+         status = find_drive_nt_root( unix_name, lenA, &buffer, disposition );
++        /* VMMate: CON2, never the server directory (crates/vmmate-nt file/srvguard.rs) */
++        if ((!status || status == STATUS_NO_SUCH_FILE) && vmm_srvdir_refused( unix_name ))
++            status = STATUS_ACCESS_DENIED;
+         if (buffer)
+         {
+             init_unicode_string( nt_name, buffer );
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -3598,6 +3598,35 @@
+     }
+ }
+ 
++/* VMMate: CON2 (docs/designs/con2-shm.md), the console ring's two objects: the server sends their
++ * descriptors (crates/vmmate-nt shmobj.rs tags 1, the header, and 2, the slots) before its reply, received
++ * under fd_cache_mutex as every descriptor from the server; Rust maps them and closes both */
++static void vmm_conring_setup(void)
++{
++    int fd[2] = { -1, -1 };
++    obj_handle_t tag;
++    sigset_t sigset;
++    unsigned int i, sent = 0;
++
++    server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
++    SERVER_START_REQ( vmm_shared_fds )
++    {
++        req->mask = 3;
++        if (!wine_server_call( req )) sent = reply->sent;
++    }
++    SERVER_END_REQ;
++    for (i = 0; i < 2; i++)
++    {
++        if (!(sent & (1u << i))) continue;
++        fd[i] = wine_server_receive_fd( &tag );
++        /* exactly what sent names, in order: anything else means the fd socket lost its order */
++        if (tag != (VMM_SHARED_FD_TAG | (i + 1)))
++            server_protocol_error( "vmm_shared_fds: descriptor tag %x for object %u\n", tag, i + 1 );
++    }
++    server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
++    vmm_conring_map( fd[0], fd[1], server_start_time );
++}
++
+ /* VMMate: patch 0065, decide the OBJ features once (server_init_process, single-threaded, before
+  * any handle exists): the handle mirror and its doorbell in the server directory */
+ static void vmm_obj_setup( DWORD pid )
+@@ -3619,12 +3648,9 @@
+         vmm_sec_views_open( mirror, server_start_time );
+         free( mirror );
+     }
+-    /* VMMate: CON1, the console ring (off unless VMMATE_CON_RING=1) */
+-    if (vmm_obj && dir && asprintf( &mirror, "%s/vmmate-conring", dir ) != -1)
+-    {
+-        vmm_conring_open( mirror, server_start_time );
+-        free( mirror );
+-    }
++    /* VMMate: CON1, the console ring (off unless VMMATE_CON_RING=1); CON2: its objects come from the server */
++    if (vmm_obj && vmm_conring_wanted()) vmm_conring_setup();
++    vmm_srvdir_set( dir );  /* VMMate: CON2, Unix-namespace names never reach the server directory */
+     if (dir != server_dir) free( (char *)dir );
+ }
+ 
+--- a/include/wine/server_protocol.h
++++ b/include/wine/server_protocol.h
+@@ -6175,2 +6175,20 @@
+ 
++/* VMMate CON2 (docs/designs/con2-shm.md): the server's shared objects (crates/vmmate-nt shmobj.rs), which no
++ * process can resize. For each bit n - 1 of mask the server has, object n's descriptor comes on the process's fd
++ * socket, tagged 0x7fff0000 | n (never a handle), before this reply, in increasing n; sent says which. (After the
++ * last stock request, before patch 0050's: stock request numbers, which vmmate-svchost pins, stay; the lane patch
++ * applies on both the arm64 and the Rosetta series.) */
++struct vmm_shared_fds_request
++{
++    struct request_header __header;
++    unsigned int   mask;
++};
++struct vmm_shared_fds_reply
++{
++    struct reply_header __header;
++    unsigned int   sent;
++    char __pad_12[4];
++};
++
++
+ /* VMMate (patch 0050): several requests of one thread in one round trip. Requests whose
+@@ -6654,2 +6672,3 @@
+     REQ_d3dkmt_mutex_release,
++    REQ_vmm_shared_fds,
+     REQ_vmm_batch,
+@@ -6976,2 +6995,3 @@
+     struct d3dkmt_mutex_release_request d3dkmt_mutex_release_request;
++    struct vmm_shared_fds_request vmm_shared_fds_request;
+     struct vmm_batch_request vmm_batch_request;
+@@ -7296,2 +7316,3 @@
+     struct d3dkmt_mutex_release_reply d3dkmt_mutex_release_reply;
++    struct vmm_shared_fds_reply vmm_shared_fds_reply;
+     struct vmm_batch_reply vmm_batch_reply;
+--- a/server/file.h
++++ b/server/file.h
+@@ -361,7 +361,10 @@
+ /* VMMate: CON1, console writes through a per-console ring (crates/vmmate-nt
+  * file/conring.rs; as in vmmate_nt.h) */
+ extern int32_t vmm_conring_init( int32_t dir_fd, uint64_t server_start );
+-extern void vmm_conring_remove( int32_t dir_fd );
++extern int32_t vmm_shared_fd( uint32_t tag );  /* VMMate: CON2 */
++#ifndef VMM_SHARED_FD_TAG
++#define VMM_SHARED_FD_TAG 0x7fff0000  /* VMMate: CON2, crates/vmmate-nt shmobj.rs FD_TAG */
++#endif
+ extern void vmm_conring_console( uint64_t console, uint64_t server_obj, int32_t on );
+ extern void vmm_conring_server_gone( uint64_t server_obj );
+ extern void vmm_conring_active( uint64_t console, uint32_t id );
+--- a/server/protocol.def
++++ b/server/protocol.def
+@@ -4288,2 +4288,14 @@
+ 
++/* VMMate CON2 (docs/designs/con2-shm.md): the server's shared objects (crates/vmmate-nt shmobj.rs), which no
++ * process can resize. For each bit n - 1 of mask the server has, object n's descriptor comes on the process's fd
++ * socket, tagged 0x7fff0000 | n (never a handle), before this reply, in increasing n; sent says which. (After the
++ * last stock request, before patch 0050's: stock request numbers, which vmmate-svchost pins, stay; the lane patch
++ * applies on both the arm64 and the Rosetta series.) */
++@REQ(vmm_shared_fds)
++    unsigned int   mask;           /* objects wanted (bit n - 1: object n) */
++@REPLY
++    unsigned int   sent;           /* objects sent (bit n - 1: object n), in increasing n */
++@END
++
++
+ /* VMMate (patch 0050): several requests of one thread in one round trip. Requests whose
+--- a/server/request.c
++++ b/server/request.c
+@@ -356,7 +356,6 @@
+ {
+     vmm_ht_remove( server_dir_fd );
+     vmm_views_remove( server_dir_fd );  /* VMMate: patch 0071 */
+-    vmm_conring_remove( server_dir_fd );  /* VMMate: CON1 */
+ }
+ 
+ /* create the handle mirror and its doorbell (fd.c main_loop, once server_start_time is known);
+@@ -368,7 +367,8 @@
+ 
+     if (!vmm_ht_active()) return;
+     vmm_views_init( server_dir_fd, server_start_time );  /* VMMate: patch 0071, K5.3b's view queues */
+-    vmm_conring_init( server_dir_fd, server_start_time );  /* VMMate: CON1, off unless VMMATE_CON_RING=1 */
++    /* VMMate: CON1, off unless VMMATE_CON_RING=1; CON2: shared objects, handed out by vmm_shared_fds */
++    vmm_conring_init( server_dir_fd, server_start_time );
+     vmm_images_start();  /* VMMate: patch 0081, K5.4c's shared map-address ranges */
+     atexit( vmm_handle_mirror_remove );
+     if (fd == -1) return;
+@@ -1328,3 +1328,20 @@
+ 
+     master_timeout = add_timeout_user( timeout, close_socket_timeout, NULL );
+ }
++
++/* VMMate CON2 (docs/designs/con2-shm.md): the server's shared objects (crates/vmmate-nt shmobj.rs): each
++ * descriptor the server keeps goes on the caller's fd socket, tagged VMM_SHARED_FD_TAG | its object number, before
++ * the reply; nothing may fail after a descriptor went (the client takes exactly what sent names) */
++DECL_HANDLER(vmm_shared_fds)
++{
++    unsigned int n;
++    int fd;
++
++    reply->sent = 0;
++    for (n = 1; n <= 32; n++)
++    {
++        if (!(req->mask & (1u << (n - 1))) || (fd = vmm_shared_fd( n )) == -1) continue;
++        if (send_client_fd( current->process, fd, VMM_SHARED_FD_TAG | n ) == -1) break;
++        reply->sent |= 1u << (n - 1);
++    }
++}
+--- a/server/request_handlers.h
++++ b/server/request_handlers.h
+@@ -315,2 +315,3 @@
+ DECL_HANDLER(d3dkmt_mutex_release);
++DECL_HANDLER(vmm_shared_fds);
+ DECL_HANDLER(vmm_batch);
+@@ -634,2 +635,3 @@
+     (req_handler)req_d3dkmt_mutex_release,
++    (req_handler)req_vmm_shared_fds,
+     (req_handler)req_vmm_batch,
+@@ -2406,2 +2408,6 @@
+ C_ASSERT( sizeof(struct d3dkmt_mutex_release_request) == 40 );
++C_ASSERT( offsetof(struct vmm_shared_fds_request, mask) == 12 );
++C_ASSERT( sizeof(struct vmm_shared_fds_request) == 16 );
++C_ASSERT( offsetof(struct vmm_shared_fds_reply, sent) == 8 );
++C_ASSERT( sizeof(struct vmm_shared_fds_reply) == 16 );
+ C_ASSERT( offsetof(struct vmm_batch_request, count) == 12 );
+--- a/server/request_trace.h
++++ b/server/request_trace.h
+@@ -3523,2 +3523,12 @@
+ 
++static void dump_vmm_shared_fds_request( const struct vmm_shared_fds_request *req )
++{
++    fprintf( stderr, " mask=%08x", req->mask );
++}
++
++static void dump_vmm_shared_fds_reply( const struct vmm_shared_fds_reply *req )
++{
++    fprintf( stderr, " sent=%08x", req->sent );
++}
++
+ static void dump_vmm_batch_request( const struct vmm_batch_request *req )
+@@ -3938,2 +3948,3 @@
+     (dump_func)dump_d3dkmt_mutex_release_request,
++    (dump_func)dump_vmm_shared_fds_request,
+     (dump_func)dump_vmm_batch_request,
+@@ -4257,2 +4268,3 @@
+     NULL,
++    (dump_func)dump_vmm_shared_fds_reply,
+     (dump_func)dump_vmm_batch_reply,
+@@ -4576,2 +4588,3 @@
+     "d3dkmt_mutex_release",
++    "vmm_shared_fds",
+     "vmm_batch",

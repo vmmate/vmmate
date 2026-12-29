@@ -1,0 +1,48 @@
+{
+  "about": "Cross-check keys from the VMMate licence service (key.js). Throwaway signing key; the private half was never saved. No real key.",
+  "trusted": {
+    "everyday": "049136cf8e8a7ffd89db879a971ce4347858db59ade1dd4b75d43fe9048a4ea0b96ef085ee82b91f0105063ec153b7a4fc38052feff0884fd0482fd1a329c913d1"
+  },
+  "good": [
+    {
+      "name": "lifetime",
+      "key": "VMMATE-0415A8J4KXY3TMWD74HN36R003Z0NRDBF14XW2ZD4T8RCPY4P7TX4M0A86XDZ3E45WHXTANE4D3DRV2W4G5WQK3EMNW91VPR85PWNF6A9F4HMZF78QM55GD791RGM3XS",
+      "want": {
+        "kind": "lifetime",
+        "order": "AMH4-97VW-7N9R-TE93",
+        "bought": "2027-03-14",
+        "until": null
+      }
+    },
+    {
+      "name": "12 months",
+      "key": "VMMATE-040JR5JBQMJF9M85750536TK165Q4HSM3KDJ4DZEPY7NERS0J70N0VA556WQMX8NJX52Q4CVNHM4PVP8HFPBSXXFGNYTK36RT8FK38WDTYWFC9113B3T61NSFT90DCQY",
+      "want": {
+        "kind": "dated",
+        "order": "5GB4-QF94-YK8G-AEA0",
+        "bought": "2027-03-14",
+        "until": "2028-03-14"
+      }
+    },
+    {
+      "name": "renewal",
+      "key": "VMMATE-040MDF3JKHQ3H70VB4BN5JAMETVE4W1SK3KZ0PC14F4NJHJFQT6ZWSRP1T7QQADEB9WD188MPAE2527NTBG1K7YE3WQVKRCPE90QNT5GF0B863M4TWXC44MZY1H5AMJ5",
+      "want": {
+        "kind": "dated",
+        "order": "8TY7-573E-72E1-PP8Q",
+        "bought": "2028-01-10",
+        "until": "2029-03-14"
+      }
+    },
+    {
+      "name": "free licence",
+      "key": "VMMATE-0418MARSVCKJYDH1Q6K52SG0039MCCK5SY0AEFASZ3EWE2NSPA2Z9H5R0923A3Z9GVZR4NEZTDFWPM2X06VWWD3VQBJHQESCP95D242Q9TPJH4E1B9AFSE0BZ1TQCK6P",
+      "want": {
+        "kind": "lifetime",
+        "order": "H8NH-KPS7-5WV2-3ED6",
+        "bought": "2027-01-20",
+        "until": null
+      }
+    }
+  ]
+}

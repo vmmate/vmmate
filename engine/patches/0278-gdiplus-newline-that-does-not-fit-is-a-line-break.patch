@@ -1,0 +1,140 @@
+VMMate engine patch: a newline never has to fit the layout width.
+Licence: LGPL-2.1-or-later, as Wine.
+OBS Studio lost the last word of every text line ("The Blue Marble" showed as "The Blue"). gdip_format_string
+asks GetTextExtentExPointW how many characters fit; '\n' has the width of the missing-glyph box there, so when the
+box is exactly as wide as the text, the newline does not fit, the line counts as too long and wraps at its last
+space. DrawString into a box measured with MeasureString does this for every font and size tested.
+
+1. Upstream Wine a579004836cb (Yue Zhang, 21 Jul 2026, "gdiplus: Fix missing newline detection in
+   gdip_format_string."), unchanged, with its test change (Windows fills one line: two todo_wine go). A rebase
+   past it drops this part.
+2. Ours: the fit == 0 stop moves below that check. In a box narrower than the newline's own width a blank line
+   gave fit == 0 and dropped all text after it. Two new test cases (LF and CRLF); not yet run on Windows.
+3. GdipMeasureCharacterRanges takes the margins off the layout width, as MeasureString and DrawString do. Without
+   it part 1 fails a test that passes today (test_string_functions, "Cut off everything after the first space, and
+   the second line"). Upstream does this in fe840ce4741f (Dmitry Timoshkov), whose clamp loses the first character
+   in a narrow box (seven checks became todo_wine there); ours keeps the full width when the first character would
+   not fit the trimmed one.
+
+Correctness fix in C: gdiplus has no Rust module. Reproduction: tests/engine/gdiplus_lastword.cpp.
+
+diff -urN a/dlls/gdiplus/graphics.c b/dlls/gdiplus/graphics.c
+--- a/dlls/gdiplus/graphics.c
++++ b/dlls/gdiplus/graphics.c
+@@ -5665,9 +5665,6 @@
+         font_link_get_text_extent_point(&info, sum, length - sum, nwidth, &fit, &size);
+         fitcpy = fit;
+ 
+-        if(fit == 0)
+-            break;
+-
+         for(lret = 0; lret < fit; lret++) {
+             if(*(stringdup + sum + lret) == '\n')
+             {
+@@ -5675,7 +5672,7 @@
+                break;
+             }
+ 
+-            if(*(stringdup + sum + lret) == '\r' && lret + 1 < fit
++            if(*(stringdup + sum + lret) == '\r' && sum + lret + 1 < length
+                && *(stringdup + sum + lret + 1) == '\n')
+             {
+                unixstyle_newline = FALSE;
+@@ -5683,6 +5680,33 @@
+             }
+         }
+ 
++        /* If no newline found within fit, check position fit for \n or \r\n.
++         * Wine's GetTextExtentExPointW may assign non-zero advance width to
++         * newline characters (rendering them as missing-glyph boxes), causing
++         * them to be excluded from the fit count. When this happens, the
++         * newline is invisible to the scan above, leading to incorrect line
++         * breaking under StringFormatFlagsNoWrap. */
++        if (lret == fit && sum + fit < length)
++        {
++            if (*(stringdup + sum + fit) == '\n')
++            {
++                unixstyle_newline = TRUE;
++                fitcpy = fit + 1;
++                fit++;
++            }
++            else if (sum + fit + 1 < length &&
++                     *(stringdup + sum + fit) == '\r' &&
++                     *(stringdup + sum + fit + 1) == '\n')
++            {
++                unixstyle_newline = FALSE;
++                fitcpy = fit + 2;
++                fit += 2;
++            }
++        }
++
++        if(fit == 0)
++            break;
++
+         /* Line break code (may look strange, but it imitates windows). */
+         if(lret < fit)
+             lineend = fit = lret;    /* this is not an off-by-one error */
+@@ -5915,6 +5939,16 @@
+     args.regions = regions;
+ 
+     gdi_transform_acquire(graphics);
++
++    /* Trim margins like GdipDrawString unless the first character would no longer fit. */
++    if (length && margin_x != 0.0 && scaled_rect.Width >= 0.5 && scaled_rect.Width < 1 << 23)
++    {
++        SIZE size;
++        REAL trimmed = scaled_rect.Width - margin_x * 2.0 * args.rel_width;
++
++        if (GetTextExtentPoint32W(hdc, string, 1, &size) && (int)(trimmed + 0.005f) >= max(size.cx, 1))
++            scaled_rect.Width = trimmed;
++    }
+ 
+     stat = gdip_format_string(graphics, hdc, string, length, font, &scaled_rect, stringFormat,
+         (stringFormat->attr & StringFormatFlagsNoClip) != 0, measure_ranges_callback, &args);
+diff -urN a/dlls/gdiplus/tests/graphics.c b/dlls/gdiplus/tests/graphics.c
+--- a/dlls/gdiplus/tests/graphics.c
++++ b/dlls/gdiplus/tests/graphics.c
+@@ -3407,8 +3407,25 @@
+     expectf(0.0, bounds.X);
+     expectf(0.0, bounds.Y);
+     todo_wine expect(5, codepointsfitted);
+-    todo_wine expect(1, linesfilled);
++    expect(1, linesfilled);
+ 
++    /* A line break never needs to fit. */
++    {
++        static const WCHAR *const strings[] = { L"M\n\nM", L"M\r\n\r\nM" };
++        unsigned int j;
++
++        rc.Width = char_bounds.Width;
++        for (j = 0; j < ARRAY_SIZE(strings); j++)
++        {
++            const WCHAR *s = strings[j];
++
++            status = GdipMeasureString(graphics, s, -1, font, &rc, NULL, &bounds, &codepointsfitted, &linesfilled);
++            expect(Ok, status);
++            expect(lstrlenW(s), codepointsfitted);
++            expect(3, linesfilled);
++        }
++    }
++
+     /* Cut off everything after the first space. */
+     rc.Width = char_bounds.Width + char_width * 2.1;
+ 
+@@ -3443,7 +3460,7 @@
+     expectf_(char_bounds.Width, bounds.Width, 0.01);
+     expectf_(char_bounds.Height + char_height * 3, bounds.Height, 0.05);
+     expect(6, codepointsfitted);
+-    todo_wine expect(4, linesfilled);
++    expect(4, linesfilled);
+ 
+     for (i = 0; i < 4; i++)
+         regions[i] = (GpRegion *)0xdeadbeef;
+@@ -4951,7 +4968,6 @@
+     set_rect_empty(&bounds);
+     status = GdipGetRegionBounds(region, graphics, &bounds);
+     expect(Ok, status);
+-    todo_wine
+     expectf_(5.0 + width_rgn/2.0, bounds.X, 1.0);
+     todo_wine
+     expectf_(5.0 + height_rgn/2.0, bounds.Y, 1.0);

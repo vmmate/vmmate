@@ -1,0 +1,58 @@
+# Map from engine/notices.tsv globs to licence text files or directories under Contents/Resources/licenses.
+# Checked statically by scripts/pkg-integrity.py notices-check --check-table (every notices.tsv row whose
+# glob starts with lib/wine/aarch64-, lib/wine/i386-windows/, or bin/ must appear here) and verified per
+# shipped Mach-O during scripts/package.sh verify.
+#
+# Columns (tab-separated): notices.tsv glob | path relative to Contents/Resources/licenses
+lib/wine/aarch64-unix/libfreetype*.dylib	freetype-2.15.0
+lib/wine/aarch64-unix/libpng*.dylib	libpng-1.6.59
+lib/wine/aarch64-unix/libgnutls.30.dylib	gnutls-3.8.14
+lib/wine/aarch64-unix/libnettle.9.dylib	nettle-4.0
+lib/wine/aarch64-unix/libhogweed.7.dylib	nettle-4.0
+lib/wine/aarch64-unix/libgmp.10.dylib	gmp-6.3.0
+lib/wine/aarch64-unix/libp11-kit.0.dylib	p11-kit-0.26.6
+lib/wine/aarch64-unix/libidn2.0.dylib	libidn2-2.3.8
+lib/wine/aarch64-unix/libunistring.5.dylib	libunistring-1.5
+lib/wine/aarch64-unix/libtasn1.6.dylib	libtasn1-4.21.0
+lib/wine/aarch64-unix/libintl.8.dylib	gettext-1.0
+lib/wine/aarch64-unix/libMoltenVK.dylib	MoltenVK-1.4.0
+lib/wine/aarch64-unix/ntdll.so	Wine-LGPL-2.1.txt
+lib/wine/aarch64-windows/ntdll.dll	Wine-LGPL-2.1.txt
+lib/wine/i386-windows/ntdll.dll	Wine-LGPL-2.1.txt
+lib/wine/aarch64-unix/winemagic.so	vmmate/LGPL-2.1.txt
+lib/wine/aarch64-unix/libvmmate_display.dylib	vmmate/GPL-3.0.txt
+lib/wine/aarch64-unix/vmmate-gpu-host	vmmate/GPL-3.0.txt
+lib/wine/aarch64-unix/libvmmate_media.dylib	vmmate/GPL-3.0.txt
+lib/wine/aarch64-unix/vmmmedia.so	vmmate/LGPL-2.1.txt
+lib/wine/aarch64-unix/winedmo.so	vmmate/LGPL-2.1.txt
+lib/wine/aarch64-unix/winedmo.so.wine	Wine-LGPL-2.1.txt
+lib/wine/aarch64-unix/vmmate-ffmpeg/libavcodec*.dylib	ffmpeg-7.1.6
+lib/wine/aarch64-unix/vmmate-ffmpeg/libavformat*.dylib	ffmpeg-7.1.6
+lib/wine/aarch64-unix/vmmate-ffmpeg/libavutil*.dylib	ffmpeg-7.1.6
+lib/wine/aarch64-unix/vmmate-ffmpeg/libswresample*.dylib	ffmpeg-7.1.6
+lib/wine/aarch64-unix/vmmate-ffmpeg/winedmo_ffmpeg.so	vmmate/LGPL-2.1.txt
+lib/wine/aarch64-unix/xtajit.so	vmmate/GPL-3.0.txt
+lib/wine/aarch64-unix/vmmate_ndll_wine.so	vmmate/LGPL-2.1.txt
+lib/wine/aarch64-unix/libvmmate_d3d_ndll.dylib	vmmate/GPL-3.0.txt
+lib/wine/aarch64-unix/vmmate_x*.so	vmmate/GPL-3.0.txt
+lib/wine/aarch64-unix/dnsapi.so	vmmate/LGPL-2.1.txt
+lib/wine/aarch64-unix/*.so	Wine-LGPL-2.1.txt
+lib/wine/aarch64-unix/wine-low.app/Contents/MacOS/wine	Wine-LGPL-2.1.txt
+lib/wine/aarch64-unix/wine-low	Wine-LGPL-2.1.txt
+lib/wine/aarch64-unix/libvmmate_gdi.dylib	vmmate/LGPL-2.1.txt
+lib/wine/aarch64-unix/libvmmate_vkdrv.dylib	vmmate/GPL-3.0.txt
+lib/wine/aarch64-unix/wine-game.app/Contents/MacOS/wine	Wine-LGPL-2.1.txt
+lib/wine/aarch64-unix/wine-low-game.app/Contents/MacOS/wine	Wine-LGPL-2.1.txt
+lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine	Wine-LGPL-2.1.txt
+lib/wine/aarch64-unix/wine	Wine-LGPL-2.1.txt
+bin/vmmate-ntlm-auth	vmmate/GPL-3.0.txt
+lib/wine/aarch64-carriers/*.vmmcar	Wine-LGPL-2.1.txt
+bin/wine	Wine-LGPL-2.1.txt
+bin/wineserver	Wine-LGPL-2.1.txt
+bin/vmmate-server	vmmate/LGPL-2.1.txt
+bin/widl	Wine-LGPL-2.1.txt
+bin/winebuild	Wine-LGPL-2.1.txt
+bin/winedump	Wine-LGPL-2.1.txt
+bin/winegcc	Wine-LGPL-2.1.txt
+bin/wmc	Wine-LGPL-2.1.txt
+bin/wrc	Wine-LGPL-2.1.txt

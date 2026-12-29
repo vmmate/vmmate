@@ -1,0 +1,103 @@
+vmmate patch patches-arm64ec/0044 (docs/designs/inproc-msgqueue-afd.md §1a, §6 M0): attribution
+counters for SRB2's 1.3 ms PeekMessage round trips (H1 kept requests, H2 a QS bit that stays set, H3 a
+late server wake, H4 driver messages). Measurement only: no behaviour changes.
+
+win32u (message.c): check_queue_bits reports why it goes to the server (kept requests, internal
+QS_HARDWARE, a mask update, each signalled or to-be-cleared QS bit, the 3 s hung refresh, no shared
+queue) or that it answered in the process, through ntdll's vmm_qbits_note (arm64ec/0043), which names the kept
+request kinds from the thread's batch. Server (queue.c): get_message's handler stamps its start and
+duration into the reply when the request carries the client's send time (arm64ec/0043's protocol fields).
+Counters: vmmate-nt qstat.rs, the q.* and gm.* pseudo columns of .vmmate-ntstats (perf-cliff's nt_delta
+shows them per second), and VMMATE_NT_QSTATS=1 for a line at exit. Applies on top of arm64ec/0043.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -3043,28 +3043,44 @@
+     const queue_shm_t *queue_shm;
+     BOOL skip = FALSE;
+     UINT status;
++    UINT why = 0, bits = 0;  /* VMMate afdfast M0 (b): why the server is asked (qstat.rs why::*) */
+ 
+     /* VMMate: patch 0050, kept paints and timers change the queue: the server request that
+      * would follow carries them */
+-    if (vmm_server_pending()) return FALSE;
++    if (vmm_server_pending())
++    {
++        vmm_qbits_note( 1, 0 );
++        return FALSE;
++    }
+     while ((status = get_shared_queue( &lock, &queue_shm )) == STATUS_PENDING)
+     {
+-        if (internal) skip = !(queue_shm->internal_bits & QS_HARDWARE);
+-        /* if the masks need an update */
+-        else if (!any_masks && queue_shm->wake_mask != wake_mask) skip = FALSE;
+-        else if (!any_masks && queue_shm->changed_mask != changed_mask) skip = FALSE;
++        why = bits = 0;
++        if (internal)
++        {
++            skip = !(queue_shm->internal_bits & QS_HARDWARE);
++            if (!skip) why = 2;
++        }
++        /* if the masks need an update */
++        else if (!any_masks && queue_shm->wake_mask != wake_mask) { skip = FALSE; why = 3; }
++        else if (!any_masks && queue_shm->changed_mask != changed_mask) { skip = FALSE; why = 3; }
+         /* or if some bits need to be cleared, or queue is signaled */
+-        else if (queue_shm->wake_bits & signal_bits) skip = FALSE;
+-        else if (queue_shm->changed_bits & clear_bits) skip = FALSE;
++        else if (queue_shm->wake_bits & signal_bits) { skip = FALSE; why = 4; bits = queue_shm->wake_bits & signal_bits; }
++        else if (queue_shm->changed_bits & clear_bits) { skip = FALSE; why = 5; bits = queue_shm->changed_bits & clear_bits; }
+         else
+         {
+             *wake_bits = queue_shm->wake_bits;
+             *changed_bits = queue_shm->changed_bits;
+             skip = get_tick_count() - (UINT64)queue_shm->access_time / 10000 < 3000; /* avoid hung queue */
++            if (!skip) why = 6;
+         }
+     }
+ 
+-    if (status) return FALSE;
++    if (status)
++    {
++        vmm_qbits_note( 7, 0 );
++        return FALSE;
++    }
++    vmm_qbits_note( why, bits );
+     return skip;
+ }
+ 
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -46,6 +46,7 @@
+ #include "request.h"
+ #include "user.h"
+ #include "vmmate_server.h"
++#include <time.h>  /* VMMate afdfast M0: clock_gettime_nsec_np */
+ 
+ #define QS_DRIVER       0x80000000
+ #define QS_HARDWARE     0x40000000
+@@ -3321,7 +3322,24 @@
+ }
+ 
+ /* get a message from the current queue */
++/* VMMate afdfast M0 (docs/designs/inproc-msgqueue-afd.md §6 (c)): with the client's send time in the
++ * request, the reply carries the handler's start and duration (CLOCK_UPTIME_RAW, the client's clock too),
++ * so the client splits its round trip into the server's wake delay, the handler and the way back */
++static void vmm_get_message( const struct get_message_request *req, struct get_message_reply *reply );
++
+ DECL_HANDLER(get_message)
++{
++    unsigned long long t0 = req->vmm_sent ? clock_gettime_nsec_np( CLOCK_UPTIME_RAW ) : 0;
++
++    vmm_get_message( req, reply );
++    if (t0)
++    {
++        reply->vmm_srv_start = t0;
++        reply->vmm_srv_ns = (unsigned int)min( clock_gettime_nsec_np( CLOCK_UPTIME_RAW ) - t0, 0xffffffffull );
++    }
++}
++
++static void vmm_get_message( const struct get_message_request *req, struct get_message_reply *reply )
+ {
+     struct timer *timer;
+     struct list *ptr;

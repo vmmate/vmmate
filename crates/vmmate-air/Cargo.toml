@@ -1,0 +1,27 @@
+[package]
+name = "vmmate-air"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "AIR (Metal IR) writer: typed-pointer LLVM bitcode, metallib container and AIR kernel conventions in pure Rust (BET-SHADER stage C1)"
+publish = false
+
+[dependencies]
+sha2 = "=0.10.9"
+vmmate-brand = { path = "../vmmate-brand" }
+# DXBC decoding and the MSL translator, whose binding table the AIR path shares (stage C2)
+vmmate-dxbc = { path = "../vmmate-dxbc" }
+
+[dev-dependencies]
+# an independent bitstream reader (our own, written to the LLVM format) for the round trip
+vmmate-dxil = { path = "../vmmate-dxil" }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "DXMT v0.80 (MIT, (c) 2023 Feifan He) read as a reference for the metallib tag order and default header values and for AIR metadata and intrinsic conventions (approved 2026-11-18), facts only, no code (src/metallib.rs, src/air.rs headers); MetalLibraryArchive README (MIT) for the container layout; LLVM bitcode format (BitCodeFormat.rst, LLVMBitCodes.h record codes; Apache-2.0 WITH LLVM-exception), facts only"
+evidence = "Written 2026-11-18 by SHADER-AIR-C1; 0 Wine mentions; links sha2, vmmate-brand and vmmate-dxbc (own) only; linked by vmmate-gpu (BET-SHADER C2 executor wiring)."

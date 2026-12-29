@@ -1,0 +1,27 @@
+vmmate engine patch 0157 (board-crashes lane patch 0001 before the merge; 2026-10-20): dsound:
+DirectSoundCaptureCreate without a capture endpoint returns DSERR_NODRIVER, as on Windows.
+
+GetDeviceID() already answers DSERR_NODRIVER when there is no default capture endpoint, but
+DirectSoundCaptureDevice_Initialize turned every failure into DSERR_INVALIDPARAM (E_INVALIDARG). Apps (and Wine's
+dsound:capture test, which skips on DSERR_NODRIVER) then take the error for a bad argument instead of "no
+microphone". A vmmate environment has no capture endpoint unless the person granted the microphone (patches 0145,
+0149), so this is the common case here. DirectSoundDevice_Initialize (render) already returns GetDeviceID's error.
+Board: dsound:capture crashed on both arches (the test used the NULL IDirectSoundCapture after the unexpected
+E_INVALIDARG). LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/dsound/capture.c
++++ b/dlls/dsound/capture.c
+@@ -997,7 +997,12 @@
+             IsEqualGUID(lpcGUID, &DSDEVID_DefaultVoicePlayback))
+         return DSERR_NODRIVER;
+ 
+-    if (GetDeviceID(lpcGUID, &devGUID) != DS_OK) {
++    /* vmmate: no default capture endpoint (no microphone, or no microphone grant) is
++     * DSERR_NODRIVER, as on Windows and as DirectSoundDevice_Initialize does for render */
++    hr = GetDeviceID(lpcGUID, &devGUID);
++    if (hr == DSERR_NODRIVER)
++        return hr;
++    if (hr != DS_OK) {
+         WARN("invalid parameter: lpcGUID\n");
+         return DSERR_INVALIDPARAM;
+     }

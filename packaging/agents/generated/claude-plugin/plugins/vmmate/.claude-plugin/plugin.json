@@ -1,0 +1,11 @@
+{
+  "name": "vmmate",
+  "displayName": "VMMate",
+  "version": "0.1.0",
+  "description": "VMMate runs Windows apps on this Mac inside a deny-by-default sandbox",
+  "author": {
+    "name": "VMMate"
+  },
+  "homepage": "https://vmmate.invalid/download",
+  "license": "GPL-3.0-or-later"
+}

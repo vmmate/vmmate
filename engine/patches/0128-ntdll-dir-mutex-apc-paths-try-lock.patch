@@ -1,0 +1,165 @@
+vmmate engine patch 0128 (dir-apc lane patch 0124 before the merge; file family, docs/designs/k4-file-io.md "Patch 0070's dir_mutex and
+system APCs"): NtClose and NtDuplicateObject never wait for ntdll's dir_mutex. Generated against main 89db9a7f
+(0002-0123, arm64, arm64ec); numbered 0128 at merge (applies after 0124-0127).
+Patch 0070 made NtClose and NtDuplicateObject take dir_mutex (vmm_dir_forget, vmm_dir_dup: the listing cache
+of directories the process opened itself), while NtQueryDirectoryFile holds it for the whole listing with
+signals open. A suspend signal (SIGUSR1) that runs a system APC on that thread, e.g. another process mapping
+a view into this one (APC_MAP_VIEW closes its section handle), reached NtClose -> vmm_dir_forget and waited
+on the mutex the same thread held: a self-deadlock (ntdll:virtual x86_64 hung so under the emulator lane's
+stress: the child listing fonts, its parent mapping views into it).
+- vmm_dir_forget try-locks dir_mutex. When it is taken (by another thread, or by this one, interrupted),
+  the close leaves (handle, generation) in a 32-slot list that the next holder drains; with no free slot the
+  key stays until a listing of that handle value drops older generations (vmm_dir_find), which delays only
+  memory. NtClose reads the generation before the close (under fd_cache_mutex) and the key of exactly that
+  generation goes, so a new handle that reused the value keeps its listing.
+- vmm_dir_dup try-locks too; on failure the duplicate lists through the server.
+- NtQueryDirectoryFile keeps its plain lock with signals open and drains the list.
+Not done: blocking signals for every dir_mutex holder (a first version). The listing takes fs_cache_mutex,
+devs_mutex and an xattr spin lock under dir_mutex, which other threads hold with signals open, so a suspended
+holder of one would leave the lister unsuspendable.
+Engine probe dirapc (tests/engine/dirapc.c): a child lists its own directory in a loop while its parent maps
+and unmaps a view into it 3,000 times. LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -3234,22 +3234,62 @@
+     return status;
+ }
+ 
+-/* NtClose of a handle: its listing reference goes */
+-void vmm_dir_forget( HANDLE handle )
++/* vmmate: patch 0128. NtClose and NtDuplicateObject run inside system APCs, which a suspend signal
++ * delivers to a thread that may be inside NtQueryDirectoryFile holding dir_mutex: they never wait
++ * for it (a self-deadlock). A close that finds the mutex taken leaves its handle
++ * and generation here, and the next holder drops that key. */
++#define VMMATE_DIR_DEFERRED 32
++static LONG64 vmmate_dir_deferred[VMMATE_DIR_DEFERRED];
++
++/* dir_mutex held: the key of the handle value `h` at generation `gen` goes */
++static void vmmate_dir_drop( unsigned int h, unsigned int gen )
+ {
+-    unsigned int i, h = HandleToULong( handle ) & ~3;
++    unsigned int i;
+ 
+-    if (!vmm_dirs_count) return;
+-    mutex_lock( &dir_mutex );
+     for (i = 0; i < vmm_dirs_count; i++)
+     {
+-        if (vmm_dirs[i].handle != h) continue;
++        if (vmm_dirs[i].handle != h || vmm_dirs[i].gen != gen) continue;
+         vmm_dir_unref( vmm_dirs[i].dir );
+         vmm_dirs[i--] = vmm_dirs[--vmm_dirs_count];
+     }
+-    mutex_unlock( &dir_mutex );
+ }
+ 
++/* dir_mutex held: the closes that found it taken */
++static void vmmate_dir_drain(void)
++{
++    unsigned int i;
++    LONG64 v;
++
++    for (i = 0; i < VMMATE_DIR_DEFERRED; i++)
++        if (__atomic_load_n( &vmmate_dir_deferred[i], __ATOMIC_RELAXED ) &&
++            (v = __atomic_exchange_n( &vmmate_dir_deferred[i], 0, __ATOMIC_SEQ_CST )))
++            vmmate_dir_drop( (unsigned int)v, (unsigned int)((ULONG64)v >> 32) );
++}
++
++/* NtClose of a handle (its generation read before the close): its listing reference goes */
++void vmm_dir_forget( HANDLE handle, unsigned int gen )
++{
++    unsigned int i, h = HandleToULong( handle ) & ~3;
++    LONG64 v = ((LONG64)gen << 32) | h;
++
++    if (!gen || !vmm_dirs_count || process_exiting) return;
++    if (pthread_mutex_trylock( &dir_mutex ))
++    {
++        /* taken, maybe by this very thread, interrupted: the holder drops the key. With no free
++         * slot the key stays until a listing of a handle with this value drops older generations */
++        for (i = 0; i < VMMATE_DIR_DEFERRED; i++)
++        {
++            LONG64 free_slot = 0;
++            if (__atomic_compare_exchange_n( &vmmate_dir_deferred[i], &free_slot, v, FALSE,
++                                             __ATOMIC_SEQ_CST, __ATOMIC_RELAXED )) break;
++        }
++        return;
++    }
++    vmmate_dir_drain();
++    vmmate_dir_drop( h, gen );
++    pthread_mutex_unlock( &dir_mutex );
++}
++
+ /* NtDuplicateObject in this process: the duplicate of an own directory shares its listing */
+ void vmm_dir_dup( HANDLE source, HANDLE dest )
+ {
+@@ -3259,10 +3299,12 @@
+ 
+     if (!(vmm_nt_file_features() & VMM_FILE_DIR_CACHE) || !(vmm_nt_fd_flags( s ) & VMM_FD_OWN)) return;
+     if (!(sgen = vmm_nt_handle_gen( s )) || !(dgen = vmm_nt_handle_gen( d ))) return;
+-    mutex_lock( &dir_mutex );
++    /* vmmate: patch 0128, never waits (see vmm_dir_forget): the duplicate then lists through the server */
++    if (process_exiting || pthread_mutex_trylock( &dir_mutex )) return;
++    vmmate_dir_drain();
+     if ((key = vmm_dir_find( s, sgen, NULL )) && vmm_dir_find( d, dgen, key->dir ))
+         vmm_nt_fd_mark( d, VMM_FD_OWN, 0 );
+-    mutex_unlock( &dir_mutex );
++    pthread_mutex_unlock( &dir_mutex );
+ }
+ 
+ 
+@@ -3405,6 +3447,7 @@
+     if (mask && mask->Length == 0) mask = NULL;
+ 
+     mutex_lock( &dir_mutex );
++    vmmate_dir_drain();  /* vmmate: patch 0128, closes that found dir_mutex taken */
+ 
+ #ifdef __APPLE__
+     /* VMMate patch 0037: the directory becomes this thread's working directory only
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -4167,6 +4167,7 @@
+ NTSTATUS WINAPI GPT_IMPORT(NtClose)( HANDLE handle )
+ {
+     sigset_t sigset;
++    unsigned int dir_gen;
+     HANDLE port;
+     unsigned int ret;
+     int fd, predicted;
+@@ -4184,6 +4185,8 @@
+     /* hold fd_cache_mutex to prevent the fd from being added again between the
+      * call to remove_fd_from_cache and close_handle */
+     server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
++    /* vmmate: patch 0128, the generation the directory listing cache keyed this handle by */
++    dir_gen = vmm_nt_handle_gen( HandleToULong( handle ) & ~3 );
+ 
+     /* VMMate: patch 0065, an ordinary object's close is queued in process: the server applies it
+      * before any other request (from any process) and on the doorbell */
+@@ -4192,7 +4195,7 @@
+         close_inproc_sync( handle );
+         server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
+         if (fd != -1) close( fd );
+-        vmm_dir_forget( handle );  /* VMMate: patch 0070 */
++        vmm_dir_forget( handle, dir_gen );  /* VMMate: patch 0070 */
+         vmm_sec_info_forget( HandleToULong( handle ));  /* VMMate: patch 0071 */
+         return STATUS_SUCCESS;
+     }
+@@ -4213,7 +4216,7 @@
+     server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
+ 
+     if (fd != -1) close( fd );
+-    if (!ret) vmm_dir_forget( handle );  /* VMMate: patch 0070 */
++    if (!ret) vmm_dir_forget( handle, dir_gen );  /* VMMate: patch 0070 */
+     if (!ret) vmm_sec_info_forget( HandleToULong( handle ));  /* VMMate: patch 0071 */
+     if (predicted) vmm_nt_obj_verified( 6, ret == STATUS_SUCCESS, STATUS_SUCCESS, ret );
+ 
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -281,7 +281,7 @@
+                                     unsigned int options );  /* VMMate: patch 0089 (server.c) */
+ extern __thread HANDLE vmm_builtin_orig;
+ extern NTSTATUS virtual_map_nls_file( int fd, ULONGLONG file_size, void **ptr, SIZE_T *size );  /* VMMate: patch 0071 */  /* VMMate: patch 0071 (virtual.c), the image section load_builtin replaces */
+-extern void vmm_dir_forget( HANDLE handle );  /* VMMate: patch 0070 (file.c) */
++extern void vmm_dir_forget( HANDLE handle, unsigned int gen );  /* VMMate: patch 0070 (file.c); vmmate: patch 0128 adds gen */
+ extern void vmm_dir_dup( HANDLE source, HANDLE dest );  /* VMMate: patch 0070 (file.c) */  /* VMMate: patch 0065 (server.c) */
+ extern int server_get_unix_fd( HANDLE handle, unsigned int wanted_access, int *unix_fd,
+                                int *needs_close, enum server_fd_type *type, unsigned int *options );

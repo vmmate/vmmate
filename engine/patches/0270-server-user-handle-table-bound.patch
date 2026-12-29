@@ -1,0 +1,44 @@
+vmmate engine patch 0270: crash fix, glue only: bound the
+server's USER handle table. alloc_user_entry() took a new slot at nb_handles with no limit (upstream Wine
+master has the same code), so the 32,745th live USER handle wrote one entry past server_objects[] and
+shared_session->user_entries[] (both MAX_USER_HANDLES = 32,744 entries). In our wineserver the static
+after server_objects is patch 0061's vmm_ndirty: it became the low half of a heap pointer and the next
+vmm_update_flush() walked vmm_dirty[] until it hit a protected page (SIGBUS, "wineserver crashed", every
+process of the environment exits 71). ImageGlass 10 reaches the limit in ~9 s (10,878 failed
+CoCreateInstance(CLSID_FrameworkInputPane) rounds; compat-v1 A1c and 9 other runs since 11-09).
+Now the allocation fails with STATUS_NO_MEMORY, as Windows fails a USER object past its quota; every
+caller (create_window, add_hook, alloc_user_handle requests) already handles 0; patch 0110's icon pool stops
+adding extras at the bound and clears the error, so the request's first handle still reaches the client.
+Rust successor: the user handle table moves into vmmate-server with the user mirror (patch 0049's
+vmm_userm), bounds-checked there, with a per-process quota as Windows' USERProcessHandleQuota (10,000 by
+default) so one process cannot exhaust the session's table.
+Licence: LGPL-2.1-or-later (Wine's server; the patch is Wine code).
+
+--- a/server/user.c
++++ b/server/user.c
+@@ -87,6 +87,15 @@
+     }
+     else
+     {
++        /* vmmate (engine patch, crash fix): the table holds MAX_USER_HANDLES entries; past it the
++         * 32,745th handle wrote beyond server_objects[] and shared_session->user_entries[] (ImageGlass
++         * 10 leaks USER handles in a loop: the server's next static, vmm_ndirty, became a pointer and
++         * the server died with SIGBUS in vmm_update_flush). Windows fails the creation at its quota. */
++        if (nb_handles >= MAX_USER_HANDLES)
++        {
++            set_error( STATUS_NO_MEMORY );
++            return NULL;
++        }
+         entry = handles + nb_handles;
+         generation = 1;
+         nb_handles++;
+@@ -237,6 +246,9 @@
+ 
+         for (i = 0; i < n; i++)
+             if (!(more[i] = alloc_user_handle( (void *)-1, NULL, NTUSER_OBJ_ICON ))) break;
++        /* vmmate (engine patch, crash fix): a full table ends the extras, not the request: the
++         * first handle stands, so the bound's STATUS_NO_MEMORY must not reach the reply */
++        if (i < n) clear_error();
+         if (i) set_reply_data( more, i * sizeof(more[0]) );
+     }
+ }

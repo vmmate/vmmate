@@ -1,0 +1,43 @@
+name: Something not working? Report it
+description: A Windows program or VMMate itself has a problem. Three answers are enough.
+labels: [problem]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please don't post passwords, license keys or private files. This page is public.
+
+        By sending this form, you give any recipe or test result in it under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), so anyone may use it. Please don't paste code fixes: we don't take outside code.
+  - type: input
+    id: app
+    attributes:
+      label: Which Windows program?
+      description: With its version, if you know it. Write "VMMate" if it's about VMMate itself.
+      placeholder: Notepad++ 8.7
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      placeholder: I installed it and opened it. The window stayed white.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: VMMate version
+      description: You find it in VMMate's menu under About.
+      placeholder: "1.0"
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Your Mac and macOS version (optional)
+      placeholder: MacBook Pro M4, 16 GB, macOS 27.2
+  - type: textarea
+    id: report
+    attributes:
+      label: Diagnostics (optional)
+      description: In VMMate's menu, choose Settings…, then Save… next to Diagnostics. It saves a report on your Mac. Look through it before you attach it.

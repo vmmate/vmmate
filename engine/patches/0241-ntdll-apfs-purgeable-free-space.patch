@@ -1,0 +1,32 @@
+vmmate patch 0241 (crates/vmmate-nt/src/file/volspace.rs): free disk space on APFS
+counts purgeable space. get_full_size_info (FileFsSizeInformation, FileFsFullSizeInformation(Ex), so
+GetDiskFreeSpace(Ex), GetDiskSpaceInformation and mountmgr's answers) used statvfs's f_bavail, which on APFS
+leaves out purgeable space (caches, local snapshots, evictable iCloud files) that macOS frees on demand and
+Finder shows as available: Steam said "not enough storage" with 120 GB free in Finder (user-complaints pass 4,
+N4). Both available counts now add vmm_nt_volume_purgeable(fd): macOS's
+kCFURLVolumeAvailableCapacityForImportantUsageKey of the volume's mount point less f_bavail, cached per volume
+for 30 s (the query is ~16 ms), local APFS volumes outside /Volumes only (the mount point is queried, never the
+app's path, so no TCC prompt), capped at the volume's total. VMMATE_NT_PURGEABLE=0 keeps f_bavail.
+Glue only; LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -2377,6 +2377,18 @@
+     info->TotalAllocationUnits.QuadPart = bsize * stfs.f_blocks / (info->BytesPerSector * info->SectorsPerAllocationUnit);
+     info->CallerAvailableAllocationUnits.QuadPart = bsize * stfs.f_bavail / (info->BytesPerSector * info->SectorsPerAllocationUnit);
+     info->ActualAvailableAllocationUnits.QuadPart = bsize * stfs.f_bfree / (info->BytesPerSector * info->SectorsPerAllocationUnit);
++#ifdef __APPLE__
++    /* VMMate patch 0241: APFS purgeable space (caches, snapshots, evictable iCloud files) counts as
++     * available, as Finder and macOS's "important usage" capacity count it
++     * (crates/vmmate-nt/src/file/volspace.rs; VMMATE_NT_PURGEABLE=0 keeps f_bavail) */
++    {
++        ULONGLONG extra = vmm_nt_volume_purgeable( fd ) / (info->BytesPerSector * info->SectorsPerAllocationUnit);
++        ULONGLONG total = info->TotalAllocationUnits.QuadPart;
++
++        info->CallerAvailableAllocationUnits.QuadPart = min( total, info->CallerAvailableAllocationUnits.QuadPart + extra );
++        info->ActualAvailableAllocationUnits.QuadPart = min( total, info->ActualAvailableAllocationUnits.QuadPart + extra );
++    }
++#endif
+     return STATUS_SUCCESS;
+ }
+ 

@@ -1,0 +1,79 @@
+vmmate engine patch 0123 (k3-next2 lane patch 0001 "ifchange-ns" before the merge): SIO_ADDRESS_LIST_CHANGE under the network namespace
+and the controller's sandbox (follow-up to 0113; batch j review, Medium).
+0113 waited for address changes on a PF_ROUTE socket. The controller's sandbox denies PF_ROUTE (EPERM), so in
+production the ioctl failed with WSAEACCES instead of WSAEOPNOTSUPP, and under the network namespace host address
+changes are not the guest's to see (their timing would leak past the namespace). Now, with the namespace on, or
+when the sandbox denies the socket, the interface change queue waits on a unix socket pair that never becomes readable (its
+other end is kept, never written, and closed with the queue): an overlapped request stays pending until it is cancelled, a
+non-blocking one says WSAEWOULDBLOCK, as on Windows when no address changes. The sandbox profile is unchanged.
+Engine probe ifchange (tests/engine/ifchange.c): each PE side outside the sandbox with the namespace, sandboxed with it,
+and sandboxed without it (a VMMATE_NETNS=0 controller: the EPERM fallback); 9/9 pass, ref1 with 0113 fails the 6 sandboxed.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -4150,7 +4150,16 @@
+     struct fd          *fd;      /* interface change file descriptor */
+     struct list         sockets; /* list of sockets to send interface change notifications */
+ };
++
++/* vmmate: patch 0123, the kept other end of the never-readable socket pair (-1: none) */
++static int vmm_ifchange_quiet = -1;
+ 
++static void vmm_ifchange_quiet_close( void )
++{
++    if (vmm_ifchange_quiet != -1) close( vmm_ifchange_quiet );
++    vmm_ifchange_quiet = -1;
++}
++
+ static const struct object_ops ifchange_ops =
+ {
+     sizeof(struct ifchange), /* size */
+@@ -4210,6 +4219,7 @@
+     assert( obj->ops == &ifchange_ops );
+ 
+     release_object( ifchange->fd );
++    vmm_ifchange_quiet_close();  /* vmmate: patch 0123 */
+ 
+     /* reset the global ifchange object so that it will be recreated if it is needed again */
+     assert( obj == ifchange_object );
+@@ -4298,12 +4308,27 @@
+ 
+     /* create the socket we need for processing interface change notifications */
+ #ifdef VMM_ROUTE_IFCHANGE
+-    /* IPv4 routing messages only, as the netlink group below is IPv4 addresses */
+-    unix_fd = socket( PF_ROUTE, SOCK_RAW, AF_INET );
++    /* IPv4 routing messages only, as the netlink group below is IPv4 addresses.
++     * vmmate: patch 0123. Under the network namespace the guest's adapters are the
++     * namespace's, which never change, and the host's address changes stay outside it (their timing would
++     * leak past the namespace); the controller's sandbox also denies PF_ROUTE (EPERM). Then the queue waits
++     * on a unix socket pair that never becomes readable (the other end is kept, never written): a request
++     * stays pending until it is cancelled, as on Windows when no address changes. A socket, not a pipe, so
++     * that recv() in ifchange_poll_event stays valid if it ever were woken. */
++    if (!vmm_netns_on()) unix_fd = socket( PF_ROUTE, SOCK_RAW, AF_INET );
++    else unix_fd = -1, errno = EPERM;
+     if (unix_fd == -1)
+     {
+-        set_error( sock_get_ntstatus( errno ));
+-        return NULL;
++        int p[2];
++
++        if ((errno != EPERM && errno != EACCES) || socketpair( AF_UNIX, SOCK_STREAM, 0, p ))
++        {
++            set_error( sock_get_ntstatus( errno ));
++            return NULL;
++        }
++        unix_fd = p[0];
++        vmm_ifchange_quiet = p[1];
++        fcntl( vmm_ifchange_quiet, F_SETFD, FD_CLOEXEC );
+     }
+     fcntl( unix_fd, F_SETFL, O_NONBLOCK );
+     fcntl( unix_fd, F_SETFD, FD_CLOEXEC );
+@@ -4329,6 +4354,7 @@
+     if (!(ifchange = alloc_object( &ifchange_ops )))
+     {
+         close( unix_fd );
++        vmm_ifchange_quiet_close();  /* vmmate: patch 0123 */
+         set_error( STATUS_NO_MEMORY );
+         return NULL;
+     }

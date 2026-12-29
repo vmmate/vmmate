@@ -1,0 +1,63 @@
+paintnet-composition lane patch (independent; lead renumbers at merge):
+windowscodecs registers the half-float pixel formats 16bppGrayHalf, 48bppRGBHalf, 64bppRGBAHalf and
+64bppPRGBAHalf (IWICImagingFactory::CreateComponentInfo answered WINCODEC_ERR_COMPONENTNOTFOUND; Paint.NET 5
+asks for 64bppPRGBAHalf's info for its layer strip). The registry entries are written by DllRegisterServer:
+existing prefixes and bases need `regsvr32 windowscodecs.dll` (or a wine.inf-driven prefix update) to see
+them.
+Licence: LGPL-2.1-or-later (Wine's windowscodecs; the patch is Wine code).
+
+--- a/dlls/windowscodecs/regsvr.c
++++ b/dlls/windowscodecs/regsvr.c
+@@ -2453,7 +2453,52 @@
+         channel_masks_16bit,
+         WICPixelFormatNumericRepresentationUnsignedInteger,
+         1
++    },
++    /* vmmate (engine patch): the half-float formats (Paint.NET 5 asks for the info of 64bppPRGBAHalf) */
++    {   &GUID_WICPixelFormat16bppGrayHalf,
++        "The Wine Project",
++        "16bpp Gray Half",
++        NULL, /* no version */
++        &GUID_VendorMicrosoft,
++        16, /* bitsperpixel */
++        1, /* channel count */
++        channel_masks_16bit,
++        WICPixelFormatNumericRepresentationFloat,
++        0
+     },
++    {   &GUID_WICPixelFormat48bppRGBHalf,
++        "The Wine Project",
++        "48bpp RGB Half",
++        NULL, /* no version */
++        &GUID_VendorMicrosoft,
++        48, /* bitsperpixel */
++        3, /* channel count */
++        channel_masks_16bit,
++        WICPixelFormatNumericRepresentationFloat,
++        0
++    },
++    {   &GUID_WICPixelFormat64bppRGBAHalf,
++        "The Wine Project",
++        "64bpp RGBA Half",
++        NULL, /* no version */
++        &GUID_VendorMicrosoft,
++        64, /* bitsperpixel */
++        4, /* channel count */
++        channel_masks_16bit,
++        WICPixelFormatNumericRepresentationFloat,
++        1
++    },
++    {   &GUID_WICPixelFormat64bppPRGBAHalf,
++        "The Wine Project",
++        "64bpp PRGBA Half",
++        NULL, /* no version */
++        &GUID_VendorMicrosoft,
++        64, /* bitsperpixel */
++        4, /* channel count */
++        channel_masks_16bit,
++        WICPixelFormatNumericRepresentationFloat,
++        1
++    },
+     {   &GUID_WICPixelFormat32bppCMYK,
+         "The Wine Project",
+         "32bpp CMYK",

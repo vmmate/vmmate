@@ -1,0 +1,3 @@
+# FFmpeg 7.1.6: licence files from the release tarball ffmpeg-7.1.6.tar.xz (sha256 d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f, signature checked by engine/media/ffmpeg/build.sh). Columns: name, file, sha256, source.
+ffmpeg-7.1.6	LICENSE.md	cb48bf09a11f5fb576cddb0431c8f5ed0a60157a9ec942adffc13907cbe083f2	ffmpeg-7.1.6.tar.xz (ffmpeg-7.1.6/LICENSE.md)
+ffmpeg-7.1.6	COPYING.LGPLv2.1	246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30	ffmpeg-7.1.6.tar.xz (ffmpeg-7.1.6/COPYING.LGPLv2.1)

@@ -1,0 +1,48 @@
+From: vmmate
+Subject: ntdll: completion packets store the status zero-extended in the IOSB's full word
+
+NtRemoveIoCompletion and NtRemoveIoCompletionEx stored the packet's 32-bit Status into the IO_STATUS_BLOCK
+union and left the high half of its ULONG_PTR word as it was. kernelbase's GetQueuedCompletionStatusEx hands the
+caller's OVERLAPPED_ENTRY array to NtRemoveIoCompletionEx as FILE_IO_COMPLETION_INFORMATION, so on 64-bit sides
+an entry's Internal kept the caller's stack bytes above the status; Windows stores the whole word. The status
+now goes in as ULongToPtr( status ), as vmmate-nt's local ports do (sync/ffi.rs write_iosb). Probe: iocpfile
+readex (tests/engine/iocpfile.c).
+
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -4055,7 +4055,7 @@
+             *key            = reply->ckey;
+             *value          = reply->cvalue;
+             io->Information = reply->information;
+-            io->Status      = reply->status;
++            io->Pointer     = ULongToPtr( reply->status );  /* VMMate */
+         }
+         else wait_handle = wine_server_ptr_handle( reply->wait_handle );
+     }
+@@ -4072,7 +4072,7 @@
+             *key            = reply->ckey;
+             *value          = reply->cvalue;
+             io->Information = reply->information;
+-            io->Status      = reply->status;
++            io->Pointer     = ULongToPtr( reply->status );  /* VMMate */
+         }
+     }
+     SERVER_END_REQ;
+@@ -4136,7 +4136,7 @@
+                 info[i].CompletionKey             = reply->ckey;
+                 info[i].CompletionValue           = reply->cvalue;
+                 info[i].IoStatusBlock.Information = reply->information;
+-                info[i].IoStatusBlock.Status      = reply->status;
++                info[i].IoStatusBlock.Pointer     = ULongToPtr( reply->status );  /* VMMate */
+             }
+             else wait_handle = wine_server_ptr_handle( reply->wait_handle );
+         }
+@@ -4166,7 +4166,7 @@
+             info[i].CompletionKey             = reply->ckey;
+             info[i].CompletionValue           = reply->cvalue;
+             info[i].IoStatusBlock.Information = reply->information;
+-            info[i].IoStatusBlock.Status      = reply->status;
++            info[i].IoStatusBlock.Pointer     = ULongToPtr( reply->status );  /* VMMate */
+             ++i;
+         }
+     }

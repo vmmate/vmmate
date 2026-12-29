@@ -1,0 +1,206 @@
+vmmate engine patch 0155 (mic-prompt lane patch 0001 before the merge), on top of 0145, 0149 and 0153: without the microphone grant, winecoreaudio
+makes no output unit on a device that has input streams. On 2026-10-20 macOS raised a microphone access prompt
+while Audacity 4 (PortAudio) started in an environment with no microphone grant: its
+output probe opened the render endpoint "Microsoft Teams Audio" (a virtual device with 2 input and 2 output
+channels), the HAL output unit made an IOProc on that device, and coreaudiod at once sent tccd a TCCAccessRequest for
+kTCCServiceMicrophone (preflight=false, target_token the Wine process, responsible process the envhost), which showed
+the prompt. coreaudiod asks on the client's behalf, so the sandbox's (deny device-microphone) and its tccd lookup
+denial do not stop it; output-only devices (the speakers) never reach TCC, property reads of any device neither (they
+only bring coreaudiod's preflight at client start). So, without "mic" in VMMATE_CAPTURE (0149's capture_enabled()):
+- get_endpoint_ids(eRender) lists no device with input streams, and no render device at all while the default output
+  device has input streams (every HAL output unit binds the default output device in its constructor);
+- get_audiounit (every unit 0153's jobs make: probes, opens) refuses an unknown device, a device with input streams,
+  or any device while the default output device has input streams, before AudioComponentInstanceNew;
+- the MIDI synth (coremidi.c) plays through a HAL output unit bound to the default output device as it is when opened,
+  and only when that device has no input streams (kAudioUnitSubType_DefaultOutput followed later default changes).
+A device whose input streams cannot be read counts as having them. Not covered: the default output device changing
+in the milliseconds between the check and the unit's constructor. With the grant nothing changes. Playback to a
+device that has a microphone (a USB headset, a virtual meeting device) then needs the microphone grant. The synth no
+longer follows default output changes (it stays on the device it opened with). This stops Wine's own driver, which is
+what every benign app uses; hostile guest code that talks to coreaudiod itself (raw Mach messages: the profile must
+allow coreaudiod for playback) can still make such an IOProc and raise the prompt; capture then still needs the
+person's Allow.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/winecoreaudio.drv/coreaudio.c
++++ b/dlls/winecoreaudio.drv/coreaudio.c
+@@ -258,6 +258,69 @@
+         if (n == 3 && !strncmp( p, "mic", 3 )) return TRUE;
+     }
+     return FALSE;
++}
++
++/* vmmate (patch 0155, mic-prompt): no output unit on a device that has input streams without the
++ * microphone grant. coreaudiod asks macOS for the Microphone (TCCAccessRequest, not a preflight,
++ * attributed to the app running vmmate) as soon as a client makes an IOProc on a device with input
++ * streams, even for playback with input I/O off: Audacity's output probe of the "Microsoft Teams
++ * Audio" device (2 in, 2 out) raised the prompt on 2026-10-20. The process's sandbox cannot stop
++ * it (coreaudiod asks on the client's behalf), so the driver never makes such a unit: those devices
++ * are not render endpoints, and a HAL output unit (whose constructor binds the default output
++ * device) is made only while the default output device has no input streams either. Reading
++ * device properties does not reach TCC; only I/O does. Also runs on the job threads: no logging,
++ * no Nt calls. */
++static BOOL device_has_input(AudioDeviceID device)
++{
++    const AudioObjectPropertyAddress addr =
++    {
++        .mSelector = kAudioDevicePropertyStreams,
++        .mScope = kAudioObjectPropertyScopeInput,
++        .mElement = kAudioObjectPropertyElementMain,
++    };
++    UInt32 size = 0;
++
++    /* unknown or unreadable counts as having input: refuse rather than guess */
++    if (device == kAudioObjectUnknown) return TRUE;
++    if (AudioObjectGetPropertyDataSize( device, &addr, 0, NULL, &size ) != noErr) return TRUE;
++    return size != 0;
++}
++
++static AudioDeviceID default_output_device(void)
++{
++    const AudioObjectPropertyAddress addr =
++    {
++        .mSelector = kAudioHardwarePropertyDefaultOutputDevice,
++        .mScope = kAudioObjectPropertyScopeGlobal,
++        .mElement = kAudioObjectPropertyElementMain,
++    };
++    AudioDeviceID id = kAudioObjectUnknown;
++    UInt32 size = sizeof(id);
++
++    if (AudioObjectGetPropertyData( kAudioObjectSystemObject, &addr, 0, NULL, &size, &id ) != noErr)
++        return kAudioObjectUnknown;
++    return id;
++}
++
++/* Whether a HAL output unit may be made and bound to device (kAudioObjectUnknown: the default
++ * output device only). The unit's constructor binds the default output device first, so that one
++ * must be clean too. A default output device that changes between this check and the unit's
++ * constructor (the person switching it in the same milliseconds) is not covered. */
++static BOOL output_unit_allowed(AudioDeviceID device)
++{
++    if (capture_enabled()) return TRUE;
++    if (device != kAudioObjectUnknown && device_has_input( device )) return FALSE;
++    return !device_has_input( default_output_device() );
++}
++
++/* For coremidi.c's synth: the default output device when an output unit may be bound to it, else
++ * kAudioObjectUnknown (no synth). */
++AudioDeviceID coreaudio_synth_output_device(void)
++{
++    AudioDeviceID id = default_output_device();
++
++    if (id == kAudioObjectUnknown || !output_unit_allowed( id )) return kAudioObjectUnknown;
++    return id;
+ }
+ 
+ static NTSTATUS unix_get_endpoint_ids(void *args)
+@@ -276,6 +339,7 @@
+     } *info;
+     OSStatus sc;
+     UniChar *ptr;
++    BOOL render_gate;
+ 
+     params->num = 0;
+     params->default_idx = 0;
+@@ -286,6 +350,16 @@
+         return STATUS_SUCCESS;
+     }
+ 
++    /* vmmate (mic-prompt): without the microphone grant, no render endpoint at all while the
++     * default output device has input streams (no output unit can be made then), and none for a
++     * device with input streams (output_unit_allowed) */
++    render_gate = params->flow == eRender && !capture_enabled();
++    if (render_gate && !output_unit_allowed(kAudioObjectUnknown))
++    {
++        params->result = S_OK;
++        return STATUS_SUCCESS;
++    }
++
+     addr.mScope = kAudioObjectPropertyScopeGlobal;
+     addr.mElement = kAudioObjectPropertyElementMain;
+     if(params->flow == eRender) addr.mSelector = kAudioHardwarePropertyDefaultOutputDevice;
+@@ -334,6 +408,7 @@
+ 
+     for(i = 0; i < num_devices; i++){
+         if(!device_has_channels(devices[i], params->flow)) continue;
++        if(render_gate && device_has_input(devices[i])) continue;
+ 
+         addr.mSelector = kAudioObjectPropertyName;
+         size = sizeof(CFStringRef);
+@@ -603,6 +678,13 @@
+         return NULL;
+     }
+ 
++    /* vmmate (mic-prompt): nor an output unit that would make an IOProc on a device with input
++     * streams (the requested device, or the default output device the constructor binds first) */
++    if(adevid == kAudioObjectUnknown || !output_unit_allowed(adevid)){
++        job->failed = "a device with input streams (no microphone grant)";
++        return NULL;
++    }
++
+     memset(&desc, 0, sizeof(desc));
+     desc.componentType = kAudioUnitType_Output;
+     desc.componentSubType = kAudioUnitSubType_HALOutput;
+--- a/dlls/winecoreaudio.drv/coremidi.c
++++ b/dlls/winecoreaudio.drv/coremidi.c
+@@ -92,6 +92,9 @@
+ #include "unixlib.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(midi);
++
++/* vmmate (mic-prompt): coreaudio.c */
++extern AudioDeviceID coreaudio_synth_output_device(void);
+ 
+ struct midi_dest
+ {
+@@ -443,7 +446,21 @@
+     AudioComponentDescription desc;
+     AUNode synth_node;
+     AUNode out_node;
++    AudioUnit out_unit;
++    AudioDeviceID out_dev;
+     OSStatus sc;
++
++    /* vmmate (mic-prompt): the synth plays through a HAL output unit bound to the default output
++     * device as it is now, and only when that device has no input streams (without the
++     * microphone grant): an IOProc on a device with input streams makes coreaudiod ask macOS for
++     * the Microphone. Not kAudioUnitSubType_DefaultOutput, which follows later default device
++     * changes, onto such a device too. */
++    out_dev = coreaudio_synth_output_device();
++    if (out_dev == kAudioObjectUnknown)
++    {
++        WARN("no MIDI synth: the default output device has input streams (no microphone grant)\n");
++        return FALSE;
++    }
+ 
+     sc = NewAUGraph(graph);
+     if (sc != noErr)
+@@ -469,7 +486,7 @@
+ 
+     /* create out node */
+     desc.componentType = kAudioUnitType_Output;
+-    desc.componentSubType = kAudioUnitSubType_DefaultOutput;
++    desc.componentSubType = kAudioUnitSubType_HALOutput;
+ 
+     sc = AUGraphAddNode(*graph, &desc, &out_node);
+     if (sc != noErr)
+@@ -485,6 +502,19 @@
+         return FALSE;
+     }
+ 
++    sc = AUGraphNodeInfo(*graph, out_node, 0, &out_unit);
++    if (sc == noErr)
++        sc = AudioUnitSetProperty(out_unit, kAudioOutputUnitProperty_CurrentDevice,
++                                  kAudioUnitScope_Global, 0, &out_dev, sizeof(out_dev));
++    if (sc != noErr)
++    {
++        ERR("binding the synth's output unit to device %u returns %s\n", (unsigned int)out_dev,
++            coreaudio_dbgstr_fourcc(sc));
++        DisposeAUGraph(*graph);
++        *graph = NULL;
++        return FALSE;
++    }
++
+     /* connecting the nodes */
+     sc = AUGraphConnectNodeInput(*graph, synth_node, 0, out_node, 0);
+     if (sc != noErr)

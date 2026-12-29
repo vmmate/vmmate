@@ -1,0 +1,17 @@
+# sha256 of the additional third-party arm64 dylibs engine/build-arm64.sh's deps step bundles into
+# lib/wine/aarch64-unix alongside the GnuTLS closure (kept separate from engine/deps-arm64.sha256
+# so the GnuTLS closure set-equality check stays untouched): upstream FreeType 2.15.0
+# (https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz, built in offline
+# prepare with /usr/bin/clang Apple clang 21.0.0 clang-2100.5.3.3 macOS 27.3 SDK against system
+# zlib/bzip2 and the pinned libpng, with Brotli and HVF disabled; its source is pinned in
+# engine/arm64/deps.py, and another Apple clang or SDK, which gives other bytes, only prints a note:
+# scripts/package.sh alone holds a release to this hash) and Homebrew's arm64_golden_gate libpng 1.6.59 bottle, prepared from
+# the verified isolated cache by engine/arm64/deps.py
+# (${VMM_ARM64_DEPS:-$HOME/.vmmate/cache/engine-deps-v2}; populated manually via
+# `python3 -I engine/arm64/deps.py fetch <cache>`), hashed before the step renames them to
+# @rpath/@loader_path and re-signs them. The step refuses a downloaded file whose hash differs, and
+# any closure that differs, from this list. Versions: freetype 2.15.0 (libfreetype.6.dylib), libpng 1.6.59
+# (libpng16.16.dylib). Licences: engine/notices.tsv, licenses/freetype-2.15.0,
+# licenses/libpng-1.6.59.
+71f51b426c5a2dcb7cd70d7ed51cdfe8f84d80d807eb88995151066a81a79789  libfreetype.6.dylib
+90d0355e32b2a6bda0d9556b7f93b7c0cadc99815944ba83145c901b4787ae73  libpng16.16.dylib

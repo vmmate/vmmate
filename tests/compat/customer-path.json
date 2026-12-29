@@ -1,0 +1,247 @@
+{
+ "about": "Customer-path test protocol (plan launchers-customer-use.md §5): one entry per store for scripts/customer-path.py. installer.url is the vendor's current, unpinned installer (decided 2026-11-09); its sha256 is recorded per run and compared with launchers.json's pin. Window regexes, URLs and presses marked calibrated:false were written from the vendors' public behaviour and have not been seen on the Mac yet: the first run's needs_calibration screenshots fill them in. A press is a click only on a probe-confirmed screenshot, a key after a screenshot, or calibrate:true (screenshot only, nothing pressed). Never a typed field.",
+ "stores": [
+  {
+   "id": "steam",
+   "name": "Steam",
+   "launchers_id": "steam",
+   "egress": "steam",
+   "installer": {
+    "url": "https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe",
+    "file": "SteamSetup.exe",
+    "setup": {
+     "args": [
+      "/S"
+     ],
+     "timeout_ms": 900000
+    },
+    "exe_under": "Steam",
+    "note": "NSIS, /S silent; the bootstrapper then downloads the current client on first start (step 3)"
+   },
+   "exe": "C:\\Program Files (x86)\\Steam\\steam.exe",
+   "args": [
+    "-cef-disable-gpu",
+    "-cef-disable-gpu-compositing",
+    "-websocket"
+   ],
+   "d3d11": "wine",
+   "windows": {
+    "main": "^Steam$",
+    "signin": "Sign in to Steam",
+    "update": "Updating Steam|Steam - Updating|^Steam Setup"
+   },
+   "signin_file": true,
+   "signin_how": "Type the benchmark account's name and password, then the Steam Guard code from the phone. Tick 'Remember me' so later unattended runs (--signed-env auto) stay signed in.",
+   "exit_url": "steam://exit",
+   "first_run_s": 900,
+   "settle_s": 20,
+   "game": {
+    "id": "480",
+    "name": "Spacewar",
+    "window": "^Spacewar$|^SpaceWar$",
+    "install_s": 1800,
+    "ready_s": 600,
+    "cloud": false,
+    "overlay_key": "shift+tab",
+    "overlay_process": "GameOverlayUI",
+    "install": {
+     "calibrated": false,
+     "actions": [
+      {
+       "open_url": "steam://install/480",
+       "after_s": 5
+      },
+      {
+       "wait_window": "^Install\\b|Install - Spacewar|Spacewar - Install",
+       "timeout_s": 90
+      },
+      {
+       "press": {
+        "window": "^Install\\b|Install - Spacewar|Spacewar - Install",
+        "key": "Return",
+        "what": "the install dialog's default button (Install / Next)"
+       },
+       "after_s": 5
+      }
+     ]
+    },
+    "note": "Valve's free Steamworks sample; its EULA modal at first Play is answered by launchers.json's calibrated probes. No cloud saves; achievements exist (not scored yet)."
+   }
+  },
+  {
+   "id": "battlenet",
+   "name": "Battle.net",
+   "launchers_id": "battlenet",
+   "egress": "battlenet",
+   "installer": {
+    "url": "https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live",
+    "file": "Battle.net-Setup.exe",
+    "bootstrapper": true,
+    "flow_timeout_s": 900
+   },
+   "exe": "C:\\Program Files (x86)\\Battle.net\\Battle.net Launcher.exe",
+   "d3d11": "vmmate",
+   "windows": {
+    "main": "^Battle\\.net$",
+    "signin": "Battle\\.net Login|^Battle\\.net - Log ?in",
+    "update": "Battle\\.net Update|Updating Battle\\.net"
+   },
+   "signin_how": "Type the benchmark account's email and password in Battle.net's own window, then the emailed code. Tick 'Keep me logged in'.",
+   "first_run_s": 900,
+   "settle_s": 25,
+   "game": {
+    "id": "hs",
+    "name": "Hearthstone",
+    "window": "^Hearthstone$",
+    "install_s": 3600,
+    "ready_s": 600,
+    "cloud": false,
+    "install": {
+     "calibrated": false,
+     "actions": [
+      {
+       "open_url": "battlenet://WTCG",
+       "after_s": 10
+      },
+      {
+       "press": {
+        "window": "^Battle\\.net$",
+        "calibrate": true,
+        "what": "Hearthstone's Install button on its game page"
+       }
+      }
+     ]
+    },
+    "play": {
+     "calibrated": false,
+     "actions": [
+      {
+       "open_url": "battlenet://WTCG",
+       "after_s": 10
+      },
+      {
+       "press": {
+        "window": "^Battle\\.net$",
+        "calibrate": true,
+        "what": "Hearthstone's Play button"
+       }
+      }
+     ]
+    },
+    "note": "free to play, no kernel anti-cheat; the .build.info product code 'hs' is unverified"
+   }
+  },
+  {
+   "id": "epic",
+   "name": "Epic Games Launcher",
+   "launchers_id": "epic",
+   "egress": "epic",
+   "installer": {
+    "url": "https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/EpicGamesLauncherInstaller.msi",
+    "file": "EpicGamesLauncherInstaller.msi",
+    "setup": {
+     "msi": true,
+     "timeout_ms": 900000
+    },
+    "exe_under": "Win64"
+   },
+   "exe": "C:\\Program Files (x86)\\Epic Games\\Launcher\\Portal\\Binaries\\Win64\\EpicGamesLauncher.exe",
+   "d3d11": "vmmate",
+   "windows": {
+    "main": "^Epic Games Launcher$",
+    "signin": "Sign In|Epic Games - Sign",
+    "update": "Updating|Epic Games Launcher Update"
+   },
+   "signin_how": "Sign in with the benchmark account's email and password (or its external provider) in the launcher's own window; answer the code if asked.",
+   "first_run_s": 900,
+   "settle_s": 25,
+   "game_note": "no title yet: pick a free giveaway the benchmark account already owns (AppName and catalog namespace), then its install and Play presses are calibrated from a sitting's screenshots"
+  },
+  {
+   "id": "gog",
+   "name": "GOG GALAXY",
+   "launchers_id": "gog",
+   "egress": "gog",
+   "installer": {
+    "url": "https://webinstallers.gog-statics.com/download/GOG_Galaxy_2.0.exe",
+    "file": "GOG_Galaxy_2.0.exe",
+    "bootstrapper": true,
+    "flow_timeout_s": 900
+   },
+   "exe": "C:\\Program Files (x86)\\GOG Galaxy\\GalaxyClient.exe",
+   "d3d11": "vmmate",
+   "windows": {
+    "main": "^GOG GALAXY$|^GOG Galaxy$",
+    "signin": "GOG GALAXY - Login|Sign in|Log in",
+    "update": "Updating GOG|GOG GALAXY Update"
+   },
+   "signin_how": "Sign in with the benchmark GOG account (email and password, or Sign in with Steam: the URL broker opens the browser) in GALAXY's own window.",
+   "first_run_s": 900,
+   "settle_s": 25,
+   "game": {
+    "id": "1207658695",
+    "name": "Beneath a Steel Sky",
+    "window": "Beneath a Steel Sky|ScummVM",
+    "install_s": 1800,
+    "ready_s": 300,
+    "cloud": false,
+    "install": {
+     "calibrated": false,
+     "actions": [
+      {
+       "open_url": "goggalaxy://openGameView/1207658695",
+       "after_s": 10
+      },
+      {
+       "press": {
+        "window": "^GOG GALAXY$|^GOG Galaxy$",
+        "calibrate": true,
+        "what": "the game page's Install button"
+       }
+      }
+     ]
+    },
+    "play": {
+     "calibrated": false,
+     "actions": [
+      {
+       "open_url": "goggalaxy://openGameView/1207658695",
+       "after_s": 10
+      },
+      {
+       "press": {
+        "window": "^GOG GALAXY$|^GOG Galaxy$",
+        "calibrate": true,
+        "what": "the game page's Play button"
+       }
+      }
+     ]
+    },
+    "note": "free DRM-free title (the account must have claimed it); ScummVM inside"
+   }
+  },
+  {
+   "id": "ea",
+   "name": "EA app",
+   "launchers_id": "ea",
+   "egress": "ea",
+   "installer": {
+    "url": "https://origin-a.akamaihd.net/EA-Desktop-Client-Download/installer-releases/EAappInstaller.exe",
+    "file": "EAappInstaller.exe",
+    "bootstrapper": true,
+    "flow_timeout_s": 900
+   },
+   "exe": "C:\\Program Files\\Electronic Arts\\EA Desktop\\EA Desktop\\EADesktop.exe",
+   "d3d11": "vmmate",
+   "windows": {
+    "main": "^EA app$|^EA$",
+    "signin": "Sign in|Login|EA Account",
+    "update": "Updating|EA app Update"
+   },
+   "signin_how": "Sign in with the benchmark EA account in the EA app's own window; answer the emailed code.",
+   "first_run_s": 900,
+   "settle_s": 25,
+   "game_note": "no title yet: a free-to-play EA title without kernel anti-cheat, checked against LS5's pre-download label first"
+  }
+ ]
+}

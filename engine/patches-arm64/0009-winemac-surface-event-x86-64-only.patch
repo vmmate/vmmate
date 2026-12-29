@@ -1,0 +1,21 @@
+From: vmmate lane A (arm64 Wine phase 6)
+Subject: winemac.drv: the D3DMetal surface event only on x86_64
+
+winemac.drv's event loop calls macdrv_client_surface_presented() (CrossOver hack 22435) for
+CLIENT_SURFACE_PRESENTED, but d3dmetal.c defines it only for x86_64 (CrossOver's D3DMetal), so an
+arm64 winemac.so failed to link. Guard the call the same way: on arm64 the event is never sent.
+With patches-arm64/0002 this lets engine/build-arm64.sh build winemac.drv for arm64 (VMM_WINEMAC,
+VMM_WOW64): `display: "desktop"`, visible windows (docs/designs/arm64-wine.md section 11).
+
+--- a/dlls/winemac.drv/event.c
++++ b/dlls/winemac.drv/event.c
+@@ -400,7 +400,9 @@
+         macdrv_app_quit_requested(event);
+         break;
+     case CLIENT_SURFACE_PRESENTED:    /* CW HACK 22435 */
++#if defined(__x86_64__)  /* VMMate arm64: d3dmetal.c (CrossOver's D3DMetal) is x86_64-only */
+ 	macdrv_client_surface_presented(event);
++#endif
+ 	break;
+     case DISPLAYS_CHANGED:
+         macdrv_displays_changed(event);

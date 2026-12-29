@@ -1,0 +1,23 @@
+[package]
+name = "vmmate-filewire"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's file dialog protocol (docs/designs/file-dialogs.md): the capped text records between the Windows comdlg32 module, the broker and the panel helper; on Unix also the framed socketpair with descriptor passing (libc)"
+publish = false
+
+[lib]
+name = "vmmate_filewire"
+
+# The Mac side only (src/unix.rs: the broker and the panel helper); the Windows module links none
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.177"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "Own record/socketpair protocol (first commit 7343e810c 2026-11-04); 'wine' hits are the UseWine response (lib.rs:304-341). Users vmmate, vmmate-comdlg32, vmmate-filepanel all use the workspace licence; its LICENSE says no LGPL code links it yet. Proposed move: drop the LGPL option (own licence)."

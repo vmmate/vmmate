@@ -1,0 +1,210 @@
+--- a/dlls/wbemprox/builtin.c
++++ b/dlls/wbemprox/builtin.c
+@@ -376,13 +376,51 @@
+ };
+ static const struct column col_pnpentity[] =
+ {
+-    { L"Caption",              CIM_STRING|COL_FLAG_DYNAMIC },
+-    { L"ClassGuid",            CIM_STRING|COL_FLAG_DYNAMIC },
+-    { L"DeviceId",             CIM_STRING|COL_FLAG_DYNAMIC },
+-    { L"Manufacturer",         CIM_STRING },
+-    { L"Name",                 CIM_STRING|COL_FLAG_DYNAMIC },
+-    { L"Service",              CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"Caption",                CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"ClassGuid",              CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"ConfigManagerErrorCode", CIM_UINT32 },
++    { L"Description",            CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"DeviceId",               CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"Manufacturer",           CIM_STRING },
++    { L"Name",                   CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"PNPDeviceID",            CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"Service",                CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"Status",                 CIM_STRING },
+ };
++static const struct column col_serialport[] =
++{
++    { L"Availability",              CIM_UINT16 },
++    { L"Binary",                    CIM_BOOLEAN },
++    { L"Caption",                   CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"ConfigManagerErrorCode",    CIM_UINT32 },
++    { L"CreationClassName",         CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"Description",               CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"DeviceID",                  CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
++    { L"MaxBaudRate",               CIM_UINT32 },
++    { L"MaximumInputBufferSize",    CIM_UINT32 },
++    { L"MaximumOutputBufferSize",   CIM_UINT32 },
++    { L"Name",                      CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"OSAutoDiscovered",          CIM_BOOLEAN },
++    { L"PNPDeviceID",               CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"PowerManagementSupported",  CIM_BOOLEAN },
++    { L"ProviderType",              CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"SettableBaudRate",          CIM_BOOLEAN },
++    { L"SettableDataBits",          CIM_BOOLEAN },
++    { L"SettableFlowControl",       CIM_BOOLEAN },
++    { L"SettableParity",            CIM_BOOLEAN },
++    { L"SettableParityCheck",       CIM_BOOLEAN },
++    { L"SettableStopBits",          CIM_BOOLEAN },
++    { L"Status",                    CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"StatusInfo",                CIM_UINT16 },
++    { L"SystemCreationClassName",   CIM_STRING|COL_FLAG_DYNAMIC },
++    { L"SystemName",                CIM_STRING|COL_FLAG_DYNAMIC },
++};
++static const struct column col_msserial_portname[] =
++{
++    { L"Active",                    CIM_BOOLEAN },
++    { L"InstanceName",              CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
++    { L"PortName",                  CIM_STRING|COL_FLAG_DYNAMIC },
++};
+ static const struct column col_printer[] =
+ {
+     { L"Attributes",           CIM_UINT32 },
+@@ -963,10 +1001,14 @@
+ {
+     const WCHAR *caption;
+     const WCHAR *class_guid;
++    UINT32       config_manager_error_code;
++    const WCHAR *description;
+     const WCHAR *device_id;
+     const WCHAR *manufacturer;
+     const WCHAR *name;
++    const WCHAR *pnp_device_id;
+     const WCHAR *service;
++    const WCHAR *status;
+ };
+ struct record_printer
+ {
+@@ -3606,11 +3648,16 @@
+                     {
+                         if (!RegOpenKeyExW( key_product, instance, 0, KEY_READ, &key_instance ))
+                         {
+-                            ret[i].caption = get_reg_value( key_instance, L"DeviceDesc" );
++                            /* VMMate: Name and Caption are the FriendlyName when there is one
++                             * (Windows: "USB Serial Port (COM3)"), else DeviceDesc. */
++                            if (!(ret[i].caption = get_reg_value( key_instance, L"FriendlyName" )))
++                                ret[i].caption = get_reg_value( key_instance, L"DeviceDesc" );
+                             ret[i].class_guid = wcslwr( get_reg_value( key_instance, L"ClassGUID" ) );
++                            ret[i].description = get_reg_value( key_instance, L"DeviceDesc" );
+                             ret[i].device_id = wcsupr( build_pnp_device_id( class, product, instance ) );
+                             ret[i].manufacturer = L"The Wine Project";
+-                            ret[i].name = get_reg_value( key_instance, L"DeviceDesc" );
++                            ret[i].name = ret[i].caption ? wcsdup( ret[i].caption ) : NULL;
++                            ret[i].pnp_device_id = ret[i].device_id ? wcsdup( ret[i].device_id ) : NULL;
+                             ret[i].service = get_reg_value( key_instance, L"Service" );
+                             RegCloseKey( key_instance );
+                             if (++i >= nb_allocated)
+@@ -3623,8 +3670,10 @@
+                                     {
+                                         free( (void *)ret[i].caption );
+                                         free( (void *)ret[i].class_guid );
++                                        free( (void *)ret[i].description );
+                                         free( (void *)ret[i].device_id );
+                                         free( (void *)ret[i].name );
++                                        free( (void *)ret[i].pnp_device_id );
+                                         free( (void *)ret[i].service );
+                                     }
+                                     goto done;
+@@ -3670,10 +3719,14 @@
+         rec = (struct record_pnpentity *)(table->data + offset);
+         rec->caption      = entities[i].caption;
+         rec->class_guid   = entities[i].class_guid;
++        rec->config_manager_error_code = 0;
++        rec->description  = entities[i].description;
+         rec->device_id    = entities[i].device_id;
+         rec->manufacturer = entities[i].manufacturer;
+         rec->name         = entities[i].name;
++        rec->pnp_device_id = entities[i].pnp_device_id;
+         rec->service      = entities[i].service;
++        rec->status       = L"OK";
+         if (!match_row( table, row, cond, &status ))
+         {
+             free_row_values( table, row );
+@@ -4626,6 +4679,73 @@
+     return ret;
+ }
+ 
++/* VMMate: classes whose rows VMMate's controller computes (Rust, crates/vmmate/src/serial.rs:
++ * the environment's attached serial ports) and publishes in the registry while the environment
++ * is stopped, as HKLM\Software\Wine\Vmmate\Wmi\<class>\<row> with one value per property named
++ * like the column (REG_SZ for strings, REG_DWORD for integers and booleans). This bridge only
++ * maps those values to columns; a missing value is NULL or 0. Rust
++ * destination: VMMate's WMI provider. */
++static enum fill_status fill_vmmate_registry( struct table *table, const struct expr *cond )
++{
++    enum fill_status status = FILL_STATUS_UNFILTERED;
++    WCHAR path[MAX_PATH], name[MAX_PATH];
++    UINT row = 0, row_size = 0, offset, col;
++    DWORD count = 0, i;
++    HKEY key, row_key;
++
++    for (col = 0; col < table->num_cols; col++) row_size += get_type_size( table->columns[col].type & COL_TYPE_MASK );
++    swprintf( path, ARRAY_SIZE(path), L"Software\\Wine\\Vmmate\\Wmi\\%s", table->name );
++    table->num_rows = 0;
++    /* the 64-bit view: 32-bit (WoW64) processes read the same rows */
++    if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_READ | KEY_WOW64_64KEY, &key )) return FILL_STATUS_UNFILTERED;
++    if (RegQueryInfoKeyW( key, NULL, NULL, NULL, &count, NULL, NULL, NULL, NULL, NULL, NULL, NULL ) || !count)
++    {
++        RegCloseKey( key );
++        return FILL_STATUS_UNFILTERED;
++    }
++    if (!resize_table( table, count, row_size ))
++    {
++        RegCloseKey( key );
++        return FILL_STATUS_FAILED;
++    }
++    for (i = 0; i < count && !RegEnumKeyW( key, i, name, ARRAY_SIZE(name) ); i++)
++    {
++        BYTE *rec = table->data + row * row_size;
++
++        if (RegOpenKeyExW( key, name, 0, KEY_READ | KEY_WOW64_64KEY, &row_key )) continue;
++        memset( rec, 0, row_size );
++        for (col = 0, offset = 0; col < table->num_cols; col++)
++        {
++            const WCHAR *value = table->columns[col].name;
++            UINT type = table->columns[col].type & COL_TYPE_MASK;
++            BYTE *ptr = rec + offset;
++
++            offset += get_type_size( type );
++            switch (type)
++            {
++            case CIM_STRING:  *(WCHAR **)ptr = get_reg_value( row_key, value ); break;
++            case CIM_BOOLEAN: *(int *)ptr = get_reg_value_dword( row_key, value ) ? -1 : 0; break;
++            case CIM_UINT16:  *(UINT16 *)ptr = get_reg_value_dword( row_key, value ); break;
++            case CIM_SINT32:
++            case CIM_UINT32:  *(UINT32 *)ptr = get_reg_value_dword( row_key, value ); break;
++            default: break;
++            }
++        }
++        RegCloseKey( row_key );
++        if (!match_row( table, row, cond, &status ))
++        {
++            free_row_values( table, row );
++            continue;
++        }
++        row++;
++    }
++    RegCloseKey( key );
++
++    TRACE("created %u rows\n", row);
++    table->num_rows = row;
++    return status;
++}
++
+ struct display_adapter
+ {
+     WCHAR *driver_date;
+@@ -4955,6 +5075,7 @@
+     { L"Win32_Process", C(col_process), 0, 0, NULL, fill_process },
+     { L"Win32_Processor", C(col_processor), 0, 0, NULL, fill_processor },
+     { L"Win32_QuickFixEngineering", C(col_quickfixengineering), D(data_quickfixengineering) },
++    { L"Win32_SerialPort", C(col_serialport), 0, 0, NULL, fill_vmmate_registry },
+     { L"Win32_SID", C(col_sid), 0, 0, NULL, fill_sid },
+     { L"Win32_Service", C(col_service), 0, 0, NULL, fill_service },
+     { L"Win32_SoundDevice", C(col_sounddevice), 0, 0, NULL, fill_sounddevice },
+@@ -4972,6 +5093,7 @@
+ static struct table wmi_builtin_classes[] =
+ {
+     { L"MSSMBios_RawSMBiosTables", C(col_rawsmbiostables), 0, 0, NULL, fill_rawbiosdata },
++    { L"MSSerial_PortName", C(col_msserial_portname), 0, 0, NULL, fill_vmmate_registry },
+ };
+ 
+ static enum fill_status fill_msft_phys_disk( struct table *table, const struct expr *cond )

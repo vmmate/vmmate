@@ -1,0 +1,49 @@
+vmmate engine patch 0125 (k3-next3 lane patch 0002 "wsasocket-errors" before the merge): WSASocket and bind errors with Windows answers on Darwin and under
+the network namespace (crates/vmmate-nt src/net/create.rs).
+Wine passed an unknown socket type, or TCP on a datagram / UDP on a stream socket, on to socket() and mapped the Unix
+error. Darwin answers EPROTOTYPE or EPROTONOSUPPORT where Linux says EINVAL/EPROTONOSUPPORT, so ws2_32:sock
+test_WSASocket got WSAEPROTOTYPE, WSAEPROTONOSUPPORT or WSAEAFNOSUPPORT where Windows says WSAESOCKTNOSUPPORT or
+WSAEPROTONOSUPPORT (rows 2, 3, 12, 17, 18, 21); under the network namespace an AF_INET socket is an AF_UNIX one that
+ignores the protocol, so a mismatched pair was even created. init_socket now asks vmm_sock_create_check before any
+socket is made (for the IP families a stream socket takes only TCP, a datagram socket only UDP or ICMP/ICMPv6), and
+maps a remaining EPROTOTYPE to WSAEPROTONOSUPPORT: sock.c:3389 6 -> 0 per arch. A bind() that Darwin refuses with
+EINVAL for an IPv6 scope id naming no interface is WSAEADDRNOTAVAIL, as on Windows (vmm_sock_bind_errno; sock.c:12792,
+once per link-local address of the host). ws2_32:sock with VMMATE_NETNS=0: 73/79 -> 56/72 (x86_64/i386).
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -2229,6 +2229,15 @@
+         return -1;
+     }
+ 
++    /* vmmate: patch 0125 ("wsasocket-errors"), Windows' answer for an unknown type or a TCP/UDP protocol that
++     * does not fit the type before any socket is made (Darwin's socket() says EPROTOTYPE, and the network
++     * namespace's AF_UNIX sockets accept any protocol) */
++    if ((value = vmm_sock_create_check( family, type, protocol, unix_type >= 0 )))
++    {
++        set_win32_error( value );
++        return -1;
++    }
++
+     sockfd = -1;
+     sock->vmm_lo = 0;
+     if ((family == WS_AF_INET || family == WS_AF_INET6) && (unix_type == SOCK_STREAM || unix_type == SOCK_DGRAM)
+@@ -2270,6 +2279,7 @@
+     if (sockfd == -1)
+     {
+         if (errno == EINVAL) set_win32_error( WSAESOCKTNOSUPPORT );
++        else if (errno == EPROTOTYPE) set_win32_error( WSAEPROTONOSUPPORT );  /* vmmate: patch 0125 ("wsasocket-errors") (Darwin) */
+ #ifdef AF_BLUETOOTH
+         else if (errno == ESOCKTNOSUPPORT && unix_family == AF_BLUETOOTH)
+             set_win32_error( WSAEAFNOSUPPORT );
+@@ -3576,6 +3586,9 @@
+         {
+             if (errno == EADDRINUSE && sock->reuseaddr)
+                 errno = EACCES;
++            /* vmmate: patch 0125 ("wsasocket-errors"), an IPv6 scope id that names no interface */
++            errno = vmm_sock_bind_errno( bind_addr.addr.sa_family,
++                                         bind_addr.addr.sa_family == AF_INET6 ? bind_addr.in6.sin6_scope_id : 0, errno );
+ 
+             set_error( sock_get_ntstatus( errno ) );
+             return;

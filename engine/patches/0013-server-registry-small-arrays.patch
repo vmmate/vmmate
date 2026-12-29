@@ -1,0 +1,34 @@
+--- a/server/registry.c
++++ b/server/registry.c
+@@ -112,8 +112,11 @@
+     void             *data;    /* pointer to value data */
+ };
+ 
+-#define MIN_SUBKEYS  8   /* min. number of allocated subkeys per key */
+-#define MIN_VALUES   8   /* min. number of allocated values per key */
++/* VMMate: most keys have one or two subkeys/values; arrays of 8 cost ~4 MB in a wineserver
++ * holding a full prefix's 18 000 keys. They grow by 50% (at least 1).
++ * Rust destination: VMMate's registry service (native track). */
++#define MIN_SUBKEYS  1   /* min. number of allocated subkeys per key */
++#define MIN_VALUES   1   /* min. number of allocated values per key */
+ 
+ #define MAX_NAME_LEN  256    /* max. length of a key name */
+ #define MAX_VALUE_LEN 16383  /* max. length of a value name */
+@@ -321,7 +324,7 @@
+ 
+     if (key->nb_subkeys)
+     {
+-        nb_subkeys = key->nb_subkeys + (key->nb_subkeys / 2);  /* grow by 50% */
++        nb_subkeys = key->nb_subkeys + (key->nb_subkeys + 1) / 2;  /* grow by 50% (at least 1) */
+         if (!(new_subkeys = realloc( key->subkeys, nb_subkeys * sizeof(*new_subkeys) )))
+         {
+             set_error( STATUS_NO_MEMORY );
+@@ -1101,7 +1104,7 @@
+ 
+     if (key->nb_values)
+     {
+-        nb_values = key->nb_values + (key->nb_values / 2);  /* grow by 50% */
++        nb_values = key->nb_values + (key->nb_values + 1) / 2;  /* grow by 50% (at least 1) */
+         if (!(new_val = realloc( key->values, nb_values * sizeof(*new_val) )))
+         {
+             set_error( STATUS_NO_MEMORY );

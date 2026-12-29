@@ -1,0 +1,429 @@
+{
+ "title": "0ad",
+ "note": "RTS stand-in for the AoE II/IV cliffs (complaint #9): AI vs AI skirmish, early vs late game, idle vs unit selection (double-click selects every unit of that type on screen). Wine's GetNumaNodeProcessorMask stub makes 0 A.D. open its 'Program Error' assertion box (wnuma.cpp:127) at start: the warm-up clicks its Continue button.",
+ "warmup_s": 75,
+ "warmup_steps": [
+  {
+   "at": 4,
+   "control": "^&?Continue",
+   "window": "^#32770$"
+  },
+  {
+   "at": 8,
+   "control": "^&?Continue",
+   "window": "^#32770$"
+  },
+  {
+   "at": 12,
+   "control": "^&?Continue",
+   "window": "^#32770$"
+  },
+  {
+   "at": 16,
+   "control": "^&?Continue",
+   "window": "^#32770$"
+  },
+  {
+   "at": 20,
+   "control": "^&?Continue",
+   "window": "^#32770$"
+  },
+  {
+   "at": 24,
+   "control": "^&?Continue",
+   "window": "^#32770$"
+  },
+  {
+   "at": 28,
+   "control": "^&?Continue",
+   "window": "^#32770$"
+  },
+  {
+   "at": 32,
+   "control": "^&?Continue",
+   "window": "^#32770$"
+  },
+  {
+   "at": 36,
+   "control": "^&?Continue",
+   "window": "^#32770$"
+  },
+  {
+   "at": 40,
+   "control": "^&?Continue",
+   "window": "^#32770$"
+  },
+  {
+   "at": 44,
+   "control": "^&?Continue",
+   "window": "^#32770$"
+  },
+  {
+   "at": 48,
+   "control": "^&?Continue",
+   "window": "^#32770$"
+  },
+  {
+   "at": 52,
+   "control": "^&?Continue",
+   "window": "^#32770$"
+  },
+  {
+   "at": 56,
+   "control": "^&?Continue",
+   "window": "^#32770$"
+  },
+  {
+   "at": 60,
+   "control": "^&?Continue",
+   "window": "^#32770$"
+  }
+ ],
+ "phases": [
+  {
+   "name": "early",
+   "secs": 30
+  },
+  {
+   "name": "early-select",
+   "secs": 30,
+   "steps": [
+    {
+     "at": 1.0,
+     "click": [
+      640,
+      360
+     ],
+     "button": "left"
+    },
+    {
+     "at": 2.5,
+     "click": [
+      560,
+      330
+     ],
+     "button": "double"
+    },
+    {
+     "at": 4.0,
+     "click": [
+      720,
+      400
+     ],
+     "button": "left"
+    },
+    {
+     "at": 5.5,
+     "click": [
+      600,
+      420
+     ],
+     "button": "double"
+    },
+    {
+     "at": 7.0,
+     "click": [
+      700,
+      300
+     ],
+     "button": "left"
+    },
+    {
+     "at": 8.5,
+     "click": [
+      640,
+      360
+     ],
+     "button": "double"
+    },
+    {
+     "at": 10.0,
+     "click": [
+      560,
+      330
+     ],
+     "button": "left"
+    },
+    {
+     "at": 11.5,
+     "click": [
+      720,
+      400
+     ],
+     "button": "double"
+    },
+    {
+     "at": 13.0,
+     "click": [
+      600,
+      420
+     ],
+     "button": "left"
+    },
+    {
+     "at": 14.5,
+     "click": [
+      700,
+      300
+     ],
+     "button": "double"
+    },
+    {
+     "at": 16.0,
+     "click": [
+      640,
+      360
+     ],
+     "button": "left"
+    },
+    {
+     "at": 17.5,
+     "click": [
+      560,
+      330
+     ],
+     "button": "double"
+    },
+    {
+     "at": 19.0,
+     "click": [
+      720,
+      400
+     ],
+     "button": "left"
+    },
+    {
+     "at": 20.5,
+     "click": [
+      600,
+      420
+     ],
+     "button": "double"
+    },
+    {
+     "at": 22.0,
+     "click": [
+      700,
+      300
+     ],
+     "button": "left"
+    },
+    {
+     "at": 23.5,
+     "click": [
+      640,
+      360
+     ],
+     "button": "double"
+    },
+    {
+     "at": 25.0,
+     "click": [
+      560,
+      330
+     ],
+     "button": "left"
+    },
+    {
+     "at": 26.5,
+     "click": [
+      720,
+      400
+     ],
+     "button": "double"
+    },
+    {
+     "at": 28.0,
+     "click": [
+      600,
+      420
+     ],
+     "button": "left"
+    },
+    {
+     "at": 29.5,
+     "click": [
+      700,
+      300
+     ],
+     "button": "double"
+    }
+   ]
+  },
+  {
+   "name": "progress",
+   "secs": 240,
+   "measure": false
+  },
+  {
+   "name": "late",
+   "secs": 30
+  },
+  {
+   "name": "late-select",
+   "secs": 30,
+   "steps": [
+    {
+     "at": 1.0,
+     "click": [
+      640,
+      360
+     ],
+     "button": "left"
+    },
+    {
+     "at": 2.5,
+     "click": [
+      560,
+      330
+     ],
+     "button": "double"
+    },
+    {
+     "at": 4.0,
+     "click": [
+      720,
+      400
+     ],
+     "button": "left"
+    },
+    {
+     "at": 5.5,
+     "click": [
+      600,
+      420
+     ],
+     "button": "double"
+    },
+    {
+     "at": 7.0,
+     "click": [
+      700,
+      300
+     ],
+     "button": "left"
+    },
+    {
+     "at": 8.5,
+     "click": [
+      640,
+      360
+     ],
+     "button": "double"
+    },
+    {
+     "at": 10.0,
+     "click": [
+      560,
+      330
+     ],
+     "button": "left"
+    },
+    {
+     "at": 11.5,
+     "click": [
+      720,
+      400
+     ],
+     "button": "double"
+    },
+    {
+     "at": 13.0,
+     "click": [
+      600,
+      420
+     ],
+     "button": "left"
+    },
+    {
+     "at": 14.5,
+     "click": [
+      700,
+      300
+     ],
+     "button": "double"
+    },
+    {
+     "at": 16.0,
+     "click": [
+      640,
+      360
+     ],
+     "button": "left"
+    },
+    {
+     "at": 17.5,
+     "click": [
+      560,
+      330
+     ],
+     "button": "double"
+    },
+    {
+     "at": 19.0,
+     "click": [
+      720,
+      400
+     ],
+     "button": "left"
+    },
+    {
+     "at": 20.5,
+     "click": [
+      600,
+      420
+     ],
+     "button": "double"
+    },
+    {
+     "at": 22.0,
+     "click": [
+      700,
+      300
+     ],
+     "button": "left"
+    },
+    {
+     "at": 23.5,
+     "click": [
+      640,
+      360
+     ],
+     "button": "double"
+    },
+    {
+     "at": 25.0,
+     "click": [
+      560,
+      330
+     ],
+     "button": "left"
+    },
+    {
+     "at": 26.5,
+     "click": [
+      720,
+      400
+     ],
+     "button": "double"
+    },
+    {
+     "at": 28.0,
+     "click": [
+      600,
+      420
+     ],
+     "button": "left"
+    },
+    {
+     "at": 29.5,
+     "click": [
+      700,
+      300
+     ],
+     "button": "double"
+    }
+   ]
+  }
+ ]
+}

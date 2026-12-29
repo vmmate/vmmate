@@ -1,0 +1,194 @@
+From: vmmate (own runtime, K7b)
+Subject: server + ntdll: token counters in the handle mirror, so ntdll answers token queries from earlier replies
+
+K7b (STATE-k7.md §8, crates/vmmate-nt src/obj/token.rs): every process start asked the server 6-7 times
+for its user SID (get_token_sid on the effective-token pseudo handle -6, for HKCU's path); the spawn census
+counted 320 of 2,581 requests (12.4 %) for 45 processes. A token's contents change only through the
+server, so the server now counts every change a token query could see in the handle mirror's header
+(vmmate_nt.h vmm_ht_token_changed, feature FEAT_TOKEN_EPOCH): privileges adjusted or disabled, the
+default DACL set, a process's primary token replaced, a thread's impersonation token set or cleared
+(which also keeps the count of impersonating threads); a freed token bumps a second counter (its
+address may come back as another token's). ntdll's NtQueryInformationToken asks vmmate-nt first
+(vmm_tok_query) after its fixed-length check: the answer learnt from an earlier successful reply for
+the same token (the process token by -4, and by -6 while no thread impersonates; a real handle by its
+mirror object id with TOKEN_QUERY) is formatted as this function formats the server's reply, while the
+counters have not moved. Otherwise the request goes out and vmm_tok_done learns the reply. Opt-in
+(VMMATE_NT_ON=token_info); verify mode (VMMATE_NT_VERIFY=NtQueryInformationToken) formats into a
+shadow copy and compares status, return length and bytes with the server's answer. Mixed versions are
+safe: an old server never sets FEAT_TOKEN_EPOCH (nothing is cached), an old ntdll never asks.
+Needs vmmate_nt.h with vmm_tok_* and vmm_ht_token_changed, and libvmmate_ntmem.a from the same commit.
+Bridge; Rust destination: vmmate-nt's object manager (tokens, K8).
+
+--- a/dlls/ntdll/unix/security.c
++++ b/dlls/ntdll/unix/security.c
+@@ -32,6 +32,7 @@
+ #include "windef.h"
+ #include "winternl.h"
+ #include "unix_private.h"
++#include "vmmate_nt.h"
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(ntdll);
+@@ -372,6 +373,8 @@
+ 
+     ULONG len = 0;
+     unsigned int status = STATUS_SUCCESS;
++    struct vmm_tok_ticket vmm_t;  /* VMMate: K7b */
++    unsigned char *vmm_shadow = NULL;
+ 
+     TRACE( "(%p,%s,%p,%d,%p)\n", token, debugstr_TokenInformationClass(class), info, length, retlen );
+ 
+@@ -379,6 +382,16 @@
+     if (retlen) *retlen = len;
+     if (length < len) return STATUS_BUFFER_TOO_SMALL;
+ 
++    /* VMMate: K7b (crates/vmmate-nt/src/obj/token.rs): answers learnt from the server's replies,
++     * valid while the server's token counters in the handle mirror have not moved */
++    if (vmm_tok_query( wine_server_obj_handle( token ), class, info, length, (UINT *)retlen, &vmm_t ))
++        return vmm_t.status;
++    if ((vmm_t.flags & VMM_TOK_T_VERIFY) && (vmm_shadow = malloc( length ? length : 1 )))
++    {
++        if (info && length) memcpy( vmm_shadow, info, length );
++        vmm_tok_predict( &vmm_t, class, vmm_shadow, length, info );
++    }
++
+     switch (class)
+     {
+     case TokenUser:
+@@ -660,6 +673,8 @@
+         ERR( "Unhandled token information class %s\n", debugstr_TokenInformationClass(class) );
+         return STATUS_NOT_IMPLEMENTED;
+     }
++    vmm_tok_done( &vmm_t, class, status, info, length, retlen ? *retlen : 0, retlen != NULL, vmm_shadow );  /* VMMate: K7b */
++    free( vmm_shadow );
+     return status;
+ }
+ 
+--- a/server/named_pipe.c
++++ b/server/named_pipe.c
+@@ -40,6 +40,7 @@
+ #include "thread.h"
+ #include "request.h"
+ #include "security.h"
++#include "vmmate_nt.h"  /* VMMate: K7b, vmm_ht_token_changed */
+ #include "process.h"
+ 
+ struct named_pipe;
+@@ -1389,6 +1390,7 @@
+             struct token *token;
+             if (!(token = token_duplicate( current->process->token, 0, SecurityImpersonation, NULL, NULL, 0, NULL, 0 )))
+                 return;
++            vmm_ht_token_changed( current->token ? 0 : 1, 0 );  /* VMMate: K7b */
+             if (current->token) release_object( current->token );
+             current->token = token;
+         }
+--- a/server/process.c
++++ b/server/process.c
+@@ -67,6 +67,7 @@
+ #include "request.h"
+ #include "user.h"
+ #include "security.h"
++#include "vmmate_nt.h"  /* VMMate: K7b, vmm_ht_token_changed */
+ 
+ /* process object */
+ 
+@@ -1939,6 +1940,7 @@
+             {
+                 release_object( process->token );
+                 process->token = token;
++                vmm_ht_token_changed( 0, 0 );  /* VMMate: K7b */
+             }
+         }
+         release_object( process );
+@@ -2068,6 +2070,7 @@
+     {
+         release_object( process->token );
+         process->token = token;
++        vmm_ht_token_changed( 0, 0 );  /* VMMate: K7b */
+     }
+     release_object( process );
+ }
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -61,6 +61,7 @@
+ #include "user.h"
+ #include "vmmate_server.h"
+ #include "security.h"
++#include "vmmate_nt.h"  /* VMMate: K7b, vmm_ht_token_changed */
+ #include "msync.h"
+ 
+ 
+@@ -686,7 +687,11 @@
+     if (thread->id) vmm_userm_thread_reset( thread->id );  /* VMMate: patch 0049 */
+     if (thread->id) vmm_userm_thread_running( thread->id, 0 );  /* vmmate: idle tick, gone */
+     if (thread->id) free_ptid( thread->id );
+-    if (thread->token) release_object( thread->token );
++    if (thread->token)
++    {
++        release_object( thread->token );
++        vmm_ht_token_changed( -1, 0 );  /* VMMate: K7b */
++    }
+     if (thread->alert_sync) release_object( thread->alert_sync );
+     if (thread->sync) release_object( thread->sync );
+ }
+--- a/server/token.c
++++ b/server/token.c
+@@ -39,6 +39,7 @@
+ #include "process.h"
+ #include "request.h"
+ #include "security.h"
++#include "vmmate_nt.h"
+ 
+ #define MAX_SUBAUTH_COUNT 1
+ 
+@@ -181,7 +182,10 @@
+     if (!handle)
+     {
+         if (thread->token)
++        {
+             release_object( thread->token );
++            vmm_ht_token_changed( -1, 0 );  /* VMMate: K7b, a thread stops impersonating */
++        }
+         thread->token = NULL;
+     }
+     else
+@@ -192,6 +196,7 @@
+                                                               &token_ops );
+         if (token)
+         {
++            vmm_ht_token_changed( thread->token ? 0 : 1, 0 );  /* VMMate: K7b */
+             if (thread->token)
+                 release_object( thread->token );
+             thread->token = token;
+@@ -456,6 +461,7 @@
+     }
+ 
+     free( token->default_dacl );
++    vmm_ht_token_changed( 0, 1 );  /* VMMate: K7b, the address may be reused by another token */
+ }
+ 
+ /* creates a new token.
+@@ -829,6 +835,7 @@
+ 
+     /* mark as modified */
+     allocate_luid( &token->modified_id );
++    vmm_ht_token_changed( 0, 0 );  /* VMMate: K7b */
+ 
+     for (i = 0; i < count; i++)
+     {
+@@ -861,6 +868,7 @@
+ 
+     /* mark as modified */
+     allocate_luid( &token->modified_id );
++    vmm_ht_token_changed( 0, 0 );  /* VMMate: K7b */
+ 
+     LIST_FOR_EACH_ENTRY( privilege, &token->privileges, struct privilege, entry )
+         privilege->enabled = FALSE;
+@@ -1597,6 +1605,7 @@
+ 
+         if (acl_size)
+             token->default_dacl = memdup( acl, acl_size );
++        vmm_ht_token_changed( 0, 0 );  /* VMMate: K7b */
+ 
+         release_object( token );
+     }

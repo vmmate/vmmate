@@ -1,0 +1,25 @@
+From: vmmate lane A (arm64 Wine phase 7)
+Subject: ntdll: get_full_path survives a Unix path outside every DOS drive
+
+find_drive_nt_root() returns STATUS_SUCCESS with *nt_name = NULL when no drive covers the path,
+and its other callers rely on that. vmmate prefixes have no Z: drive, so `wine /unix/path/app.exe`
+(a Unix path outside the prefix) reached init_unicode_string() with the NULL name in
+get_full_path() and crashed at startup (build_initial_params). Use the special
+case only when a name came back; otherwise the path is resolved like any other ("wine: failed to
+open ..."). The controller always passes C:\ paths, so only direct runs (tests, tools) crashed.
+(A first version returned STATUS_OBJECT_PATH_NOT_FOUND from find_drive_nt_root itself: every
+GUI process then failed "Cannot get server thread queue"; the change stays local.)
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -4838,7 +4838,9 @@
+     ULONG prefix_len, len = max( ARRAY_SIZE(unix_prefixW), wcslen(curdir) ) + strlen(name) + 1;
+ 
+     /* special case for Unix file name */
+-    if (name[0] == '/' && !find_drive_nt_root( name, strlen(name), &ret, FILE_OPEN )) goto done;
++    /* VMMate: find_drive_nt_root succeeds with a NULL name when no drive covers the path (no
++     * Z: in VMMate prefixes); treat that as any other path instead of crashing below */
++    if (name[0] == '/' && !find_drive_nt_root( name, strlen(name), &ret, FILE_OPEN ) && ret) goto done;
+ 
+     if (!(ret = malloc( len * sizeof(WCHAR) ))) return STATUS_NO_MEMORY;
+ 

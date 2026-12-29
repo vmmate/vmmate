@@ -1,0 +1,62 @@
+vmmate engine patch 0088: SIO_ADDRESS_LIST_QUERY copes with the host's interfaces changing.
+WSAIoctl(SIO_ADDRESS_LIST_QUERY) asked GetAdaptersInfo for the size and then for the table. When the Mac's
+interfaces changed in between (joining a network, a VPN or utun coming up), the second call overflowed and the
+ioctl failed with WSAEINVAL, leaving the caller's buffer unwritten; with no adapter at all it failed the same
+way. ws2_32:sock's test_address_list_query then read the unwritten buffer's address count and crashed (the x86_64
+unit died about 9,000 checks in, while i386 finished). Now the table is asked for again with the new size
+(up to 8 times), and no adapter answers an empty list, as Windows does. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ws2_32/socket.c
++++ b/dlls/ws2_32/socket.c
+@@ -2487,9 +2487,13 @@
+             return SOCKET_ERROR;
+         }
+ 
+-        if (GetAdaptersInfo(NULL, &size) == ERROR_BUFFER_OVERFLOW)
++        /* VMMate: patch 0088. The host's interfaces can change between the size query and the
++         * read (a Mac joining a network, a VPN): ask again with the new size, and answer an empty
++         * list when there is no adapter, instead of failing with WSAEINVAL and leaving the
++         * caller's buffer unwritten. */
+         {
+-            IP_ADAPTER_INFO *p, *table = malloc( size );
++            IP_ADAPTER_INFO *p, *table = NULL;
++            DWORD err = ERROR_BUFFER_OVERFLOW, tries;
+             NTSTATUS status = STATUS_SUCCESS;
+             SOCKET_ADDRESS_LIST *sa_list;
+             SOCKADDR_IN *sockaddr;
+@@ -2498,9 +2502,21 @@
+             DWORD ret = 0;
+             DWORD num;
+ 
+-            if (!table || GetAdaptersInfo(table, &size))
++            for (size = 0, tries = 0; tries < 8 && err == ERROR_BUFFER_OVERFLOW; tries++)
++            {
++                if ((err = GetAdaptersInfo( table, &size )) != ERROR_BUFFER_OVERFLOW) break;
++                free( table );
++                if (!(table = malloc( size ))) err = ERROR_NOT_ENOUGH_MEMORY;
++            }
++            if (err == ERROR_NO_DATA)
+             {
+                 free( table );
++                table = NULL;
++            }
++            else if (err)
++            {
++                WARN("unable to get IP address list, error %lu\n", err);
++                free( table );
+                 SetLastError( WSAEINVAL );
+                 return -1;
+             }
+@@ -2543,12 +2559,6 @@
+             SetLastError( ret );
+             return ret ? -1 : 0;
+         }
+-        else
+-        {
+-            WARN("unable to get IP address list\n");
+-            SetLastError( WSAEINVAL );
+-            return -1;
+-        }
+     }
+ 
+     case SIO_GET_EXTENSION_FUNCTION_POINTER:

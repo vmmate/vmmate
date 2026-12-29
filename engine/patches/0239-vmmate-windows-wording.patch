@@ -1,0 +1,271 @@
+Engine patch 0239 (brand-vmmate lane patch 0001 before the merge at integ-1103d; docs/designs/branding-v1.md, inventory #24-#34):
+the Windows-side text a person sees says vmmate (or plain Windows wording) instead of Wine. ShellAbout (Help ›
+About in Windows programs, winver) says "Running on vmmate" instead of Wine's build id, "Open-source credits:" over
+the authors list and "&Licences" on the licence button (the licence box keeps Wine's LGPL text: the one place the
+Wine name stays); Control Panel, the Run dialog, the shut-down prompt, the window menu's About item, explorer's
+window and virtual-desktop titles, cmd's console title and two help texts, winemac.drv's menu name, wineboot's
+prefix-update window, appwiz.cpl's Gecko/Mono download dialogs, the uninstaller and winefile. Resources and one
+dialog procedure only: ntdll's wine_get_version/wine_get_build_id stay exported and HKCU\Software\Wine stays,
+because programs detect Wine through them (inventory #37/#38). Changed English msgids orphan Wine's translations of
+those strings, so every language shows the vmmate text. Checked: every .rc compiles with the ref10 build's wrc
+(--po-dir), shell32_main.c with the build's arm64ec clang -fsyntax-only -Wall. LGPL-2.1-or-later, like the files
+it changes.
+
+--- a/dlls/appwiz.cpl/appwiz.rc
++++ b/dlls/appwiz.cpl/appwiz.rc
+@@ -98,13 +98,11 @@
+ 
+ ID_DWL_GECKO_DIALOG DIALOG  0, 0, 260, 95
+ STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+-CAPTION "Wine Gecko Installer"
++CAPTION "VMMate HTML engine"
+ FONT 8, "MS Shell Dlg"
+ {
+-    CONTROL "Wine could not find a Gecko package which is needed for applications embedding HTML " \
+-          "to work correctly. Wine can automatically download and install it for you.\n\n" \
+-          "Note: it is recommended to use your distribution's packages instead. " \
+-          "See <a href=\"https://gitlab.winehq.org/wine/wine/-/wikis/Gecko\">https://gitlab.winehq.org/wine/wine/-/wikis/Gecko</a> for details.",
++    CONTROL "This program shows web pages inside its window and needs VMMate's HTML engine, " \
++          "which is not set up in this Windows environment. VMMate can download and install it now.",
+           ID_DWL_STATUS, "SysLink", 0, 10, 10, 240, 65
+     CONTROL "", ID_DWL_PROGRESS, PROGRESS_CLASSA, WS_BORDER|PBS_SMOOTH, 10, 40, 240, 12
+     DEFPUSHBUTTON "&Install", ID_DWL_INSTALL, 200, 76, 50, 14, WS_GROUP | WS_TABSTOP
+@@ -113,13 +111,11 @@
+ 
+ ID_DWL_MONO_DIALOG DIALOG  0, 0, 260, 95
+ STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+-CAPTION "Wine Mono Installer"
++CAPTION "VMMate .NET runtime"
+ FONT 8, "MS Shell Dlg"
+ {
+-    CONTROL "Wine could not find a wine-mono package which is needed for .NET applications " \
+-          "to work correctly. Wine can automatically download and install it for you.\n\n" \
+-          "Note: it is recommended to use your distribution's packages instead. " \
+-          "See <a href=\"https://gitlab.winehq.org/wine/wine/-/wikis/Wine-Mono\">https://gitlab.winehq.org/wine/wine/-/wikis/Wine-Mono</a> for details.",
++    CONTROL "This program needs the .NET runtime, which is not set up in this Windows " \
++          "environment. VMMate can download and install it now.",
+           ID_DWL_STATUS, "SysLink", 0, 10, 10, 240, 65
+     CONTROL "", ID_DWL_PROGRESS, PROGRESS_CLASSA, WS_BORDER|PBS_SMOOTH, 10, 40, 240, 12
+     DEFPUSHBUTTON "&Install", ID_DWL_INSTALL, 200, 76, 50, 14, WS_GROUP | WS_TABSTOP
+--- a/dlls/shell32/shell32.rc
++++ b/dlls/shell32/shell32.rc
+@@ -188,7 +188,7 @@
+         IDS_RESTART_TITLE       "Restart"
+         IDS_RESTART_PROMPT      "Do you want to simulate a Windows reboot?"
+         IDS_SHUTDOWN_TITLE      "Shutdown"
+-        IDS_SHUTDOWN_PROMPT     "Do you want to shutdown your Wine session?"
++        IDS_SHUTDOWN_PROMPT     "Do you want to shut down VMMate's Windows session?"
+ 
+         /* Run dialog */
+         IDS_RUNDLG_ERROR           "Unable to display Run dialog box (internal error)"
+@@ -238,7 +238,7 @@
+ 
+         IDS_NEW_MENU_FOLDER         "New &Folder"
+ 
+-	IDS_CPANEL_TITLE            "Wine Control Panel"
++	IDS_CPANEL_TITLE            "Control Panel"
+ 	IDS_CPANEL_NAME             "Name"
+ 	IDS_CPANEL_DESCRIPTION      "Description"
+ 
+@@ -254,7 +254,7 @@
+ 
+ STRINGTABLE
+ {
+-IDS_LICENSE_CAPTION,            "Wine License"
++IDS_LICENSE_CAPTION,            "Open-source licence"
+ IDS_LICENSE,
+ "Wine is free software; you can redistribute it and/or \
+ modify it under the terms of the GNU Lesser General Public \
+@@ -321,13 +321,13 @@
+ FONT 10, "MS Shell Dlg"
+ {
+  DEFPUSHBUTTON "OK", IDOK, 153, 133, 65, 14, WS_TABSTOP
+- PUSHBUTTON "Wine &license", IDC_ABOUT_LICENSE, 153, 113, 65, 14, WS_TABSTOP
++ PUSHBUTTON "&Licences", IDC_ABOUT_LICENSE, 153, 113, 65, 14, WS_TABSTOP
+  LISTBOX IDC_ABOUT_LISTBOX, 8, 65, 137, 82, LBS_NOTIFY | WS_VSCROLL | WS_BORDER
+  ICON "", stc1, 10, 10, 30, 30
+  LTEXT "", IDC_ABOUT_STATIC_TEXT1, 42, 10, 180, 10
+  LTEXT "", IDC_ABOUT_STATIC_TEXT2, 42, 22, 180, 10
+  LTEXT "Running on %s", IDC_ABOUT_STATIC_TEXT3, 42, 34, 180, 10
+- LTEXT "Wine was brought to you by:", IDC_ABOUT_WINE_TEXT, 8, 54, 214, 10
++ LTEXT "Open-source credits:", IDC_ABOUT_WINE_TEXT, 8, 54, 214, 10
+ }
+ 
+ SHELL_RUN_DLG DIALOG 0, 0, 235, 83
+@@ -336,7 +336,7 @@
+ FONT 8, "MS Shell Dlg"
+ {
+  ICON "", IDC_RUNDLG_ICON, 7, 11, 18, 20, WS_VISIBLE
+- LTEXT "Type the name of a program, folder, document, or Internet resource, and Wine will open it for you.", IDC_RUNDLG_DESCRIPTION, 45, 8, 194, 28
++ LTEXT "Type the name of a program, folder, document, or Internet resource, and Windows will open it for you.", IDC_RUNDLG_DESCRIPTION, 45, 8, 194, 28
+  LTEXT "&Open:", IDC_RUNDLG_LABEL, 7, 39, 35, 10
+  CONTROL "", IDC_RUNDLG_EDITPATH, "COMBOBOX", WS_TABSTOP | WS_GROUP | WS_VSCROLL | WS_VISIBLE | CBS_DISABLENOSCROLL | CBS_AUTOHSCROLL | CBS_DROPDOWN, 45, 37, 185, 100
+  DEFPUSHBUTTON "OK", IDOK, 72, 63, 50, 14, WS_TABSTOP
+--- a/dlls/shell32/shell32_main.c
++++ b/dlls/shell32/shell32_main.c
+@@ -903,13 +903,10 @@
+     case WM_INITDIALOG:
+         {
+             ABOUT_INFO *info = (ABOUT_INFO *)lParam;
+-            WCHAR template[512], buffer[512], version[64];
+-            const char *(CDECL *wine_get_build_id)(void);
++            WCHAR template[512], buffer[512];
+ 
+             if (info)
+             {
+-                wine_get_build_id = (void *)GetProcAddress( GetModuleHandleA("ntdll.dll"),
+-                                                            "wine_get_build_id");
+                 SendDlgItemMessageW(hWnd, stc1, STM_SETICON,(WPARAM)info->hIcon, 0);
+                 GetWindowTextW( hWnd, template, ARRAY_SIZE(template) );
+                 swprintf( buffer, ARRAY_SIZE(buffer), template, info->szApp );
+@@ -918,12 +915,10 @@
+                 SetWindowTextW( GetDlgItem(hWnd, IDC_ABOUT_STATIC_TEXT2), info->szOtherStuff );
+                 GetWindowTextW( GetDlgItem(hWnd, IDC_ABOUT_STATIC_TEXT3),
+                                 template, ARRAY_SIZE(template) );
+-                if (wine_get_build_id)
+-                {
+-                    MultiByteToWideChar( CP_UTF8, 0, wine_get_build_id(), -1, version, ARRAY_SIZE(version) );
+-                    swprintf( buffer, ARRAY_SIZE(buffer), template, version );
+-                    SetWindowTextW( GetDlgItem(hWnd, IDC_ABOUT_STATIC_TEXT3), buffer );
+-                }
++                /* vmmate: "Running on vmmate", not Wine's build id (docs/designs/branding-v1.md #24);
++                 * ntdll's wine_get_build_id stays exported for the programs that probe it. */
++                swprintf( buffer, ARRAY_SIZE(buffer), template, L"VMMate" );
++                SetWindowTextW( GetDlgItem(hWnd, IDC_ABOUT_STATIC_TEXT3), buffer );
+                 hWndCtl = GetDlgItem(hWnd, IDC_ABOUT_LISTBOX);
+                 SendMessageW( hWndCtl, WM_SETREDRAW, 0, 0 );
+                 SendMessageW( hWndCtl, WM_SETFONT, (WPARAM)info->hFont, 0 );
+--- a/dlls/user32/user32.rc
++++ b/dlls/user32/user32.rc
+@@ -34,7 +34,7 @@
+     MENUITEM SEPARATOR
+     MENUITEM "&Close\tAlt+F4", 61536
+     MENUITEM SEPARATOR
+-    MENUITEM "&About Wine", 61761
++    MENUITEM "&About VMMate", 61761
+ }
+ 
+ SYSMENUMDI MENU
+--- a/dlls/winemac.drv/winemac.rc
++++ b/dlls/winemac.drv/winemac.rc
+@@ -28,7 +28,7 @@
+ 
+ STRINGTABLE
+ {
+-    STRING_MENU_WINE                        "Wine"
++    STRING_MENU_WINE                        "VMMate"
+     STRING_MENU_ITEM_HIDE_APPNAME           "Hide %@"
+     STRING_MENU_ITEM_HIDE                   "Hide"
+     STRING_MENU_ITEM_HIDE_OTHERS            "Hide Others"
+--- a/programs/cmd/cmd.rc
++++ b/programs/cmd/cmd.rc
+@@ -219,10 +219,8 @@
+ where <variable> and <value> are character strings. There must be no space\n\
+ before the equals sign, nor can the variable name have embedded spaces.\n\
+ \n\
+-Under Wine, the environment of the underlying operating system is included\n\
+-into the Win32 environment, there will generally therefore be many more\n\
+-values than in a native Win32 implementation. Note that it is not possible\n\
+-to affect the operating system environment from within cmd.\n"
++The environment may hold more values than on Windows. Note that it is not\n\
++possible to affect the Mac's environment from within cmd.\n"
+ 
+   WCMD_SHIFT,
+ "SHIFT is used in a batch file to remove one parameter from the head of the\n\
+@@ -246,7 +244,7 @@
+ VERIFY OFF\tClear the flag.\n\
+ VERIFY\t\tDisplays ON or OFF as appropriate.\n\
+ \n\
+-The verify flag has no function in Wine.\n"
++The verify flag has no function here.\n"
+ 
+   WCMD_VER,
+ "VER displays the version of cmd you are running.\n"
+@@ -388,7 +386,7 @@
+   WCMD_VOLUMESERIALNO, "Volume Serial Number is %1!04x!-%2!04x!\n\n"
+   WCMD_VOLUMEPROMPT, "Volume label (11 characters, <Enter> for none)?"
+   WCMD_ANYKEY,"Press any key to continue... "
+-  WCMD_CONSTITLE,"Wine Command Prompt"
++  WCMD_CONSTITLE,"Command Prompt"
+   WCMD_VERSION,"Microsoft Windows %1!S!\n"
+   WCMD_MOREPROMPT, "More? "
+   WCMD_LINETOOLONG, "The input line is too long.\n"
+--- a/programs/explorer/explorer.rc
++++ b/programs/explorer/explorer.rc
+@@ -28,13 +28,13 @@
+ 
+ STRINGTABLE
+ {
+-    IDS_EXPLORER_TITLE  "Wine Explorer"
++    IDS_EXPLORER_TITLE  "Explorer"
+     IDS_PATHBOX_LABEL   "Location:"
+     IDS_START_LABEL     "Start"
+     IDS_RUN             "&Run..."
+     IDS_EXIT_LABEL      "E&xit desktop"
+     IDS_EXIT_PROMPT     "Are you sure you want to close all programs and exit the virtual desktop?"
+-    IDS_DESKTOP_TITLE   "Wine Desktop"
++    IDS_DESKTOP_TITLE   "VMMate Desktop"
+ }
+ 
+ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+--- a/programs/uninstaller/uninstaller.rc	2026-11-03 11:45:19
++++ b/programs/uninstaller/uninstaller.rc	2026-11-03 11:45:39
+@@ -25,18 +25,18 @@
+ LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+ 
+ STRINGTABLE {
+-     IDS_APPNAME, "Wine Application Uninstaller"
++     IDS_APPNAME, "Add or Remove Programs"
+      IDS_UNINSTALLFAILED, "Execution of uninstall command '%s' failed, perhaps due to missing executable.\nDo you want to remove the uninstall entry from the registry?"
+      STRING_NO_APP_MATCH, "uninstaller: The application with GUID '%1' was not found\n"
+      STRING_PARAMETER_REQUIRED, "uninstaller: The option '--remove' must be followed by an application GUID\n"
+      STRING_INVALID_OPTION, "uninstaller: Invalid option [%1]\n"
+-     STRING_HEADER, "Wine Application Uninstaller\n\n\
+-\Uninstall applications from the current Wine prefix.\n\n"
++     STRING_HEADER, "Add or Remove Programs\n\n\
++\Uninstall applications from this Windows environment.\n\n"
+      STRING_USAGE, "Usage:\n\
+ \  uninstaller [options]\n\n\
+ \Options:\n\
+ \  --help\t    Display this information.\n\
+-\  --list\t    List all applications installed in this Wine prefix.\n\
++\  --list\t    List all applications installed in this Windows environment.\n\
+ \  --remove {GUID}   Uninstall the specified application.\n\
+ \t\t    Use '--list' to determine the application GUID.\n\
+ \  [no option]       Launch the graphical version of this program.\n\n"
+--- a/programs/wineboot/wineboot.rc	2026-11-03 11:45:19
++++ b/programs/wineboot/wineboot.rc	2026-11-03 11:45:39
+@@ -38,11 +38,11 @@
+ 
+ IDD_WAITDLG DIALOG 0, 0, 200, 50
+ STYLE DS_MODALFRAME | DS_NOIDLEMSG | DS_CENTER | WS_POPUP | WS_DISABLED
+-CAPTION "Wine"
++CAPTION "VMMate"
+ FONT 8, "MS Shell Dlg"
+ BEGIN
+     ICON "", IDC_WAITICON, 3, 3, 32, 32
+-    LTEXT "The Wine configuration in %s is being updated, please wait...",
++    LTEXT "VMMate is updating its Windows setup in %s, please wait...",
+           IDC_WAITTEXT, 40, 5, 150, 40, SS_NOPREFIX | SS_EDITCONTROL
+ END
+ 
+--- a/programs/winefile/winefile.rc
++++ b/programs/winefile/winefile.rc
+@@ -80,7 +80,7 @@
+ 
+     POPUP "&Help"  {
+         MENUITEM "&Contents\tF1",               ID_HELP
+-        MENUITEM "&About Wine File Manager",    ID_ABOUT
++        MENUITEM "&About File Manager",    ID_ABOUT
+     }
+ }
+ 
+@@ -92,7 +92,7 @@
+ 
+ STRINGTABLE
+ {
+-    IDS_WINEFILE            "Wine File Manager"
++    IDS_WINEFILE            "File Manager"
+     IDS_ERROR               "Error"
+     IDS_ROOT_FS             "root fs"
+     IDS_DESKTOP             "#msgctxt#display name#Desktop"

@@ -1,0 +1,21 @@
+vmmate engine patch 0096: the 32-bit view of the native user
+address limit. wow64's put_system_basic_information truncated the 64-bit HighestUserAddress to 32 bits, which gives
+Windows' 0xfffeffff only when the 64-bit limit ends in ...fffeffff (x86_64 hosts: 0x7ffffffeffff). On arm64 macOS the
+limit is 0x7ffffdffffff (MACH_VM_MAX_ADDRESS), so RtlGetNativeSystemInformation from a 32-bit process said
+0xfdffffff (ntdll:info i386 info.c:212, ntdll:wow64 wow64.c:2562). Clamp to 0xfffeffff; the WoW64 limits (emulation
+class) are below it and unchanged. Glue.
+
+--- a/dlls/wow64/system.c
++++ b/dlls/wow64/system.c
+@@ -42,7 +42,10 @@
+     info32->MmHighestPhysicalPage        = info->MmHighestPhysicalPage;
+     info32->AllocationGranularity        = info->AllocationGranularity;
+     info32->LowestUserAddress            = PtrToUlong( info->LowestUserAddress );
+-    info32->HighestUserAddress           = PtrToUlong( info->HighestUserAddress );
++    /* VMMate: patch 0096. The 32-bit view of the native (64-bit) limit is the top of 4 GiB, as on
++     * Windows; truncating the 64-bit limit gave that only when it ends in ...fffeffff (x86_64 hosts),
++     * not with arm64 macOS's 0x7ffffdffffff. The WoW64 limits themselves are below it. */
++    info32->HighestUserAddress           = min( (ULONG_PTR)info->HighestUserAddress, 0xfffeffff );
+     info32->ActiveProcessorsAffinityMask = info->ActiveProcessorsAffinityMask;
+     info32->NumberOfProcessors           = info->NumberOfProcessors;
+ }

@@ -1,0 +1,137 @@
+From: vmmate
+Subject: ntdll: NtQueryVirtualMemory and the 4 KiB buffer checks read the Rust VM without virtual_mutex
+
+Rust VM increment (d) reader half (docs/designs/rust-vm.md section 5, "Locking target: reads
+lock-free (seqlock)"). Today every NtQueryVirtualMemory(MemoryBasicInformation) of the own
+process blocks signals (pthread_sigmask, twice) and takes the recursive virtual_mutex, and every
+virtual_check_buffer_for_read/write on a 16 KiB host takes the mutex, so concurrent loaders, GC
+scanners and JITs serialise on it.
+
+- Every hold of virtual_mutex is a writer section of the Rust VM's sequence word
+  (crates/vmmate-ntmem vmseq.rs): mutex_lock/mutex_unlock and
+  server_enter/leave_uninterrupted_section are wrapped once, right after the mutex's declaration,
+  so every existing and future hold in this file (the fault handler's and other nested ones
+  included) is counted. One atomic add per edge, async-signal-safe.
+- fill_basic_memory_info first asks vmm_vm_query_nolock: an answer read between two holds, with no
+  mutex and no signal mask. A hold open at the start (possibly this thread's own, under a signal
+  handler) or one entered during the read sends it to the existing locked path, unchanged.
+  The answer equals the locked answer at that point by construction.
+- vmm_4k_check does the same through vmm_vm_check_access_nolock.
+- VMMATE_RUST_VM_NOLOCK=0: both readers take the mutex again (kill switch; default on).
+  VMMATE_RUST_VM_STATS=1 adds "nolock" and "nolock-locked" counts to the exit line.
+- The fault path keeps the mutex: each of its branches that does work changes protections.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -179,6 +179,44 @@
+ static struct wine_rb_tree views_tree;
+ static pthread_mutex_t virtual_mutex;
+ 
++#ifdef _WIN64
++/* VMMate (patch 0275, docs/designs/opt-launch-vm-seqlock.md): every hold of virtual_mutex is a
++ * writer section of the Rust VM's sequence word (crates/vmmate-ntmem vmseq.rs), so that
++ * NtQueryVirtualMemory and the 4 KiB buffer checks read the map and the page table without the
++ * mutex and without blocking signals, and take the mutex only when a hold overlaps their read.
++ * Both lock forms this file uses on virtual_mutex are wrapped here, ahead of every use, so no
++ * hold (nested ones and the signal handlers' included) goes unseen. VMMATE_RUST_VM_NOLOCK=0
++ * sends the readers back to the mutex; the sections are counted whenever the Rust VM is on. */
++static inline __attribute__((always_inline)) void vmm_vm_mutex_lock( pthread_mutex_t *mutex )
++{
++    mutex_lock( mutex );
++    if (mutex == &virtual_mutex && vmm_vm_mode == VMM_VM_ON) vmm_vm_seq_enter();
++}
++
++static inline __attribute__((always_inline)) void vmm_vm_mutex_unlock( pthread_mutex_t *mutex )
++{
++    if (mutex == &virtual_mutex && vmm_vm_mode == VMM_VM_ON) vmm_vm_seq_leave();
++    mutex_unlock( mutex );
++}
++
++static inline __attribute__((always_inline)) void vmm_vm_enter_section( pthread_mutex_t *mutex, sigset_t *sigset )
++{
++    server_enter_uninterrupted_section( mutex, sigset );
++    if (mutex == &virtual_mutex && vmm_vm_mode == VMM_VM_ON) vmm_vm_seq_enter();
++}
++
++static inline __attribute__((always_inline)) void vmm_vm_leave_section( pthread_mutex_t *mutex, sigset_t *sigset )
++{
++    if (mutex == &virtual_mutex && vmm_vm_mode == VMM_VM_ON) vmm_vm_seq_leave();
++    server_leave_uninterrupted_section( mutex, sigset );
++}
++
++#define mutex_lock( mutex ) vmm_vm_mutex_lock( mutex )
++#define mutex_unlock( mutex ) vmm_vm_mutex_unlock( mutex )
++#define server_enter_uninterrupted_section( mutex, sigset ) vmm_vm_enter_section( mutex, sigset )
++#define server_leave_uninterrupted_section( mutex, sigset ) vmm_vm_leave_section( mutex, sigset )
++#endif
++
+ static const UINT page_shift = 12;
+ static const UINT_PTR page_mask = 0xfff;
+ static const UINT_PTR granularity_mask = 0xffff;
+@@ -200,7 +238,9 @@
+  * and copies consult each page's own protection first (the probes then do the rest) */
+ static BOOL vmm_4k_check( const void *ptr, SIZE_T size, int write )
+ {
+-    BOOL ret;
++    BOOL ret = vmm_vm_check_access_nolock( (size_t)ptr, size, write );  /* patch 0275: no mutex */
++
++    if (ret != -1) return ret;
+     mutex_lock( &virtual_mutex );
+     ret = vmm_vm_check_access( (size_t)ptr, size, write );
+     mutex_unlock( &virtual_mutex );
+@@ -6447,6 +6487,22 @@
+     return NULL;
+ }
+ 
++
++#ifdef _WIN64
++/* the Rust VM's answer (vmm_vm_query, vmm_vm_query_nolock) into the caller's structure */
++static unsigned int vmm_vm_fill_info( unsigned int status, const struct vmm_mbi *m, MEMORY_BASIC_INFORMATION *info )
++{
++    if (status) return status;
++    info->BaseAddress       = (void *)(ULONG_PTR)m->base;
++    info->AllocationBase    = (void *)(ULONG_PTR)m->alloc_base;
++    info->AllocationProtect = m->alloc_prot;
++    info->RegionSize        = m->region_size;
++    info->State             = m->state;
++    info->Protect           = m->protect;
++    info->Type              = m->type;
++    return STATUS_SUCCESS;
++}
++#endif
+ 
+ static unsigned int fill_basic_memory_info( const void *addr, MEMORY_BASIC_INFORMATION *info )
+ {
+@@ -6461,6 +6517,15 @@
+ 
+     /* Find the view containing the address */
+ 
++#ifdef _WIN64
++    if (vmm_vm_mode == VMM_VM_ON)
++    {
++        /* patch 0275: read between two holds of the mutex, without it and without a signal mask */
++        struct vmm_mbi m;
++        unsigned int st = vmm_vm_query_nolock( (size_t)base, (size_t)working_set_limit, &m );
++        if (st != VMM_VM_FALLBACK) return vmm_vm_fill_info( st, &m, info );
++    }
++#endif
+     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+ #ifdef _WIN64
+     if (vmm_vm_mode == VMM_VM_ON)
+@@ -6470,15 +6535,7 @@
+         if (st != VMM_VM_FALLBACK)
+         {
+             server_leave_uninterrupted_section( &virtual_mutex, &sigset );
+-            if (st) return st;
+-            info->BaseAddress       = (void *)(ULONG_PTR)m.base;
+-            info->AllocationBase    = (void *)(ULONG_PTR)m.alloc_base;
+-            info->AllocationProtect = m.alloc_prot;
+-            info->RegionSize        = m.region_size;
+-            info->State             = m.state;
+-            info->Protect           = m.protect;
+-            info->Type              = m.type;
+-            return STATUS_SUCCESS;
++            return vmm_vm_fill_info( st, &m, info );
+         }
+     }
+ #endif

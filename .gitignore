@@ -1,0 +1,17 @@
+# macOS
+.DS_Store
+
+# Archives of spec packs
+*.zip
+# compat-v1's sample archive (scripts/compat-v1-samples.py) is a test input, committed
+!tests/compat/files/v1/sample.zip
+
+# Rust build output
+/target/
+
+
+# Third-party shader test files (their own licenses): local only
+tests/dxbc/obs/
+
+__pycache__/
+*.pyc

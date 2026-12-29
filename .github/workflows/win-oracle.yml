@@ -1,0 +1,135 @@
+# Real-Windows oracle (scripts/win-oracle.py): builds our probes and Wine's conformance tests on Linux,
+# runs them on hosted Windows runners (x64, and Arm64 with x64/x86 under emulation) and uploads one results
+# artifact. It runs only when started by hand (workflow_dispatch: scripts/win-oracle.py run, which calls
+# gh workflow run, or Actions > win-oracle > Run workflow), at the ref chosen there. <sets>: all, e1 (diff-fuzz
+# regress corpora and Wine units), clean (the specification probes marked NEEDS-SOURCE), or probes (the
+# spec probes listed in tests/winoracle/probes.manifest, from docs/specs/probes at probes_ref; not part of all).
+# Bounds: hard time limits per job keep one run under $1 (30 x64 + 45 Arm64 Windows minutes at $0.010, 20 Linux
+# minutes at $0.006: $0.87 at most); no secrets, no caches, read-only token, official actions pinned by commit.
+name: win-oracle
+on:
+  workflow_dispatch:
+    inputs:
+      sets:
+        description: "all (e1 and clean), e1 (experiment 1), clean (specification probes) or probes (the spec probes of tests/winoracle/probes.manifest)"
+        type: choice
+        options: [all, e1, clean, probes]
+        default: clean
+      probes_ref:
+        description: "branch, tag or commit of this repository whose docs/specs/probes the probes set builds (empty: the run's own ref)"
+        type: string
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: win-oracle
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      sets: ${{ steps.sets.outputs.sets }}
+    steps:
+      - id: sets
+        env:
+          SETS: ${{ inputs.sets }}
+        run: |
+          case "$SETS" in all|e1|clean|probes) echo "sets=$SETS" >> "$GITHUB_OUTPUT" ;; *) echo "sets must be all, e1, clean or probes" >&2; exit 1 ;; esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        # llvm-mingw, the repository's pinned Windows toolchain (the stored diff-fuzz cases were made with clang
+        # builds: gcc evaluates the probes' arguments in another order), from GitHub (sha256-pinned); no apt:
+        # the first two runs (11 Nov 2026) lost their build job to runner DNS failures inside apt-get.
+        # bison, flex and make come with the ubuntu-24.04 image.
+        timeout-minutes: 5
+        env:
+          V: "20261006"
+          SHA: 5f9c6ed95b2d4bdb2869a488c5fd5857fbdabcf288a0aa3eb1da43f6a08d8ab4
+        run: |
+          f="llvm-mingw-$V-ucrt-ubuntu-22.04-x86_64"
+          curl -fsSL --retry 3 --max-time 180 -o "$RUNNER_TEMP/lm.tar.xz" "https://github.com/mstorsjo/llvm-mingw/releases/download/$V/$f.tar.xz"
+          echo "$SHA  $RUNNER_TEMP/lm.tar.xz" | sha256sum -c -
+          tar -xf "$RUNNER_TEMP/lm.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$f/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.probes_ref != ''
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.probes_ref }}
+          path: probes-src
+          sparse-checkout: docs/specs/probes
+      - name: Build
+        timeout-minutes: 10
+        env:
+          WO_SETS: ${{ steps.sets.outputs.sets }}
+        run: |
+          if [ -d probes-src ]; then
+            export WO_PROBES_DIR="$PWD/probes-src/docs/specs/probes" WO_PROBES_SOURCE="$(git -C probes-src rev-parse HEAD)"
+          fi
+          scripts/win-oracle-build.sh "$RUNNER_TEMP/wo1/bin" "$RUNNER_TEMP/wo1/wine-src"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wo1-bin
+          path: ${{ runner.temp }}/wo1/bin
+          retention-days: 7
+          if-no-files-found: error
+  windows:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Arm64 runs x86-64 and x86 code under emulation: the same probes take up to 14 times as long there
+          # (run 43214490985), so its job and Run step get more time. probe_seconds is the runner's time budget for
+          # the spec probes, 2 minutes under its Run step: a probe whose limit no longer fits gets an out-of-time record.
+          - label: x64
+            os: windows-2025
+            job_minutes: 30
+            run_minutes: 25
+            probe_seconds: 1380
+          - label: arm64
+            os: windows-11-arm
+            job_minutes: 45
+            run_minutes: 40
+            probe_seconds: 2280
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.job_minutes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/win-oracle-run.ps1
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wo1-bin
+          path: ${{ runner.temp }}/wo1-bin
+      - name: Run
+        # 5 minutes under the job's limit, so a hang still leaves time for the upload below (which runs always)
+        timeout-minutes: ${{ matrix.run_minutes }}
+        shell: pwsh
+        env:
+          SETS: ${{ needs.build.outputs.sets }}
+          LABEL: ${{ matrix.label }}
+          PROBE_SECONDS: ${{ matrix.probe_seconds }}
+        run: ./scripts/win-oracle-run.ps1 -Bin "$env:RUNNER_TEMP\wo1-bin" -Out "$env:RUNNER_TEMP\wo1-results" -Label $env:LABEL -Sets $env:SETS -Budget $env:PROBE_SECONDS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: wo1-results-${{ matrix.label }}
+          path: ${{ runner.temp }}/wo1-results
+          retention-days: 7
+  results:
+    needs: windows
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wo1-results
+          pattern: wo1-results-*
+          retention-days: 7

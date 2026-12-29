@@ -1,0 +1,73 @@
+vmmate patch 0048 (idle-CPU lane): timeBeginPeriod/timeEndPeriod set the
+process's timer resolution.
+
+Wine's kernel32 (which winmm's timeBeginPeriod imports) accepted every period and changed
+nothing. It now counts outstanding requests per period (1-16 ms) and asks ntdll for the finest
+one with NtSetTimerResolution, or drops the request when the last one ends, as Windows' winmm
+does; an unmatched timeEndPeriod returns TIMERR_NOCANDO. Patch 0047 ends AFD poll timeouts on
+that resolution's ticks, so an SDL game or any app that calls timeBeginPeriod(1) keeps exact
+1 ms polls. PE module: install into lib/wine/{x86_64,i386}-windows and base_refresh the bases
+(their system32/syswow64 copies are what processes load). Glue.
+
+--- a/dlls/kernel32/sync.c
++++ b/dlls/kernel32/sync.c
+@@ -835,14 +835,37 @@
+ /******************************************************************************
+  *		timeBeginPeriod (KERNEL32.@)
+  */
++/* VMMate 0048: timeBeginPeriod/timeEndPeriod ask ntdll for the timer resolution, as Windows'
++ * winmm does (NtSetTimerResolution; one request per process: the finest period with an
++ * outstanding timeBeginPeriod). ntdll ends AFD poll timeouts on that resolution's ticks
++ * (patch 0047), 15.625 ms when nothing was asked. Periods above 16 ms ask for nothing finer
++ * than the default. */
++#define PERIOD_SLOTS 16
++static LONG period_count[PERIOD_SLOTS + 1];
++static SRWLOCK period_lock = SRWLOCK_INIT;
++
++static void update_timer_resolution(void)
++{
++    ULONG cur;
++    UINT p;
++
++    for (p = MMSYSTIME_MININTERVAL; p <= PERIOD_SLOTS; p++)
++        if (period_count[p]) break;
++    if (p <= PERIOD_SLOTS) NtSetTimerResolution( p * 10000, TRUE, &cur );
++    else NtSetTimerResolution( 0, FALSE, &cur );
++}
++
+ MMRESULT WINAPI timeBeginPeriod(UINT period)
+ {
+     if (period < MMSYSTIME_MININTERVAL || period > MMSYSTIME_MAXINTERVAL)
+         return TIMERR_NOCANDO;
+ 
+-    if (period > MMSYSTIME_MININTERVAL)
+-        WARN("Stub; we set our timer resolution at minimum\n");
+-
++    if (period <= PERIOD_SLOTS)
++    {
++        AcquireSRWLockExclusive( &period_lock );
++        if (period_count[period]++ == 0) update_timer_resolution();
++        ReleaseSRWLockExclusive( &period_lock );
++    }
+     return 0;
+ }
+ 
+@@ -854,9 +877,15 @@
+     if (period < MMSYSTIME_MININTERVAL || period > MMSYSTIME_MAXINTERVAL)
+         return TIMERR_NOCANDO;
+ 
+-    if (period > MMSYSTIME_MININTERVAL)
+-        WARN("Stub; we set our timer resolution at minimum\n");
+-
++    if (period <= PERIOD_SLOTS)
++    {
++        MMRESULT ret = 0;
++        AcquireSRWLockExclusive( &period_lock );
++        if (!period_count[period]) ret = TIMERR_NOCANDO;
++        else if (--period_count[period] == 0) update_timer_resolution();
++        ReleaseSRWLockExclusive( &period_lock );
++        return ret;
++    }
+     return 0;
+ }
+ 

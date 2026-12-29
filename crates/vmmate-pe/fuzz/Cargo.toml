@@ -1,0 +1,50 @@
+# cargo-fuzz targets for vmmate-pe (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). The controller parses every program a stranger
+# installs with this crate (apps.rs pe_info and pe_ico, fetch.rs, importcheck.rs) and is built
+# panic=abort: any panic, OOM or hang found here ends the controller.
+#   ./run-fuzz.sh --cloud [secs]     Linux: debug assertions (-a), every target, seeds/pe first
+#   ./run-fuzz.sh [secs]             Mac: the release builds in target/aarch64-apple-darwin
+# Targets: pe_walk (Pe::parse and parse_mapped, imports, delay imports, exports and forwarders,
+# relocs, loadcfg, tls, the ARM64X EC view, api-set resolution, the planner with small Limits),
+# pe_resource (icon_ico, icon_ico_at, version_string for the keys the controller reads, then the
+# controller's icon decoder, crates/vmmate/src/apps/icon.rs, included as is).
+# Bodies: ../tests/fuzz_bodies (one copy, shared with tests/seeds.rs, which runs every seed through
+# them with `cargo test` on stable). Seeds: seeds/pe, made by seeds/gen-pe-seeds.sh (mingw + windres).
+# Host-only code: x86_64 and aarch64 hosts, no i686 pass (the controller ships 64-bit only).
+[package]
+name = "vmmate-pe-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-or-later"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-pe = { path = ".." }
+libc = "=0.2.177"
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[test]]
+name = "pe_resource_seeds"
+harness = false
+
+[[bin]]
+name = "pe_walk"
+path = "fuzz_targets/pe_walk.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pe_resource"
+path = "fuzz_targets/pe_resource.rs"
+test = false
+doc = false
+bench = false

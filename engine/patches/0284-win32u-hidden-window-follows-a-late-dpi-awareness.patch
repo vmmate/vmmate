@@ -1,0 +1,138 @@
+VMMate engine patch: a helper window made before the process chose its DPI awareness follows that choice.
+Licence: LGPL-2.1-or-later, as Wine.
+Wine runs a window procedure with the DPI awareness its window was created with. Avalonia (ImageGlass 10) creates its
+message window first, then calls SetProcessDpiAwarenessContext, and does all its work from that window's procedure: it
+ran as not DPI aware, so on a Retina screen GetClientRect gave half the size and the program drew a quarter of its
+window. A top-level window created hidden with size 0x0, while neither the thread nor the process had chosen an
+awareness, now runs its procedure with the process's awareness, until it is shown for the first time. Main windows, child
+windows and every window's own geometry are unchanged. Rust successor: vmmate's own
+user32/win32u code.
+
+diff -ruN a/dlls/win32u/message.c b/dlls/win32u/message.c
+--- a/dlls/win32u/message.c	2026-12-26 09:21:14
++++ b/dlls/win32u/message.c	2026-12-26 09:36:12
+@@ -429,7 +429,7 @@
+     params->lparam = lparam;
+     params->ansi = params->ansi_dst = ansi;
+     params->mapping = WMCHAR_MAP_CALLWINDOWPROC;
+-    params->dpi_context = get_window_dpi_awareness_context( params->hwnd );
++    params->dpi_context = get_winproc_dpi_awareness_context( params->hwnd );
+     get_winproc_params( params, TRUE );
+     return TRUE;
+ }
+@@ -456,7 +456,7 @@
+     params->lparam = lParam;
+     params->ansi = ansi;
+     params->mapping = mapping;
+-    params->dpi_context = get_window_dpi_awareness_context( params->hwnd );
++    params->dpi_context = get_winproc_dpi_awareness_context( params->hwnd );
+     get_winproc_params( params, !is_dialog );
+     return TRUE;
+ }
+diff -ruN a/dlls/win32u/ntuser_private.h b/dlls/win32u/ntuser_private.h
+--- a/dlls/win32u/ntuser_private.h	2026-12-26 09:21:14
++++ b/dlls/win32u/ntuser_private.h	2026-12-26 09:36:12
+@@ -90,6 +90,7 @@
+ #define WIN_NEEDS_SHOW_OWNEDPOPUP 0x0020 /* WM_SHOWWINDOW:SC_SHOW must be sent in the next ShowOwnedPopup call */
+ #define WIN_CHILDREN_MOVED        0x0040 /* children may have moved, ignore stored positions */
+ #define WIN_HAS_IME_WIN           0x0080 /* the window has been registered with imm32 */
++#define WIN_VMM_DEFAULT_DPI       0x0100 /* helper window made before the process chose a DPI awareness */
+ 
+ #define WND_OTHER_PROCESS ((WND *)1)  /* returned by get_win_ptr on unknown window handles */
+ #define WND_DESKTOP       ((WND *)2)  /* returned by get_win_ptr on the desktop window */
+diff -ruN a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+--- a/dlls/win32u/sysparams.c	2026-12-26 09:21:14
++++ b/dlls/win32u/sysparams.c	2026-12-26 09:36:12
+@@ -3235,6 +3235,12 @@
+     return context ? context : NTUSER_DPI_UNAWARE;
+ }
+ 
++/* VMMate: neither the thread nor the process has chosen a DPI awareness yet */
++BOOL is_dpi_awareness_default(void)
++{
++    return !NtUserGetThreadInfo()->dpi_context && !ReadNoFence( &dpi_context );
++}
++
+ DWORD get_process_layout(void)
+ {
+     return process_layout == ~0u ? 0 : process_layout;
+diff -ruN a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
+--- a/dlls/win32u/win32u_private.h	2026-12-26 09:21:14
++++ b/dlls/win32u/win32u_private.h	2026-12-26 09:36:12
+@@ -171,6 +171,7 @@
+ extern UINT get_thread_dpi(void);
+ extern UINT set_thread_dpi_awareness_context( UINT context );
+ extern UINT get_thread_dpi_awareness_context(void);
++extern BOOL is_dpi_awareness_default(void);
+ extern RECT get_virtual_screen_rect( UINT dpi, MONITOR_DPI_TYPE type );
+ extern const char *gpu_device_name( UINT16 vendor, UINT16 device, const char *name );
+ extern BOOL is_exiting_thread( DWORD tid );
+@@ -270,6 +271,7 @@
+ extern HWND get_parent( HWND hwnd );
+ extern HWND get_hwnd_message_parent(void);
+ extern UINT get_window_dpi_awareness_context( HWND hwnd );
++extern UINT get_winproc_dpi_awareness_context( HWND hwnd );
+ extern MINMAXINFO get_min_max_info( HWND hwnd );
+ extern HWND get_window_relative( HWND hwnd, UINT rel );
+ extern DWORD get_window_thread( HWND hwnd, DWORD *process );
+diff -ruN a/dlls/win32u/window.c b/dlls/win32u/window.c
+--- a/dlls/win32u/window.c	2026-12-26 09:21:14
++++ b/dlls/win32u/window.c	2026-12-26 09:36:12
+@@ -1141,6 +1141,24 @@
+     return ctx;
+ }
+ 
++/* VMMate: the DPI awareness a window procedure runs with. A helper window (created hidden with no size, never
++ * shown) made before the process chose its awareness follows that choice: Avalonia runs all its work in the
++ * procedure of such a message window. */
++UINT get_winproc_dpi_awareness_context( HWND hwnd )
++{
++    UINT process, ctx = get_window_dpi_awareness_context( hwnd );
++    BOOL follow;
++    WND *win;
++
++    if (ctx != NTUSER_DPI_UNAWARE) return ctx;
++    process = NtUserGetProcessDpiAwarenessContext( GetCurrentProcess() );
++    if (process == NTUSER_DPI_UNAWARE) return ctx;
++    if (!(win = get_win_ptr( hwnd )) || win == WND_OTHER_PROCESS || win == WND_DESKTOP) return ctx;
++    follow = !!(win->flags & WIN_VMM_DEFAULT_DPI);
++    release_win_ptr( win );
++    return follow ? process : ctx;
++}
++
+ /* see GetDpiForWindow */
+ UINT get_dpi_for_window( HWND hwnd )
+ {
+@@ -1375,6 +1393,7 @@
+         {
+             style.styleOld = reply->old_info;
+             win->dwStyle = style.styleNew;
++            if (win->dwStyle & WS_VISIBLE) win->flags &= ~WIN_VMM_DEFAULT_DPI;
+         }
+     }
+     SERVER_END_REQ;
+@@ -1577,6 +1596,7 @@
+             {
+             case GWL_STYLE:
+                 win->dwStyle = newval;
++                if (win->dwStyle & WS_VISIBLE) win->flags &= ~WIN_VMM_DEFAULT_DPI;
+                 win->dwExStyle = fix_exstyle(win->dwStyle, win->dwExStyle);
+                 retval = reply->old_info;
+                 break;
+@@ -2386,6 +2406,7 @@
+         if ((ret = !wine_server_call( req )))
+         {
+             win->dwStyle      = reply->new_style;
++            if (win->dwStyle & WS_VISIBLE) win->flags &= ~WIN_VMM_DEFAULT_DPI;
+             win->dwExStyle    = reply->new_ex_style;
+             win->rects        = *new_rects;
+             if ((win->surface = new_surface)) window_surface_add_ref( win->surface );
+@@ -5964,6 +5985,8 @@
+     win->min_pos.x = win->min_pos.y = -1;
+     win->max_pos.x = win->max_pos.y = -1;
+     SetRect( &win->normal_rect, cs.x, cs.y, cs.x + cs.cx, cs.y + cs.cy );
++    if (!cs.cx && !cs.cy && !(cs.style & (WS_VISIBLE | WS_CHILD)) && is_dpi_awareness_default())
++        win->flags |= WIN_VMM_DEFAULT_DPI;
+ 
+     if (win->dwStyle & WS_SYSMENU) NtUserSetSystemMenu( hwnd, 0 );
+ 

@@ -1,0 +1,85 @@
+# cargo-fuzz targets for vmmate-gdi (outside the workspace: cargo fuzz needs nightly and
+# libfuzzer-sys, which the product build never uses). The primitives run inside win32u.so with
+# panic=abort, so any panic, out-of-bounds access or write outside the clip found here ends the
+# user's app. Bodies live in ../tests/fuzz_bodies (shared with tests/fuzz_regress.rs, which runs
+# every seed and every kept crash under cargo test).
+#   cd crates/vmmate-gdi/fuzz && ./run-fuzz.sh 600      (x86_64 Linux, -a: debug assertions + ASan)
+# Seeds: fuzz/seeds/<target>/ (gen-seeds.py); crashing inputs become ../tests/fuzz_regress/<target>/.
+[package]
+name = "vmmate-gdi-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "LGPL-2.1-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-gdi = { path = ".." }
+
+[workspace]
+
+[[bin]]
+name = "fill"
+path = "fuzz_targets/fill.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "blit"
+path = "fuzz_targets/blit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "blend"
+path = "fuzz_targets/blend.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "glyph"
+path = "fuzz_targets/glyph.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "convert"
+path = "fuzz_targets/convert.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stretch"
+path = "fuzz_targets/stretch.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "halftone"
+path = "fuzz_targets/halftone.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "objtab"
+path = "fuzz_targets/objtab.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "objstate"
+path = "fuzz_targets/objstate.rs"
+test = false
+doc = false
+bench = false

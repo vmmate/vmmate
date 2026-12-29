@@ -1,0 +1,104 @@
+From: vmmate
+Subject: ntdll: MEM_RESET and MEM_RESET_UNDO through vmmate-ntmem (MADV_FREE_REUSABLE on macOS)
+
+Routing glue only: the host side is vmmate-ntmem vmreset.rs (vmm_vm_reset, vmm_vm_reset_undo).
+Darwin's MADV_DONTNEED only deactivates: reset pages stay dirty and counted in phys_footprint, and
+under pressure the compressor compresses their garbage. On private allocations (is_view_valloc) MEM_RESET
+(and DiscardVirtualMemory, which kernelbase routes to it) now goes to vmm_vm_reset, which uses
+MADV_FREE_REUSABLE on the host pages the range covers whole and falls back to MADV_DONTNEED; sections and
+file views keep MADV_DONTNEED.
+
+MEM_RESET_UNDO (Windows 8+) was rejected with STATUS_INVALID_PARAMETER. virtual.c now accepts it (no
+other flag, an address, a view) and returns vmm_vm_reset_undo's answer: STATUS_SUCCESS only when every
+host page is present and still reusable or dirty per mach_vm_page_range_query before MADV_FREE_REUSE,
+otherwise STATUS_CONFLICTING_ADDRESSES, Windows' "some data may be zeroed".
+kernel32:virtual covers the write-after-reset, undo and invalid-flag cases; vmreset.rs has unit tests on
+a real mapping.
+--- a/dlls/kernel32/tests/virtual.c
++++ b/dlls/kernel32/tests/virtual.c
+@@ -416,6 +416,33 @@
+     ok(info.State == MEM_COMMIT, "%lx != MEM_COMMIT\n", info.State);
+     ok(info.Protect == PAGE_READWRITE, "%lx != PAGE_READWRITE\n", info.Protect);
+ 
++    /* a write after MEM_RESET keeps the data, and MEM_RESET_UNDO then reports it intact (a whole 64 KiB
++     * allocation, so the reset reaches whole host pages on 16 KiB hosts too) */
++    {
++        char *big = VirtualAlloc( NULL, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE );
++        ok( big != NULL, "VirtualAlloc failed err %lu\n", GetLastError() );
++        memset( big, 0x55, 0x10000 );
++        addr2 = VirtualAlloc( big, 0x10000, MEM_RESET, PAGE_NOACCESS );
++        ok( addr2 == big, "MEM_RESET failed err %lu\n", GetLastError() );
++        memset( big, 0x66, 0x10000 );
++        SetLastError( 0xdeadbeef );
++        addr2 = VirtualAlloc( big, 0x10000, MEM_RESET_UNDO, PAGE_NOACCESS );
++        ok( addr2 == big || broken(!addr2 && GetLastError() == ERROR_INVALID_PARAMETER) /* before win8 */,
++            "MEM_RESET_UNDO failed err %lu\n", GetLastError() );
++        ok( *(DWORD *)big == 0x66666666 && *(DWORD *)(big + 0xfffc) == 0x66666666, "wrong data %lx %lx\n",
++            *(DWORD *)big, *(DWORD *)(big + 0xfffc) );
++        VirtualFree( big, 0, MEM_RELEASE );
++    }
++    SetLastError( 0xdeadbeef );
++    addr2 = VirtualAlloc( addr1, 0x1000, MEM_RESET_UNDO | MEM_COMMIT, PAGE_READWRITE );
++    ok( !addr2, "MEM_RESET_UNDO | MEM_COMMIT succeeded\n" );
++    ok( GetLastError() == ERROR_INVALID_PARAMETER, "wrong error %lu\n", GetLastError() );
++    SetLastError( 0xdeadbeef );
++    addr2 = VirtualAlloc( NULL, 0x1000, MEM_RESET_UNDO, PAGE_READWRITE );
++    ok( !addr2, "MEM_RESET_UNDO without an address succeeded\n" );
++    ok( GetLastError() == ERROR_INVALID_PARAMETER || GetLastError() == ERROR_INVALID_ADDRESS,
++        "wrong error %lu\n", GetLastError() );
++
+     addr2 = VirtualAlloc( (char *)addr1 + 0x1000, 0x1000, MEM_RESET, PAGE_NOACCESS );
+     ok( (char *)addr2 == (char *)addr1 + 0x1000, "VirtualAlloc failed\n" );
+ 
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -6572,8 +6572,10 @@
+ 
+     /* Compute the alloc type flags */
+ 
+-    if (!(type & (MEM_COMMIT | MEM_RESERVE | MEM_RESET))
+-        || (type & MEM_REPLACE_PLACEHOLDER && !(type & MEM_RESERVE)))
++    if (!(type & (MEM_COMMIT | MEM_RESERVE | MEM_RESET | MEM_RESET_UNDO))
++        || (type & MEM_REPLACE_PLACEHOLDER && !(type & MEM_RESERVE))
++        /* VMMate OPT-PLAT-SYS: MEM_RESET_UNDO takes no other flag and an address */
++        || (type & MEM_RESET_UNDO && (type != MEM_RESET_UNDO || !base)))
+     {
+         WARN("called with wrong alloc type flags (%08x) !\n", type);
+         return STATUS_INVALID_PARAMETER;
+@@ -6612,9 +6614,15 @@
+         if (!(view = find_view( base, size ))) status = STATUS_NOT_MAPPED_VIEW;
+         else
+         {
+-            madvise( base, size, MADV_DONTNEED );
++            /* VMMate OPT-PLAT-SYS: MADV_FREE_REUSABLE on private views (vmmate-ntmem vmreset.rs) */
++            vmm_vm_reset( (size_t)base, size, is_view_valloc( view ), host_page_mask + 1 );
+             VMM_HOST_CHANGED( base, size, VMM_HOST_CONTENTS );  /* VMMate emu-12 */
+         }
++    }
++    else if (type & MEM_RESET_UNDO)
++    {
++        if (!(view = find_view( base, size ))) status = STATUS_NOT_MAPPED_VIEW;
++        else status = vmm_vm_reset_undo( (size_t)base, size, is_view_valloc( view ), host_page_mask + 1 );
+     }
+     else  /* commit the pages */
+     {
+@@ -6668,7 +6676,8 @@
+ NTSTATUS WINAPI NtAllocateVirtualMemory( HANDLE process, PVOID *ret, ULONG_PTR zero_bits,
+                                          SIZE_T *size_ptr, ULONG type, ULONG protect )
+ {
+-    static const ULONG type_mask = MEM_COMMIT | MEM_RESERVE | MEM_TOP_DOWN | MEM_WRITE_WATCH | MEM_RESET;
++    static const ULONG type_mask = MEM_COMMIT | MEM_RESERVE | MEM_TOP_DOWN | MEM_WRITE_WATCH | MEM_RESET
++                                   | MEM_RESET_UNDO;  /* VMMate OPT-PLAT-SYS */
+     ULONG_PTR limit;
+ 
+     TRACE("%p %p %08lx %x %08x\n", process, *ret, *size_ptr, type, protect );
+@@ -6808,7 +6817,8 @@
+                                            ULONG count )
+ {
+     static const ULONG type_mask = MEM_COMMIT | MEM_RESERVE | MEM_TOP_DOWN | MEM_WRITE_WATCH
+-                                   | MEM_RESET | MEM_RESERVE_PLACEHOLDER | MEM_REPLACE_PLACEHOLDER;
++                                   | MEM_RESET | MEM_RESERVE_PLACEHOLDER | MEM_REPLACE_PLACEHOLDER
++                                   | MEM_RESET_UNDO;  /* VMMate OPT-PLAT-SYS */
+     ULONG_PTR limit_low = 0;
+     ULONG_PTR limit_high = 0;
+     ULONG_PTR align = 0;

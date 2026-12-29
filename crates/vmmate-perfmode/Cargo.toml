@@ -1,0 +1,18 @@
+[package]
+name = "vmmate-perfmode"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "Performance mode's switches (VMMATE_PERFMODE, its frame generator and render scale) and the display mode a performance-mode session renders at; shared by the controller, the GPU crates and the LGPL desktop process"
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "own-shared"
+evidence = "No Wine code; it imports nothing. Split out of vmmate-upscale's profile.rs (LIC3 review H1, 2026-11-11) so that the LGPL vmmate-desktop links only this and vmmate-upscale and vmmate-gpucmd stay own. Linked by vmmate-desktop (engine) and by vmmate-upscale (own, GPL-3.0-or-later, which re-exports it) and its users."

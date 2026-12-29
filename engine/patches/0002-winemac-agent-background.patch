@@ -1,0 +1,26 @@
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -294,6 +294,15 @@
+ 
+     - (void) transformProcessToForeground:(BOOL)activateIfTransformed
+     {
++        /* VMMate: agent runs (VMMATE_AGENT=1) show their windows but never get a Dock
++           icon or take focus from the person using the Mac. */
++        if (getenv("VMMATE_AGENT"))
++        {
++            if ([NSApp activationPolicy] != NSApplicationActivationPolicyAccessory)
++                [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
++            return;
++        }
++
+         if ([NSApp activationPolicy] != NSApplicationActivationPolicyRegular)
+         {
+             NSMenu* mainMenu;
+@@ -2178,6 +2187,7 @@
+         NSDictionary *userInfo;
+ 
+         if ([NSApp isActive]) return;  /* Nothing to do. */
++        if (getenv("VMMATE_AGENT")) return;  /* VMMate: never steal focus. */
+ 
+         if (!ignore ||
+             ![NSApplication instancesRespondToSelector:@selector(yieldActivationToApplication:)])

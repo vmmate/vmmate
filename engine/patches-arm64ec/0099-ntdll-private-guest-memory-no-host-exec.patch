@@ -1,0 +1,59 @@
+From: vmmate
+Subject: ntdll: private memory of an emulated process never gets host execute rights (VPROT_VMM_GUEST)
+
+With 4 KiB pages, macOS keeps only one of two neighbouring pages of the same 16 KiB physical page mapped
+when their host execute rights differ or were changed separately (one read and execute, the other made
+writable and written). Every access to one page then unmaps the other, and a load across their border
+never finishes: the thread faults forever inside the kernel, without a signal. Firefox's main thread
+stopped this way at 100 % CPU while the emulator read an instruction across such a border. An ordinary
+load of the program hangs the same way (tests/engine/x86_page_border.c, x64 and i386).
+
+Guest code runs through the x86 emulator, which reads it, so its host pages need no execute rights.
+patches-arm64/0021 already leaves them out for i386 and AMD64 images and for section views of emulated
+processes; this adds private memory (NtAllocateVirtualMemory). Guest protections are unchanged. Memory
+allocated as ARM64EC code (MEM_EXTENDED_PARAMETER_EC_CODE) runs natively and keeps them, also when the
+view was reserved without the attribute (tests/engine/arm64ec_private_code.c).
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -184,7 +184,8 @@
+  * translates it from readable pages, so the host pages never get PROT_EXEC (guest execute rights
+  * stay in the page protection bytes, which NtQueryVirtualMemory and the emulator's checks read).
+  * Set for i386/AMD64 (non-hybrid) images, and for views of non-image sections mapped into an
+- * emulated (x86-64 or WoW64) process. crates/vmmate-ntmem mirrors the rule (vmm_vm_host_prot). */
++ * emulated (x86-64 or WoW64) process. Private memory of an emulated process has it too, except
++ * memory allocated as ARM64EC code. crates/vmmate-ntmem mirrors the rule (vmm_vm_host_prot). */
+ #define VPROT_VMM_GUEST        0x1000
+ 
+ /* Conversion from VPROT_* to Win32 flags */
+@@ -6937,6 +6938,13 @@
+             if (type & MEM_WRITE_WATCH) vprot |= VPROT_WRITEWATCH;
+             if (type & MEM_RESERVE_PLACEHOLDER) vprot |= VPROT_PLACEHOLDER | VPROT_FREE_PLACEHOLDER;
+             if (protect & PAGE_NOCACHE) vprot |= SEC_NOCACHE;
++#if defined(__APPLE__) && defined(__aarch64__)
++            /* vmmate: guest code in an emulated process never executes from host pages; keeping
++             * PROT_EXEC off avoids neighboring 4 KiB pages of one 16 KiB physical page differing
++             * in host execute rights, which makes macOS drop one mapping and fault across it. */
++            if (vmm_emulated_process() && !(attributes & MEM_EXTENDED_PARAMETER_EC_CODE))
++                vprot |= VPROT_VMM_GUEST;
++#endif
+ 
+             if (vprot & VPROT_WRITECOPY) status = STATUS_INVALID_PAGE_PROTECTION;
+             else if (is_dos_memory) status = allocate_dos_memory( &view, vprot );
+@@ -6990,6 +6998,16 @@
+ 
+     if (!status && (attributes & MEM_EXTENDED_PARAMETER_EC_CODE))
+     {
++#if defined(__APPLE__) && defined(__aarch64__)
++        if (is_view_valloc( view ) && (view->protect & VPROT_VMM_GUEST))
++        {
++            view->protect &= ~VPROT_VMM_GUEST;
++#ifdef _WIN64
++            if (vmm_vm_mode) vmm_vm_view_set_prot( (size_t)view->base, view->protect );
++#endif
++            mprotect_range( view->base, view->size, 0, 0 );
++        }
++#endif
+         commit_arm64ec_map( view );
+         set_arm64ec_range( base, size );
+     }

@@ -1,0 +1,28 @@
+# cargo-fuzz target for vmmate-vkrec (outside the workspace: cargo fuzz needs nightly and libfuzzer-sys,
+# which the product build never uses). Run with debug assertions on:
+#   cd crates/vmmate-vkrec/fuzz && cargo +nightly fuzz run -a replay -- -max_total_time=600
+# replay: the unix side's walk over up to four chunks whose used fields, record headers and links (cycles
+# included) come from the input; checks every call lands inside its chunk's used bytes with room for the
+# command's params, and that the walk ends.
+[package]
+name = "vmmate-vkrec-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "LGPL-2.1-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-vkrec = { path = ".." }
+
+[workspace]
+
+[[bin]]
+name = "replay"
+path = "fuzz_targets/replay.rs"
+test = false
+doc = false
+bench = false

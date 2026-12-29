@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The controller (vmmate.app/Contents/MacOS/vmmate), signed by scripts/package.sh with the
+     Developer ID and the hardened runtime (docs/designs/packaging.md).
+     - allow-dyld-environment-variables: the controller is also the environment host and the
+       sandbox self-test's probe program; under the hardened runtime DIRHELPER_USER_DIR_SUFFIX
+       (the per-environment Metal cache, policy.rs) is ignored without it, and the self-test
+       fails "control: Metal cache: Darwin user cache dir points at it". -->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.allow-dyld-environment-variables</key>
+	<true/>
+</dict>
+</plist>

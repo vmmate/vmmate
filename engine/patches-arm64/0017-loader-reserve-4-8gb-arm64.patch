@@ -1,0 +1,72 @@
+From: vmmate lane A (arm64 Wine phase 8)
+Subject: loader, ntdll: reserve 4-8 GB on arm64 macOS so x86-64 executables load at their base
+
+On arm64 macOS, dyld, system frameworks and malloc place memory bottom-up just above the 4 GB
+__PAGEZERO, i.e. where x86-64 executables load (0x140000000). On the native engine about half of
+the launches of an x64 test program were relocated (bases 0x100d30000, 0x104c30000, ...: Wine's
+loader found the preferred range already mapped). Chromium's sandbox broker writes variables into
+its suspended child at the parent's image offsets; with parent and child at different bases the
+write lands in free memory and every sandboxed child fails with SBOX_ERROR_CANNOT_WRITE_VARIABLE_VALUE
+(error_code=57: VSCodium, other Electron apps). The x86_64 loader already keeps the low 8 GB free
+with a zero-fill section; do the same on arm64 for the 4 GB after the loader's own segments
+(0x10000c000-0x1ff00c000), published as wine_main_preload_info so ntdll treats it as reserved
+Windows address space. ntdll's mmap_init still reserves the low 4 GB under the low layout (it used
+to return early whenever a preload area existed). x64 test: 8 of 8 launches at 0x140000000
+(4 of 8 before).
+
+--- a/loader/main.c
++++ b/loader/main.c
+@@ -119,6 +119,33 @@
+     }
+ }
+ 
++#elif defined(__APPLE__) && defined(__aarch64__)
++
++/* VMMate: on arm64 macOS, dyld, system frameworks and malloc place their memory bottom-up just
++ * above the 4 GB __PAGEZERO, where x86-64 executables want to load (0x140000000) and where 64-bit
++ * Windows programs expect their low allocations. Reserve 4 GB - 16 MB after the loader's own
++ * segments with a zero-fill section, as the x86_64 loader does for its low 8 GB, so nothing of
++ * the host's lands there before ntdll takes it over as reserved Windows address space. */
++__asm__(".zerofill WINE_RESERVE,WINE_RESERVE");
++static char __wine_reserve[0x0ff000000] __attribute__((section("WINE_RESERVE, WINE_RESERVE")));
++
++static const struct wine_preload_info preload_info[] =
++{
++    { __wine_reserve, sizeof(__wine_reserve) },
++    { 0, 0 }
++};
++
++const __attribute((visibility("default"))) struct wine_preload_info *wine_main_preload_info = preload_info;
++
++static void init_reserved_areas(void)
++{
++    int i;
++
++    for (i = 0; wine_main_preload_info[i].size != 0; i++)
++        mmap( wine_main_preload_info[i].addr, wine_main_preload_info[i].size, PROT_NONE,
++              MAP_FIXED | MAP_NORESERVE | MAP_PRIVATE | MAP_ANON, -1, 0 );
++}
++
+ #else
+ 
+ /* the preloader will set this variable */
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -796,8 +796,8 @@
+ 
+ #else
+ 
+-    if (preload_info) return;
+ #if defined(__APPLE__) && defined(__aarch64__)
++    /* VMMate: the arm64 loader's preload area (4-8 GB) does not replace the low 4 GB below */
+     /* VMMate: nothing below 4 GB can be mapped (hard __PAGEZERO) and nothing above
+      * MACH_VM_MAX_ADDRESS exists: no low or top reservations on arm64 macOS, unless the
+      * entitled loader gives the process its low 4 GB (the low layout). */
+@@ -808,6 +808,7 @@
+     reserve_area( (void *)0x000000010000, (void *)0x000100000000 );
+     return;
+ #endif
++    if (preload_info) return;
+     /* if we don't have a preloader, try to reserve the space now */
+     reserve_area( (void *)0x000000010000, (void *)0x000068000000 );
+     reserve_area( (void *)0x00007f000000, (void *)0x00007fff0000 );

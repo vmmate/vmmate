@@ -1,0 +1,57 @@
+vmmate patch 0036 (VFS phase 1, docs/perf/hotspots.md row 2): the server's canonical name of a
+file it opens comes from the open descriptor (fcntl F_GETPATH, one system call) instead of
+realpath() of the name (one getattrlist per path element plus a readlink per symlink: 42 of the
+96 server system calls per file when 7-Zip extracts, ~10 per open everywhere). Same spelling as
+realpath() (on-disk case and Unicode normalization, symlinks resolved; checked on APFS, HFS+,
+FAT32, exFAT, fresh mounts); files with several hard links and names under /System/Volumes/
+(where F_GETPATH gives the firmlinked /Users form) keep realpath(). VMMATE_VFS=0 in the
+server's environment keeps realpath() everywhere (A/B, engine probe `vfs`).
+Bridge; Rust destination: VMMate's native file service.
+
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -1914,6 +1914,35 @@
+     name->len = fd->nt_namelen;
+ }
+ 
++/* VMMate patch 0036: the canonical name of a file just opened, from the open descriptor
++ * (fcntl F_GETPATH: one system call) instead of realpath() of the name (one getattrlist per
++ * path component plus a readlink per symlink: ~11 calls, 40 % of the server's system calls when
++ * 7-Zip extracts). Both give the on-disk spelling (case, Unicode normalization) with symlinks
++ * resolved (checked on APFS, case-sensitive APFS, HFS+, FAT32 and exFAT, fresh mounts); a file
++ * with several hard links keeps realpath() so the name used to open it is the one kept, and so
++ * does a name under /System/Volumes/ (F_GETPATH gives the firmlinked /Users/... form there, where
++ * realpath() keeps the data volume's path).
++ * VMMATE_VFS=0 in the server's environment keeps realpath() (A/B, probes).
++ * Bridge; Rust destination: VMMate's native file service (docs/perf/hotspots.md row 2). */
++static char *vmm_fd_realpath( int unix_fd, const struct stat *st, const char *path )
++{
++#ifdef F_GETPATH
++    static int enabled = -1;
++    char buf[MAXPATHLEN];
++
++    if (enabled == -1)
++    {
++        const char *env = getenv( "VMMATE_VFS" );
++        enabled = !(env && env[0] == '0');
++    }
++    if (enabled && (S_ISDIR( st->st_mode ) || st->st_nlink == 1) &&
++        strncmp( path, "/System/Volumes/", 16 ) &&
++        fcntl( unix_fd, F_GETPATH, buf ) != -1 && buf[0] == '/')
++        return strdup( buf );
++#endif
++    return realpath( path, NULL );
++}
++
+ /* open() wrapper that returns a struct fd with no fd user set */
+ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_name,
+                     int flags, mode_t *mode, unsigned int access,
+@@ -2015,7 +2044,7 @@
+ 
+         if ((path = dup_fd_name( root, name )))
+         {
+-            fd->unix_name = realpath( path, NULL );
++            fd->unix_name = vmm_fd_realpath( fd->unix_fd, &st, path );
+             free( path );
+         }
+ 

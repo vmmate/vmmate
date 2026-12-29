@@ -1,0 +1,775 @@
+vmmate engine patch arm64ec/0096 (LGPL-2.1-or-later, like the files it changes):
+ntdll: Support ARM64 function table entries that share unwind data.
+
+An entry with flag 3 has no unwind data of its own, it refers to another
+entry of the same table. The function keeps its own start address, its
+length and unwind data come from the other entry. Only one reference is
+followed; if it's invalid, the function is handled as if it had no unwind
+data.
+
+The lookup now finds the last function that starts at or before the
+address and checks the length afterwards, because a function that shares
+the data of a longer one appears to overlap the following ones.
+
+RtlIsEcCode() returns FALSE for addresses above the highest user address
+without reading the code bitmap, and ARM64EC unwinding stops at the
+current context if the caller address is zero or above that limit.
+
+Written from a description of the needed behaviour and these public sources:
+- https://learn.microsoft.com/en-us/cpp/build/arm64-exception-handling
+- Wine 11.0 and 12.0-rc3 (LGPL-2.1-or-later), the base of the changed code
+  and tests: https://gitlab.winehq.org/wine/wine
+- .NET runtime (MIT), consulted for the meaning of flag 3:
+  https://github.com/dotnet/runtime/blob/main/src/coreclr/unwinder/arm64/unwinder.cpp
+  https://github.com/dotnet/runtime/blob/main/src/coreclr/vm/codeman.cpp
+  https://github.com/dotnet/runtime/blob/main/src/coreclr/inc/clrnt.h
+- LLVM (Apache-2.0 WITH LLVM-exception), consulted:
+  https://github.com/llvm/llvm-project/blob/main/llvm/tools/llvm-readobj/ARMWinEHPrinter.cpp
+
+
+ntdll: Unwind ARM64 functions with a shared entry as part of the target's body.
+
+An address in a function whose entry has flag 3 is now never considered to
+be in a prologue or an epilogue. The lookup still uses the function's own
+start address.
+
+The documentation says that the unwinder "treats the jump island as part
+of the body of the function or function fragment described by that record":
+https://learn.microsoft.com/en-us/cpp/build/arm64-exception-handling#pdata-record-links
+
+
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -316,6 +316,15 @@ static inline BOOL is_valid_arm64ec_frame( ULONG_PTR frame )
+             frame <= get_arm64ec_cpu_area()->EmulatorStackBase);
+ }
+ 
++/* highest address that a 64-bit process can use, EcCodeBitMap doesn't extend past it */
++#define HIGHEST_USER_ADDRESS ((ULONG_PTR)0x7ffffffeffff)
++
++/* check for a caller address that unwinding can continue from */
++static inline BOOL is_valid_caller( ULONG_PTR pc )
++{
++    return pc && pc <= HIGHEST_USER_ADDRESS;
++}
++
+ static inline BOOL enter_syscall_callback(void)
+ {
+     if (get_arm64ec_cpu_area()->InSyscallCallback) return FALSE;
+@@ -1632,6 +1641,11 @@ NTSTATUS call_seh_handlers( EXCEPTION_RECORD *rec, CONTEXT *orig_context )
+         }
+ 
+         if (context.Sp == (ULONG64)NtCurrentTeb()->Tib.StackBase) break;
++        if (!is_valid_caller( context.Pc ))
++        {
++            WARN( "invalid caller %I64x for pc %I64x\n", context.Pc, dispatch.ControlPc );
++            break;
++        }
+     }
+     return STATUS_UNHANDLED_EXCEPTION;
+ }
+@@ -1827,18 +1841,23 @@ BOOLEAN WINAPI RtlIsEcCode( ULONG_PTR ptr )
+ {
+     const UINT64 *map = (const UINT64 *)NtCurrentTeb()->Peb->EcCodeBitMap;
+     ULONG_PTR page = ptr / page_size;
++
++    if (ptr > HIGHEST_USER_ADDRESS) return FALSE;
+     return (map[page / 64] >> (page & 63)) & 1;
+ }
+ 
+ 
+-/* unwind context by one call frame */
++/* unwind context by one call frame, it is left unchanged if there is no valid caller */
+ static void unwind_one_frame( CONTEXT *context )
+ {
+     void *data;
++    CONTEXT caller = *context;
+     ULONG_PTR base, frame, pc = context->Rip - 4;
+     RUNTIME_FUNCTION *func = RtlLookupFunctionEntry( pc, &base, NULL );
+ 
+-    RtlVirtualUnwind( UNW_FLAG_NHANDLER, base, pc, func, context, &data, &frame, NULL );
++    RtlVirtualUnwind( UNW_FLAG_NHANDLER, base, pc, func, &caller, &data, &frame, NULL );
++    if (is_valid_caller( caller.Rip )) *context = caller;
++    else WARN( "invalid caller %I64x for pc %Ix\n", caller.Rip, pc );
+ }
+ 
+ /* capture context information; helper for RtlCaptureContext */
+@@ -2227,6 +2246,11 @@ void WINAPI RtlUnwindEx( PVOID end_frame, PVOID target_ip, EXCEPTION_RECORD *rec
+             if (!RtlIsEcCode( dispatch.ControlPc )) break;
+             /* we just crossed into x64 code, unwind one more frame */
+         }
++        if (!is_valid_caller( new_context.Pc ))
++        {
++            WARN( "invalid caller %I64x for pc %I64x\n", new_context.Pc, dispatch.ControlPc );
++            break;
++        }
+         copy_unwound_context( context, &new_context );
+     }
+ 
+@@ -2322,7 +2346,7 @@ ULONG WINAPI RtlWalkFrameChain( void **buffer, ULONG count, ULONG flags )
+         if (RtlVirtualUnwind2( UNW_FLAG_NHANDLER, base, pc, func, &context, NULL,
+                                &data, &frame, NULL, NULL, NULL, &handler, 0 ))
+             break;
+-        if (!context.Rip) break;
++        if (!is_valid_caller( context.Rip )) break;
+         if (!frame || !is_valid_frame( frame )) break;
+         if (context.Rsp == (ULONG_PTR)NtCurrentTeb()->Tib.StackBase) break;
+         if (i >= skip) buffer[num_entries++] = (void *)context.Rip;
+--- a/dlls/ntdll/tests/unwind.c
++++ b/dlls/ntdll/tests/unwind.c
+@@ -46,6 +46,9 @@ static BOOLEAN   (CDECL  *pRtlDeleteFunctionTable)(RUNTIME_FUNCTION*);
+ static DWORD     (WINAPI *pRtlAddGrowableFunctionTable)(void**, RUNTIME_FUNCTION*, DWORD, DWORD, ULONG_PTR, ULONG_PTR);
+ static void      (WINAPI *pRtlGrowFunctionTable)(void*, DWORD);
+ static void      (WINAPI *pRtlDeleteGrowableFunctionTable)(void*);
++#ifdef __x86_64__
++static BOOLEAN   (WINAPI *pRtlIsEcCode)(ULONG_PTR);
++#endif
+ static NTSTATUS  (WINAPI *pRtlVirtualUnwind2)(ULONG,ULONG_PTR,ULONG_PTR,RUNTIME_FUNCTION*,CONTEXT*,BOOLEAN*,void**,ULONG_PTR*,KNONVOLATILE_CONTEXT_POINTERS*,ULONG_PTR*,ULONG_PTR*,PEXCEPTION_ROUTINE*,ULONG);
+ static NTSTATUS  (WINAPI *pNtAllocateVirtualMemoryEx)(HANDLE,PVOID*,SIZE_T*,ULONG,ULONG,MEM_EXTENDED_PARAMETER*,ULONG);
+ 
+@@ -2835,6 +2838,432 @@ static void test_virtual_unwind_arm64(void)
+         call_virtual_unwind_arm64( code_mem, i, &tests[i] );
+ }
+ 
++/* layout of the test image with shared unwind entries */
++#define SHARED_CODE   0x1000
++#define SHARED_XDATA  0x2000
++#define SHARED_TABLE  0x2100
++#define SHARED_CONFIG 0x2200
++#define SHARED_CHPE   0x2400
++#define SHARED_MAP    0x2500
++#define SHARED_RELOC  0x2600
++#define SHARED_THUNK  0x2700
++#define SHARED_SIZE   0x3000
++#define SHARED_COUNT  15
++
++static void add_shared_test_entry( char *base, ULONG *count, ULONG start, ULONG data )
++{
++    ARM64_RUNTIME_FUNCTION *func = (ARM64_RUNTIME_FUNCTION *)(base + SHARED_TABLE) + (*count)++;
++
++    func->BeginAddress = start;
++    func->UnwindData = data;
++}
++
++/* fill the code, the unwind data and the function table */
++static void build_shared_unwind_data( char *base )
++{
++    static const DWORD nop = 0xd503201f;
++    static const DWORD xdata[] =
++    {
++        (0x30 / 4) |    /* function length */
++        (1 << 20)  |    /* X */
++        (1 << 21)  |    /* E */
++        (0 << 22)  |    /* epilog */
++        (1 << 27),      /* codes */
++        0xe40202c8,     /* UWOP_SAVE_REGP(19, 16), UWOP_ALLOC_SMALL(32), UWOP_END */
++        0x200,          /* handler */
++        0x08070605      /* handler data */
++    };
++    /* stp x19, x20, [sp, #-16]! ; ... ; ldp x19, x20, [sp], #16 ; ret */
++    static const DWORD packed   = 1 | (4 << 2) | (2 << 16) | (1 << 23);
++    /* same frame, but without a prologue and epilogue */
++    static const DWORD fragment = 2 | (4 << 2) | (2 << 16) | (1 << 23);
++#define SHARE(index) ((SHARED_TABLE + (index) * sizeof(ARM64_RUNTIME_FUNCTION)) | 3)
++    ULONG i, count = 0;
++
++    for (i = 0; i < 0x1000; i += sizeof(nop)) memcpy( base + SHARED_CODE + i, &nop, sizeof(nop) );
++    memcpy( base + SHARED_XDATA, xdata, sizeof(xdata) );
++
++    /*  0 */ add_shared_test_entry( base, &count, 0x1000, SHARED_XDATA );
++    /*  1 */ add_shared_test_entry( base, &count, 0x1030, SHARE(0) );
++    /*  2 */ add_shared_test_entry( base, &count, 0x1038, SHARE(0) );  /* seems to extend past the next one */
++    /*  3 */ add_shared_test_entry( base, &count, 0x1040, packed );
++    /*  4 */ add_shared_test_entry( base, &count, 0x1070, SHARE(3) );
++    /*  5 */ add_shared_test_entry( base, &count, 0x1080, fragment );
++    /*  6 */ add_shared_test_entry( base, &count, 0x1090, SHARE(5) );
++    /*  7 */ add_shared_test_entry( base, &count, 0x10a0, SHARE(1) );                /* another reference */
++    /*  8 */ add_shared_test_entry( base, &count, 0x10b0, SHARE(8) );                /* itself */
++    /*  9 */ add_shared_test_entry( base, &count, 0x10c0, 0x7ffffff8 | 3 );          /* outside of the image */
++    /* 10 */ add_shared_test_entry( base, &count, 0x10d0, 0 | 3 );                   /* before the table */
++    /* 11 */ add_shared_test_entry( base, &count, 0x10e0, SHARE(SHARED_COUNT) );     /* after the table */
++    /* 12 */ add_shared_test_entry( base, &count, 0x10f0, SHARE(0) + 4 );            /* not aligned */
++    /* 13 */ add_shared_test_entry( base, &count, 0x1100, packed );
++    /* 14 */ add_shared_test_entry( base, &count, 0x1110, SHARE(0) );
++    ok( count == SHARED_COUNT, "wrong count %lu\n", count );
++#undef SHARE
++}
++
++static void call_shared_unwind( char *base, ULONG index, ULONG offset, ULONG64 *stack,
++                                ARM64_NT_CONTEXT *context, PEXCEPTION_ROUTINE *handler,
++                                void **data, ULONG_PTR *frame )
++{
++    ARM64_RUNTIME_FUNCTION *func = (ARM64_RUNTIME_FUNCTION *)(base + SHARED_TABLE) + index;
++
++    /* the ARM64EC context is larger, but its layout doesn't matter for a comparison */
++    memset( context, 0x55, 2 * sizeof(*context) );
++#ifdef __x86_64__
++    ((ARM64EC_NT_CONTEXT *)context)->ContextFlags = CONTEXT_FULL;
++    ((ARM64EC_NT_CONTEXT *)context)->Sp = (ULONG_PTR)stack;
++    ((ARM64EC_NT_CONTEXT *)context)->Lr = ORIG_LR;
++#else
++    context->ContextFlags = CONTEXT_FULL;
++    context->Sp = (ULONG_PTR)stack;
++    context->Lr = ORIG_LR;
++#endif
++    *data = (void *)0xdeadbeef;
++    *frame = 0xdeadbeef;
++    *handler = RtlVirtualUnwind( UNW_FLAG_EHANDLER, (ULONG_PTR)base, (ULONG_PTR)base + func->BeginAddress + offset,
++                                 (RUNTIME_FUNCTION *)func, (CONTEXT *)context, data, frame, NULL );
++}
++
++static void check_shared_unwind( char *base )
++{
++    static const struct { ULONG rva; int index; } lookups[] =
++    {
++        { 0x1000, 0 }, { 0x102c, 0 },
++        { 0x1030, 1 }, { 0x1034, 1 },
++        { 0x1038, 2 }, { 0x103c, 2 },
++        { 0x1040, 3 }, { 0x104c, 3 },
++        { 0x1050, -1 }, { 0x1064, -1 },  /* the length of entry 2 seems to include these */
++        { 0x1070, 4 }, { 0x107c, 4 },
++        { 0x1080, 5 }, { 0x108c, 5 },
++        { 0x1090, 6 }, { 0x109c, 6 },
++        { 0x10a0, -1 }, { 0x10a4, -1 },
++        { 0x10b0, -1 }, { 0x10b4, -1 },
++        { 0x10c0, -1 }, { 0x10c4, -1 },
++        { 0x10d0, -1 }, { 0x10d4, -1 },
++        { 0x10e0, -1 }, { 0x10e4, -1 },
++        { 0x10f0, -1 }, { 0x10f4, -1 },
++        { 0x1100, 13 }, { 0x110c, 13 },
++        { 0x1110, 14 }, { 0x113c, 14 },
++        { 0x1140, -1 },
++    };
++    /* body is the offset of an instruction in the body of the target */
++    static const struct { ULONG index, target, body, len; } shared[] =
++    {
++        { 1, 0, 0x10, 0x30 }, { 2, 0, 0x10, 0x30 }, { 4, 3, 0x04, 0x10 }, { 6, 5, 0x04, 0x10 }, { 14, 0, 0x10, 0x30 },
++    };
++    /* first, middle and last instruction */
++    static const ULONG full_offsets[] = { 0x00, 0x18, 0x2c }, packed_offsets[] = { 0x00, 0x08, 0x0c };
++    ARM64_RUNTIME_FUNCTION *table = (ARM64_RUNTIME_FUNCTION *)(base + SHARED_TABLE);
++    DECLSPEC_ALIGN(16) char buffer1[2 * sizeof(ARM64_NT_CONTEXT)], buffer2[2 * sizeof(ARM64_NT_CONTEXT)];
++    ARM64_NT_CONTEXT *context = (ARM64_NT_CONTEXT *)buffer1, *expect = (ARM64_NT_CONTEXT *)buffer2;
++#ifdef __x86_64__
++    ARM64EC_NT_CONTEXT *regs = (ARM64EC_NT_CONTEXT *)context;
++#else
++    ARM64_NT_CONTEXT *regs = context;
++#endif
++    PEXCEPTION_ROUTINE handler, expect_handler;
++    ULONG_PTR image, frame, expect_frame;
++    void *data, *expect_data;
++    ULONG64 stack[64];
++    RUNTIME_FUNCTION *func;
++    ULONG i, offset;
++
++    for (i = 0; i < ARRAY_SIZE(stack); i++) stack[i] = i * 8;
++
++    for (i = 0; i < ARRAY_SIZE(lookups); i++)
++    {
++        winetest_push_context( "%lx", lookups[i].rva );
++        image = 0xdeadbeef;
++        func = pRtlLookupFunctionEntry( (ULONG_PTR)base + lookups[i].rva, &image, NULL );
++        if (lookups[i].index == -1) ok( !func, "got entry %p, table %p\n", func, table );
++        else
++        {
++            ok( func == (RUNTIME_FUNCTION *)(table + lookups[i].index), "got entry %p, expected %p\n",
++                func, table + lookups[i].index );
++            ok( image == (ULONG_PTR)base, "got base %Ix, expected %p\n", image, base );
++        }
++        winetest_pop_context();
++    }
++
++    /* every instruction of a function that shares unwind data is in the body of the target */
++    for (i = 0; i < ARRAY_SIZE(shared); i++)
++    {
++        call_shared_unwind( base, shared[i].target, shared[i].body, stack, expect,
++                            &expect_handler, &expect_data, &expect_frame );
++        for (offset = 0; offset < shared[i].len; offset += 4)
++        {
++            winetest_push_context( "%lu/%lx", shared[i].index, offset );
++            call_shared_unwind( base, shared[i].index, offset, stack, context, &handler, &data, &frame );
++            ok( handler == expect_handler, "got handler %p, expected %p\n", handler, expect_handler );
++            ok( data == expect_data, "got data %p, expected %p\n", data, expect_data );
++            ok( frame == expect_frame, "got frame %Ix, expected %Ix\n", frame, expect_frame );
++            ok( !memcmp( buffer1, buffer2, sizeof(buffer1) ), "contexts differ\n" );
++            winetest_pop_context();
++        }
++    }
++
++    for (i = 0; i < ARRAY_SIZE(full_offsets); i++)
++    {
++        winetest_push_context( "full %lx", full_offsets[i] );
++        call_shared_unwind( base, 14, full_offsets[i], stack, context, &handler, &data, &frame );
++        ok( (char *)handler == base + 0x200, "got handler %p, expected %p\n", handler, base + 0x200 );
++        ok( data == base + SHARED_XDATA + 12, "got data %p, expected %p\n", data, base + SHARED_XDATA + 12 );
++        ok( frame == (ULONG_PTR)(stack + 4), "got frame %Ix, expected %p\n", frame, stack + 4 );
++        ok( regs->Pc == ORIG_LR, "got pc %I64x\n", regs->Pc );
++        ok( regs->Sp == (ULONG_PTR)(stack + 4), "got sp %I64x, expected %p\n", regs->Sp, stack + 4 );
++        ok( regs->X19 == 0x10, "got x19 %I64x\n", regs->X19 );
++        ok( regs->X20 == 0x18, "got x20 %I64x\n", regs->X20 );
++        winetest_pop_context();
++    }
++
++    for (i = 0; i < ARRAY_SIZE(packed_offsets); i++)
++    {
++        winetest_push_context( "packed %lx", packed_offsets[i] );
++        call_shared_unwind( base, 4, packed_offsets[i], stack, context, &handler, &data, &frame );
++        ok( !handler, "got handler %p\n", handler );
++        ok( !data, "got data %p\n", data );
++        ok( frame == (ULONG_PTR)(stack + 2), "got frame %Ix, expected %p\n", frame, stack + 2 );
++        ok( regs->Pc == ORIG_LR, "got pc %I64x\n", regs->Pc );
++        ok( regs->Sp == (ULONG_PTR)(stack + 2), "got sp %I64x, expected %p\n", regs->Sp, stack + 2 );
++        ok( regs->X19 == 0, "got x19 %I64x\n", regs->X19 );
++        ok( regs->X20 == 8, "got x20 %I64x\n", regs->X20 );
++        winetest_pop_context();
++    }
++
++    /* the targets themselves still have a prologue and an epilogue */
++    for (i = 0; i <= 3; i += 3)
++    {
++        winetest_push_context( "target %lu", i );
++        call_shared_unwind( base, i, 0, stack, context, &handler, &data, &frame );
++        ok( !handler, "got handler %p\n", handler );
++        ok( frame == (ULONG_PTR)stack, "got frame %Ix, expected %p\n", frame, stack );
++        ok( regs->X19 == 0x5555555555555555, "got x19 %I64x\n", regs->X19 );
++        call_shared_unwind( base, i, i ? 0x0c : 0x2c, stack, context, &handler, &data, &frame );
++        ok( !handler, "got handler %p\n", handler );
++        ok( frame == (ULONG_PTR)stack, "got frame %Ix, expected %p\n", frame, stack );
++        ok( regs->X19 == 0x5555555555555555, "got x19 %I64x\n", regs->X19 );
++        winetest_pop_context();
++    }
++
++    /* functions with an invalid reference are handled like leaf functions */
++    for (i = 7; i <= 12; i++)
++    {
++        winetest_push_context( "%lu", i );
++        call_shared_unwind( base, i, 8, stack, context, &handler, &data, &frame );
++        ok( !handler, "got handler %p\n", handler );
++        ok( !data, "got data %p\n", data );
++        ok( frame == (ULONG_PTR)stack, "got frame %Ix, expected %p\n", frame, stack );
++        ok( regs->Pc == ORIG_LR, "got pc %I64x\n", regs->Pc );
++        ok( regs->Sp == (ULONG_PTR)stack, "got sp %I64x, expected %p\n", regs->Sp, stack );
++        ok( regs->X19 == 0x5555555555555555, "got x19 %I64x\n", regs->X19 );
++        winetest_pop_context();
++    }
++}
++
++/* create a dll that contains the same functions and table */
++static void create_shared_unwind_dll( const char *path )
++{
++    static const ULONG64 image_base = 0x180000000;
++    IMAGE_DATA_DIRECTORY *dir;
++    IMAGE_DOS_HEADER *dos;
++    IMAGE_NT_HEADERS *nt;
++    IMAGE_SECTION_HEADER *sec;
++    IMAGE_BASE_RELOCATION *reloc;
++    char *image;
++    HANDLE file;
++    DWORD written;
++    BOOL ret;
++
++    image = calloc( 1, SHARED_SIZE );
++    build_shared_unwind_data( image );
++
++    dos = (IMAGE_DOS_HEADER *)image;
++    dos->e_magic = IMAGE_DOS_SIGNATURE;
++    dos->e_lfanew = sizeof(*dos);
++
++    nt = (IMAGE_NT_HEADERS *)(dos + 1);
++    nt->Signature = IMAGE_NT_SIGNATURE;
++    nt->FileHeader.NumberOfSections = 2;
++    nt->FileHeader.SizeOfOptionalHeader = sizeof(nt->OptionalHeader);
++    nt->FileHeader.Characteristics = IMAGE_FILE_EXECUTABLE_IMAGE | IMAGE_FILE_LARGE_ADDRESS_AWARE | IMAGE_FILE_DLL;
++    nt->OptionalHeader.Magic = IMAGE_NT_OPTIONAL_HDR64_MAGIC;
++    nt->OptionalHeader.SizeOfCode = 0x1000;
++    nt->OptionalHeader.SizeOfInitializedData = 0x1000;
++    nt->OptionalHeader.BaseOfCode = SHARED_CODE;
++    nt->OptionalHeader.ImageBase = image_base;
++    nt->OptionalHeader.SectionAlignment = 0x1000;
++    nt->OptionalHeader.FileAlignment = 0x1000;
++    nt->OptionalHeader.MajorOperatingSystemVersion = 6;
++    nt->OptionalHeader.MinorOperatingSystemVersion = 2;
++    nt->OptionalHeader.MajorSubsystemVersion = 6;
++    nt->OptionalHeader.MinorSubsystemVersion = 2;
++    nt->OptionalHeader.SizeOfImage = SHARED_SIZE;
++    nt->OptionalHeader.SizeOfHeaders = 0x1000;
++    nt->OptionalHeader.Subsystem = IMAGE_SUBSYSTEM_WINDOWS_CUI;
++    nt->OptionalHeader.DllCharacteristics = IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE |
++                                            IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA |
++                                            IMAGE_DLLCHARACTERISTICS_NX_COMPAT;
++    nt->OptionalHeader.SizeOfStackReserve = 0x100000;
++    nt->OptionalHeader.SizeOfStackCommit = 0x1000;
++    nt->OptionalHeader.SizeOfHeapReserve = 0x100000;
++    nt->OptionalHeader.SizeOfHeapCommit = 0x1000;
++    nt->OptionalHeader.NumberOfRvaAndSizes = IMAGE_NUMBEROF_DIRECTORY_ENTRIES;
++    dir = nt->OptionalHeader.DataDirectory;
++
++    sec = IMAGE_FIRST_SECTION( nt );
++    memcpy( sec[0].Name, ".text", 5 );
++    sec[0].VirtualAddress = sec[0].PointerToRawData = SHARED_CODE;
++    sec[0].Misc.VirtualSize = sec[0].SizeOfRawData = 0x1000;
++    sec[0].Characteristics = IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE;
++    memcpy( sec[1].Name, ".data", 5 );
++    sec[1].VirtualAddress = sec[1].PointerToRawData = SHARED_XDATA;
++    sec[1].Misc.VirtualSize = sec[1].SizeOfRawData = 0x1000;
++    sec[1].Characteristics = IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE;
++
++    reloc = (IMAGE_BASE_RELOCATION *)(image + SHARED_RELOC);
++    reloc->VirtualAddress = SHARED_CONFIG & ~0xfff;
++    reloc->SizeOfBlock = sizeof(*reloc) + 2 * sizeof(WORD);
++    dir[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress = SHARED_RELOC;
++    dir[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size = reloc->SizeOfBlock;
++
++#ifdef __x86_64__
++    {
++        IMAGE_LOAD_CONFIG_DIRECTORY *config = (IMAGE_LOAD_CONFIG_DIRECTORY *)(image + SHARED_CONFIG);
++        IMAGE_ARM64EC_METADATA *metadata = (IMAGE_ARM64EC_METADATA *)(image + SHARED_CHPE);
++        ULONG *code_map = (ULONG *)(image + SHARED_MAP);
++
++        nt->FileHeader.Machine = IMAGE_FILE_MACHINE_AMD64;
++        config->Size = sizeof(*config);
++        config->CHPEMetadataPointer = image_base + SHARED_CHPE;
++        dir[IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG].VirtualAddress = SHARED_CONFIG;
++        dir[IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG].Size = sizeof(*config);
++        *(WORD *)(reloc + 1) = (IMAGE_REL_BASED_DIR64 << 12) |
++            ((SHARED_CONFIG + offsetof( IMAGE_LOAD_CONFIG_DIRECTORY, CHPEMetadataPointer )) & 0xfff);
++
++        metadata->Version = 1;
++        metadata->CodeMap = SHARED_MAP;
++        metadata->CodeMapCount = 1;
++        metadata->ExtraRFETable = SHARED_TABLE;
++        metadata->ExtraRFETableSize = SHARED_COUNT * sizeof(ARM64_RUNTIME_FUNCTION);
++        metadata->__os_arm64x_dispatch_call = SHARED_THUNK;
++        code_map[0] = SHARED_CODE | 1;  /* ARM64EC */
++        code_map[1] = 0x1000;
++    }
++#else
++    nt->FileHeader.Machine = IMAGE_FILE_MACHINE_ARM64;
++    dir[IMAGE_DIRECTORY_ENTRY_EXCEPTION].VirtualAddress = SHARED_TABLE;
++    dir[IMAGE_DIRECTORY_ENTRY_EXCEPTION].Size = SHARED_COUNT * sizeof(ARM64_RUNTIME_FUNCTION);
++#endif
++
++    file = CreateFileA( path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, 0 );
++    ok( file != INVALID_HANDLE_VALUE, "failed to create %s, error %lu\n", path, GetLastError() );
++    ret = WriteFile( file, image, SHARED_SIZE, &written, NULL );
++    ok( ret && written == SHARED_SIZE, "WriteFile failed, error %lu\n", GetLastError() );
++    CloseHandle( file );
++    free( image );
++}
++
++static void test_shared_unwind_arm64(void)
++{
++    char *base = NULL, temp_path[MAX_PATH], dll_path[MAX_PATH];
++    SIZE_T size = 0x10000;
++    ULONG_PTR image;
++    void *growable_table;
++    HMODULE module;
++    NTSTATUS status;
++    BOOL ret;
++#ifdef __x86_64__
++    MEM_EXTENDED_PARAMETER param = { 0 };
++
++    param.Type = MemExtendedParameterAttributeFlags;
++    param.ULong64 = MEM_EXTENDED_PARAMETER_EC_CODE;
++    if (!pNtAllocateVirtualMemoryEx ||
++        pNtAllocateVirtualMemoryEx( GetCurrentProcess(), (void **)&base, &size, MEM_RESERVE | MEM_COMMIT,
++                                    PAGE_EXECUTE_READWRITE, &param, 1 ))
++        return;
++    trace( "running arm64ec tests\n" );
++#else
++    base = VirtualAlloc( NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE );
++#endif
++
++    build_shared_unwind_data( base );
++
++    status = pRtlAddGrowableFunctionTable( &growable_table, (RUNTIME_FUNCTION *)(base + SHARED_TABLE),
++                                           SHARED_COUNT, SHARED_COUNT, (ULONG_PTR)base,
++                                           (ULONG_PTR)base + SHARED_SIZE );
++    ok( !status, "RtlAddGrowableFunctionTable failed %lx\n", status );
++    winetest_push_context( "dynamic" );
++    check_shared_unwind( base );
++    winetest_pop_context();
++    pRtlDeleteGrowableFunctionTable( growable_table );
++
++#ifndef __x86_64__
++    /* the end of the table's range takes the shared length of the last function into account */
++    ret = pRtlAddFunctionTable( (RUNTIME_FUNCTION *)(base + SHARED_TABLE), SHARED_COUNT, (ULONG_PTR)base );
++    ok( ret, "RtlAddFunctionTable failed\n" );
++    ok( pRtlLookupFunctionEntry( (ULONG_PTR)base + 0x113c, &image, NULL ) ==
++        (RUNTIME_FUNCTION *)(base + SHARED_TABLE) + 14, "last function not found\n" );
++    ok( !pRtlLookupFunctionEntry( (ULONG_PTR)base + 0x1140, &image, NULL ), "function found\n" );
++    pRtlDeleteFunctionTable( (RUNTIME_FUNCTION *)(base + SHARED_TABLE) );
++#endif
++
++    /* the reference isn't valid if the table ends before its target */
++    status = pRtlAddGrowableFunctionTable( &growable_table,
++                                           (RUNTIME_FUNCTION *)((ARM64_RUNTIME_FUNCTION *)(base + SHARED_TABLE) + 4),
++                                           2, 2, (ULONG_PTR)base, (ULONG_PTR)base + SHARED_SIZE );
++    ok( !status, "RtlAddGrowableFunctionTable failed %lx\n", status );
++    ok( !pRtlLookupFunctionEntry( (ULONG_PTR)base + 0x1070, &image, NULL ), "function found\n" );
++    ok( pRtlLookupFunctionEntry( (ULONG_PTR)base + 0x1080, &image, NULL ) != NULL, "function not found\n" );
++    pRtlDeleteGrowableFunctionTable( growable_table );
++    VirtualFree( base, 0, MEM_RELEASE );
++
++    GetTempPathA( sizeof(temp_path), temp_path );
++    GetTempFileNameA( temp_path, "unw", 0, dll_path );
++    create_shared_unwind_dll( dll_path );
++    module = LoadLibraryExA( dll_path, 0, DONT_RESOLVE_DLL_REFERENCES );
++    ok( module != NULL, "failed to load %s, error %lu\n", dll_path, GetLastError() );
++    if (module)
++    {
++        winetest_push_context( "image" );
++        check_shared_unwind( (char *)module );
++        winetest_pop_context();
++        FreeLibrary( module );
++    }
++    ret = DeleteFileA( dll_path );
++    ok( ret, "failed to delete %s, error %lu\n", dll_path, GetLastError() );
++}
++
++#ifdef __x86_64__
++static void test_ec_code_limit(void)
++{
++    MEM_EXTENDED_PARAMETER param = { 0 };
++    void *addr = NULL;
++    SIZE_T size = 0x1000;
++    SYSTEM_INFO info;
++    ULONG_PTR last;
++
++    param.Type = MemExtendedParameterAttributeFlags;
++    param.ULong64 = MEM_EXTENDED_PARAMETER_EC_CODE;
++    if (!pRtlIsEcCode || !pNtAllocateVirtualMemoryEx ||
++        pNtAllocateVirtualMemoryEx( GetCurrentProcess(), &addr, &size, MEM_RESERVE | MEM_COMMIT,
++                                    PAGE_EXECUTE_READWRITE, &param, 1 ))
++        return;
++
++    ok( pRtlIsEcCode( (ULONG_PTR)addr ), "%p is not EC code\n", addr );
++    VirtualFree( addr, 0, MEM_RELEASE );
++
++    GetSystemInfo( &info );
++    last = (ULONG_PTR)info.lpMaximumApplicationAddress;
++    ok( !pRtlIsEcCode( last ), "%Ix is EC code\n", last );
++    ok( !pRtlIsEcCode( last + 1 ), "%Ix is EC code\n", last + 1 );
++    ok( !pRtlIsEcCode( 0x00007fffffffffff ), "0x00007fffffffffff is EC code\n" );
++    ok( !pRtlIsEcCode( 0x0000800000000000 ), "0x0000800000000000 is EC code\n" );
++    ok( !pRtlIsEcCode( 0x5a3c96e1b2d4f078 ), "0x5a3c96e1b2d4f078 is EC code\n" );
++    ok( !pRtlIsEcCode( ~(ULONG_PTR)0 ), "0xffffffffffffffff is EC code\n" );
++}
++#endif
++
+ #undef UWOP_ALLOC_SMALL
+ #undef UWOP_ALLOC_LARGE
+ 
+@@ -3951,6 +4380,9 @@ START_TEST(unwind)
+     X(RtlInstallFunctionTableCallback);
+     X(RtlLookupFunctionEntry);
+     X(RtlLookupFunctionTable);
++#ifdef __x86_64__
++    X(RtlIsEcCode);
++#endif
+     X(RtlVirtualUnwind2);
+ #undef X
+ 
+@@ -3958,9 +4390,12 @@ START_TEST(unwind)
+     test_virtual_unwind_arm();
+ #elif defined(__aarch64__)
+     test_virtual_unwind_arm64();
++    test_shared_unwind_arm64();
+ #elif defined(__x86_64__)
+     test_virtual_unwind_x86();
+     test_virtual_unwind_arm64();
++    test_shared_unwind_arm64();
++    test_ec_code_limit();
+ #endif
+ 
+     test_dynamic_unwind();
+--- a/dlls/ntdll/unwind.c
++++ b/dlls/ntdll/unwind.c
+@@ -519,7 +519,7 @@ static void process_unwind_codes( BYTE *ptr, BYTE *end, ARM64_NT_CONTEXT *contex
+     }
+ }
+ 
+-static void *unwind_packed_data( ULONG_PTR base, ULONG_PTR pc, ARM64_RUNTIME_FUNCTION *func,
++static void *unwind_packed_data( ULONG_PTR base, ULONG_PTR pc, ARM64_RUNTIME_FUNCTION *func, BOOL in_body,
+                                  ARM64_NT_CONTEXT *context, KNONVOLATILE_CONTEXT_POINTERS_ARM64 *ptrs )
+ {
+     int i;
+@@ -643,7 +643,7 @@ static void *unwind_packed_data( ULONG_PTR base, ULONG_PTR pc, ARM64_RUNTIME_FUN
+     prologue_end = &prologue[ppos];
+     epilogue_end = &epilogue[epos];
+ 
+-    if (func->Flag == 1)
++    if (func->Flag == 1 && !in_body)
+     {
+         if (offset < (prologue_end - prologue) || offset >= func->FunctionLength - (epilogue_end - epilogue))
+         {
+@@ -669,7 +669,7 @@ static void *unwind_packed_data( ULONG_PTR base, ULONG_PTR pc, ARM64_RUNTIME_FUN
+     return NULL;
+ }
+ 
+-static void *unwind_full_data( ULONG_PTR base, ULONG_PTR pc, ARM64_RUNTIME_FUNCTION *func,
++static void *unwind_full_data( ULONG_PTR base, ULONG_PTR pc, ARM64_RUNTIME_FUNCTION *func, BOOL in_body,
+                                ARM64_NT_CONTEXT *context, PVOID *handler_data,
+                                KNONVOLATILE_CONTEXT_POINTERS_ARM64 *ptrs,
+                                BOOLEAN *final_pc_from_lr )
+@@ -703,7 +703,7 @@ static void *unwind_full_data( ULONG_PTR base, ULONG_PTR pc, ARM64_RUNTIME_FUNCT
+            epilogs, codes * 4 );
+ 
+     /* check for prolog */
+-    if (offset < codes * 4)
++    if (!in_body && offset < codes * 4)
+     {
+         len = get_sequence_len( data, end );
+         if (offset < len)
+@@ -714,7 +714,7 @@ static void *unwind_full_data( ULONG_PTR base, ULONG_PTR pc, ARM64_RUNTIME_FUNCT
+     }
+ 
+     /* check for epilog */
+-    if (!info->EpilogInHeader)
++    if (!in_body && !info->EpilogInHeader)
+     {
+         for (i = 0; i < epilogs; i++)
+         {
+@@ -731,7 +731,7 @@ static void *unwind_full_data( ULONG_PTR base, ULONG_PTR pc, ARM64_RUNTIME_FUNCT
+             }
+         }
+     }
+-    else if (info->FunctionLength - offset <= codes * 4 - epilogs)
++    else if (!in_body && info->FunctionLength - offset <= codes * 4 - epilogs)
+     {
+         BYTE *ptr = (BYTE *)data + epilogs;
+         len = get_sequence_len( ptr, end ) + 1;
+@@ -754,27 +754,75 @@ static void *unwind_full_data( ULONG_PTR base, ULONG_PTR pc, ARM64_RUNTIME_FUNCT
+     return NULL;
+ }
+ 
++/* Retrieve the entry that describes how to unwind func. An entry with flag 3 has no unwind data
++ * of its own, it contains the RVA of another entry of the same table. The result then combines
++ * the start address of func with the unwind data of that other entry.
++ * Only a single reference is followed, and it has to lead to an entry of the table. */
++static BOOL get_unwind_entry_arm64( ULONG_PTR base, const ARM64_RUNTIME_FUNCTION *func,
++                                    const ARM64_RUNTIME_FUNCTION *table, ULONG count,
++                                    ARM64_RUNTIME_FUNCTION *ret )
++{
++    *ret = *func;
++    if (func->Flag == 3)
++    {
++        /* this wraps around to a large value if the target is located before the table */
++        ULONG_PTR offset = base + (func->UnwindData & ~3u) - (ULONG_PTR)table;
++
++        if (offset % sizeof(*table) || offset / sizeof(*table) >= count ||
++            table[offset / sizeof(*table)].Flag == 3)
++        {
++            WARN( "invalid reference %lx in entry for %Ix\n", func->UnwindData, base + func->BeginAddress );
++            return FALSE;
++        }
++        ret->UnwindData = table[offset / sizeof(*table)].UnwindData;
++    }
++    return TRUE;
++}
++
++/* same as above, for an entry that comes without its table */
++static BOOL lookup_unwind_entry_arm64( ULONG_PTR base, const ARM64_RUNTIME_FUNCTION *func,
++                                       ARM64_RUNTIME_FUNCTION *ret )
++{
++    ULONG_PTR table_base, start = base + func->BeginAddress;
++    ARM64_RUNTIME_FUNCTION *table;
++    ULONG count;
++
++    if ((table = (ARM64_RUNTIME_FUNCTION *)RtlLookupFunctionTable( start, &table_base, &count )))
++        count /= sizeof(*table);
++    else
++        table = (ARM64_RUNTIME_FUNCTION *)lookup_dynamic_function_table( start, &table_base, &count );
++
++    if (!table || table_base != base) return FALSE;
++    return get_unwind_entry_arm64( base, func, table, count, ret );
++}
++
++/* get the length in bytes of the function described by an entry that isn't a reference */
++static ULONG get_function_length_arm64( ULONG_PTR base, const ARM64_RUNTIME_FUNCTION *func )
++{
++    if (func->Flag) return 4 * func->FunctionLength;
++    return 4 * ((IMAGE_ARM64_RUNTIME_FUNCTION_ENTRY_XDATA *)(base + func->UnwindData))->FunctionLength;
++}
++
+ static ARM64_RUNTIME_FUNCTION *find_function_info_arm64( ULONG_PTR pc, ULONG_PTR base,
+                                                          ARM64_RUNTIME_FUNCTION *func, ULONG count )
+ {
++    ARM64_RUNTIME_FUNCTION entry;
+     int min = 0;
+     int max = count - 1;
+ 
++    /* Find the last function that starts at or before pc. The length plays no role in the search:
++     * a function that shares the unwind data of a longer one appears to overlap the next ones. */
+     while (min <= max)
+     {
+         int pos = (min + max) / 2;
+-        ULONG_PTR start = base + func[pos].BeginAddress;
+ 
+-        if (pc >= start)
+-        {
+-            ULONG len = func[pos].Flag ? func[pos].FunctionLength :
+-                ((IMAGE_ARM64_RUNTIME_FUNCTION_ENTRY_XDATA *)(base + func[pos].UnwindData))->FunctionLength;
+-            if (pc < start + 4 * len) return func + pos;
+-            min = pos + 1;
+-        }
++        if (pc >= base + func[pos].BeginAddress) min = pos + 1;
+         else max = pos - 1;
+     }
+-    return NULL;
++    if (max < 0) return NULL;
++    if (!get_unwind_entry_arm64( base, func + max, func, count, &entry )) return NULL;
++    if (pc - base - entry.BeginAddress >= get_function_length_arm64( base, &entry )) return NULL;
++    return func + max;
+ }
+ 
+ #ifdef __arm64ec__
+@@ -794,10 +842,20 @@ NTSTATUS WINAPI RtlVirtualUnwind2( ULONG type, ULONG_PTR base, ULONG_PTR pc,
+                                    ULONG_PTR *limit_low, ULONG_PTR *limit_high,
+                                    PEXCEPTION_ROUTINE *handler_ret, ULONG flags )
+ {
++    ARM64_RUNTIME_FUNCTION entry;
+     BOOLEAN final_pc_from_lr = TRUE;
++    BOOL in_body = FALSE;
++
+     TRACE( "type %lx base %I64x pc %I64x rva %I64x sp %I64x\n", type, base, pc, pc - base, context->Sp );
+     if (limit_low || limit_high) FIXME( "limits not supported\n" );
+ 
++    if (func && func->Flag == 3)
++    {
++        /* use the unwind data of another entry, pc counts as part of the body of its function */
++        func = lookup_unwind_entry_arm64( base, func, &entry ) ? &entry : NULL;
++        in_body = TRUE;
++    }
++
+     if (!func && pc == context->Lr) return STATUS_BAD_FUNCTION_TABLE;  /* invalid leaf function */
+ 
+     *handler_data = NULL;
+@@ -806,9 +864,9 @@ NTSTATUS WINAPI RtlVirtualUnwind2( ULONG type, ULONG_PTR base, ULONG_PTR pc,
+     if (!func)  /* leaf function */
+         *handler_ret = NULL;
+     else if (func->Flag)
+-        *handler_ret = unwind_packed_data( base, pc, func, context, ctx_ptr );
++        *handler_ret = unwind_packed_data( base, pc, func, in_body, context, ctx_ptr );
+     else
+-        *handler_ret = unwind_full_data( base, pc, func, context, handler_data, ctx_ptr, &final_pc_from_lr );
++        *handler_ret = unwind_full_data( base, pc, func, in_body, context, handler_data, ctx_ptr, &final_pc_from_lr );
+ 
+     if (final_pc_from_lr) context->Pc = context->Lr;
+ 
+@@ -945,10 +1003,11 @@ BOOLEAN CDECL RtlAddFunctionTable( RUNTIME_FUNCTION *table, DWORD count, ULONG_P
+ 
+     if (count)
+     {
+-        RUNTIME_FUNCTION *func = table + count - 1;
+-        ULONG len = func->Flag ? func->FunctionLength :
+-            ((IMAGE_ARM64_RUNTIME_FUNCTION_ENTRY_XDATA *)(base + func->UnwindData))->FunctionLength;
+-        end += func->BeginAddress + 4 * len;
++        RUNTIME_FUNCTION entry;
++
++        end += table[count - 1].BeginAddress;
++        if (get_unwind_entry_arm64( base, table + count - 1, table, count, &entry ))
++            end += get_function_length_arm64( base, &entry );
+     }
+     return !RtlAddGrowableFunctionTable( &ret, table, count, 0, base, end );
+ }

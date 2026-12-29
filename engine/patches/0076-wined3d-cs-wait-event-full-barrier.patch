@@ -1,0 +1,27 @@
+vmmate engine patch 0076 (d3d lane): wined3d's command-stream thread could sleep forever
+on a non-empty queue. wined3d_cs_wait_event publishes "waiting_for_event" with InterlockedExchange and then
+re-reads the queue heads with plain loads; the main thread publishes the head with InterlockedExchange and
+then reads "waiting_for_event". That is a store -> load (Dekker) handshake: x86's locked XCHG is a full
+barrier, but on ARM64 InterlockedExchange is an ldaxr/stlxr loop, and a later plain load may be satisfied
+before the store is visible. Both threads then miss each other: no alert is sent, the CS thread waits in
+NtWaitForAlertByThreadId and the main thread loops in wined3d_pause (NtDelayExecution, state S) for the
+queue to drain. Seen as Wine's d3d8 visual test hanging (x86_64 app, ARM64EC wined3d, headless display).
+A MemoryBarrier (dmb ish) orders the two. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/wined3d/cs.c
++++ b/dlls/wined3d/cs.c
+@@ -3457,6 +3457,14 @@
+         timeout = &query_timeout;
+
+     InterlockedExchange(&cs->waiting_for_event, TRUE);
++    /* VMMate: patch 0076. A full barrier between publishing "waiting_for_event" and
++     * re-reading the queue heads (a store -> load order). InterlockedExchange is an
++     * ldaxr/stlxr loop on ARM64 (no trailing barrier), so the plain loads below could
++     * be satisfied before the store is visible: the main thread then reads
++     * "waiting_for_event" as FALSE after queueing, sends no alert, and the CS thread
++     * sleeps on a non-empty queue while the main thread waits for it (a lost wakeup;
++     * x86's locked XCHG is a full barrier, so it never showed there). */
++    MemoryBarrier();
+
+     /* The main thread might have enqueued a command and blocked on it after
+      * the CS thread decided to enter wined3d_cs_wait_event(), but before

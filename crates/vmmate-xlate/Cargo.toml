@@ -1,0 +1,29 @@
+[package]
+name = "vmmate-xlate"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Shader translation off the GPU executor thread: a bounded worker pool, claimable translation tasks and an authenticated on-disk cache of translated shaders (docs/designs/shader-xlate.md)"
+publish = false
+
+[dependencies]
+libc = "=0.2.177"
+sha2 = "=0.10.9"
+hmac = "=0.12.1"
+# The worker count: E cores, at least 2, at most the P cores.
+vmmate-hostcaps = { path = "../vmmate-hostcaps" }
+
+[dev-dependencies]
+# Real translations through the pool (tests/corpus.rs, examples/bench.rs).
+vmmate-dxil = { path = "../vmmate-dxil" }
+# The DXBC translator's MSL against the cache's preprocessor check (tests/corpus.rs).
+vmmate-dxbc = { path = "../vmmate-dxbc" }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "2 Wine mentions ($WINEPREFIX paths, src/cache.rs:3); first commit f31520137 2026-11-06; dxbc/dxil are dev-dependencies only."

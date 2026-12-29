@@ -1,0 +1,31 @@
+[package]
+name = "vmmate-version"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's version.dll (toy module for the module harness): GetFileVersionInfo{Size}{Ex}W and VerQueryValueW in Rust on all faces (aarch64, ARM64EC, i386), every other export and every declined call forwarded to Wine's version.dll (version_wine.dll)"
+publish = false
+
+[lib]
+name = "vmmate_version"
+# rlib for the host tests; the DLL is built per face by scripts/build-module.py version
+# (cargo rustc --crate-type cdylib), installed as vmmate_version_{arm64,ec,x86}.dll behind the
+# generated version.dll front.
+crate-type = ["rlib"]
+
+[dependencies]
+vmmate-modrt = { path = "../vmmate-modrt" }
+
+[package.metadata.vmmate-module]
+# scripts/build-module.py: the Windows module this crate replaces
+module = "version"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "Microsoft VS_VERSIONINFO documentation"
+evidence = "src/lib.rs:9-11 docs; compared with Wine (verify mode); src/tree.rs has its own structure (word/node/children/query)."

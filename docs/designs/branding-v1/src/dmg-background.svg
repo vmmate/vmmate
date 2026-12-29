@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" width="640" height="400">
+  <!-- DMG window background (640x400 pt): vmmate.app at (170,190), Applications at (470,190), 128 pt icons. -->
+  <!-- Flat neutral light surface so Finder's labels beneath both icons stay readable in light and dark mode. -->
+  <rect width="640" height="400" fill="#F5F5F7"/>
+  <path d="M 284 190 L 354 190" fill="none" stroke="#86868B" stroke-width="4" stroke-linecap="round"/>
+  <path d="M 340 176 L 356 190 L 340 204" fill="none" stroke="#86868B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="320" y="344" text-anchor="middle" font-family="-apple-system, Helvetica Neue, Helvetica, sans-serif" font-size="14" font-weight="500" fill="#515154">Drag VMMate to Applications</text>
+</svg>

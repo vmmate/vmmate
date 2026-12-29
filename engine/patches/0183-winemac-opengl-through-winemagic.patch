@@ -1,0 +1,70 @@
+gfx1 lane patch 0001 (an engine patch number at merge; docs/designs/gl-compat.md "Display
+desktop"): winemac.drv hands OpenGL to winemagic's GL driver, so display "desktop" and headless share one GL path.
+winemac's own driver can only make what Apple's CGL makes (2.1 legacy or 3.2+ core), so apps that ask for a
+compatibility profile >= 3.2 (Luanti 5.17's SDL OpenGL 3 renderer: "Could not create GL context", then a call through
+a null pointer) got no context on desktop while they ran headless. macdrv_OpenGLInit now loads winemagic.so from its
+own directory and calls its vmmate_desktop_OpenGLInit: 4.1 core contexts with vmmate's compatibility layer,
+off-screen framebuffers, and SwapBuffers into a Metal layer of the drawable's client area (engine/patches-arm64/0018's
+vmmate_client_layer_create, the layer Direct3D presents use). VMMATE_GL_DESKTOP=winemac (engine env) or a missing
+winemagic.so keeps winemac's CGL driver. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/winemac.drv/opengl.c
++++ b/dlls/winemac.drv/opengl.c
+@@ -2706,6 +2706,49 @@
+     funcs->p_wglQueryRendererStringWINE = macdrv_wglQueryRendererStringWINE;
+ 
+     return gl_info.wglExtensions;
++}
++
++/* vmmate (engine patch): OpenGL on display "desktop" goes through
++ * winemagic's GL driver, the one headless windows use: 4.1 core contexts for every request
++ * with vmmate's compatibility layer for compatibility-profile and legacy ones (Apple's CGL
++ * has no compatibility profile above 2.1, so apps that ask for one, like Luanti's SDL
++ * OpenGL 3 renderer, got no context here), rendering off-screen and presenting into a
++ * Metal layer of the window's client area (vmmate_client_layer_create). winemagic.so is
++ * found beside this module; VMMATE_GL_DESKTOP=winemac keeps winemac's own CGL driver. 0:
++ * winemagic's driver is in *driver_funcs. */
++static UINT vmmate_desktop_gl(UINT version, const struct opengl_funcs *opengl_funcs,
++                               const struct opengl_driver_funcs **driver_funcs)
++{
++    typedef UINT (*init_fn)(UINT, const struct opengl_funcs *, const struct opengl_driver_funcs **);
++    const char *mode = getenv("VMMATE_GL_DESKTOP");
++    char path[4096], *slash;
++    Dl_info info;
++    init_fn init;
++    void *module;
++    UINT status;
++
++    if (mode && !strcmp(mode, "winemac")) return STATUS_NOT_SUPPORTED;
++    if (!dladdr((void *)vmmate_desktop_gl, &info) || !info.dli_fname ||
++        strlen(info.dli_fname) >= sizeof(path) - 16)
++        return STATUS_NOT_SUPPORTED;
++    strcpy(path, info.dli_fname);
++    if (!(slash = strrchr(path, '/'))) return STATUS_NOT_SUPPORTED;
++    strcpy(slash + 1, "winemagic.so");
++    if (!(module = dlopen(path, RTLD_NOW | RTLD_LOCAL)))
++    {
++        WARN("no winemagic GL (%s): winemac's own driver\n", dlerror());
++        return STATUS_NOT_SUPPORTED;
++    }
++    if (!(init = (init_fn)dlsym(module, "vmmate_desktop_OpenGLInit")))
++    {
++        dlclose(module);
++        return STATUS_NOT_SUPPORTED;
++    }
++    /* the module stays loaded: its driver functions are used for the process's lifetime */
++    status = init(version, opengl_funcs, driver_funcs);
++    if (status) WARN("winemagic GL unavailable (%#x): winemac's own driver\n", status);
++    else TRACE("OpenGL through winemagic\n");
++    return status;
+ }
+ 
+ /**********************************************************************
+@@ -2720,6 +2763,7 @@
+         ERR("version mismatch, opengl32 wants %u but macdrv has %u\n", version, WINE_OPENGL_DRIVER_VERSION);
+         return STATUS_INVALID_PARAMETER;
+     }
++    if (!vmmate_desktop_gl(version, opengl_funcs, driver_funcs)) return STATUS_SUCCESS;
+     funcs = opengl_funcs;
+ 
+     opengl_handle = dlopen("/System/Library/Frameworks/OpenGL.framework/OpenGL", RTLD_LAZY|RTLD_LOCAL|RTLD_NOLOAD);

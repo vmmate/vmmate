@@ -1,0 +1,8 @@
+{
+  "id": "title:vlc",
+  "entry": "vlc",
+  "match": {"exe": ["vlc.exe"]},
+  "switches": ["placement:work"],
+  "why": "VLC 3 compares its window's placement, which Windows gives relative to the work area, with its rectangle on the screen. Wine gives both in screen coordinates, so with the Mac's menu bar above the work area VLC takes its window for a tiled one and never makes room for the video: the window shrank to its menu and buttons with the video drawn over them",
+  "evidence": "VLC 3.0.x modules/gui/qt/main_interface_win32.cpp computes b_isWindowTiled from GetWindowPlacement, GetWindowRect and the monitor's work area, and main_interface.hpp resizeStack does nothing for a tiled window; Wine 11.0 dlls/win32u/window.c NtUserGetWindowPlacement returns screen coordinates; VLC 3.0.24 in a real Mac window on engine 148: 1200x840 to 970x142 when the video starts, right without a Mac window (no menu bar)"
+}

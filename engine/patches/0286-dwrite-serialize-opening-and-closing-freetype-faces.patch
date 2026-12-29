@@ -1,0 +1,98 @@
+vmmate: dwrite: opening and closing fonts from several threads at once damaged the heap.
+FreeType wants FT_New_Memory_Face and FT_Done_Face on one FT_Library never called from two threads
+at once: both change the library's list of open faces. Every font face has only its own lock, so a
+list node could be freed while it was still linked, and a later face wrote into it. In Firefox's
+graphics process the host's allocator found the damage while the x86 emulator translated code and
+aborted; the process then hung on the translation lock. One critical section around the calls, on
+the PE side: a fault in font data the program supplies ends the unix call with a status, and the
+lock is still released. (win32u has its own FT_Library and lock.)
+Beside it: a font that FreeType refuses leaves object 0 (it was what the stack held, used as a face);
+a new face enters the factory's cache only after get_font_object is set, since another thread can
+take it from there and call it at once; the last release reads the object after the count, so it
+closes one that another thread has just opened.
+Test: tests/engine/dwrite_face_race.c.
+
+--- a/dlls/dwrite/font.c
++++ b/dlls/dwrite/font.c
+@@ -122,6 +122,17 @@
+ 
+     return entry;
+ }
++
++/* VMMate: FT_New_Memory_Face and FT_Done_Face change the library's list of open faces and must never
++ * run at the same time; taken here, not on the unix side, so a fault in the font data releases it. */
++static CRITICAL_SECTION font_object_cs;
++static CRITICAL_SECTION_DEBUG font_object_cs_debug =
++{
++    0, 0, &font_object_cs,
++    { &font_object_cs_debug.ProcessLocksList, &font_object_cs_debug.ProcessLocksList },
++    0, 0, { (DWORD_PTR)(__FILE__ ": font_object_cs") }
++};
++static CRITICAL_SECTION font_object_cs = { &font_object_cs_debug, -1, 0, 0, 0, 0 };
+ 
+ static int fontface_get_glyph_advance(struct dwrite_fontface *fontface, float fontsize, unsigned short glyph,
+         unsigned short mode, BOOL *has_contours)
+@@ -860,12 +871,12 @@
+ {
+     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace5(iface);
+     ULONG refcount = InterlockedDecrement(&fontface->refcount);
+-    struct release_font_object_params params = { fontface->font_object };
+ 
+     TRACE("%p, refcount %lu.\n", iface, refcount);
+ 
+     if (!refcount)
+     {
++        struct release_font_object_params params = { fontface->font_object };
+         UINT32 i;
+ 
+         if (fontface->cached)
+@@ -901,7 +912,9 @@
+         for (i = 0; i < ARRAY_SIZE(fontface->glyphs); i++)
+             free(fontface->glyphs[i]);
+ 
++        EnterCriticalSection(&font_object_cs);
+         UNIX_CALL(release_font_object, &params);
++        LeaveCriticalSection(&font_object_cs);
+         if (fontface->stream)
+         {
+             IDWriteFontFileStream_ReleaseFileFragment(fontface->stream, fontface->data_context);
+@@ -5192,7 +5205,7 @@
+ {
+     struct create_font_object_params create_params;
+     struct release_font_object_params release_params;
+-    UINT64 font_object, size;
++    UINT64 font_object = 0, size;  /* VMMate: a font FreeType refuses leaves it as it is */
+     const void *data_ptr;
+     void *data_context;
+ 
+@@ -5205,7 +5218,9 @@
+             create_params.index = fontface->index;
+             create_params.object = &font_object;
+ 
++            EnterCriticalSection(&font_object_cs);
+             UNIX_CALL(create_font_object, &create_params);
++            LeaveCriticalSection(&font_object_cs);
+ 
+             if (!font_object)
+             {
+@@ -5221,7 +5236,9 @@
+             else
+             {
+                 release_params.object = font_object;
++                EnterCriticalSection(&font_object_cs);
+                 UNIX_CALL(release_font_object, &release_params);
++                LeaveCriticalSection(&font_object_cs);
+                 IDWriteFontFileStream_ReleaseFileFragment(fontface->stream, data_context);
+             }
+         }
+@@ -5319,8 +5336,9 @@
+     IDWriteFontFileStream_AddRef(fontface->cmap.stream);
+     release_font_data(font_data);
+ 
+-    fontface->cached = factory_cache_fontface(fontface->factory, cached_list, &fontface->IDWriteFontFace5_iface);
++    /* VMMate: set before the cache makes the face visible to other threads */
+     fontface->get_font_object = dwrite_fontface_get_font_object;
++    fontface->cached = factory_cache_fontface(fontface->factory, cached_list, &fontface->IDWriteFontFace5_iface);
+ 
+     *ret = &fontface->IDWriteFontFace5_iface;
+ 

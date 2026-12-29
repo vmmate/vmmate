@@ -1,0 +1,34 @@
+From: vmmate engine/scoreboards lane
+Subject: setupapi: ARM64EC fake DLLs come from the ARM64X modules (aarch64-windows)
+
+x86-64 code under the emulator calls setupapi's ARM64EC half, which is compiled with __x86_64__
+defined, so fakedll.c looked for the builtin PE files in lib/wine/x86_64-windows. An ARM64X engine
+has no such directory: its x64-capable modules are the ARM64X files in aarch64-windows. Each
+WineFakeDlls entry an x64 installer writes was therefore dropped silently: load_fake_dll found
+nothing and create_fake_dll deleted the destination.
+
+The case seen: Wine Mono's installinf-x86_64.exe runs dotnetfakedlls.inf [DefaultInstall.NTamd64]
+and leaves Microsoft.NET\Framework64\v*\ without fusion.dll, ngen.exe or diasymreader.dll. The
+uninstall of "Wine Mono Windows Support" then runs UNREGISTERDLLS64 (64-bit regsvr32 /u on
+Framework64\v4.0.30319\diasymreader.dll), which fails, and msiexec /x aborts (exit 91). That
+blocks scripts/base-pro.py, which removes Wine Mono before installing .NET 4.8. With the ARM64X
+directory, all 14 Framework64 files are created and both Wine Mono products uninstall (exit 0).
+Checked on a copy of wine-arm64x-wow-ref1 with x86_64-windows -> aarch64-windows as a stand-in.
+
+The fake files' machine (IMAGE_FILE_MACHINE_AMD64 for files built from scratch) and the manifest
+architecture ("amd64") stay as they are: x64 processes see an amd64 system.
+
+--- a/dlls/setupapi/fakedll.c
++++ b/dlls/setupapi/fakedll.c
+@@ -43,6 +43,11 @@
+ #ifdef __i386__
+ static const WCHAR pe_dir[] = L"\\i386-windows";
+ static const char current_arch[] = "x86";
++#elif defined __arm64ec__
++/* VMMate: the x64 half of an ARM64X engine: its PE modules are the ARM64X files in
++ * aarch64-windows (there is no x86_64-windows) */
++static const WCHAR pe_dir[] = L"\\aarch64-windows";
++static const char current_arch[] = "amd64";
+ #elif defined __x86_64__
+ static const WCHAR pe_dir[] = L"\\x86_64-windows";
+ static const char current_arch[] = "amd64";

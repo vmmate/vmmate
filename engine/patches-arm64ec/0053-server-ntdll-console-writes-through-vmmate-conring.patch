@@ -1,0 +1,392 @@
+CON1 patch arm64ec 0053 (docs/designs/con1-console-ring.md): console writes through a per-console shared
+ring (crates/vmmate-nt file/conring.rs, Rust) that conhost's own ntdll drains, instead of one wineserver
+request per write and one get_next_console_request fetch per write. 7-Zip extracting 2,000 files made
+52,176 console write ioctls; its critical thread spent 2,165 of 3,085 sampled ms blocked in read_reply_data
+while the wineserver was idle. Glue only: the server creates the ring file and tells Rust about
+console servers, screen buffers, the active buffer and requests no caller waits for (the barrier); a data
+write the server would complete at once waits for conhost while the console has a ring; ntdll routes K4.2's
+flagged console writes to vmm_conring_write and conhost's get_next_console_request (read = 0) to
+vmm_conhost_next. Switch VMMATE_CON_RING=1 in every process and the wineserver,
+default off; kill VMMATE_NT_OFF=console_ring. Without the switch every hook returns at once and the paths
+are K4.2's / K4.5's as before.
+Licence: LGPL-2.1-or-later (Wine code; the Rust module is LGPL-2.1-or-later too).
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -6573,2 +6573,45 @@
+ 
++static unsigned int server_write_file( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context,
++                                       IO_STATUS_BLOCK *io, const void *buffer, ULONG size,
++                                       LARGE_INTEGER *offset, ULONG *key );
++
++/* VMMate: CON1, the ring's doorbell (conhost sleeps): a 0-byte write, rung from inside
++ * vmm_conring_write with signals still blocked; its status goes back to Rust */
++static uint32_t vmm_conring_bell( uint32_t handle )
++{
++    IO_STATUS_BLOCK io;
++    return server_write_file( ULongToHandle( handle ), NULL, NULL, NULL, &io, NULL, 0, NULL, NULL );
++}
++
++/* VMMate: CON1 (crates/vmmate-nt file/conring.rs), a flagged console write through the console's
++ * ring: 1 = done, the IOSB set (info bytes); 2 = the request path without VMM_REQ_NOWAIT, it must wait
++ * for conhost (*key then learns the handle's IOSB options from its answer); 0 = the request path */
++static int vmm_conring_try( HANDLE handle, UINT code, const void *data, ULONG size, IO_STATUS_BLOCK *io,
++                            ULONG_PTR info, int nowait, uint64_t *key )
++{
++    struct vmm_conring_held held = { 0 };
++    uint32_t options = 0;
++    int r;
++
++    if (!nowait || !size || !(vmm_nt_file_features() & VMM_FILE_CONSOLE_RING)) return 0;
++    __TRY
++    {
++        r = vmm_conring_write( HandleToULong( handle ), code, data, size, &options, vmm_conring_bell, &held );
++    }
++    __EXCEPT
++    {
++        vmm_conring_fault( &held );  /* a bad buffer or a truncated ring: the mask, inflight back */
++        r = VMM_CONRING_NONE;
++    }
++    __ENDTRY
++    if (r == VMM_CONRING_DONE)
++    {
++        set_sync_iosb( io, STATUS_SUCCESS, info, options );
++        return 1;
++    }
++    if (r != VMM_CONRING_SYNC) return 0;
++    *key = vmm_console_mode_snapshot( HandleToULong( handle ));
++    return 2;
++}
++
+ /* do a write call through the server */
+@@ -6582,2 +6625,5 @@
+     ULONG options;
++    uint64_t vmm_ring_key = 0;  /* VMMate: CON1, the console ring */
++    int vmm_ring = vmm_conring_try( handle, IOCTL_CONDRV_WRITE_FILE, buffer, size, io, size,
++                                    vmm_console_nowait( event, apc, apc_context ), &vmm_ring_key );
+     int nowait = vmm_console_nowait( event, apc, apc_context );  /* VMMate: patch 0070, K4.2 */
+@@ -6589,2 +6635,4 @@
+ 
++    if (vmm_ring == 1) return STATUS_SUCCESS;  /* VMMate: CON1 */
++    if (vmm_ring == 2) nowait = 0;
+     if (!(async = (struct async_irp *)alloc_fileio( sizeof(*async), irp_completion, handle )))
+@@ -6618,2 +6666,4 @@
+     SERVER_END_REQ;
++    if (vmm_ring_key && (wait_handle || status == STATUS_SUCCESS))  /* VMMate: CON1, a synchronous answer */
++        vmm_console_mode_learn( HandleToULong( handle ), vmm_ring_key, options );
+ 
+@@ -6644,2 +6694,6 @@
+     uint64_t vmm_mode_key = 0;
++    uint64_t vmm_ring_key = 0;  /* VMMate: CON1, the console ring */
++    int vmm_ring = code == IOCTL_CONDRV_GET_MODE ? 0 :
++        vmm_conring_try( handle, code, in_buffer, in_size, io, code == IOCTL_CONDRV_WRITE_FILE ? in_size : 0,
++                         nowait, &vmm_ring_key );
+     int vmm_pred = 0;
+@@ -6651,2 +6705,4 @@
+ 
++    if (vmm_ring == 1) return STATUS_SUCCESS;  /* VMMate: CON1 */
++    if (vmm_ring == 2) nowait = 0;
+     if (vmm_mode_q && (vmm_nt_file_features() & VMM_FILE_CONSOLE_MODE))
+@@ -6702,2 +6758,4 @@
+     SERVER_END_REQ;
++    if (vmm_ring_key && (wait_handle || status == STATUS_SUCCESS))  /* VMMate: CON1, a synchronous answer */
++        vmm_console_mode_learn( HandleToULong( handle ), vmm_ring_key, options );
+ 
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -2478,2 +2478,62 @@
+  */
++/* VMMate: CON1 (crates/vmmate-nt file/conring.rs), conhost's get_next_console_request
++ * (read = 0) through its console's ring: the Rust hook hands conhost the writes committed there and
++ * makes the server calls it needs through vmm_conring_fwd (plain 1: a fetch with no report; 2: the
++ * call as made, before a ring serves the console) */
++static __thread int vmm_conring_inside;
++
++static uint32_t vmm_conring_fwd( void *ctx, struct vmm_con_req *c, int32_t plain )
++{
++    struct __server_request_info req = *(const struct __server_request_info *)ctx;
++    unsigned int ret;
++
++    if (plain)
++    {
++        req.u.req.get_next_console_request_request.status = 0;
++        req.u.req.get_next_console_request_request.signal = c->signal;
++        req.u.req.request_header.request_size = 0;
++        req.data_count = 0;
++    }
++    if (plain != 2) req.u.req.request_header.req |= VMM_REQ_NOWAIT;  /* the server: this conhost drains the ring */
++    vmm_conring_inside = 1;
++    ret = wine_server_call( &req );
++    vmm_conring_inside = 0;
++    c->code       = req.u.reply.get_next_console_request_reply.code;
++    c->output     = req.u.reply.get_next_console_request_reply.output;
++    c->out_size   = req.u.reply.get_next_console_request_reply.out_size;
++    c->reply_size = req.u.reply.reply_header.reply_size;
++    return ret;
++}
++
++static int vmm_conring_conhost( struct __server_request_info *req, unsigned int *ret )
++{
++    const struct get_next_console_request_request *r = &req->u.req.get_next_console_request_request;
++    struct __server_request_info saved;
++    struct vmm_con_req c;
++
++    if (vmm_conring_inside || !(vmm_nt_file_features() & VMM_FILE_CONSOLE_RING)) return 0;
++    if (r->read)  /* a read completion: never the hook's, but it sets the server's input signal */
++    {
++        vmm_conhost_signal( r->signal );
++        return 0;
++    }
++    saved = *req;
++    c.handle     = r->handle;
++    c.signal     = r->signal;
++    c.status     = r->status;
++    c.in_size    = r->__header.request_size;
++    c.in_ptr     = req->data_count ? req->data[0].ptr : NULL;
++    c.reply      = req->reply_data;
++    c.reply_cap  = r->__header.reply_size;
++    c.code = c.output = c.out_size = c.reply_size = c.error = 0;
++    if (!vmm_conhost_next( &c, vmm_conring_fwd, &saved )) return 0;
++    req->u.reply.get_next_console_request_reply.code     = c.code;
++    req->u.reply.get_next_console_request_reply.output   = c.output;
++    req->u.reply.get_next_console_request_reply.out_size = c.out_size;
++    req->u.reply.reply_header.reply_size = c.reply_size;
++    req->u.reply.reply_header.error      = c.error;
++    *ret = c.error;
++    return 1;
++}
++
+ unsigned int CDECL wine_server_call( void *req_ptr )
+@@ -2491,2 +2551,3 @@
+ 
++    if (code == REQ_get_next_console_request && vmm_conring_conhost( req, &ret )) return ret;  /* CON1 */
+     if (code & VMM_REQ_DEFER)  /* VMMate: patch 0050, a request win32u lets wait */
+@@ -3559,2 +3620,8 @@
+         free( mirror );
++    }
++    /* VMMate: CON1, the console ring (off unless VMMATE_CON_RING=1) */
++    if (vmm_obj && dir && asprintf( &mirror, "%s/vmmate-conring", dir ) != -1)
++    {
++        vmm_conring_open( mirror, server_start_time );
++        free( mirror );
+     }
+--- a/server/async.c
++++ b/server/async.c
+@@ -1174,6 +1174,12 @@
+  * that asked so (VMM_REQ_NOWAIT) and will fill its IOSB itself: only a blocking async with no
+  * event, APC, completion context or port. Takes the input data (*data, *size: the caller owns it),
+  * sets the IOSB, closes the wait handle (async_handoff then replies wait 0). 0 = not possible. */
++/* VMMate: CON1, its caller waits for it (not an overlapped handle) */
++int vmm_async_blocking( struct async *async )
++{
++    return async->blocking;
++}
++
+ int vmm_async_complete_now( struct async *async, data_size_t result, void **data, data_size_t *size )
+ {
+     struct iosb *iosb = async->iosb;
+--- a/server/console.c
++++ b/server/console.c
+@@ -134,6 +134,7 @@
+     int                   vmm_mode_op; /* a screen buffer's GET_MODE / SET_MODE: vmm_gen, vmm_set valid */
+     unsigned int          vmm_gen;
+     unsigned int          vmm_set;
++    uint64_t              vmm_barrier; /* VMMate: CON1, its ring barrier's token (0: none) */
+ };
+ 
+ struct console_server
+@@ -233,6 +234,7 @@
+ /* VMMate: patch 0089 (K4.5 step 1), published for processes to answer GET_MODE */
+ static void vmm_console_publish_active( struct console *console );
+ static void vmm_process_console( struct process *process );
++static void vmm_conring_attach( struct console_server *server );
+ 
+ static void screen_buffer_dump( struct object *obj, int verbose );
+ static void screen_buffer_destroy( struct object *obj );
+@@ -580,8 +582,17 @@
+     return NULL;
+ }
+ 
++/* VMMate: CON1, conhost reported (or never will) a request no caller waited for: ring
++ * writes on its console need not go behind it any more */
++static void vmm_conring_release( struct console_host_ioctl *call )
++{
++    if (call->vmm_barrier) vmm_conring_unbarrier( call->vmm_barrier );
++    call->vmm_barrier = 0;
++}
++
+ static void console_host_ioctl_terminate( struct console_host_ioctl *call, unsigned int status )
+ {
++    vmm_conring_release( call );
+     if (call->async)
+     {
+         async_terminate( call->async, status );
+@@ -605,13 +616,18 @@
+     struct iosb *iosb;
+     void *data;
+     data_size_t size, result;
++    int ring;
+ 
+     if (!vmm_req_nowait || (code != IOCTL_CONDRV_WRITE_CONSOLE && code != IOCTL_CONDRV_WRITE_FILE))
+         return 0;
+     if (server->vmm_queued >= VMM_CONSOLE_QUEUE_MAX) return 0;  /* conhost lags: wait for it */
+     if (!(iosb = async_get_iosb( async ))) return 0;
+     result = code == IOCTL_CONDRV_WRITE_FILE ? iosb->in_size : 0;
++    /* VMMate: CON1, with a ring a data write waits for conhost (a ring write could
++     * overtake it); the ring's 0-byte doorbell still completes at once */
++    ring = iosb->in_size && server->console && vmm_conring_has( (unsigned long)server->console );
+     release_object( iosb );
++    if (ring) return 0;
+     if (!(ioctl = mem_alloc( sizeof(*ioctl) ))) return 0;
+     if (!vmm_async_complete_now( async, result, &data, &size ))
+     {
+@@ -646,6 +662,7 @@
+     ioctl->vmm_data = data;
+     ioctl->vmm_size = size;
+     ioctl->vmm_mode_op = 0;
++    ioctl->vmm_barrier = 0;
+     list_add_tail( &server->queue, &ioctl->entry );
+     signal_sync( server->sync );
+     return 1;
+@@ -663,11 +680,16 @@
+     ioctl->vmm_data = NULL;  /* VMMate: patch 0070 */
+     ioctl->vmm_size = 0;
+     ioctl->vmm_mode_op = 0;
++    ioctl->vmm_barrier = 0;
+     if (async)
+     {
+         ioctl->async = (struct async *)grab_object( async );
+         queue_async( queue, async );
+     }
++    /* VMMate: CON1, its caller does not wait (INIT_OUTPUT, ACTIVATE, CLOSE_OUTPUT, any overlapped
++     * request): ring writes go behind it until conhost reports it */
++    if ((!async || !vmm_async_blocking( async )) && server->console)
++        ioctl->vmm_barrier = vmm_conring_barrier( (unsigned long)server->console );
+     list_add_tail( &server->queue, &ioctl->entry );
+     signal_sync( server->sync );
+     if (async) set_error( STATUS_PENDING );
+@@ -709,6 +731,7 @@
+             curr->vmm_mode_known = 0;
+             vmm_console_mode_publish( VMM_CON_BUFFER, (unsigned long)curr, 0, 0 );
+         }
++        vmm_conring_console( (unsigned long)server->console, (unsigned long)server, 0 );  /* CON1 */
+         server->console->server = NULL;
+         server->console = NULL;
+         signal_sync( server->sync );
+@@ -731,6 +754,7 @@
+ 
+     if (console->server) queue_host_ioctl( console->server, IOCTL_CONDRV_ACTIVATE,
+                                            screen_buffer->id, NULL, NULL );
++    vmm_conring_active( (unsigned long)console, screen_buffer->id );  /* VMMate: CON1 */
+ }
+ 
+ static struct object *create_screen_buffer( struct console *console )
+@@ -764,6 +788,9 @@
+ 
+     if (console->server) queue_host_ioctl( console->server, IOCTL_CONDRV_INIT_OUTPUT,
+                                            screen_buffer->id, NULL, NULL );
++    /* VMMate: CON1, after INIT_OUTPUT holds the ring's barrier */
++    if (console->server)
++        vmm_conring_buffer( (unsigned long)screen_buffer, (unsigned long)console, screen_buffer->id, 1 );
+     if (!console->active) set_active_screen_buffer( console, screen_buffer );
+     return &screen_buffer->obj;
+ }
+@@ -963,6 +990,7 @@
+ 
+     assert( obj->ops == &screen_buffer_ops );
+     vmm_console_mode_publish( VMM_CON_BUFFER, (unsigned long)screen_buffer, 0, 0 );  /* VMMate: patch 0089 (K4.5) */
++    vmm_conring_buffer( (unsigned long)screen_buffer, 0, 0, 0 );  /* VMMate: CON1 */
+ 
+     if (screen_buffer->input)
+     {
+@@ -1010,6 +1038,7 @@
+     struct console_server *server = (struct console_server *)obj;
+     assert( obj->ops == &console_server_ops );
+     disconnect_console_server( server );
++    vmm_conring_server_gone( (unsigned long)server );  /* VMMate: CON1 */
+     if (server->sync) release_object( server->sync );
+     if (server->fd) release_object( server->fd );
+ }
+@@ -1045,6 +1074,7 @@
+         }
+         release_object( screen_buffer );
+         server->console->server = server;
++        vmm_conring_attach( server );  /* VMMate: CON1 */
+ 
+         if (list_empty( &server->queue )) reset_sync( server->sync );
+         return &server->console->obj;
+@@ -1237,6 +1267,19 @@
+ /* VMMate: patch 0089 (K4.5 step 1), what processes may answer GET_MODE from (file/console.rs): the
+  * buffer's mode while known, and its console's entry when it is the console's active buffer (a
+  * console output object acts on the caller's console's active buffer) */
++/* VMMate: CON1, conhost serves the console: its ring slot and the routes of the screen
++ * buffers that exist already */
++static void vmm_conring_attach( struct console_server *server )
++{
++    struct console *console = server->console;
++    struct screen_buffer *curr;
++
++    vmm_conring_console( (unsigned long)console, (unsigned long)server, 1 );
++    LIST_FOR_EACH_ENTRY( curr, &console->screen_buffers, struct screen_buffer, entry )
++        vmm_conring_buffer( (unsigned long)curr, (unsigned long)console, curr->id, 1 );
++    vmm_conring_active( (unsigned long)console, console->active ? console->active->id : 0 );
++}
++
+ static void vmm_console_publish_active( struct console *console )
+ {
+     struct screen_buffer *active = console ? console->active : NULL;
+@@ -1857,6 +1900,7 @@
+ 
+             release_object( async );
+         }
++        vmm_conring_release( ioctl );  /* VMMate: CON1 */
+         free( ioctl->vmm_data );  /* VMMate: patch 0070 (NULL once handed out) */
+         free( ioctl );
+         if (iosb) release_object( iosb );
+@@ -1936,6 +1980,9 @@
+     }
+     else
+     {
++        /* VMMate: CON1, conhost's ntdll drains the ring and nothing written through the server is
++         * queued: writers may use the ring from now on */
++        if (vmm_req_nowait && !req->read) vmm_conring_ready( (unsigned long)server->console );
+         set_error( STATUS_PENDING );
+     }
+ 
+--- a/server/file.h
++++ b/server/file.h
+@@ -324,2 +324,3 @@
+ extern int vmm_async_complete_now( struct async *async, data_size_t result, void **data, data_size_t *size );
++extern int vmm_async_blocking( struct async *async );  /* VMMate: CON1 */
+ extern struct thread *async_get_thread( struct async *async );
+@@ -359,2 +360,14 @@
+ extern void vmm_console_process( int32_t region, uint64_t console );
++/* VMMate: CON1, console writes through a per-console ring (crates/vmmate-nt
++ * file/conring.rs; as in vmmate_nt.h) */
++extern int32_t vmm_conring_init( int32_t dir_fd, uint64_t server_start );
++extern void vmm_conring_remove( int32_t dir_fd );
++extern void vmm_conring_console( uint64_t console, uint64_t server_obj, int32_t on );
++extern void vmm_conring_server_gone( uint64_t server_obj );
++extern void vmm_conring_active( uint64_t console, uint32_t id );
++extern void vmm_conring_buffer( uint64_t obj, uint64_t console, uint32_t id, int32_t live );
++extern uint64_t vmm_conring_barrier( uint64_t console );
++extern void vmm_conring_unbarrier( uint64_t token );
++extern int32_t vmm_conring_has( uint64_t console );
++extern int32_t vmm_conring_ready( uint64_t console );
+ extern void vmm_fopen_stash( struct process *process, unsigned int tag, int fd );
+--- a/server/request.c
++++ b/server/request.c
+@@ -358,2 +358,3 @@
+     vmm_views_remove( server_dir_fd );  /* VMMate: patch 0071 */
++    vmm_conring_remove( server_dir_fd );  /* VMMate: CON1 */
+ }
+@@ -369,2 +370,3 @@
+     vmm_views_init( server_dir_fd, server_start_time );  /* VMMate: patch 0071, K5.3b's view queues */
++    vmm_conring_init( server_dir_fd, server_start_time );  /* VMMate: CON1, off unless VMMATE_CON_RING=1 */
+     vmm_images_start();  /* VMMate: patch 0081, K5.4c's shared map-address ranges */
+@@ -433,3 +435,4 @@
+         thread->req.request_header.req = req;
+-        vmm_req_nowait = (req == REQ_ioctl || req == REQ_write);
++        /* CON1: on conhost's get_next_console_request, its ntdll drains the console ring */
++        vmm_req_nowait = (req == REQ_ioctl || req == REQ_write || req == REQ_get_next_console_request);
+     }

@@ -1,0 +1,1015 @@
+From: vmmate (own runtime, thread and process lifetime)
+Subject: ntdll + server: no thread killed inside ntdll's unix locks; K8b review lows (true first-resume count, start signal order, msync ledger by pid version, capped)
+
+K8c (docs/designs/k8b-lifetime.md, K8c section). (1) Kill safety, with VMMATE_NT_ON=lifetime only (K8e; off, Wine's code paths): every mutex_lock of ntdll's unix side
+(fd_cache_mutex, virtual_mutex, the file/dir/timezone caches) is noted in the thread's data (vmm_hold, before the
+lock); the SIGQUIT handler defers a kill while any is held (vmm_kill_deferred) and the release of the outermost one
+ends the thread (vmm_kill_now: pthread_kill SIGQUIT, pending while the caller has it blocked). A thread that ends
+inside one anyway (abort_thread on the server's hang-up in the middle of a request) releases them
+(vmm_release_held). Before, TerminateThread of a starting thread inside get_inproc_alert_fd left fd_cache_mutex held
+and the next NtClose of the process hung (ref1 too; lifebench termnow). VMMATE_DEBUG_KILL=1 reports each deferral and
+release. (2) K8b review lows, with the switch only: the posted first resume is in flight in a client-written slot of
+the handle mirror (crates/vmmate-nt life.rs POST_OFF) from the take until the server reads it; a suspend or resume
+from elsewhere that reaches the thread first claims it and runs that resume before itself (Dekker pair with the
+epoch), so the count 1 the creator returned is true; the creator restores its own SIGQUIT state after
+pthread_create; a folded thread sets its signal stack before it unblocks SIGQUIT; the msync ledger keys a process by
+(unix pid, pid version from the audit token: the server reads it from the client's task port, TASK_AUDIT_TOKEN), and
+caps a process's entries below zero (NEG_CAP). Needs vmmate_nt.h and libvmmate_ntmem.a from the same commit.
+K8d (independent review): a system call that faults inside a locked region (to its __TRY's handler or back to user
+mode) releases the locks it leaves (vmm_held_fault; before, the count stayed and every later kill of the thread was
+deferred for good); a kill is deferred only inside a system call and never once ExitProcess has begun, and
+NtTerminateProcess( 0 ) sends the threads whose kill was deferred before a second SIGQUIT (it parks them at once;
+wait bounded 50 ms) before the locks are skipped (msync's shm_addrs_lock and timezone_mutex skipped then too); a lock's slot is cleared before its unlock (never unlocked twice); a forced release drops the
+directory, file-system and CD-ROM caches it guarded (a holder may have stopped mid-update); VMMATE_DEBUG_KILL is
+read at init and reports without dladdr. K8e (second review): all of it behind the switch (vmm_kill_on, read once in
+start_main_thread before any other thread); K8c's SkipLoaderInit CPU init in the PE loader is dropped again
+(Windows runs such a thread's start natively: Wine's ntdll:thread test_arm64_skip_loader_init failed with it on
+i386); a kill is also deferred when it lands on the signal stack (the SIGSEGV
+handler resolves write-watch and guard faults under virtual_mutex; SIGQUIT is not in its sa_mask); the fault
+path blocks SIGQUIT before it drops anything; the drain waits until each victim has parked or released its
+locks, not until it took the signal; a forced release unlocks only what can be repaired or is consistent at
+every point (directory, file-system, mount and CD-ROM caches, fd cache, msync's table), the others stay held as
+in Wine; the drain marks a slot while it signals it, and its owner frees it only after (no pthread_kill on an
+ended thread). K9b: the owner's wait for the drain's mark has a last-resort bound (16M sched_yields, a stderr line);
+a failed NtTerminateProcess clears vmm_exit_pending with a release store. Applies on top of patches-arm64ec/0031 (lane patch 0003 before the merge at integ-1103a). Bridge; Rust destination: vmmate-nt's thread/process objects (K8).
+--- a/dlls/ntdll/unix/cdrom.c
++++ b/dlls/ntdll/unix/cdrom.c
+@@ -3249,3 +3249,12 @@
+         file_complete_async( device, options, event, apc, apc_user, io, status, sz );
+     return status;
+ }
++
++
++/* VMMate K8d: see vmm_file_lock_lost (file.c): the CD-ROM cache starts over (TOCs are read again) */
++int vmm_cdrom_lock_lost( void *mutex )
++{
++    if (mutex != &cache_mutex) return 0;
++    memset( cdrom_cache, 0, sizeof(cdrom_cache) );
++    return 1;
++}
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -9026,4 +9026,34 @@
+         break;
+     }
+     return status;
++}
++
++
++/* VMMate K8d: a thread ended holding one of these locks (abort_thread, or a fault in the system call left
++ * the region) may have stopped in the middle of an update of the cache it guards (dir_mutex is taken with
++ * the server's signals open: a SIGUSR1 handler's server hang-up ends the thread anywhere in a listing). Called
++ * with the lock still held, before it is released: the cache starts over empty (the old one leaks) */
++int vmm_file_lock_lost( void *mutex )
++{
++    if (mutex == &dir_mutex)
++    {
++        /* K8e: the counts first (a reader that skips the lock once the process exits sees no entries) */
++        dir_data_cache_size = 0;
++        vmm_dirs_count = vmm_dirs_size = 0;
++        __atomic_signal_fence( __ATOMIC_SEQ_CST );
++        dir_data_cache = NULL;
++        vmm_dirs = NULL;
++        return 1;
++    }
++#if defined(HAVE_GETATTRLIST) && defined(ATTR_VOL_CAPABILITIES) && \
++    defined(VOL_CAPABILITIES_FORMAT) && defined(VOL_CAP_FMT_CASE_SENSITIVE)
++    if (mutex == &fs_cache_mutex)
++    {
++        memset( fs_cache, 0, sizeof(fs_cache) );
++        return 1;
++    }
++#endif
++    /* mnt_mutex guards static buffers that every use refills. K8e: the small caches under function-local locks
++     * (devs, drives, roots) cannot be named here: theirs stay held (vmm_lock_release_lost) */
++    return mutex == &mnt_mutex;
+ }
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -2562,6 +2562,7 @@
+ {
+     TEB *teb = virtual_alloc_first_teb();
+ 
++    vmm_kill_on_init();  /* VMMate K8e: the kill safety's switch, before any other thread and any mutex_lock */
+     signal_init_threading();
+     dbg_init();
+     /* VMMate patch 0059: the system calls vmmate-nt serves go into ntdll's table before any PE
+--- a/dlls/ntdll/unix/msync.c
++++ b/dlls/ntdll/unix/msync.c
+@@ -539,8 +539,17 @@
+     /* vmmate K6h: server signals blocked while the lock is held (mmap, a server request): a system APC that the
+      * SIGUSR1 handler ran on top of this section would take the lock again ("Trying to recursively lock an
+      * os_unfair_lock"); the signal is taken when the lock is released */
++    unsigned int held = 0;
++    /* K8d: as mutex_lock (a thread parked by ExitProcess may hold it); K8e: all of it with the switch only */
++    BOOL kill_safe = vmm_kill_on, locked = !kill_safe || !process_exiting;
++
+     pthread_sigmask( SIG_BLOCK, &server_block_set, &sigset );
+-    os_unfair_lock_lock( &shm_addrs_lock );
++    if (kill_safe) held = vmm_hold( NULL );  /* VMMate K8c: no kill inside it (the lock would stay held: every wait hangs) */
++    if (locked)
++    {
++        os_unfair_lock_lock( &shm_addrs_lock );
++        if (kill_safe) vmm_held_set( held, (char *)&shm_addrs_lock + 1 );  /* bit 0: an os_unfair_lock */
++    }
+ 
+     /* VMMate: patch 0069. One slot per page of the 28-bit index space, mapped once (untouched slots cost
+      * nothing): get_shm's fast path reads the table without the lock, so it must never move (it was grown
+@@ -579,7 +588,9 @@
+     ret = (void *)((unsigned long)shm_addrs[entry] + offset);
+ 
+ done:
+-    os_unfair_lock_unlock( &shm_addrs_lock );
++    if (kill_safe) vmm_unhold_slot( (char *)&shm_addrs_lock + 1 );  /* K8d: before the unlock (never unlocked twice) */
++    if (locked) os_unfair_lock_unlock( &shm_addrs_lock );
++    if (kill_safe) vmm_unhold_end();
+     pthread_sigmask( SIG_SETMASK, &sigset, NULL );
+     return ret;
+ }
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -1704,7 +1704,8 @@
+     if (!handle)
+     {
+         const char *park = getenv( "VMMATE_EXIT_PARK" );
+-        vmm_exit_pending = !(park && park[0] == '0');
++        /* K9: seq_cst, paired with vmm_kill_deferred's re-check after its count */
++        __atomic_store_n( &vmm_exit_pending, !(park && park[0] == '0'), __ATOMIC_SEQ_CST );
+     }
+     SERVER_START_REQ( terminate_process )
+     {
+@@ -1714,10 +1715,14 @@
+         self = reply->self;
+     }
+     SERVER_END_REQ;
+-    if (!handle && ret) vmm_exit_pending = 0;
++    if (!handle && ret) __atomic_store_n( &vmm_exit_pending, 0, __ATOMIC_RELEASE );  /* K9b */
+     if (self)
+     {
+-        if (!handle) process_exiting = TRUE;
++        if (!handle)
++        {
++            if (vmm_kill_on) vmm_kill_drain();  /* VMMate K8d: deferred kills leave their locked regions before the locks are skipped */
++            __atomic_store_n( &process_exiting, TRUE, __ATOMIC_RELEASE );
++        }
+         else if (process_exiting) exit_process( exit_code );
+         else abort_process( exit_code );
+     }
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -4158,6 +4158,7 @@
+     /* Install signal handlers; this cannot be done earlier, since we cannot
+      * send exceptions to the debugger before the create process event that
+      * is sent by init_process_done */
++    vmm_kill_init();  /* VMMate K8d: VMMATE_DEBUG_KILL read here, not in a signal handler */
+     signal_init_process();
+     thread_data->syscall_table = KeServiceDescriptorTable;
+     thread_data->syscall_trace = TRACE_ON(syscall) | vmm_nt_hooks();  /* VMMate patch 0059 */
+@@ -4259,14 +4260,9 @@
+ {
+     struct ntdll_thread_data *thread_data = ntdll_get_thread_data();
+     struct wake_up_reply gate;
+-    stack_t ss;
+     ssize_t ret;
+ 
+-    ss.ss_sp    = get_signal_stack();
+-    ss.ss_size  = signal_stack_size;
+-    ss.ss_flags = 0;
+-    sigaltstack( &ss, NULL );
+-
++    /* (start_thread set the signal stack before it unblocked SIGQUIT: K8c) */
+     for (;;)
+     {
+         ret = read( thread_data->wait_fd[0], &gate, sizeof(gate) );
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1285,6 +1285,8 @@
+           (DWORD64)LR_sig(context), (DWORD64)SP_sig(context) );
+ 
+     vmm_idle_fault_reset();  /* vmmate: idle tick, the wait's leave is skipped */
++    /* VMMate K8d: the locked regions the fault leaves are released (else every later kill was deferred) */
++    if (vmm_kill_on) vmm_held_fault( !ntdll_get_thread_data()->jmp_buf );  /* K8e: with the switch only */
+     if (ntdll_get_thread_data()->jmp_buf)
+     {
+         TRACE( "returning to handler\n" );
+@@ -1867,6 +1869,13 @@
+     /* VMMate K8b: a thread before set_thread_teb (folded start: the server knows its unix tid from the
+      * creator) has nothing to suspend or end here; its gate does that */
+     if (!NtCurrentTeb()) return;
++    /* VMMate K8c: a kill inside ntdll's unix locks ends the thread when it releases the outermost one */
++    /* K8d: only inside a system call (no frame yet: the unix start); never in user mode. K8e: also on top of a
++     * signal handler (the signal stack: SIGQUIT is not in the handlers' sa_mask, and the SIGSEGV handler takes
++     * virtual_mutex for write-watch and guard-page faults); with VMMATE_NT_ON=lifetime only */
++    if (signal == SIGQUIT && vmm_kill_on &&
++        vmm_kill_deferred( !get_syscall_frame() || is_inside_syscall( SP_sig( (ucontext_t *)sigcontext ) ) ||
++                           is_inside_signal_stack( (void *)SP_sig( (ucontext_t *)sigcontext ) ) )) return;
+ 
+     if (mode == 1)
+     {
+--- a/dlls/ntdll/unix/system.c
++++ b/dlls/ntdll/unix/system.c
+@@ -3571,7 +3571,9 @@
+         sti.BootTime.QuadPart = server_start_time;
+ 
+         utc = time( NULL );
+-        pthread_mutex_lock( &timezone_mutex );
++        /* VMMate K8c/K8d: noted (kill deferral), skipped once the process exits; K8e: with the switch only */
++        if (vmm_kill_on) mutex_lock( &timezone_mutex );
++        else pthread_mutex_lock( &timezone_mutex );
+         if (utc != last_utc)
+         {
+             last_utc = utc;
+@@ -3582,7 +3584,8 @@
+             last_bias *= TICKSPERSEC;
+         }
+         sti.TimeZoneBias.QuadPart = last_bias;
+-        pthread_mutex_unlock( &timezone_mutex );
++        if (vmm_kill_on) mutex_unlock( &timezone_mutex );
++        else pthread_mutex_unlock( &timezone_mutex );
+ 
+         NtQuerySystemTime( &sti.SystemTime );
+ 
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -34,6 +34,10 @@
+ #include <string.h>
+ #include <pthread.h>
+ #include <signal.h>
++#include <dlfcn.h>
++#ifdef __APPLE__
++#include <os/lock.h>
++#endif
+ #include <sys/types.h>
+ #include <unistd.h>
+ #include <sys/mman.h>
+@@ -1232,7 +1236,13 @@
+     if (thread_data->vmm_fold)  /* VMMate K8b */
+     {
+         sigset_t quit;
++        stack_t ss;
+ 
++        /* K8c: the signal stack first: a pending SIGQUIT is delivered at the unblock below */
++        ss.ss_sp    = get_signal_stack();
++        ss.ss_size  = signal_stack_size;
++        ss.ss_flags = 0;
++        sigaltstack( &ss, NULL );
+         /* the creator started this thread with SIGQUIT blocked: a kill before set_thread_teb (the server
+          * knows the unix tid from new_thread) stayed pending and ends the thread here, with a TEB */
+         sigemptyset( &quit );
+@@ -1466,7 +1476,7 @@
+     int request_pipe[2], reply_pipe[2], wait_pipe[2];
+     pthread_t pthread_id;
+     pthread_attr_t pthread_attr;
+-    sigset_t sigset, quit;
++    sigset_t sigset, quit, quit_old;
+     WOW_TEB *wow_teb;
+     TEB *teb;
+     void *native_teb;
+@@ -1540,9 +1550,9 @@
+      * may kill it before it has a TEB, the signal stays pending instead of being lost in the handler */
+     sigemptyset( &quit );
+     sigaddset( &quit, SIGQUIT );
+-    pthread_sigmask( SIG_BLOCK, &quit, NULL );
++    pthread_sigmask( SIG_BLOCK, &quit, &quit_old );
+     ret = pthread_create( &pthread_id, &pthread_attr, (void * (*)(void *))start_thread, teb );
+-    pthread_sigmask( SIG_UNBLOCK, &quit, NULL );
++    pthread_sigmask( SIG_SETMASK, &quit_old, NULL );  /* K8c: the caller's own SIGQUIT state (it may have it blocked) */
+     if (ret)
+     {
+         InterlockedDecrement( &nb_threads );
+@@ -1824,6 +1834,7 @@
+ 
+     sigfillset( &all );
+     pthread_sigmask( SIG_SETMASK, &all, NULL );
++    if (vmm_kill_on) vmm_kill_parked();  /* VMMate K8e: vmm_kill_drain waits for no more of it */
+     vmm_sync_thread_gone();
+     /* as abort_thread: the last thread ends the process (another process's TerminateProcess during
+      * ExitProcess kills the exiting thread too, and nobody else would) */
+@@ -1901,15 +1912,293 @@
+         teb = keep;
+         keep = ((struct ntdll_thread_data *)&teb->GdiTebBatch)->param;
+         vmm_queue_dead_teb( teb );
++    }
++    pthread_sigmask( SIG_SETMASK, &old, NULL );
++}
++
++/* VMMate K8c (unix_private.h, vmm_hold): a SIGQUIT while this thread holds ntdll unix locks waits for the
++ * release of the outermost one. Called from the SIGQUIT handler: 1 = deferred. K8d: only inside a system call
++ * (K8e: or on top of a signal handler, see quit_handler), and never once ExitProcess has begun
++ * (NtTerminateProcess( 0 ): the exiting thread skips the locks from then on, so a deferred thread would run its
++ * locked region next to it); vmm_kill_drain lets the kills deferred before that end first.
++ * K8e: all of it only with VMMATE_NT_ON=lifetime (vmm_kill_on, read once before the first thread starts);
++ * off, every lock and the SIGQUIT handler take Wine's own path. */
++int vmm_kill_on;                    /* VMMATE_NT_ON=lifetime (vmm_kill_on_init) */
++static int vmm_kill_debug;          /* VMMATE_DEBUG_KILL, read at init (no getenv in a signal handler) */
++static char *vmm_kill_base;         /* ntdll.so's load address, for the reports (no dladdr in one either) */
++static LONG vmm_kill_deferred_n;    /* threads whose kill was deferred and that have not yet ended their locked
++                                     * regions: released them (abort_thread), parked or re-raised (vmm_kill_now) */
++/* their pthreads (vmm_kill_drain signals them; 0: free). K8e: bit 0 set = the drain is sending to it: its owner
++ * waits before it clears the slot, so the pthread_t is that of a live thread while pthread_kill uses it */
++static pthread_t vmm_kill_deferred_threads[64];
++
++/* start_main_thread, before any other thread exists and before any lock is taken through mutex_lock */
++void vmm_kill_on_init(void)
++{
++    vmm_kill_on = (vmm_life_switches() & VMM_LIFE_ON) != 0;
++}
++
++void vmm_kill_init(void)
++{
++    Dl_info info;
++
++    if (!vmm_kill_on) return;
++    vmm_kill_debug = getenv( "VMMATE_DEBUG_KILL" ) != NULL;
++    if (vmm_kill_debug && dladdr( (void *)vmm_kill_init, &info )) vmm_kill_base = info.dli_fbase;
++}
++
++/* "<text><hex offset of ra in ntdll.so>\n" to stderr, async-signal-safe */
++static void vmm_kill_report( const char *text, unsigned int n, void *ra )
++{
++    char buf[128];
++    unsigned int len = 0, i;
++    ULONG_PTR v = (ULONG_PTR)((char *)ra - vmm_kill_base);
++
++    while (*text && len < 80) buf[len++] = *text++;
++    buf[len++] = n < 10 ? '0' + n : '+';
++    memcpy( buf + len, " lock(s), first at ntdll.so+0x", 30 );
++    len += 30;
++    for (i = 16; i-- > 0;) if ((v >> (i * 4)) || !i) buf[len++] = "0123456789abcdef"[(v >> (i * 4)) & 15];
++    buf[len++] = '\n';
++    write( 2, buf, len );
++}
++
++/* the slot goes (no more drain kills to this thread); waits while the drain is sending to it. K9:
++ * without a bound in practice (K9b: a last-resort one, below): the drain holds the mark across one pthread_kill
++ * with SIGQUIT and SIGUSR1 blocked (vmm_kill_drain), so it is never parked or suspended there and only preemption
++ * delays it; a short bound could
++ * free a marked slot and let the drain's pthread_kill reach a reused pthread_t. The slot index is cleared only
++ * once the slot is free: a SIGQUIT handler nested over this wait (the drain's kill) finds it and waits too */
++static void vmm_kill_unslot( struct ntdll_thread_data *thread_data )
++{
++    unsigned int slot = thread_data->vmm_kill_slot, spins = 0;
++    pthread_t self, want, *p;
++
++    if (!slot) return;
++    p = &vmm_kill_deferred_threads[slot - 1];
++    self = pthread_self();
++    for (;;)
++    {
++        want = self;
++        if (__atomic_compare_exchange_n( p, &want, 0, FALSE, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST )) break;
++        if (want != (pthread_t)((ULONG_PTR)self | 1)) break;  /* (freed by a nested handler, or not ours) */
++        if (++spins < 64)
++        {
++#ifdef __aarch64__
++            __asm__ __volatile__( "yield" );
++#endif
++        }
++        else if (spins < (1u << 24)) sched_yield();  /* (a system call: async-signal-safe) */
++        else
++        {
++            /* K9b: a last-resort bound (16M sched_yields: tens of seconds). The drain's pthread_kill
++             * can block on libpthread's _pthread_list_lock when this thread was interrupted holding it (a SIGQUIT
++             * handler nested over pthread_create/pthread_exit): the mark then never goes. Free the slot from its
++             * mark (the drain's restore CAS then fails) and go on; this thread is alive, so the pending
++             * pthread_kill still names a live thread unless it ends first */
++            static const char msg[] = "vmm_kill_unslot: the drain's mark stayed set, slot freed\n";
++            want = (pthread_t)((ULONG_PTR)self | 1);
++            __atomic_compare_exchange_n( p, &want, 0, FALSE, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST );
++            write( 2, msg, sizeof(msg) - 1 );
++            break;
++        }
++    }
++    thread_data->vmm_kill_slot = 0;
++}
++
++/* counted out: the drain no longer waits for this thread */
++static void vmm_kill_uncount( struct ntdll_thread_data *thread_data )
++{
++    if (!thread_data->vmm_kill_pending) return;
++    thread_data->vmm_kill_pending = 0;
++    InterlockedDecrement( &vmm_kill_deferred_n );
++}
++
++static void vmm_kill_clear( struct ntdll_thread_data *thread_data )
++{
++    vmm_kill_unslot( thread_data );
++    vmm_kill_uncount( thread_data );
++}
++
++int vmm_kill_deferred( BOOL in_region )
++{
++    struct ntdll_thread_data *thread_data = vmm_held_data();
++
++    if (!thread_data || !thread_data->vmm_held_n || thread_data->vmm_gone) return 0;
++    /* K9: acquire loads, paired with NtTerminateProcess's stores (seq_cst: the re-check below) */
++    if (!in_region || __atomic_load_n( &vmm_exit_pending, __ATOMIC_ACQUIRE ) ||
++        __atomic_load_n( &process_exiting, __ATOMIC_ACQUIRE ))
++    {
++        /* (deferred before the exit began: vmm_kill_drain's kill; it parks or ends now). K8e: counted until it
++         * has parked (vmm_park_thread) or released its locks (abort_thread), the drain waits for that */
++        vmm_kill_unslot( thread_data );
++        return 0;
++    }
++    if (!thread_data->vmm_kill_pending)
++    {
++        pthread_t self = pthread_self(), none;
++        unsigned int i;
++
++        thread_data->vmm_kill_pending = 1;
++        InterlockedIncrement( &vmm_kill_deferred_n );  /* before the slot: a drain that sees it waits for it */
++        /* K9: the exit may have begun between the check above and the count: then the drain may
++         * already have read the count without it (Dekker pair with NtTerminateProcess: its seq_cst store of
++         * vmm_exit_pending, then the drain's seq_cst load of the count); undo, and end or park now */
++        if (__atomic_load_n( &vmm_exit_pending, __ATOMIC_SEQ_CST ))
++        {
++            thread_data->vmm_kill_pending = 0;
++            InterlockedDecrement( &vmm_kill_deferred_n );
++            return 0;
++        }
++        for (i = 0; i < ARRAY_SIZE(vmm_kill_deferred_threads); i++)
++        {
++            none = 0;
++            if (__atomic_compare_exchange_n( &vmm_kill_deferred_threads[i], &none, self, FALSE,
++                                             __ATOMIC_SEQ_CST, __ATOMIC_RELAXED ))
++            {
++                thread_data->vmm_kill_slot = 1 + i;  /* (0: no slot, the drain then only waits) */
++                break;
++            }
++        }
+     }
++    return 1;
++}
++
++/* the outermost lock went: the deferred kill, now (stays pending if the caller has SIGQUIT blocked) */
++void vmm_kill_now( struct ntdll_thread_data *thread_data )
++{
++    if (vmm_kill_debug) vmm_kill_report( "vmmate: kill deferred past ", 1, thread_data->vmm_held_ra );
++    vmm_kill_clear( thread_data );
++    pthread_kill( pthread_self(), SIGQUIT );
++}
++
++/* NtTerminateProcess( 0 ), before process_exiting (vmm_exit_pending is set): a thread whose kill was deferred
++ * before is still in its locked region; a second SIGQUIT now is not deferred and parks it (or ends it) at once,
++ * also one waiting for a lock a parked thread holds. Then wait (bounded, 50 ms) until each has parked or released
++ * its locks (K8e: not merely taken the signal). A thread with no slot (more than 64 deferred) only gets the wait.
++ * K8e: the slot is marked (bit 0) while pthread_kill uses it, and its owner clears it only after the mark went,
++ * so the pthread_t is never that of an ended (joined, reused) thread */
++void vmm_kill_drain(void)
++{
++    unsigned int i;
++    pthread_t t, marked;
++
++    sigset_t block, old;
++
++    if (!__atomic_load_n( &vmm_kill_deferred_n, __ATOMIC_SEQ_CST )) return;
++    /* K9: no SIGQUIT (a concurrent exit's kill would park this thread with a slot marked, its owner
++     * then waits for good) or SIGUSR1 (a suspend) while a mark is held */
++    sigemptyset( &block );
++    sigaddset( &block, SIGQUIT );
++    sigaddset( &block, SIGUSR1 );
++    pthread_sigmask( SIG_BLOCK, &block, &old );
++    for (i = 0; i < ARRAY_SIZE(vmm_kill_deferred_threads); i++)
++    {
++        t = __atomic_load_n( &vmm_kill_deferred_threads[i], __ATOMIC_ACQUIRE );
++        if (!t || ((ULONG_PTR)t & 1)) continue;
++        marked = (pthread_t)((ULONG_PTR)t | 1);
++        if (!__atomic_compare_exchange_n( &vmm_kill_deferred_threads[i], &t, marked, FALSE,
++                                          __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST )) continue;  /* (it cleared it) */
++        pthread_kill( t, SIGQUIT );
++        __atomic_compare_exchange_n( &vmm_kill_deferred_threads[i], &marked, t, FALSE,
++                                     __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST );
++    }
+     pthread_sigmask( SIG_SETMASK, &old, NULL );
++    for (i = 0; i < 500 && __atomic_load_n( &vmm_kill_deferred_n, __ATOMIC_ACQUIRE ) > 0; i++) usleep( 100 );
++}
++
++/* K8e: a lock whose holder ended or faulted in the middle of its region is released only when what it
++ * guards can be repaired or is consistent at every point: the directory, file-system and CD-ROM caches start over
++ * (vmm_file_lock_lost, vmm_cdrom_lock_lost), the fd cache's entries are single 64-bit exchanges and its blocks are
++ * published after they are mapped. Any other (virtual_mutex: the view tree; the timezone cache; the locks of
++ * function-local statics; the emulator's) stays held, as in Wine: a later user hangs instead of reading a torn
++ * structure. 1 = released */
++static int vmm_lock_release_lost( ULONG_PTR p )
++{
++#ifdef __APPLE__
++    if (p & 1)  /* an os_unfair_lock: msync's shm_addrs_lock (its table slots are written once, after the map) */
++    {
++        os_unfair_lock_unlock( (os_unfair_lock *)(p & ~(ULONG_PTR)1) );
++        return 1;
++    }
++#endif
++    if ((void *)p != &fd_cache_mutex && !vmm_file_lock_lost( (void *)p ) && !vmm_cdrom_lock_lost( (void *)p ))
++        return 0;
++    pthread_mutex_unlock( (pthread_mutex_t *)p );
++    return 1;
++}
++
++/* the held locks above the first "keep" go (slot cleared before the unlock: never unlocked twice); K8e: only
++ * those vmm_lock_release_lost may release are unlocked, the others stay held (and are no longer counted) */
++static void vmm_held_drop( struct ntdll_thread_data *thread_data, unsigned int keep )
++{
++    unsigned int n = thread_data->vmm_held_n, i;
++
++    if (n <= keep) return;
++    i = n < ARRAY_SIZE(thread_data->vmm_held) ? n : ARRAY_SIZE(thread_data->vmm_held);  /* deeper ones stay held */
++    while (i-- > keep)
++    {
++        ULONG_PTR p = (ULONG_PTR)thread_data->vmm_held[i];  /* 0: not locked yet */
++
++        thread_data->vmm_held[i] = NULL;
++        __atomic_signal_fence( __ATOMIC_SEQ_CST );
++        if (!p || process_exiting) continue;
++        if (!vmm_lock_release_lost( p ) && vmm_kill_debug)
++            vmm_kill_report( "vmmate: lock left held (not repairable), depth ", i, thread_data->vmm_held_ra );
++    }
++    __atomic_signal_fence( __ATOMIC_SEQ_CST );
++    thread_data->vmm_held_n = keep;
++    __atomic_signal_fence( __ATOMIC_SEQ_CST );
+ }
+ 
++/* the thread ends inside locked regions (a server hang-up during a request in one): their locks go with it.
++ * K8e: counted out only after the release (vmm_kill_drain waits until the victims are done with the caches) */
++static void vmm_release_held( struct ntdll_thread_data *thread_data )
++{
++    unsigned int n = thread_data->vmm_held_n;
++
++    vmm_kill_unslot( thread_data );
++    if (n && vmm_kill_debug && !process_exiting) vmm_kill_report( "vmmate: thread ended holding ", n, thread_data->vmm_held_ra );
++    vmm_held_drop( thread_data, 0 );
++    vmm_kill_uncount( thread_data );
++}
++
++/* K8d M1: a fault inside a system call leaves its locked regions: to its __TRY's handler (the locks taken
++ * before the __TRY stay ours) or, without one, back to user mode with the fault's status (all go). Called
++ * from the SIGSEGV/SIGBUS handler; a kill deferred meanwhile ends the thread once the handler returns.
++ * K8e: SIGQUIT is blocked first (it is not in the handler's sa_mask): a kill during the drop would
++ * run abort_thread's release over a half-dropped list; the handler's sigreturn restores the interrupted mask */
++void vmm_held_fault( BOOL to_user )
++{
++    struct ntdll_thread_data *thread_data = vmm_held_data();
++    sigset_t quit;
++
++    if (!thread_data || (!thread_data->vmm_held_n && !thread_data->vmm_kill_pending)) return;
++    sigemptyset( &quit );
++    sigaddset( &quit, SIGQUIT );
++    pthread_sigmask( SIG_BLOCK, &quit, NULL );
++    if (thread_data->vmm_held_n && vmm_kill_debug)
++        vmm_kill_report( "vmmate: fault in a system call holding ", thread_data->vmm_held_n, thread_data->vmm_held_ra );
++    vmm_held_drop( thread_data, to_user ? 0 : thread_data->vmm_held_jmp );
++    if (thread_data->vmm_held_n || !thread_data->vmm_kill_pending) return;
++    vmm_kill_clear( thread_data );
++    pthread_kill( pthread_self(), SIGQUIT );  /* pending until the sigreturn */
++}
++
++/* K8e: vmm_park_thread: a parked thread is done (the drain waits for no more of it) */
++void vmm_kill_parked(void)
++{
++    struct ntdll_thread_data *thread_data = vmm_held_data();
++
++    if (thread_data) vmm_kill_clear( thread_data );
++}
++
+ void abort_thread( int status )
+ {
+     struct ntdll_thread_data *thread_data = ntdll_get_thread_data();
+ 
+     vmm_block_exit_signals();  /* VMMate: patch 0068 */
++    if (vmm_kill_on) vmm_release_held( thread_data );  /* VMMate K8c; K8e: with the switch only */
+     if (thread_data->vmm_gone) pthread_exit_wrapper( status );  /* VMMate K8a: nested exit */
+     thread_data->vmm_gone = 1;
+     if (InterlockedDecrement( &nb_threads ) <= 0) abort_process( status );
+@@ -2248,12 +2537,18 @@
+ NTSTATUS WINAPI NtResumeThread( HANDLE handle, ULONG *count )
+ {
+     unsigned int ret;
+-    unsigned int held_tid, held_gen = 0;
++    unsigned int held_tid, held_gen = 0, held_done = 0;
+ 
+     /* VMMate K8b: the first resume of a thread this process created suspended (kernelbase resumes every
+      * new thread at once): the server runs it without a reply, the thread starts when it does */
+-    if ((held_tid = vmm_start_held_take( HandleToULong( handle ), &held_gen )))
++    if ((held_tid = vmm_start_held_take( HandleToULong( handle ), &held_gen, &held_done )) && held_done)
+     {
++        /* K8c: a suspend or resume from elsewhere reached the thread first and ran this resume before itself */
++        if (count) *count = 1;
++        return STATUS_SUCCESS;
++    }
++    if (held_tid)
++    {
+         sigset_t sigset;
+ 
+         pthread_sigmask( SIG_BLOCK, &server_block_set, &sigset );
+@@ -2551,6 +2846,7 @@
+ void ntdll_set_exception_jmp_buf( jmp_buf jmp )
+ {
+     assert( !jmp || !ntdll_get_thread_data()->jmp_buf );
++    if (jmp && vmm_kill_on) ntdll_get_thread_data()->vmm_held_jmp = ntdll_get_thread_data()->vmm_held_n;  /* VMMate K8d */
+     ntdll_get_thread_data()->jmp_buf = jmp;
+ }
+ 
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -137,6 +137,12 @@
+     int                       vmm_gone;      /* VMMate K8a: exit_thread/abort_thread began (nested abort: no requeue) */
+     ULONG_PTR                 affinity;      /* affinity mask the thread set on itself (0: none) */
+     int                       vmm_fold;      /* VMMate K8b: started folded (new_thread did init_thread's work) */
++    unsigned int              vmm_held_n;    /* VMMate K8c: ntdll unix locks this thread holds (mutex_lock) */
++    unsigned int              vmm_kill_pending; /* VMMate K8c: a SIGQUIT came while vmm_held_n > 0 (counted in vmm_kill_deferred_n) */
++    unsigned int              vmm_kill_slot; /* VMMate K8e: 1 + its slot in vmm_kill_deferred_threads (0: none) */
++    unsigned int              vmm_held_jmp;  /* VMMate K8d: vmm_held_n when the __TRY's jmp_buf was set */
++    void                     *vmm_held[8];   /* VMMate K8c: the first 8 once locked (abort_thread releases; bit 0: an os_unfair_lock) */
++    void                     *vmm_held_ra;   /* VMMate K8c: where the outermost one was taken (diagnostics) */
+ };
+ 
+ C_ASSERT( sizeof(struct ntdll_thread_data) <= sizeof(((TEB *)0)->GdiTebBatch) );
+@@ -516,16 +522,129 @@
+     const UINT64 *map = (const UINT64 *)peb->EcCodeBitMap;
+     ULONG_PTR page = ptr / page_size;
+     return (map[page / 64] >> (page & 63)) & 1;
++}
++
++/* VMMate K8c: the wineserver ends a thread with SIGQUIT at any point (TerminateThread, ExitProcess's kill
++ * of the other threads); a thread ended while it held one of ntdll's unix locks left it held for good (the
++ * next NtClose, NtAllocateVirtualMemory, ... of the process hung; lifebench termnow). Windows never ends a
++ * thread inside its kernel's locks. Every mutex_lock is noted in the thread's data (before the lock: a kill
++ * while it waits for the lock or right after it is noted too); the SIGQUIT handler defers the kill while
++ * any is held (vmm_kill_deferred) and the release of the outermost one ends the thread (vmm_kill_now).
++ * A thread ended inside one anyway (abort_thread on a server hang-up in the middle of a request) releases
++ * them (vmm_release_held). Only inside a system call (K8d): a count left over in user mode (it cannot be, see
++ * vmm_held_fault) never defers a kill, and once ExitProcess has begun nothing is deferred. Bounded: the locked regions run ntdll code only, never application code, and a
++ * server call in one fails at once once the server has killed the thread. */
++extern void vmm_kill_now( struct ntdll_thread_data *thread_data );
++extern int vmm_kill_deferred( BOOL in_syscall );
++extern void vmm_held_fault( BOOL to_user );  /* handle_syscall_fault (K8d) */
++extern void vmm_kill_drain(void);  /* NtTerminateProcess( 0 ) (K8d) */
++extern void vmm_kill_init(void);  /* server_init_process_done (K8d) */
++extern void vmm_kill_on_init(void);  /* start_main_thread (K8e) */
++extern void vmm_kill_parked(void);  /* vmm_park_thread (K8e) */
++extern int vmm_kill_on;  /* K8e: VMMATE_NT_ON=lifetime; 0: every lock and the SIGQUIT handler as in Wine */
++extern int vmm_file_lock_lost( void *mutex );  /* file.c (K8d; K8e: 1 = one of its, repaired) */
++extern int vmm_cdrom_lock_lost( void *mutex );  /* cdrom.c (K8d; K8e: 1 = one of its, repaired) */
++
++static inline struct ntdll_thread_data *vmm_held_data(void)
++{
++    TEB *teb = NtCurrentTeb();
++    return teb ? (struct ntdll_thread_data *)&teb->GdiTebBatch : NULL;
+ }
+ 
++/* before the lock: counted (a kill from here on is deferred), the slot stays NULL until the lock is ours */
++static inline unsigned int vmm_hold( void *ra )
++{
++    struct ntdll_thread_data *thread_data = vmm_held_data();
++    unsigned int n;
++
++    if (!thread_data) return ~0u;
++    n = thread_data->vmm_held_n;
++    if (n < ARRAY_SIZE(thread_data->vmm_held)) thread_data->vmm_held[n] = NULL;
++    if (!n) thread_data->vmm_held_ra = ra;
++    __atomic_signal_fence( __ATOMIC_SEQ_CST );
++    thread_data->vmm_held_n = n + 1;
++    __atomic_signal_fence( __ATOMIC_SEQ_CST );
++    return n;
++}
++
++/* after the lock: abort_thread releases it from now on */
++static inline void vmm_held_set( unsigned int n, void *mutex )
++{
++    struct ntdll_thread_data *thread_data;
++
++    if (n >= ARRAY_SIZE(thread_data->vmm_held) || !(thread_data = vmm_held_data())) return;
++    thread_data->vmm_held[n] = mutex;
++    __atomic_signal_fence( __ATOMIC_SEQ_CST );
++}
++
++/* before the unlock: the lock's slot goes first (the top one moves into it: unlocks need not be in order),
++ * so abort_thread between the two never unlocks it a second time (worst case: it stays held, K8d L1). The
++ * order of the moves leaves no slot named twice at any point a signal can come */
++static inline void vmm_unhold_slot( void *mutex )
++{
++    struct ntdll_thread_data *thread_data = vmm_held_data();
++    unsigned int n, i, top;
++    void *moved;
++
++    if (!thread_data || !(n = thread_data->vmm_held_n)) return;
++    top = n < ARRAY_SIZE(thread_data->vmm_held) ? n : ARRAY_SIZE(thread_data->vmm_held);
++    for (i = top; i-- > 0;)
++    {
++        if (thread_data->vmm_held[i] != mutex) continue;
++        thread_data->vmm_held[i] = NULL;
++        if (n == top && i != n - 1)
++        {
++            moved = thread_data->vmm_held[n - 1];
++            __atomic_signal_fence( __ATOMIC_SEQ_CST );
++            thread_data->vmm_held[n - 1] = NULL;
++            __atomic_signal_fence( __ATOMIC_SEQ_CST );
++            thread_data->vmm_held[i] = moved;
++        }
++        break;
++    }
++    __atomic_signal_fence( __ATOMIC_SEQ_CST );
++}
++
++/* after the unlock: counted out; the outermost one ends a deferred kill */
++static inline void vmm_unhold_end(void)
++{
++    struct ntdll_thread_data *thread_data = vmm_held_data();
++    unsigned int n;
++
++    if (!thread_data || !(n = thread_data->vmm_held_n)) return;
++    __atomic_signal_fence( __ATOMIC_SEQ_CST );
++    thread_data->vmm_held_n = --n;  /* then: a SIGQUIT after this ends the thread at once */
++    __atomic_signal_fence( __ATOMIC_SEQ_CST );
++    if (!n && thread_data->vmm_kill_pending) vmm_kill_now( thread_data );
++}
++
+ static inline void mutex_lock( pthread_mutex_t *mutex )
+ {
+-    if (!process_exiting) pthread_mutex_lock( mutex );
++    unsigned int n;
++
++    if (__builtin_expect( !vmm_kill_on, 1 ))  /* K8e: switch off, Wine's */
++    {
++        if (!process_exiting) pthread_mutex_lock( mutex );
++        return;
++    }
++    n = vmm_hold( __builtin_return_address( 0 ) );
++    if (!process_exiting)
++    {
++        pthread_mutex_lock( mutex );
++        vmm_held_set( n, mutex );
++    }
+ }
+ 
+ static inline void mutex_unlock( pthread_mutex_t *mutex )
+ {
++    if (__builtin_expect( !vmm_kill_on, 1 ))  /* K8e: switch off, Wine's */
++    {
++        if (!process_exiting) pthread_mutex_unlock( mutex );
++        return;
++    }
++    vmm_unhold_slot( mutex );
+     if (!process_exiting) pthread_mutex_unlock( mutex );
++    vmm_unhold_end();
+ }
+ 
+ static inline struct async_data server_async( HANDLE handle, struct async_fileio *user, HANDLE event,
+--- a/server/inproc_sync.c
++++ b/server/inproc_sync.c
+@@ -421,7 +421,7 @@
+     {
+         struct inproc_sync *inproc = (struct inproc_sync *)sync;
+         msync_grab_object( inproc->msync );
+-        msync_grant( process->unix_pid, inproc->msync->shm_idx );  /* VMMate K8b: released if process dies holding it */
++        msync_grant( process, inproc->msync->shm_idx );  /* VMMate K8b: released if process dies holding it */
+         *type = inproc->type;
+         shm_idx = (int)inproc->msync->shm_idx;
+     }
+--- a/server/msync.c
++++ b/server/msync.c
+@@ -58,6 +58,7 @@
+ 
+ #include "handle.h"
+ #include "request.h"
++#include "process.h"
+ #include "vmmate_nt.h"  /* VMMate K8b: vmm_msl_* (per-process release of client references) */
+ #include "msync.h"
+ 
+@@ -439,7 +440,7 @@
+ struct vmm_msl_message
+ {
+     mach_msg_header_t header;
+-    unsigned int body[3];
++    unsigned int body[4];  /* op, unix pid, index, pid version (K8c) */
+ };
+ 
+ static void vmm_msl_drop( unsigned int shm_idx )
+@@ -452,7 +453,7 @@
+  * reference leaks if its process dies holding it, as before K8b); a dropped sweep leaves the dead process's
+  * references in the ledger (dropped by the sweep of the next process with that unix pid, or never); neither
+  * can drop a reference twice, so there is nothing to resync. */
+-static void vmm_msl_send( unsigned int op, unsigned int pid, unsigned int idx )
++static void vmm_msl_send( unsigned int op, unsigned int pid, unsigned int ver, unsigned int idx )
+ {
+     struct vmm_msl_message msg;
+     mach_msg_return_t mr;
+@@ -469,6 +470,7 @@
+         msg.body[0] = op;
+         msg.body[1] = pid;
+         msg.body[2] = idx;
++        msg.body[3] = ver;
+         mr = mach_msg2( &msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, msg.header.msgh_size, 0, MACH_PORT_NULL, 0, 0 );
+         if (mr != MACH_SEND_TIMED_OUT) return;
+         sched_yield();
+@@ -478,33 +480,52 @@
+                  op == VMM_MSL_SWEEP ? "sweep" : "grant", msync_ledger_dropped );
+ }
+ 
+-void msync_grant( int unix_pid, unsigned int shm_idx )
++/* VMMate K8c (review): the ledger keys a process by (unix pid, pid version): the version is what a client's
++ * audit token carries (audit_token_to_pidversion), read once from the task port the client sent the server.
++ * 0 = not known (no task port yet): no grant then (an untracked reference only leaks, as before K8b). */
++static unsigned int vmm_msl_ver( struct process *process )
+ {
+-    if (!msync_ledger_on || unix_pid <= 0) return;
+-    vmm_msl_send( VMM_MSL_GRANT, unix_pid, shm_idx );
++    audit_token_t token;
++    mach_msg_type_number_t count = TASK_AUDIT_TOKEN_COUNT;
++
++    if (process->vmm_unix_ver) return process->vmm_unix_ver;
++    if (!process->trace_data || process->unix_pid <= 0) return 0;
++    if (task_info( process->trace_data, TASK_AUDIT_TOKEN, (task_info_t)&token, &count ) != KERN_SUCCESS) return 0;
++    if ((int)token.val[5] != process->unix_pid) return 0;  /* not that process (any more) */
++    return process->vmm_unix_ver = token.val[7];
+ }
+ 
+-void msync_sweep( int unix_pid )
++void msync_grant( struct process *process, unsigned int shm_idx )
+ {
+-    if (!do_msync() || !msync_ledger_on || unix_pid <= 0) return;
+-    vmm_msl_send( VMM_MSL_SWEEP, unix_pid, 0 );
++    unsigned int ver;
++
++    if (!msync_ledger_on || process->unix_pid <= 0 || !(ver = vmm_msl_ver( process ))) return;
++    vmm_msl_send( VMM_MSL_GRANT, process->unix_pid, ver, shm_idx );
+ }
+ 
+-/* the sender's unix pid from the audit trailer the pump asks for while the ledger is on (-1: none) */
+-static int vmm_msl_sender( const mach_register_message_t *m )
++void msync_sweep( struct process *process )
+ {
++    if (!do_msync() || !msync_ledger_on || process->unix_pid <= 0 || !process->vmm_unix_ver) return;
++    vmm_msl_send( VMM_MSL_SWEEP, process->unix_pid, process->vmm_unix_ver, 0 );
++}
++
++/* the sender's unix pid (and its pid version in *ver) from the audit trailer the pump asks for while the
++ * ledger is on (-1: none) */
++static int vmm_msl_sender( const mach_register_message_t *m, unsigned int *ver )
++{
+     const mach_msg_audit_trailer_t *t = (const mach_msg_audit_trailer_t *)
+         ((const char *)m + round_msg( m->header.msgh_size ));
+ 
+     if (round_msg( m->header.msgh_size ) + sizeof(*t) > sizeof(*m)) return -1;
+     if (t->msgh_trailer_type != MACH_MSG_TRAILER_FORMAT_0 || t->msgh_trailer_size < sizeof(*t)) return -1;
++    if (ver) *ver = t->msgh_audit.val[7];  /* audit_token_to_pidversion() */
+     return (int)t->msgh_audit.val[5];  /* audit_token_to_pid() */
+ }
+ 
+ /* 1 = handled here (a ledger message, or a release the ledger decided), 0 = the pump's usual path */
+ static int vmm_msl_receive( mach_register_message_t *m )
+ {
+-    unsigned int *body = m->shm_idx, op;
++    unsigned int *body = m->shm_idx, op, ver = 0;
+     int sender;
+ 
+     if (!msync_ledger_on) return 0;
+@@ -517,23 +538,24 @@
+ 
+         /* a destroy (release) from a client: the ledger says whether its process was swept already */
+         if (!(m->header.msgh_id & (1u << 28))) return 0;  /* signal_all */
+-        sender = vmm_msl_sender( m );
++        sender = vmm_msl_sender( m, &ver );
+         if (sender <= 0 || sender == msync_server_pid) return 0;  /* the server's own destroys: no ledger */
+-        if (vmm_msl_release( sender, idx )) destroy_all_internal( idx );
++        if (vmm_msl_release( sender, ver, idx )) destroy_all_internal( idx );
+         return 1;
+     }
+     if (m->header.msgh_size < sizeof(mach_msg_header_t) + 2 * sizeof(unsigned int)) return 0;
+     op = body[0];
+     if (op != VMM_MSL_GRANT && op != VMM_MSL_SWEEP) return 0;
+-    if (vmm_msl_sender( m ) != msync_server_pid) return 1;  /* review F3: only the server grants and sweeps */
++    if (vmm_msl_sender( m, NULL ) != msync_server_pid) return 1;  /* review F3: only the server grants and sweeps */
++    if (m->header.msgh_size < sizeof(struct vmm_msl_message)) return 1;
+     if (op == VMM_MSL_GRANT)
+     {
+-        if (m->header.msgh_size >= sizeof(struct vmm_msl_message)) vmm_msl_grant( body[1], body[2] );
++        vmm_msl_grant( body[1], body[3], body[2] );
+         return 1;
+     }
+     {
+         static unsigned int sweeps;
+-        vmm_msl_sweep( body[1], vmm_msl_drop );
++        vmm_msl_sweep( body[1], body[3], vmm_msl_drop );
+         if (msync_stats && !(++sweeps % 256))
+         {
+             unsigned long long st[6];
+--- a/server/msync.h
++++ b/server/msync.h
+@@ -48,7 +48,8 @@
+ extern void msync_reset_event( struct msync *msync );
+ extern void msync_abandon_mutexes( thread_id_t tid );
+ extern void msync_wake_thread( thread_id_t tid );  /* VMMate: patch 0067 */
+-extern void msync_grant( int unix_pid, unsigned int shm_idx );  /* VMMate K8b */
+-extern void msync_sweep( int unix_pid );  /* VMMate K8b */
++struct process;
++extern void msync_grant( struct process *process, unsigned int shm_idx );  /* VMMate K8b */
++extern void msync_sweep( struct process *process );  /* VMMate K8b */
+ 
+ #endif /* __APPLE__ */
+--- a/server/process.c
++++ b/server/process.c
+@@ -832,6 +832,7 @@
+     process->sigkill_delay   = TICKS_PER_SEC / 64;
+     process->machine         = native_machine;
+     process->unix_pid        = -1;
++    process->vmm_unix_ver    = 0;  /* VMMate K8c */
+     process->exit_code       = STILL_ACTIVE;
+     process->running_threads = 0;
+     process->priority        = PROCESS_PRIOCLASS_NORMAL;
+@@ -1143,10 +1144,10 @@
+ /* a process has been killed (i.e. its last thread died) */
+ static void process_killed( struct process *process )
+ {
+-    extern void msync_sweep( int unix_pid );
++    extern void msync_sweep( struct process *process );
+ 
+     assert( list_empty( &process->thread_list ));
+-    msync_sweep( process->unix_pid );  /* VMMate K8b: msync references the process still held */
++    msync_sweep( process );  /* VMMate K8b: msync references the process still held */
+     process->end_time = current_time;
+     close_process_desktop( process );
+     process->winstation = 0;
+--- a/server/process.h
++++ b/server/process.h
+@@ -82,6 +82,7 @@
+     client_ptr_t         peb;             /* PEB address in client address space */
+     struct dir_cache    *dir_cache;       /* map of client-side directory cache */
+     unsigned int         trace_data;      /* opaque data used by the process tracing mechanism */
++    unsigned int         vmm_unix_ver;    /* VMMate K8c: the unix process's pid version (0: not read yet) */
+     struct rawinput_device *rawinput_devices;     /* list of registered rawinput devices */
+     unsigned int         rawinput_device_count;   /* number of registered rawinput devices */
+     const struct rawinput_device *rawinput_mouse; /* rawinput mouse device, if any */
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -1055,10 +1055,20 @@
+ /* VMMate K8b review F1: a suspend, a resume other than the posted first one, or a kill reached a thread whose
+  * first resume is still open: the creator's note (taken before) must not be used, its resume makes the round
+  * trip and gets the real count (the process's first-resume epoch in the mirror, crates/vmmate-nt life.rs) */
+-static void vmm_first_touched( struct thread *thread )
++/* K8c review (previous-count race): then the creator's posted first resume, if one is in flight (taken
++ * before the bump, not read yet), runs first (apply) or, for a kill, goes (crates/vmmate-nt life.rs POST_OFF) */
++static void vmm_first_touched( struct thread *thread, int apply )
+ {
+-    if (thread->vmm_first)
+-        vmm_life_epoch_bump( vmm_ht_process_region( thread->process ), thread->process->id );
++    int region;
++
++    if (!thread->vmm_first) return;
++    region = vmm_ht_process_region( thread->process );
++    vmm_life_epoch_bump( region, thread->process->id );
++    if (vmm_life_post_claim( region, get_thread_id( thread ), thread->vmm_gen ) && apply)
++    {
++        thread->vmm_first = 0;  /* (no second touch from the resume below) */
++        resume_thread( thread );
++    }
+ }
+ 
+ void stop_thread( struct thread *thread )
+@@ -1079,10 +1089,12 @@
+ /* suspend a thread */
+ int suspend_thread( struct thread *thread )
+ {
+-    int old_count = thread->suspend;
++    int old_count;
++
++    vmm_first_touched( thread, 1 );  /* VMMate K8b; K8c: first, a posted first resume in flight runs before */
++    old_count = thread->suspend;
+     if (thread->suspend < MAXIMUM_SUSPEND_COUNT)
+     {
+-        vmm_first_touched( thread );  /* VMMate K8b */
+         if (!is_thread_suspended( thread )) stop_thread( thread );
+         thread->suspend++;
+     }
+@@ -1093,8 +1105,10 @@
+ /* resume a thread */
+ int resume_thread( struct thread *thread )
+ {
+-    int old_count = thread->suspend;
+-    vmm_first_touched( thread );  /* VMMate K8b: the posted first resume clears vmm_first before */
++    int old_count;
++
++    vmm_first_touched( thread, 1 );  /* VMMate K8b: the posted first resume clears vmm_first before; K8c: first */
++    old_count = thread->suspend;
+     if (thread->suspend > 0)
+     {
+         if (!(--thread->suspend)) resume_delayed_debug_events( thread );
+@@ -1928,7 +1942,7 @@
+     }
+     kill_console_processes( thread, 0 );
+     abandon_mutexes( thread );
+-    vmm_first_touched( thread );  /* VMMate K8b */
++    vmm_first_touched( thread, 0 );  /* VMMate K8b; K8c: an in-flight posted resume of it goes */
+     thread->vmm_first = 0;
+     if (thread->vmm_held)  /* VMMate K8b: a held thread reads its gate: cookie 0 ends it */
+     {
+@@ -2339,7 +2353,9 @@
+         memcpy( &gen, (const char *)req + 16, sizeof(gen) );
+         if ((thread = get_thread_from_id( req->handle )))
+         {
+-            if (thread->process == current->process && thread->vmm_first && gen && thread->vmm_gen == gen)
++            /* K8c: its in-flight slot is still there (a touch since did not run it already) */
++            if (thread->process == current->process && thread->vmm_first && gen && thread->vmm_gen == gen &&
++                vmm_life_post_claim( vmm_ht_process_region( thread->process ), get_thread_id( thread ), gen ))
+             {
+                 thread->vmm_first = 0;
+                 resume_thread( thread );

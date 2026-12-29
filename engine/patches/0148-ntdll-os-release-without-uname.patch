@@ -1,0 +1,32 @@
+vmmate engine patch 0148 (privacy lane patch 0001 before the merge; review of batch q item 5):
+uname() without the Mac's host name. The sandbox profile answers only the sysctl names an environment needs and not
+kern.hostname (the Mac's name), so uname() fails there with -1. Wine's two uname() users on the native arm64 engine
+take what they need from their own sysctls instead: NtQuerySystemInformation(SystemWineVersionInformation) (it left
+its utsname uninitialised when uname failed, and copied that stack memory to the caller) reads kern.ostype and
+kern.osrelease. (loader.c's sonoma_or_later is x86_64-only and not built here.) winebus's macOS 15 check (xbox
+controllers) is left alone: with uname failing it takes the pre-15 path, which works in the sandbox, while answering it
+(kern.osrelease) sent winebus down the macOS 15 path and a 32-bit app's start then exited with code 1 under the
+mach-lookup allow list (measured 2026-10-20). LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ntdll/unix/system.c
++++ b/dlls/ntdll/unix/system.c
+@@ -4275,7 +4275,19 @@
+         static const char version[] = PACKAGE_VERSION;
+         struct utsname buf;
+ 
++        /* vmmate: the sandbox does not answer kern.hostname (the Mac's name), so uname() fails
++         * there and left buf uninitialised; take the two fields from their own sysctls. */
++        memset( &buf, 0, sizeof(buf) );
++#ifdef __APPLE__
++        {
++            size_t n = sizeof(buf.sysname) - 1;
++            if (sysctlbyname( "kern.ostype", buf.sysname, &n, NULL, 0 )) buf.sysname[0] = 0;
++            n = sizeof(buf.release) - 1;
++            if (sysctlbyname( "kern.osrelease", buf.release, &n, NULL, 0 )) buf.release[0] = 0;
++        }
++#else
+         uname( &buf );
++#endif
+         snprintf( info, size, "%s%c%s%c%s%c%s", version, 0, wine_build, 0, buf.sysname, 0, buf.release );
+         len = strlen(version) + strlen(wine_build) + strlen(buf.sysname) + strlen(buf.release) + 4;
+         if (size < len) ret = STATUS_INFO_LENGTH_MISMATCH;

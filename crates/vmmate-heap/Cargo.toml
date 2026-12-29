@@ -1,0 +1,33 @@
+[package]
+name = "vmmate-heap"
+version = "0.1.0"
+edition.workspace = true
+# linked into Wine's ntdll.dll (engine/patches-arm64ec/0083-ntdll-vmmate-heap.patch); see LICENSE
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "vmmate's Windows heap (block B1, docs/designs/rust-heap.md): ntdll's RtlCreateHeap family in Rust, a thread-cached front end over out-of-line slab metadata, linked into ntdll.dll, default on for 64-bit (VMMATE_HEAP=0 kill switch)"
+publish = false
+
+[lib]
+# rlib for host tests; the engine build makes the staticlib linked into ntdll.dll per PE face with
+# `cargo rustc -p vmmate-heap --release --target <face> --crate-type staticlib --features ntdll`.
+crate-type = ["rlib"]
+# no_std: a doctest binary (std) adds nothing here
+doctest = false
+
+[features]
+# the staticlib's panic handler and personality stub (never in host tests)
+ntdll = []
+
+[dev-dependencies]
+libc = "=0.2.177"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "wine-linked"
+wine-sources = ["dlls/ntdll/heap.c (read for semantics: flags, walk entries, user info, debug fills, error codes)"]
+wine-modules = ["ntdll.dll (PE; staticlib libvmmate_heap-<face>.a linked by engine/patches-arm64ec/0083-ntdll-vmmate-heap.patch, which glue/mkpatch.py generates)"]
+evidence = "docs/designs/rust-heap.md:8-11: written fresh, Wine 11.0 heap.c read for semantics; replaces heap.c inside ntdll.dll behind VMMATE_HEAP=1."

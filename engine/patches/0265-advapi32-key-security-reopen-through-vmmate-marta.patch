@@ -1,0 +1,62 @@
+CO1 lane patch (docs/designs/com-install-compat.md; engine/patches/0265 since integ-train53): advapi32's
+SetSecurityInfo(SE_REGISTRY_KEY) asks vmmate-marta (crates/vmmate-marta, Rust, vmmate_marta.dll in system32 /
+syswow64) when NtSetSecurityObject on the caller's handle returns ACCESS_DENIED. Windows' MARTA reopens the key from
+the handle with the access the security information needs, so a key opened with KEY_WRITE gets a new DACL when its
+own descriptor grants the caller WRITE_DAC; Chromium's updater (CreateClientStateMedium) depends on it and Chrome's
+enterprise MSI failed with exit 91. The module reopens (an ordinary open: the
+server's access check decides) and sets. Switch VMMATE_MARTA=1 (default off); without it, or without the module, the
+call fails as before. Glue only.
+Licence: LGPL-2.1-or-later (Wine's advapi32; the patch is Wine code; the Rust module is reached by GetProcAddress only).
+
+--- a/dlls/advapi32/security.c
++++ b/dlls/advapi32/security.c
+@@ -3147,6 +3147,40 @@
+     return STATUS_SUCCESS;
+ }
+ 
++/* vmmate (engine patch): Windows' MARTA writes a registry key's security through a handle it reopens
++ * from the caller's with the access the security information needs (ntmarta
++ * MartaReopenRegistryKeyContext), so a key opened with KEY_WRITE can get a new DACL when the key's own
++ * descriptor grants the caller WRITE_DAC (Chromium's updater, CreateClientStateMedium). That rule is
++ * vmmate-marta (crates/vmmate-marta, Rust), asked only after NtSetSecurityObject on the handle returned
++ * ACCESS_DENIED and only with VMMATE_MARTA=1; the reopen is a normal open, so the server's access check
++ * decides. Without the switch or the module: ACCESS_DENIED, as before. */
++static NTSTATUS (CDECL *vmm_marta_set)(HANDLE, SECURITY_INFORMATION, const void *);
++
++static BOOL WINAPI vmm_marta_init(INIT_ONCE *once, void *param, void **context)
++{
++    WCHAR value[8];
++    DWORD len = GetEnvironmentVariableW(L"VMMATE_MARTA", value, ARRAY_SIZE(value));
++    unsigned int (CDECL *version)(void);
++    HMODULE module;
++
++    if (len != 1 || value[0] != '1') return TRUE;
++    if (!(module = LoadLibraryExW(L"vmmate_marta.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32))) return TRUE;
++    version = (void *)GetProcAddress(module, "vmmate_marta_version");
++    if (version && version() == 1)
++        vmm_marta_set = (void *)GetProcAddress(module, "vmmate_marta_set_key_security");
++    if (!vmm_marta_set) FreeLibrary(module);
++    return TRUE;
++}
++
++static NTSTATUS vmm_marta_set_key_security(HANDLE key, SECURITY_INFORMATION info, SECURITY_DESCRIPTOR *sd)
++{
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++
++    InitOnceExecuteOnce(&once, vmm_marta_init, NULL, NULL);
++    if (!vmm_marta_set) return STATUS_ACCESS_DENIED;
++    return vmm_marta_set(key, info, sd);
++}
++
+ /******************************************************************************
+  * SetSecurityInfo [ADVAPI32.@]
+  */
+@@ -3273,6 +3307,8 @@
+     case SE_WMIGUID_OBJECT:
+     case SE_REGISTRY_KEY:
+         status = NtSetSecurityObject(handle, SecurityInfo, &sd);
++        if (status == STATUS_ACCESS_DENIED && ObjectType == SE_REGISTRY_KEY)
++            status = vmm_marta_set_key_security(handle, SecurityInfo, &sd);
+         break;
+ 
+     default:

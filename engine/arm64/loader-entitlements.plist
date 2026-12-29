@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The shipped native arm64 Wine loader (lib/wine/aarch64-unix/wine.app), signed by
+     scripts/package.sh with the Developer ID, the hardened runtime and the Developer ID
+     provisioning profile for the loader App ID in engine/arm64/loader-id.conf
+     (com.oleg.vmmate.xarch) (docs/designs/packaging.md).
+     package.sh adds com.apple.application-identifier and com.apple.developer.team-identifier
+     from the profile. Only the controller (crates/vmmate/release-entitlements.plist) carries
+     entitlements besides this loader. Each key was measured on macOS 27.2:
+     - cross-architecture-support: per-thread hardware TSO, the low 4 GB layout for WoW64.
+     - allow-unsigned-executable-memory: Windows code (ARM64/ARM64X PE code sections copied into
+       anonymous pages by patches-arm64/0011, VirtualProtect'ed pages) and the x86 emulator's MAP_JIT
+       cache; without it the first wineboot is SIGKILLed ("Code Signature Invalid / Invalid Page",
+       137). It also permits MAP_JIT, so allow-jit is not needed.
+     - allow-dyld-environment-variables: the hardened runtime otherwise ignores
+       DIRHELPER_USER_DIR_SUFFIX (a "restricted" variable, like DYLD_*), and the environment's
+       Metal cache (policy.rs metal_suffix) would point at the real user cache dir, which the
+       sandbox denies. Library validation still applies to DYLD_INSERT_LIBRARIES.
+     Not needed: allow-jit (covered above), disable-library-validation (every library in the
+     bundle is signed by the same team), disable-executable-page-protection (it does not make
+     file-backed pages executable on Apple silicon either). Add one only after measuring it. -->
+<plist version="1.0">
+<dict>
+	<key>com.apple.developer.cross-architecture-support</key>
+	<true/>
+	<key>com.apple.security.cs.allow-dyld-environment-variables</key>
+	<true/>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+</dict>
+</plist>

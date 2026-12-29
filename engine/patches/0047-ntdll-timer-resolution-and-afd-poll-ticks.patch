@@ -1,0 +1,201 @@
+vmmate patch 0047 (idle-CPU lane): the process's timer resolution, Windows' rules,
+and AFD poll timeouts that end on its ticks.
+
+Windows ends a timed wait on a tick of the timer resolution the process asked for (15.625 ms
+unless timeBeginPeriod/NtSetTimerResolution asked for a finer one; per process since Windows 10
+2004), so a select()/WSAPoll/Socket.Poll loop with a 1 ms timeout wakes 64 times a second there.
+Wine ended it after exactly 1 ms; each poll is a wineserver ioctl, a server timer and a wait, and
+SMA Sunny Explorer's poll thread made 600-1,300 of them a second with its window idle (30-40 % of
+a core, half of it in the wineserver). IOCTL_AFD_POLL's timeout (first field of the 64- and 32-bit
+layouts) is now rounded up to the next tick on the monotonic clock (a private copy of the input
+is sent and the caller's buffer is untouched; the output echoes the caller's timeout, as Windows'
+does, also when the poll completes asynchronously); zero, absolute and infinite timeouts and
+processes that asked for 1 ms or finer keep exact deadlines. NtSetTimerResolution/NtQueryTimerResolution keep the
+request (one per process, 0.5 ms finest, 15.625 ms coarsest/default) instead of claiming 1 ms.
+Other waits are unchanged (Wine's own threads that stand in for Windows' kernel - audio timers,
+wined3d's command stream - rely on short exact timeouts).
+
+State and rounding: crates/vmmate-ntmem src/timeres.rs (vmm_timeres_*). VMMATE_TIMER_COALESCE=0
+in a process's environment keeps Wine's exact AFD poll timeouts (A/B, kill switch). Needs
+engine/ntmem/vmmate_ntmem.h and libvmmate_ntmem.a, like patch 0014; patch 0048 (kernel32) makes
+timeBeginPeriod reach NtSetTimerResolution. Bridge; Rust destination: the network namespace's
+client-side AFD poll and VMMate's NT wait layer.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -7045,6 +7045,118 @@
+ }
+ 
+ 
++
++#ifdef __APPLE__
++#define VMM_IOCTL_AFD_POLL CTL_CODE(FILE_DEVICE_BEEP, 0x809, METHOD_BUFFERED, FILE_ANY_ACCESS)  /* wine/afd.h */
++
++/* VMMate 0047 (crates/vmmate-ntmem src/timeres.rs): Windows ends a select()/WSAPoll timeout on
++ * a tick of the timer resolution the process asked for (15.625 ms by default), so a
++ * Socket.Poll(1 ms) loop wakes 64 times a second there; Wine ended it after exactly 1 ms, and
++ * each poll is a server round trip plus a server timer (SMA Sunny Explorer: 1,300 polls/s,
++ * 30-40 % of a core idle). The timeout (first field of both the 64- and 32-bit parameter
++ * layouts) is rounded up to the next tick; the server reads the input when the request is
++ * sent, so a private copy carries it and the caller's buffer is untouched; the output echoes
++ * the caller's timeout, as Windows' does.
++ * VMMATE_TIMER_COALESCE=0 keeps Wine's exact timeouts. Bridge; Rust destination: the
++ * client-side AFD poll of the network namespace. */
++struct afd_poll_irp
++{
++    struct async_irp irp;  /* first: the server and irp_completion see an async_irp */
++    LONGLONG timeout;      /* the caller's timeout: the output echoes it, as on Windows */
++};
++
++static BOOL afd_poll_completion( void *user, ULONG_PTR *info, unsigned int *status )
++{
++    struct afd_poll_irp *async = user;
++    void *buffer = async->irp.buffer;
++    UINT size = async->irp.size;
++    LONGLONG timeout = async->timeout;
++    BOOL alerted = *status == STATUS_ALERTED;
++    BOOL ret = irp_completion( user, info, status );  /* frees async */
++
++    if (alerted && !NT_ERROR( *status ) && buffer && size >= sizeof(timeout))
++        memcpy( buffer, &timeout, sizeof(timeout) );
++    return ret;
++}
++
++/* server_ioctl_file() for IOCTL_AFD_POLL with a rounded timeout in the input and the caller's in the output */
++static NTSTATUS afd_poll_ioctl( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context,
++                                IO_STATUS_BLOCK *io, const void *in_buffer, UINT in_size,
++                                void *out_buffer, UINT out_size, LONGLONG timeout )
++{
++    struct afd_poll_irp *async;
++    unsigned int status;
++    HANDLE wait_handle;
++    ULONG options;
++    UINT reply_size = 0;
++
++    if (!(async = (struct afd_poll_irp *)alloc_fileio( sizeof(*async), afd_poll_completion, handle )))
++        return STATUS_NO_MEMORY;
++    async->irp.buffer = out_buffer;
++    async->irp.size   = out_size;
++    async->timeout    = timeout;
++
++    SERVER_START_REQ( ioctl )
++    {
++        req->code        = VMM_IOCTL_AFD_POLL;
++        req->async       = server_async( handle, &async->irp.io, event, apc, apc_context, iosb_client_ptr(io) );
++        wine_server_add_data( req, in_buffer, in_size );
++        wine_server_set_reply( req, out_buffer, out_size );
++        status = virtual_locked_server_call( req );
++        wait_handle = wine_server_ptr_handle( reply->wait );
++        options     = reply->options;
++        reply_size  = wine_server_reply_size( reply );
++        if (wait_handle && status != STATUS_PENDING)
++            set_sync_iosb( io, status, reply_size, options );
++    }
++    SERVER_END_REQ;
++
++    if (status != STATUS_PENDING)
++    {
++        free( async );
++        if (!NT_ERROR( status ) && out_buffer && reply_size >= sizeof(timeout))
++            memcpy( out_buffer, &timeout, sizeof(timeout) );
++    }
++
++    if (wait_handle) status = wait_async( wait_handle, (options & FILE_SYNCHRONOUS_IO_ALERT) );
++    return status;
++}
++
++static NTSTATUS afd_poll_on_tick( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context,
++                                  IO_STATUS_BLOCK *io, void *in_buffer, UINT in_size,
++                                  void *out_buffer, UINT out_size )
++{
++    static int enabled = -1;
++    LONGLONG timeout, rounded;
++    LARGE_INTEGER now;
++    char stack_copy[1024], *copy;
++    NTSTATUS status;
++
++    if (enabled < 0)
++    {
++        const char *env = getenv( "VMMATE_TIMER_COALESCE" );
++        enabled = !(env && !strcmp( env, "0" ));
++        vmm_timeres_enable( enabled );
++    }
++    if (!enabled || !in_buffer || in_size < sizeof(timeout) || in_size > 65536 ||
++        !virtual_check_buffer_for_read( in_buffer, in_size ))
++        goto plain;
++    memcpy( &timeout, in_buffer, sizeof(timeout) );
++    NtQueryPerformanceCounter( &now, NULL );  /* monotonic, 100 ns */
++    rounded = vmm_timeres_round( now.QuadPart, timeout );
++    if (rounded == timeout) goto plain;
++    if (!(copy = in_size <= sizeof(stack_copy) ? stack_copy : malloc( in_size ))) goto plain;
++    memcpy( copy, in_buffer, in_size );
++    memcpy( copy, &rounded, sizeof(rounded) );
++    status = afd_poll_ioctl( handle, event, apc, apc_context, io, copy, in_size, out_buffer, out_size, timeout );
++    if (copy != stack_copy) free( copy );
++    return status;
++plain:
++    return server_ioctl_file( handle, event, apc, apc_context, io, VMM_IOCTL_AFD_POLL, in_buffer, in_size,
++                              out_buffer, out_size );
++}
++#endif
++
+ /******************************************************************************
+  *              NtDeviceIoControlFile   (NTDLL.@)
+  */
+@@ -7089,8 +7201,15 @@
+     }
+ 
+     if (status == STATUS_NOT_SUPPORTED || status == STATUS_BAD_DEVICE_TYPE)
++    {
++#ifdef __APPLE__
++        /* VMMate 0047: a poll's timeout ends on the process's timer tick, as on Windows */
++        if (code == VMM_IOCTL_AFD_POLL) return afd_poll_on_tick( handle, event, apc, apc_context, io,
++                                                             in_buffer, in_size, out_buffer, out_size );
++#endif
+         return server_ioctl_file( handle, event, apc, apc_context, io, code,
+                                   in_buffer, in_size, out_buffer, out_size );
++    }
+     return status;
+ }
+ 
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -2708,9 +2708,17 @@
+ NTSTATUS WINAPI NtQueryTimerResolution( ULONG *min_res, ULONG *max_res, ULONG *current_res )
+ {
+     TRACE( "(%p,%p,%p)\n", min_res, max_res, current_res );
++#ifdef __APPLE__
++    /* VMMate 0047: the process's own resolution, Windows' rules (timeres.rs) */
++    *min_res = VMM_TIMERES_COARSEST;
++    *max_res = VMM_TIMERES_FINEST;
++    *current_res = vmm_timeres_current();
++    return STATUS_SUCCESS;
++#else
+     *max_res = *current_res = 10000; /* See NtSetTimerResolution() */
+     *min_res = 156250;
+     return STATUS_SUCCESS;
++#endif
+ }
+ 
+ 
+@@ -2722,6 +2730,20 @@
+     static BOOL has_request = FALSE;
+ 
+     TRACE( "(%u,%u,%p), semi-stub!\n", res, set, current_res );
++#ifdef __APPLE__
++    /* VMMate 0047: one request per process, 0.5 ms finest, 15.625 ms default (timeres.rs);
++     * AFD poll timeouts end on its ticks. The caller's pointer is written first, so a bad one
++     * faults before anything changes, as on Windows. */
++    {
++        UINT32 cur = 0;
++        NTSTATUS status;
++        *current_res = 0;
++        status = vmm_timeres_set( res, set, &cur );
++        *current_res = cur;
++        (void)has_request;
++        return status;
++    }
++#endif
+ 
+     /* Wine has no support for anything other that 1 ms and does not keep of
+      * track resolution requests anyway.

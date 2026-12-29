@@ -1,0 +1,59 @@
+vmmate engine patch 0269: crash and security fix, glue only.
+AES-CFB on Wine's builtin bcrypt overflowed the stack (110 __stack_chk_fail aborts in nettle_cfb8_encrypt on
+2026-11-10, diff-fuzz bcrypt seed 3's crash-oracle class). key_symmetric_encrypt/decrypt stored any cbIV in
+the key, and init_cipher_handle passed that vector, or none for a key that never had one (pbIV NULL on a
+fresh key), to gnutls_cipher_init. GnuTLS 3.8 (lib/nettle/cipher.c _cfb8_encrypt) hands its IV length to
+nettle as the CFB8 block size, and nettle 3.10's cfb8_encrypt sizes its alloca buffers by it while the AES
+block function writes 16 bytes: a missing or 0-15 byte IV overwrote the frame (cfb8_decrypt spins on a
+0-byte block). Now the PE side refuses a CBC/CFB IV that is not one block with
+STATUS_INVALID_PARAMETER (Windows; upstream Wine's SymCrypt port has the same check), and the unix side,
+where nettle is called, gives every mode but GCM exactly one block: a zero one when the key has none (as
+Windows and patch 0107 for ECB), STATUS_INVALID_PARAMETER for any other length. Rust destination: the
+vmmate-bcrypt module (VMMATE_CRYPTO) already serves AES ECB/CBC/CFB8/GCM with these rules; flipping it on by
+default retires this patch for AES (3DES stays Wine's until vmmate-bcrypt serves it).
+
+--- a/dlls/bcrypt/bcrypt_main.c
++++ b/dlls/bcrypt/bcrypt_main.c
+@@ -1352,4 +1352,8 @@ static NTSTATUS key_symmetric_decrypt( struct key *key, UCHAR *input, ULONG inpu
+ 
+     if (key->u.s.mode == CHAIN_MODE_ECB && iv) return STATUS_INVALID_PARAMETER;
++    /* vmmate: lane patch (BC1). A CBC or CFB IV is one block, as on Windows (upstream Wine checks the same). */
++    if ((key->u.s.mode == CHAIN_MODE_CBC || key->u.s.mode == CHAIN_MODE_CFB) && key->alg_id != ALG_ID_RC4 &&
++        iv && iv_len != key->u.s.block_size)
++        return STATUS_INVALID_PARAMETER;
+     if ((status = key_symmetric_set_vector( key, iv, iv_len, flags & BCRYPT_BLOCK_PADDING ))) return status;
+ 
+@@ -1551,4 +1555,8 @@ static NTSTATUS key_symmetric_encrypt( struct key *key,  UCHAR *input, ULONG inp
+     if (output_len < *ret_len) return STATUS_BUFFER_TOO_SMALL;
+     if (key->u.s.mode == CHAIN_MODE_ECB && iv) return STATUS_INVALID_PARAMETER;
++    /* vmmate: lane patch (BC1). A CBC or CFB IV is one block, as on Windows (upstream Wine checks the same). */
++    if ((key->u.s.mode == CHAIN_MODE_CBC || key->u.s.mode == CHAIN_MODE_CFB) && key->alg_id != ALG_ID_RC4 &&
++        iv && iv_len != key->u.s.block_size)
++        return STATUS_INVALID_PARAMETER;
+     if ((status = key_symmetric_set_vector( key, iv, iv_len, flags & BCRYPT_BLOCK_PADDING ))) return status;
+ 
+--- a/dlls/bcrypt/gnutls.c
++++ b/dlls/bcrypt/gnutls.c
+@@ -693,4 +693,22 @@ static NTSTATUS init_cipher_handle( struct key *key )
+     }
+ 
++    /* vmmate: lane patch (BC1). GnuTLS takes the IV length as the CFB8 shift-register size, and nettle's
++     * cfb8_encrypt/cfb8_decrypt size their stack buffers by it while the AES block function writes 16 bytes:
++     * a CFB key without a vector (pbIV NULL on a fresh key) or with a shorter one overflowed the stack
++     * (__stack_chk_fail in nettle_cfb8_encrypt) or spun in cfb8_decrypt. Every mode but GCM chains through
++     * exactly one block: no vector means a zero one, as on Windows, and any other length is refused. */
++    if (key->u.s.mode != CHAIN_MODE_GCM)
++    {
++        static UCHAR zero_block[16];
++
++        if (!key->u.s.vector)
++        {
++            if (key->u.s.block_size > sizeof(zero_block)) return STATUS_INVALID_PARAMETER;
++            vector.data = zero_block;
++            vector.size = key->u.s.block_size;
++        }
++        else if (key->u.s.vector_len != key->u.s.block_size) return STATUS_INVALID_PARAMETER;
++    }
++
+     if ((ret = pgnutls_cipher_init( &key_data(key)->cipher, cipher, &secret, vector.data ? &vector : NULL )))
+     {

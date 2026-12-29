@@ -1,0 +1,24 @@
+[package]
+name = "vmmate-x86-funcdisc"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Function discovery and CFG recovery for x86/x64 PE images without symbols (unwind info, CFG tables, recursive descent, jump tables), eager or lazy from mapped memory (design: docs/designs/x86-funcdisc.md)"
+publish = false
+
+[dependencies]
+vmmate-pe = { path = "../vmmate-pe" }
+
+[dev-dependencies]
+# reference decoder for the differential length/flow test (tests/decoder_diff.rs); test-only, MIT
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "iced-x86 1.21 (MIT), dev-dependency only (tests/decoder_diff.rs); mingw-w64 and llvm-mingw used only as build tools for the test corpus (corpus/build.sh, tests/mingw.rs)"
+evidence = "Own code from the Intel SDM / AMD APM opcode maps and the PE/COFF and x64 exception-handling specifications (Microsoft Learn); no Wine code, no Wine dependency. Links only vmmate-pe (own)."

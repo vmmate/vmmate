@@ -1,0 +1,377 @@
+From: vmmate
+Subject: ntdll: remote writes into code the x86 emulator holds translated succeed and reach it
+
+The x86 emulators make host pages read-only while they hold translations of code in them
+(self-modifying-code tracking). Wine's view of such a page stays writable, but the wineserver's
+Mach write stops there with STATUS_PARTIAL_COPY: a debugger's WriteProcessMemory of a breakpoint
+into running x86 code failed (kernel32:debugger x86_64 then spun on a stale INT3 forever), and so
+did a hooking library's WriteProcessMemory into its own process.
+- Another process: NtWriteVirtualMemory re-applies the target view's own protection (an APC
+  there: Wine's mprotect) where the view is writable, and writes the rest.
+- This process (the pseudo-handle, or a real handle to ourselves): the rest is copied here where
+  Wine's view is writable; the store faults on such a page, and the emulator's fault hook (first
+  in segv_handler) makes it writable and drops that page's translations before the store is
+  retried, as for a guest's own write.
+
+Code written into another process (NtWriteVirtualMemory to executable memory, and
+NtFlushInstructionCache of another process) writes a fresh nonce into the target's 64-bit PEB
+(SpareUlongs[1], offset 0x348; the writer's pid, its first use's time and a serial of its own,
+so no read access is needed, concurrent writers lose nothing and a writer relaunched under a
+reused pid does not repeat old values), then suspends and resumes the target: each of its
+emulated threads stops at its next block (or, if it was in native code or a wait, at the first
+block it reaches afterwards), sees the new value and drops every translation
+(crates/vmmate-xtajit: remote_code_check). The value is written before the suspension: the
+ARM64EC ntdll queues CrossProcessFlushCache only after this system call returns, so a target
+thread could drain an empty work list (debuggee_x64 lost its breakpoints in about half the runs),
+and a bare NtWriteVirtualMemory (injectors, trainers) queues nothing at all. A handle to the
+caller's own process (NtCompareObjects, no access right needed) is never suspended (that
+suspended the caller with it); it gets the local cache flush. Rights: the nonce needs
+PROCESS_QUERY_(LIMITED_)INFORMATION and PROCESS_VM_WRITE|PROCESS_VM_OPERATION (what writing the
+code needed anyway); without PROCESS_SUSPEND_RESUME the target's threads see the nonce only at
+their next suspension or guest exception. NtFlushInstructionCache of another process always does this, whatever the range's protection
+is now (a remote patcher makes code writable for the write and executable again only after the
+flush). The memory changes another process makes here through APCs (protection, commits, frees,
+mapped and unmapped views: server.c), which no PE-side notification reports, reach the emulator
+through
+__wine_set_emulator_protect_hook, which must be async-signal-safe (the APC can run inside a
+signal handler; the emulator records the range and drops its translations at its next run
+loop). Left out: changes that keep execute and remove write (the code stays as it is) and
+the write retry's own re-applying of a page's protection, marked VMM_PROT_RETRY
+(PAGE_ENCLAVE_THREAD_CONTROL, ignored by Wine's protection parsing): that page must stay
+writable until the write lands.
+Before, NtFlushInstructionCache of another process was
+a FIXME no-op on aarch64 hosts. LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -2134,6 +2134,16 @@
+ /***********************************************************************
+  *              invoke_system_apc
+  */
++#ifdef __aarch64__
++/* VMMate: patch arm64/0019. Memory another process changes here through these APCs (protection,
++ * commits, frees, mapped and unmapped views) may hold code the x86 emulator translated: it is told
++ * (virtual.c vmm_remote_protect_notify; async-signal-safe on its side). */
++extern void vmm_remote_protect_notify( void *addr, SIZE_T size, ULONG old_prot, ULONG new_prot );
++#define VMM_REMOTE_CHANGED(a, s, prot) vmm_remote_protect_notify( (a), (s), 0, (prot) )
++#else
++#define VMM_REMOTE_CHANGED(a, s, prot) do { } while (0)
++#endif
++
+ static void invoke_system_apc( const union apc_call *call, union apc_result *result, BOOL self )
+ {
+     SIZE_T size, bits;
+@@ -2174,6 +2184,7 @@
+             result->virtual_alloc.status = NtAllocateVirtualMemory( NtCurrentProcess(), &addr, bits, &size,
+                                                                     call->virtual_alloc.op_type,
+                                                                     call->virtual_alloc.prot );
++            if (!result->virtual_alloc.status) VMM_REMOTE_CHANGED( addr, size, call->virtual_alloc.prot );
+             result->virtual_alloc.addr = wine_server_client_ptr( addr );
+             result->virtual_alloc.size = size;
+         }
+@@ -2224,6 +2235,7 @@
+                                                                      call->virtual_alloc_ex.op_type,
+                                                                      call->virtual_alloc_ex.prot,
+                                                                      ext, count );
++        if (!result->virtual_alloc_ex.status) VMM_REMOTE_CHANGED( addr, size, call->virtual_alloc_ex.prot );
+         result->virtual_alloc_ex.addr = wine_server_client_ptr( addr );
+         result->virtual_alloc_ex.size = size;
+         break;
+@@ -2236,6 +2248,7 @@
+         {
+             result->virtual_free.status = NtFreeVirtualMemory( NtCurrentProcess(), &addr, &size,
+                                                                call->virtual_free.op_type );
++            if (!result->virtual_free.status) VMM_REMOTE_CHANGED( addr, size, PAGE_NOACCESS );
+             result->virtual_free.addr = wine_server_client_ptr( addr );
+             result->virtual_free.size = size;
+         }
+@@ -2274,6 +2287,11 @@
+             ULONG prot;
+             result->virtual_protect.status = NtProtectVirtualMemory( NtCurrentProcess(), &addr, &size,
+                                                                      call->virtual_protect.prot, &prot );
++#ifdef __aarch64__
++            /* VMMate: patch arm64/0019 (see VMM_REMOTE_CHANGED) */
++            if (!result->virtual_protect.status)
++                vmm_remote_protect_notify( addr, size, prot, call->virtual_protect.prot );
++#endif
+             result->virtual_protect.addr = wine_server_client_ptr( addr );
+             result->virtual_protect.size = size;
+             result->virtual_protect.prot = prot;
+@@ -2331,6 +2349,7 @@
+                                                           NtCurrentProcess(),
+                                                           &addr, bits, 0, &offset, &size, 0,
+                                                           call->map_view.alloc_type, call->map_view.prot );
++            if (!NT_ERROR( result->map_view.status )) VMM_REMOTE_CHANGED( addr, size, call->map_view.prot );
+             result->map_view.addr = wine_server_client_ptr( addr );
+             result->map_view.size = size;
+         }
+@@ -2379,6 +2398,7 @@
+                                                            NtCurrentProcess(), &addr, &offset, &size,
+                                                            call->map_view_ex.alloc_type,
+                                                            call->map_view_ex.prot, ext, count );
++        if (!NT_ERROR( result->map_view_ex.status )) VMM_REMOTE_CHANGED( addr, size, call->map_view_ex.prot );
+         result->map_view_ex.addr = wine_server_client_ptr( addr );
+         result->map_view_ex.size = size;
+         if (!self) NtClose( wine_server_ptr_handle(call->map_view_ex.handle) );
+@@ -2388,7 +2408,24 @@
+         result->type = call->type;
+         addr = wine_server_get_ptr( call->unmap_view.addr );
+         if ((ULONG_PTR)addr == call->unmap_view.addr)
++        {
++#ifdef __aarch64__
++            /* the view's extent, before it goes (VMM_REMOTE_CHANGED) */
++            MEMORY_BASIC_INFORMATION info;
++            char *base = NULL, *end = NULL;
++            if (!NtQueryVirtualMemory( NtCurrentProcess(), addr, MemoryBasicInformation, &info, sizeof(info), NULL ))
++            {
++                base = end = info.AllocationBase;
++                while (!NtQueryVirtualMemory( NtCurrentProcess(), end, MemoryBasicInformation, &info, sizeof(info), NULL )
++                       && info.AllocationBase == base && info.State != MEM_FREE && info.RegionSize)
++                    end = (char *)info.BaseAddress + info.RegionSize;
++            }
++#endif
+             result->unmap_view.status = NtUnmapViewOfSectionEx( NtCurrentProcess(), addr, call->unmap_view.flags );
++#ifdef __aarch64__
++            if (!result->unmap_view.status && end > base) VMM_REMOTE_CHANGED( base, end - base, PAGE_NOACCESS );
++#endif
++        }
+         else
+             result->unmap_view.status = STATUS_INVALID_PARAMETER;
+         break;
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -6307,6 +6307,37 @@
+  *             NtProtectVirtualMemory   (NTDLL.@)
+  *             ZwProtectVirtualMemory   (NTDLL.@)
+  */
++#ifdef __aarch64__
++/* VMMate: patch arm64/0019. The x86 emulator's protection hook: told about the protection
++ * changes another process makes here through an APC (VirtualProtectEx, see server.c), which no
++ * PE-side notification reports (this process's own changes reach it through the PE side's
++ * NotifyMemoryProtect). A change on pages it holds translations of (or keeps read-only for
++ * its self-modifying-code tracking) drops them: a page turned writable behind the tracker
++ * would otherwise keep stale code running. The APC can run inside a signal handler: the hook
++ * must be async-signal-safe. Left out: changes that keep execute and remove write (code that
++ * stays as it is), and vmm_write_retry's own re-applying of a page's protection (marked with
++ * VMM_PROT_RETRY), whose page must stay writable until the remote write lands. */
++#define VMM_PROT_RETRY PAGE_ENCLAVE_THREAD_CONTROL
++typedef void (*wine_emulator_protect_hook)( void *addr, SIZE_T size, ULONG old_prot, ULONG new_prot );
++static wine_emulator_protect_hook emulator_protect_hook;
++
++DECLSPEC_EXPORT wine_emulator_protect_hook __wine_set_emulator_protect_hook( wine_emulator_protect_hook fn )
++{
++    return __atomic_exchange_n( &emulator_protect_hook, fn, __ATOMIC_SEQ_CST );
++}
++
++void vmm_remote_protect_notify( void *addr, SIZE_T size, ULONG old_prot, ULONG new_prot )
++{
++    const ULONG exec = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
++    const ULONG write = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
++    wine_emulator_protect_hook hook = __atomic_load_n( &emulator_protect_hook, __ATOMIC_ACQUIRE );
++
++    if (!hook || (new_prot & VMM_PROT_RETRY)) return;
++    if ((new_prot & exec) && !(new_prot & write) && !(new_prot & PAGE_GUARD)) return;
++    hook( addr, size, old_prot, new_prot );
++}
++#endif
++
+ NTSTATUS WINAPI NtProtectVirtualMemory( HANDLE process, PVOID *addr_ptr, SIZE_T *size_ptr,
+                                         ULONG new_prot, ULONG *old_prot )
+ {
+@@ -7750,6 +7781,141 @@
+  *             NtWriteVirtualMemory   (NTDLL.@)
+  *             ZwWriteVirtualMemory   (NTDLL.@)
+  */
++#ifdef __aarch64__
++/* VMMate: patch arm64/0019. The x86 emulators make pages read-only on the host while they hold
++ * translations of code in them (self-modifying-code tracking); Wine's view of such a page is still
++ * writable, but the wineserver's Mach write into it stops with STATUS_PARTIAL_COPY. Where the
++ * target's view is writable, re-applying the view's own protection in the target (an APC there:
++ * mprotect with Wine's protection) makes the host page writable again, and the rest is written.
++ * Another process's emulator then drops its old translations through vmm_remote_code_changed.
++ * Writes into our own process (WriteProcessMemory on a handle to ourselves, as hooking
++ * libraries do) go through vmm_write_self instead. */
++static unsigned int vmm_write_retry( HANDLE process, char *addr, const char *buffer, SIZE_T size,
++                                     SIZE_T *done )
++{
++    const ULONG writable = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
++    unsigned int status = STATUS_PARTIAL_COPY;
++    int rounds;
++
++    for (rounds = 0; rounds < 16 && *done < size; rounds++)
++    {
++        MEMORY_BASIC_INFORMATION info;
++        char *at = addr + *done;
++        void *base = at;
++        SIZE_T len;
++        ULONG old;
++
++        if (NtQueryVirtualMemory( process, at, MemoryBasicInformation, &info, sizeof(info), NULL ))
++            return STATUS_PARTIAL_COPY;
++        if (info.State != MEM_COMMIT || !(info.Protect & writable) || (info.Protect & PAGE_GUARD))
++            return STATUS_PARTIAL_COPY;
++        len = min( size - *done, (SIZE_T)((char *)info.BaseAddress + info.RegionSize - at) );
++        if (NtProtectVirtualMemory( process, &base, &len, info.Protect | VMM_PROT_RETRY, &old ))
++            return STATUS_PARTIAL_COPY;
++        SERVER_START_REQ( write_process_memory )
++        {
++            req->handle     = wine_server_obj_handle( process );
++            req->addr       = wine_server_client_ptr( at );
++            wine_server_add_data( req, buffer + *done, size - *done );
++            status = wine_server_call( req );
++            *done += reply->written;
++        }
++        SERVER_END_REQ;
++        if (status != STATUS_PARTIAL_COPY) break;
++    }
++    return status;
++}
++
++/* VMMate: patch arm64/0019. Is `process` this process (the pseudo-handle, or a real handle to
++ * our own pid: OpenProcess on GetCurrentProcessId)? Suspending such a handle would suspend the
++ * caller too. */
++static BOOL vmm_is_self( HANDLE process )
++{
++    /* (needs no access right on the handle) */
++    return process == NtCurrentProcess() || !NtCompareObjects( process, NtCurrentProcess() );
++}
++
++/* VMMate: patch arm64/0019. Code in another process changed (a debugger's breakpoint, an
++ * injector's patch): its x86 emulator may hold translations of it. Bump the code-change counter
++ * in the target's 64-bit PEB (SpareUlongs[1], offset 0x348; WoW64 processes have one too) and
++ * suspend and resume the target: each emulated thread stops at its next block, sees the new
++ * value and drops every translation (crates/vmmate-xtajit remote_code_check). The value is
++ * written before the suspension, so no work list entry queued later (ARM64EC ntdll queues
++ * CrossProcessFlushCache only after this system call returns) is needed. Without
++ * PROCESS_QUERY_(LIMITED_)INFORMATION, PROCESS_VM_WRITE|PROCESS_VM_OPERATION or
++ * PROCESS_SUSPEND_RESUME access the step that needs it is skipped. */
++static void vmm_remote_code_changed( HANDLE process )
++{
++    static LONG serial, seed;
++    PROCESS_BASIC_INFORMATION pbi;
++    ULONG nonce;
++
++    /* the emulator only compares the value with the last one it saw: a fresh nonce (this
++     * process's id, its first use's time, a serial of its own) needs no read access and loses
++     * no update when several processes write; the time keeps a writer relaunched under a
++     * reused pid from repeating its predecessor's values */
++    if (!NtQueryInformationProcess( process, ProcessBasicInformation, &pbi, sizeof(pbi), NULL )
++        && pbi.PebBaseAddress)
++    {
++        if (!ReadNoFence( &seed ))
++        {
++            LARGE_INTEGER now;
++            NtQuerySystemTime( &now );
++            InterlockedCompareExchange( &seed, (LONG)(now.u.LowPart ^ (ULONG)now.u.HighPart) | 1, 0 );
++        }
++        nonce = (HandleToULong( NtCurrentTeb()->ClientId.UniqueProcess ) * 0x9e3779b1u)
++                ^ (ULONG)ReadNoFence( &seed ) ^ (ULONG)InterlockedIncrement( &serial );
++        NtWriteVirtualMemory( process, (char *)pbi.PebBaseAddress + 0x348, &nonce, sizeof(nonce), NULL );
++    }
++    if (!NtSuspendProcess( process )) NtResumeProcess( process );
++}
++
++/* VMMate: patch arm64/0019. A write into this process stopped with STATUS_PARTIAL_COPY (a page
++ * the x86 emulator keeps read-only on the host while it holds translations of code in it): copy
++ * the rest here where Wine's view is writable. The store faults on such a page, and the
++ * emulator's fault hook (first in segv_handler) makes it writable and drops the translations of
++ * that page before the store is retried, exactly as for a guest's own write. */
++static unsigned int vmm_write_self( char *addr, const char *buffer, SIZE_T size, SIZE_T *done )
++{
++    const ULONG writable = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
++
++    while (*done < size)
++    {
++        MEMORY_BASIC_INFORMATION info;
++        char *at = addr + *done;
++        SIZE_T len;
++
++        if (NtQueryVirtualMemory( NtCurrentProcess(), at, MemoryBasicInformation, &info, sizeof(info), NULL ))
++            return STATUS_PARTIAL_COPY;
++        if (info.State != MEM_COMMIT || !(info.Protect & writable) || (info.Protect & PAGE_GUARD))
++            return STATUS_PARTIAL_COPY;
++        len = min( size - *done, (SIZE_T)((char *)info.BaseAddress + info.RegionSize - at) );
++        memcpy( at, buffer + *done, len );
++        *done += len;
++    }
++    return STATUS_SUCCESS;
++}
++
++/* VMMate: patch arm64/0019. Does [addr, addr+size) of `process` hold executable memory? */
++static BOOL vmm_is_code( HANDLE process, const void *addr, SIZE_T size )
++{
++    const ULONG exec = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
++    const char *p = addr, *end = (const char *)addr + size;
++
++    while (p < end)
++    {
++        MEMORY_BASIC_INFORMATION info;
++
++        if (NtQueryVirtualMemory( process, p, MemoryBasicInformation, &info, sizeof(info), NULL ))
++            return FALSE;
++        if (info.State == MEM_COMMIT && (info.Protect & exec)) return TRUE;
++        if (!info.RegionSize) return FALSE;
++        p = (const char *)info.BaseAddress + info.RegionSize;
++    }
++    return FALSE;
++}
++#endif
++
+ NTSTATUS WINAPI NtWriteVirtualMemory( HANDLE process, void *addr, const void *buffer,
+                                       SIZE_T size, SIZE_T *bytes_written )
+ {
+@@ -7757,6 +7923,9 @@
+ 
+     if (virtual_check_buffer_for_read( buffer, size ))
+     {
++#ifdef __aarch64__
++        SIZE_T total = size;
++#endif
+         SERVER_START_REQ( write_process_memory )
+         {
+             req->handle     = wine_server_obj_handle( process );
+@@ -7766,7 +7935,22 @@
+             size = reply->written;
+         }
+         SERVER_END_REQ;
++#ifdef __aarch64__
++        /* VMMate: patch arm64/0019 (see vmm_write_retry and vmm_remote_code_changed): code
++         * written into another process reaches its emulator even without a later
++         * NtFlushInstructionCache (a direct NtWriteVirtualMemory) */
++        if (status == STATUS_PARTIAL_COPY || (!status && size))
++        {
++            BOOL self = vmm_is_self( process );
+ 
++            if (status == STATUS_PARTIAL_COPY)
++                status = self ? vmm_write_self( addr, buffer, total, &size )
++                              : vmm_write_retry( process, addr, buffer, total, &size );
++            if (!status && size && !self && vmm_is_code( process, addr, size ))
++                vmm_remote_code_changed( process );
++        }
++#endif
++
+ #ifdef __APPLE__
+         toggle_executable_pages_for_rosetta( process, addr, size );
+ #endif
+@@ -7924,14 +8108,18 @@
+ #if defined(__x86_64__) || defined(__i386__)
+     /* no-op */
+ #elif defined(HAVE___CLEAR_CACHE)
+-    if (handle == GetCurrentProcess())
++    if (handle == GetCurrentProcess() || vmm_is_self( handle ))
+     {
+         __clear_cache( (char *)addr, (char *)addr + size );
+     }
+     else
+     {
+-        static int once;
+-        if (!once++) FIXME( "%p %p %ld other process not supported\n", handle, addr, size );
++        /* VMMate: patch arm64/0019. Another process's x86 emulator may hold translations of
++         * the code just written there (vmm_remote_code_changed). Without an emulator it is a
++         * no-op for the threads, as before. Always, whatever the range's protection is now:
++         * a remote patcher may have made the code writable for the write and makes it
++         * executable again only after this flush. */
++        vmm_remote_code_changed( handle );
+     }
+ #else
+     static int once;

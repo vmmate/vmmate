@@ -1,0 +1,66 @@
+vmmate patch (RPC3, FLK-RPC3): security fix, glue only.
+The RPC_IF_OLE path of process_request_packet passes the wire opnum to the COM stub with no range check
+(the sibling of the non-OLE bug RPC2 fixes). For an OLE interface the runtime calls the single dispatch
+entry dispatch_rpc, which calls IRpcStubBuffer::Invoke; the stub then indexes by the wire method number:
+CStdStubBuffer_Invoke does header->pDispatchTable[pMsg->iMethod] (cstub.c), and the pure-interpreted path
+NdrStubCall2 indexes ProcString/FmtStringOffset, ThunkTable and the server vtbl by pRpcMsg->ProcNum
+(ndr_stubless.c). None bounds the index, so a cross-apartment COM call with an opnum past the interface's
+method count, or below 3, is an out-of-bounds read and an indirect call on the server thread, reachable
+through any COM stub (DoS and a control-flow hazard). Same code in CrossOver 26.3 and upstream Wine master;
+nothing sent upstream.
+
+The range. Every stub table starts three slots before its array: widl emits &X_table[-3],
+&X_StubThunkTable[-3] and &X_FormatStringOffsetTable[-3] (tools/widl/proxy.c), and ndr_typelib sets
+FmtStringOffset = &offset_table[-3] and pDispatchTable = &dispatch_table[-3]. DispatchTableCount counts the
+three IUnknown methods. So the only valid opnums are 3 <= iMethod < DispatchTableCount; 0-2 read one to
+three slots before the table. No caller legitimately sends 0-2: proxies answer QueryInterface, AddRef and
+Release locally (widl puts IUnknown_QueryInterface_Proxy and friends, which call the outer unknown, in slots
+0-2; fill_stubless_table and the typelib proxy fill only slots 3 and up), and remote IUnknown travels
+as IRemUnknown's own methods 3-5 (RemQueryInterface, RemAddRef, RemRelease; combase marshal.c).
+
+Fix point and coverage. The bound is taken once, at the earliest point common to every server-side COM stub
+in Wine: the top of CStdStubBuffer_Invoke, before its __TRY, where header->DispatchTableCount (the method
+count) and pMsg->iMethod (the wire opnum) are both in hand. Every production IRpcStubBuffer::Invoke in the
+tree is CStdStubBuffer_Invoke:
+  - MIDL-generated stubs       -> CStdStubBuffer_Vtbl.Invoke          = CStdStubBuffer_Invoke;
+  - delegating stubs           -> CStdStubBuffer_Delegating_Vtbl.Invoke = CStdStubBuffer_Invoke (a delegated
+    base method's slot is NdrStubForwardingFunction, which passes the same iMethod, at least 3, to the base
+    stub's Invoke, i.e. this function again, bounded by the base stub's own DispatchTableCount);
+  - oleaut32 typelib/IDispatch stubs (dispinterface_create_stub copies widl's IDispatch stub header;
+    CreateStubFromTypeInfo builds a [-3] table and header.DispatchTableCount = funcs + parentfuncs) set
+    Vtbl.Invoke = CStdStubBuffer_Invoke, so they are covered;
+  - combase/ole32's own remote stubs (IRemUnknown and the other dcom.idl interfaces) are MIDL-generated
+    CStdStubBuffer stubs from ole32's proxy/stub, created through IPSFactoryBuffer_CreateStub, covered.
+There is no server-side IRpcStubBuffer in Wine with a private Invoke that bypasses this function, so the one
+check covers the table path and the interpreted path for every stub kind without widening. An out-of-range
+opnum returns RPC_S_PROCNUM_OUT_OF_RANGE: dispatch_rpc raises it, process_request_packet's __EXCEPT_ALL builds
+an NCA_S_OP_RNG_ERROR fault (RPC2NCA_STATUS maps the two), the same fault the non-OLE path sends, and the
+server stays alive. Rust destination: the same Rust RPC server module as FLK-RPC1/FLK-RPC2 (a Rust RPC runtime
+would bound-check the dispatch and retire this patch). Evidence (docs/engine/rpc3-com-opnum-test.c against
+the rebuilt Wine 9.0 rpcrt4, and Wine's own rpcrt4/ole32/oleaut32 conformance before and after on x86_64 and
+i686): engine/README.md, section "Lane patch RPC3".
+
+--- a/dlls/rpcrt4/cstub.c
++++ b/dlls/rpcrt4/cstub.c
+@@ -290,6 +290,21 @@
+ 
+   TRACE("(%p)->Invoke(%p,%p)\n",This,pMsg,pChannel);
+ 
++  /* vmmate: lane patch (RPC3, FLK-RPC3). Bound the wire method number before any dispatch. The RPC
++   * runtime's RPC_IF_OLE path (process_request_packet) hands the request opnum to the COM stub with no
++   * range check, so pMsg->iMethod is attacker-controlled. Every server-side COM stub in Wine dispatches
++   * through this one function: CStdStubBuffer_Vtbl, CStdStubBuffer_Delegating_Vtbl and oleaut32's
++   * typelib/dispinterface stubs all set Vtbl.Invoke = CStdStubBuffer_Invoke. Their tables start three
++   * slots before the array (widl emits &X_table[-3], &X_StubThunkTable[-3] and
++   * &X_FormatStringOffsetTable[-3]; ndr_typelib does the same), and DispatchTableCount counts the three
++   * IUnknown methods, so the valid range is [3, DispatchTableCount). Methods 0-2 never travel: proxies
++   * answer IUnknown locally (IUnknown_*_Proxy) and remote IUnknown goes through IRemUnknown (3-5).
++   * Both the table path and the pure-interpreted path (NdrStubCall2 indexes FmtStringOffset, ThunkTable
++   * and vtbl) index by iMethod. Reject an out-of-range opnum with the status Windows returns: combase's
++   * dispatch_rpc raises it and the RPC runtime turns it into an NCA_S_OP_RNG_ERROR fault. */
++  if (pMsg->iMethod < 3 || pMsg->iMethod >= header->DispatchTableCount)
++    return RPC_S_PROCNUM_OUT_OF_RANGE;
++
+   __TRY
+   {
+     if (header->pDispatchTable)

@@ -1,0 +1,63 @@
+From: vmmate (own runtime, K7a)
+Subject: server: a handle-mirror type for files of a Unix device (NUL), so ntdll answers console codes on them
+
+K7a (STATE-k7.md, crates/vmmate-nt file/pipeio.rs `file_condrv`): kernelbase's WriteConsoleW and the
+CRT's GetConsoleMode ask console questions of whatever the standard handle is, and with cmd's `>nul`
+or `>file` every write asked the server first: `reg query HKLM\Software\Microsoft /s >nul` made 39,529
+IOCTL_CONDRV_WRITE_CONSOLE requests (98.8 % of its requests), `dir /s >nul` 2,087, a `>file` loop one
+per write. The server answers from the handle alone after its access check: a plain file
+(file_ops -> default_fd_ioctl) STATUS_NOT_SUPPORTED, a Unix device (create_unix_device: \Device\Null)
+STATUS_FILE_DELETED from create_irp, since such a device never has a manager. Plain files already have
+their mirror type (VMM_HT_FILE); this gives Unix device files theirs (VMM_HT_UNIX_DEVICE, was
+VMM_HT_FILE_OTHER; closes are seen as before), and vmmate-nt answers from the mirror when
+VMMATE_NT_ON=file_condrv (opt-in), with verify mode (VMMATE_NT_VERIFY=FILE) asking the server too.
+ntdll is unchanged (patches-arm64ec/0021's hook already asks vmmate-nt for every console code
+without an event). Needs vmmate_nt.h with VMM_HT_UNIX_DEVICE. Mixed versions are safe: an older
+vmmate-nt receives type 22 from the server, an older server never publishes it.
+Bridge; Rust destination: vmmate-nt's handle table and file family (K2/K4, K8).
+
+--- a/server/device.c
++++ b/server/device.c
+@@ -491,6 +491,17 @@
+     return &device->kernel_object;
+ }
+ 
++/* VMMate: K7a, the handle mirror's type for files of a device that goes straight to a Unix
++ * device (\\Device\\Null): it never has a device manager, so every ioctl ends in create_irp's
++ * STATUS_FILE_DELETED, and ntdll answers console codes on such handles from the mirror
++ * (server/handle.c vmm_ht_class; crates/vmmate-nt file/pipeio.rs) */
++int vmm_unix_device_class( struct object *obj )
++{
++    struct device_file *file = (struct device_file *)obj;
++
++    return obj->ops == &device_file_ops && file->device && file->device->unix_path && !file->device->manager;
++}
++
+ static void device_file_dump( struct object *obj, int verbose )
+ {
+     struct device_file *file = (struct device_file *)obj;
+--- a/server/file.h
++++ b/server/file.h
+@@ -296,6 +296,7 @@
+ extern int vmm_req_iodone;  /* VMMate: K4b */
+ extern obj_handle_t vmm_async_iodone( struct async *async, obj_handle_t wait, unsigned int options );
+ extern int vmm_pipe_class( struct object *obj );
++extern int vmm_unix_device_class( struct object *obj );
+ extern int vmm_async_complete_now( struct async *async, data_size_t result, void **data, data_size_t *size );
+ extern struct thread *async_get_thread( struct async *async );
+ extern struct async *find_pending_async( struct async_queue *queue );
+--- a/server/handle.c
++++ b/server/handle.c
+@@ -143,8 +143,10 @@
+     if (t == &file_type)
+     {
+         if (!vmm_file_class( obj, type, flags ) && !vmm_dir_class( obj, type, flags ))
+-            /* sockets, consoles, devices: their close is seen; K4b: pipe ends have their own type */
+-            *type = vmm_pipe_class( obj ) ? VMM_HT_PIPE : VMM_HT_FILE_OTHER;
++            /* sockets, consoles, devices: their close is seen; K4b: pipe ends have their own type,
++             * K7a: so do files of a Unix device (NUL) */
++            *type = vmm_pipe_class( obj ) ? VMM_HT_PIPE
++                  : vmm_unix_device_class( obj ) ? VMM_HT_UNIX_DEVICE : VMM_HT_FILE_OTHER;
+         return;
+     }
+     if (t == &mapping_type)

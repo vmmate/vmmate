@@ -1,0 +1,55 @@
+Engine patch arm64ec/0091: the x86 emulator's code-tracking filter never waits
+under the virtual mutex. Applies after arm64ec/0090; needs arm64ec/0022 (the host hook) and VMM_PROT_RETRY from patches-arm64/0019.
+
+mprotect_range's VMM_HOST_BEGIN (arm64ec/0022) waited up to 50 ms for the emulator's page-table writer lock while
+virtual_mutex was held, so one busy table could stall every virtual-memory call, write-watch, guard and W^X fault of
+the process. FEX hears about protection changes on the PE side, outside the lock. The emulator now only tries that lock
+under the mutex (crates/vmmate-x86 jit/smc.rs host_filter_begin / host_writable; busy: the existing deferred
+re-protect), and NtProtectVirtualMemory and a commit of an existing range (allocate_virtual_memory with MEM_COMMIT and
+a base, V8's pooled-page recommit) first call VMM_HOST_PREPARE with no lock held, where a range with tracked code waits
+for a busy table holding nothing (smc.rs host_prepare). Nothing is taken there, so no lock order is added: a thread
+that holds the mutex may wait for the writer lock in its fault handler (NtGetWriteWatch fills the caller's array under
+the mutex). VMMATE_X86_SMC_NOWAIT=0 restores the wait under the mutex. aarch64 only.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -300,6 +300,18 @@
+ {
+     wine_emulator_host_hook hook = __atomic_load_n( &emulator_host_hook, __ATOMIC_ACQUIRE );
+     if (hook && addr && size) hook( (void *)addr, size, VMM_HOST_KERNEL_WRITE, 0 );
++}
++
++/* VMMate (engine patch arm64ec/0091): under the virtual mutex the emulator's filter only tries its page
++ * table's writer lock (busy: the deferred re-protect). NtProtectVirtualMemory and a commit of an existing range,
++ * which reach mprotect_range, first let it wait for a busy table here, with no lock held (VMM_HOST_PREPARE); it takes
++ * nothing, so no lock order is added (a thread holding the mutex may wait for the writer lock in its fault handler:
++ * NtGetWriteWatch writes the caller's array under the mutex). */
++#define VMM_HOST_PREPARE      128
++static inline void vmm_host_prepare( const void *addr, size_t size )
++{
++    wine_emulator_host_hook hook = __atomic_load_n( &emulator_host_hook, __ATOMIC_ACQUIRE );
++    if (hook && addr && size) hook( (void *)addr, size, VMM_HOST_PREPARE, 0 );
+ }
+ #else
+ #define VMM_HOST_CHANGED(a, s, w) do { (void)(a); (void)(s); (void)(w); } while (0)
+@@ -6732,6 +6744,9 @@
+ 
+     /* Reserve the memory */
+ 
++#ifdef __aarch64__
++    if (base && !(type & MEM_RESERVE) && (type & MEM_COMMIT)) vmm_host_prepare( base, size );  /* VMMate V1 */
++#endif
+     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+ 
+     if ((type & MEM_RESERVE) || !base)
+@@ -7225,6 +7240,9 @@
+     size = ROUND_SIZE( addr, size, page_mask );
+     base = ROUND_ADDR( addr, page_mask );
+ 
++#ifdef __aarch64__
++    if (!(new_prot & VMM_PROT_RETRY)) vmm_host_prepare( base, size );  /* VMMate */
++#endif
+     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+ 
+     if ((view = find_view( base, size )))

@@ -1,0 +1,60 @@
+Engine patch 0218: msvcrt's printf (shared by
+msvcrt, ucrtbase, msvcr*, crtdll through printf.h) formats an integer wider than its 32-character stack buffer
+into HeapAlloc(max_len) bytes, but the wide build (APICHAR = wchar_t: swprintf, _vsnwprintf, __stdio_common_vswprintf)
+writes max_len characters, two bytes each: any wide integer with a precision of 23 or more ("%.40d") overran the
+process heap by up to max_len bytes of '0' characters (the CRT diff-fuzzer's seed-12 crash: ntdll heap_allocate_block
+reading UTF-16 "0000" as a block header, a page fault later). Fix: allocate max_len * sizeof(APICHAR); max_len is a
+size_t (a negative maximum counts as 0), so a field length or precision near INT_MAX no longer wraps to a small count
+(that used the stack buffer and wrote the precision's zeros past it); a buffer over INT_MAX bytes (precision near INT_MAX,
+whose byte count wraps on 32-bit) returns -1 instead of overrunning a tiny block (review). Wine test: test_vsnwprintf, %.292I64d and %.40d into 18 characters, then
+HeapValidate. Applies on ref10 (r21). LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/msvcrt/printf.h
++++ b/dlls/msvcrt/printf.h
+@@ -1170,16 +1170,22 @@
+             i = 0;
+         } else if(flags.Format && strchr("diouxX", flags.Format)) {
+             APICHAR *tmp = buf;
+-            int max_len;
++            size_t max_len;
+ 
+             /* 0 padding is added after '0x' if Alternate flag is in use */
+             if((flags.Format=='x' || flags.Format=='X') && flags.PadZero && flags.Alternate
+                     && !flags.LeftAlign && flags.Precision<flags.FieldLength-2)
+                 flags.Precision = flags.FieldLength - 2;
+ 
+-            max_len = (flags.FieldLength>flags.Precision ? flags.FieldLength : flags.Precision) + 10;
++            /* elements, not bytes: the wide build needs two bytes per digit; size_t, so a
++               field length or precision near INT_MAX does not wrap to a small count; a buffer
++               over INT_MAX bytes (whose size wraps on 32-bit) is refused */
++            i = flags.FieldLength>flags.Precision ? flags.FieldLength : flags.Precision;
++            max_len = (size_t)(i > 0 ? i : 0) + 10;
++            if(max_len > INT_MAX / sizeof(*tmp))
++                return -1;
+             if(max_len > ARRAY_SIZE(buf))
+-                tmp = HeapAlloc(GetProcessHeap(), 0, max_len);
++                tmp = HeapAlloc(GetProcessHeap(), 0, max_len * sizeof(*tmp));
+             if(!tmp)
+                 return -1;
+ 
+--- a/dlls/msvcrt/tests/printf.c
++++ b/dlls/msvcrt/tests/printf.c
+@@ -838,6 +838,18 @@
+ 
+     ret = _vsnwprintf_wrapper( NULL, 0, L"%ws%ws%ws", L"one", L"two", L"three" );
+     ok( ret == 11 || broken(ret == -1 /* Win2k */), "got %d, expected 11\n", ret );
++
++    /* an integer wider than the 32-character stack buffer: its digits take two bytes each
++       (vmmate: Wine allocated one byte per digit and overran the process heap) */
++    {
++        wchar_t big[400];
++        ret = _vsnwprintf_wrapper( big, ARRAY_SIZE(big), L"%.292I64d", (LONGLONG)5 );
++        ok( ret == 292, "got %d, expected 292\n", ret );
++        ok( big[0] == '0' && big[290] == '0' && big[291] == '5' && !big[292], "wrong digits\n" );
++        ret = _vsnwprintf_wrapper( str, 18, L"%.40d", 7 );
++        ok( ret == -1, "got %d, expected -1\n", ret );
++        ok( HeapValidate( GetProcessHeap(), 0, NULL ), "process heap corrupted\n" );
++    }
+ }
+ 
+ static int WINAPIV vswprintf_wrapper(wchar_t *str, const wchar_t *format, ...)

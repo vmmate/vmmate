@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MSI1 probe product B (build.sh: wixl -a x64) -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="{5D5C3F51-0000-4000-8000-000000001451}" Name="VmmProbeB" Language="1033" Version="1.0.0" Manufacturer="vmmate" UpgradeCode="{22222222-BBBB-4000-8000-000000000002}">
+    <Package InstallerVersion="200" Compressed="yes" Platform="x64" InstallScope="perMachine"/>
+    <Media Id="1" Cabinet="p.cab" EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="System64Folder">
+        <Component Id="CB" Guid="{11111111-BBBB-4000-8000-000000000002}" Win64="yes">
+          <File Id="FB" Name="vmm_probe_shared.dll" Source="shared-B.dll" KeyPath="yes"/>
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Level="1"><ComponentRef Id="CB"/></Feature>
+  </Product>
+</Wix>

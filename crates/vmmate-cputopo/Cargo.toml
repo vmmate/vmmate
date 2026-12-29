@@ -1,0 +1,28 @@
+[package]
+name = "vmmate-cputopo"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "The host's P/E core topology as Windows reports it (EfficiencyClass, L2 clusters, CPU sets), the CPUID hybrid and cache leaves derived from the same table, the Windows priority to Darwin QoS tables (docs/designs/pecores.md) and the Windows ARM64 processor features from hw.optional.arm.FEAT_*; pure no_std, shared by vmmate-nt and vmmate-x86"
+publish = false
+
+# Written for vmmate from the Windows SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX / CPU set documentation,
+# the Intel SDM (CPUID leaves 4, 7, 0x1A, 0x80000006), Apple's hw.perflevel and hw.optional.arm sysctls
+# and the IsProcessorFeaturePresent documentation; no Wine code.
+# Shared crate (LGPL-2.1-or-later; dual-licensed 2026-11-06 to 2026-12-23): linked by vmmate-nt
+# (LGPL, in ntdll.so) and by vmmate-x86 (own, GPL-3.0-or-later).
+
+[lib]
+name = "vmmate_cputopo"
+crate-type = ["rlib"]
+doctest = false
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "own-shared"
+wine-modules = ["ntdll.so (via vmmate-nt in libvmmate_ntmem.a, patch 0059; vmmate-nt/src/cpus.rs:27)"]
+evidence = "Written from Microsoft's GLPI/CPU-set docs, the Intel SDM and Apple hw.perflevel (lib.rs:1-15, single commit 35b912517); Cargo.toml's 'derived from' means CPUID leaves derived from the crate's own table. 'Wine's numbering' CPU_SET_ID_BASE 0x100 (lib.rs:301) and 'Wine's precedence values' (lib.rs:325-329) are observable values, not copied tables. Linked by vmmate-nt (engine) and vmmate-x86 (own)."

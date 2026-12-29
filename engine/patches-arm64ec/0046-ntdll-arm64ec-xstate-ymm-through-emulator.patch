@@ -1,0 +1,621 @@
+vmmate engine patch arm64ec/0046 (x86-avx lane, M2; docs/designs/x86-avx.md §5): x64 contexts in ARM64EC processes carry
+the AVX state (YMM upper halves) when the emulator reports it, routed through the emulator, never through the host or
+the server.
+- The emulator DLL's optional export VmmateXStateFeatures (vmmate xtajit64) gives the XSTATE features of its x64 CPU:
+  3 (default: no change from before) or 7 (VMMATE_X86_XSTATE=1 with an AVX CPUID profile). An emulator without the
+  export leaves everything as before.
+- exception.c: x64 code's XSTATE configuration (RtlGetEnabledExtendedFeatures, RtlGetExtendedContextLength2,
+  RtlInitializeExtendedContext2, RtlLocateExtendedFeature, RtlCopyExtendedContext, ...) is a local one in the ARM64EC
+  build when AVX is on: standard layout, AVX 256 bytes at 576, 832 bytes, no compaction. KUSER_SHARED_DATA.XState is
+  not touched, so native ARM64 code (its own exception.c build) and the unix side see exactly what they saw before
+  (review F1 of the plan: the shared unix code reads KUSER XState for every architecture).
+- signal_arm64ec.c: each thread's YMM upper halves are in its CPU area's EmulatorData[2] (YMMCONTEXT layout; the
+  emulator's state, exact whenever the thread is not executing translated code; ARM64EC code has no 256-bit state).
+  KiUserExceptionDispatcher's frame grows by 0x240 for a CONTEXT_EX, a copy of the EXCEPTION_RECORD and the XSTATE after the x64 context (filled from the
+  faulting thread, Mask = AVX, as x86_64 Windows lays it out); NtContinue/NtContinueEx (and so RtlRestoreContext, the
+  dispatcher's continue) load a context's YMM back into the thread; NtGetContextThread/NtSetContextThread with
+  CONTEXT_XSTATE read/write the target thread's halves for threads of this process (another process's: unchanged).
+  So a VEH/SEH handler that runs AVX code and continues leaves the interrupted code's upper halves intact, and .NET's
+  GC suspension (CONTEXT_XSTATE get/set + RtlRestoreContext) keeps Vector256 state.
+Security and lifetime:
+- Another thread's halves are read or written only for a suspended, live thread of this process (ThreadSuspendCount,
+  ThreadIsTerminated). NtSetContextThread writes them after its call succeeded, so a failed Set or an exited thread
+  gets nothing. A running thread's context carries no YMM.
+- The copy holds the area through a reader count in EmulatorData[3]. xtajit64's ThreadTerm clears EmulatorData[2],
+  then waits for the count to reach zero before the emulator state is freed. The wait is bounded (x86-avx2 LOW-2):
+  a holder TerminateThread'ed inside its copy never drops the count, so after ~1e6 yields ThreadTerm leaks the
+  emulator state instead of freeing it (xt_unix_thread_term_leak: unregistered, counted, one trace line).
+- Known window (accepted): the suspended/live check and the copy are not atomic against the
+  target exiting and its TEB being reused by a new thread between them. The copy then reads or writes the new
+  thread's halves (wrong data for a racing, already undefined Get/SetThreadContext), never freed memory: a thread
+  exits only through ThreadTerm, which waits for the holder count, and a reused TEB's EmulatorData[2] points at a
+  live state.
+- The application's CONTEXT_EX is checked for the layout InitializeContext gives:
+  - Legacy and All offsets at the context, Legacy.Length = sizeof(CONTEXT);
+  - XState within 64 bytes after the CONTEXT_EX, and at most a full XSTATE.
+  A context copied by value carries garbage there, and is taken without YMM.
+- KiUserExceptionDispatcher only picks one of two frames (block-end test, x86-avx2). XSTATE off:
+  vmmate_dispatcher_plain, the frame before this patch byte for byte (x64 context right below the ARM64
+  context, which ntdll:exception's hook_KiUserExceptionDispatcher_arm64ec checks at context + 1). XSTATE
+  on: vmmate_dispatcher_xstate (0x240 more: CONTEXT_EX, a copy of the record, XSTATE; x86_64's layout,
+  what LocateXStateFeature reads), so that hook test (exception.c:5029-5030) fails by design in that
+  mode. Each has its own stack allocation and unwind data for its whole body (an earlier version moved sp
+  around the x64 dispatcher call: wrong unwind data there and a crash after a hooked dispatcher returned).
+- Block-end fixes (x86-avx2): XSTATE_BV (Mask) has AVX only while an upper half is non-zero (XINUSE; the profiles
+  report XSAVEOPT, ntdll:exception test_extended_context); the frame's XSTATE follows a copy of the record, as on
+  x86_64 Windows (XState.Offset past CONTEXT_EX + EXCEPTION_RECORD), and context_ymm accepts that offset.
+  NtGet/SetContextThread follow x86_64's NtGet/SetContextThread for the XSTATE area: a size outside
+  [header, XSTATE] is STATUS_INVALID_PARAMETER, a Set whose Mask has AVX without room is
+  STATUS_BUFFER_OVERFLOW; a Get sets Mask = requested & in use, CompactionMask = 0 and writes the
+  component only when in Mask (a thread whose halves are not readable, e.g. not started yet, reports
+  the initial state). Known gaps (B side of the block-end test): Set on a thread that has not started
+  (no emulator state yet: dropped), other processes' threads, RtlCaptureContext (native, no XSTATE).
+- Review fixes (x86-avx2, b5684856..458988dd): the YMM component is read or written only in a full
+  XSTATE area (XState.Length = sizeof(XSTATE); RtlLocateExtendedFeature ignores the length, so a
+  shorter area got 256 bytes written past it: Get returns STATUS_BUFFER_OVERFLOW, Set refuses it);
+  a Mask without AVX zeroes the halves from any area with a header; the dispatcher stub passes the
+  frame kind (x3) instead of prepare_exception_arm64ec reading the features again.
+Applies after patches-arm64ec/0042 (0028 touches signal_arm64ec.c too), 0018 (and 0126's RtlGetEnabledExtendedFeatures hunk, which it generalises).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/exception.c
++++ b/dlls/ntdll/exception.c
+@@ -567,7 +567,49 @@
+     *caller = count > 0 ? buffer[0] : NULL;
+     *parent = count > 1 ? buffer[1] : NULL;
+ }
++
++
++#ifdef __arm64ec__
++/* vmmate: patch (x86-avx M2, xstate-avx): the XSTATE configuration of the emulated x64 CPU.
++ * KUSER_SHARED_DATA's XState is the host's (empty on ARM64) and stays so, since native ARM64
++ * code and the unix side read it; x64 contexts in this process use this one when the emulator
++ * reports AVX state (arm64ec_xstate_features, from xtajit64's VmmateXStateFeatures,
++ * signal_arm64ec.c): the standard (non-compacted) layout, x87 and SSE in the legacy area, AVX
++ * 256 bytes at 576, 832 bytes in all, as an AVX2 x86_64 CPU without AVX-512 reports it.
++ * Known disagreement: with AVX on, x64 code that reads KUSER_SHARED_DATA.XState itself
++ * still finds no AVX. Code using the Rtl/kernel32 XSTATE functions,
++ * CPUID and XGETBV sees AVX. */
++extern ULONG64 arm64ec_xstate_features;
++#define VMMATE_XSTATE_MASK_AVX ((ULONG64)1 << XSTATE_AVX)
++static XSTATE_CONFIGURATION arm64ec_xstate_config;
++
++static const XSTATE_CONFIGURATION *xstate_configuration(void)
++{
++    XSTATE_CONFIGURATION *c = &arm64ec_xstate_config;
+ 
++    if (!(arm64ec_xstate_features & VMMATE_XSTATE_MASK_AVX)) return &user_shared_data->XState;
++    if (!__atomic_load_n( &c->Size, __ATOMIC_ACQUIRE ))
++    {
++        /* (idempotent: concurrent first callers write the same values; Size last) */
++        c->EnabledFeatures = c->EnabledVolatileFeatures = XSTATE_MASK_LEGACY | VMMATE_XSTATE_MASK_AVX;
++        c->Features[XSTATE_LEGACY_FLOATING_POINT].Offset = 0;
++        c->Features[XSTATE_LEGACY_FLOATING_POINT].Size = 160;
++        c->Features[XSTATE_LEGACY_SSE].Offset = 160;
++        c->Features[XSTATE_LEGACY_SSE].Size = 256;
++        c->Features[XSTATE_AVX].Offset = 576;
++        c->Features[XSTATE_AVX].Size = sizeof(YMMCONTEXT);
++        c->AllFeatures[XSTATE_LEGACY_FLOATING_POINT] = 160;
++        c->AllFeatures[XSTATE_LEGACY_SSE] = 256;
++        c->AllFeatures[XSTATE_AVX] = sizeof(YMMCONTEXT);
++        c->AllFeatureSize = c->AllNonLargeFeatureSize = 832;
++        __atomic_store_n( &c->Size, 832, __ATOMIC_RELEASE );
++    }
++    return c;
++}
++#define USD_XSTATE (*(XSTATE_CONFIGURATION *)xstate_configuration())
++#else
++#define USD_XSTATE (user_shared_data->XState)
++#endif
+ 
+ /**********************************************************************
+  *              RtlGetEnabledExtendedFeatures   (NTDLL.@)
+@@ -579,9 +621,9 @@
+      * process runs on an x64 CPU (the emulator) with at least the legacy x87 and SSE state, which
+      * every x64 system reports; without them CONTEXT_XSTATE is refused and InitializeContext lays
+      * out a CONTEXT_EX with no aligned XSTATE area (ntdll:exception test_copy_context) */
+-    return (user_shared_data->XState.EnabledFeatures | XSTATE_MASK_LEGACY) & feature_mask;
++    return (USD_XSTATE.EnabledFeatures | XSTATE_MASK_LEGACY) & feature_mask;
+ #else
+-    return user_shared_data->XState.EnabledFeatures & feature_mask;
++    return USD_XSTATE.EnabledFeatures & feature_mask;
+ #endif
+ }
+ 
+@@ -658,8 +700,8 @@
+ {
+     const UINT64 feature_mask = (UINT64)1 << feature_idx;
+ 
+-    if (compaction_mask & feature_mask) off += user_shared_data->XState.Features[feature_idx].Size;
+-    if (user_shared_data->XState.AlignedFeatures & (feature_mask << 1))
++    if (compaction_mask & feature_mask) off += USD_XSTATE.Features[feature_idx].Size;
++    if (USD_XSTATE.AlignedFeatures & (feature_mask << 1))
+         off = (off + 63) & ~63;
+     return off;
+ }
+@@ -677,7 +719,7 @@
+     i = 2;
+     while (mask)
+     {
+-        if (mask == 1) return off + user_shared_data->XState.Features[i].Size;
++        if (mask == 1) return off + USD_XSTATE.Features[i].Size;
+         off = next_compacted_xstate_offset( off, compaction_mask, i );
+         mask >>= 1;
+         ++i;
+@@ -697,7 +739,7 @@
+         mask >>= 1;
+         ++i;
+     }
+-    return user_shared_data->XState.Features[i].Offset + user_shared_data->XState.Features[i].Size - sizeof(XSAVE_FORMAT);
++    return USD_XSTATE.Features[i].Offset + USD_XSTATE.Features[i].Size - sizeof(XSAVE_FORMAT);
+ }
+ 
+ /**********************************************************************
+@@ -727,7 +769,7 @@
+     size = p->context_size + p->context_ex_size + 63;
+ 
+     compaction_mask &= supported_mask & ~(ULONG64)3;
+-    if (user_shared_data->XState.CompactionEnabled) size += xstate_get_compacted_size( compaction_mask );
++    if (USD_XSTATE.CompactionEnabled) size += xstate_get_compacted_size( compaction_mask );
+     else if (compaction_mask)                       size += xstate_get_size( compaction_mask );
+     else                                            size += sizeof(XSAVE_AREA_HEADER);
+ 
+@@ -782,12 +824,12 @@
+         c_ex->XState.Offset = (ULONG_PTR)xs - (ULONG_PTR)c_ex;
+         compaction_mask &= supported_mask;
+ 
+-        if (user_shared_data->XState.CompactionEnabled) c_ex->XState.Length = xstate_get_compacted_size( compaction_mask );
++        if (USD_XSTATE.CompactionEnabled) c_ex->XState.Length = xstate_get_compacted_size( compaction_mask );
+         else if (compaction_mask & ~(ULONG64)3)         c_ex->XState.Length = xstate_get_size( compaction_mask );
+         else                                            c_ex->XState.Length = sizeof(XSAVE_AREA_HEADER);
+ 
+         memset( xs, 0, c_ex->XState.Length );
+-        if (user_shared_data->XState.CompactionEnabled)
++        if (USD_XSTATE.CompactionEnabled)
+             xs->CompactionMask = ((ULONG64)1 << 63) | compaction_mask;
+ 
+         c_ex->All.Length = p->context_size + c_ex->XState.Offset + c_ex->XState.Length;
+@@ -831,7 +873,7 @@
+         return NULL;
+     }
+ 
+-    if (xstate_config != &user_shared_data->XState)
++    if (xstate_config != &USD_XSTATE)
+     {
+         FIXME( "Custom xstate configuration is not supported.\n" );
+         return NULL;
+@@ -871,7 +913,7 @@
+ void * WINAPI RtlLocateExtendedFeature( CONTEXT_EX *context_ex, ULONG feature_id,
+         ULONG *length )
+ {
+-    return RtlLocateExtendedFeature2( context_ex, feature_id, &user_shared_data->XState, length );
++    return RtlLocateExtendedFeature2( context_ex, feature_id, &USD_XSTATE, length );
+ }
+ 
+ /**********************************************************************
+@@ -1016,7 +1058,7 @@
+ 
+     memset(dst_xs, 0, sizeof(XSAVE_AREA_HEADER));
+     dst_xs->Mask = (src_xs->Mask & ~(ULONG64)3) & feature_mask;
+-    dst_xs->CompactionMask = user_shared_data->XState.CompactionEnabled
++    dst_xs->CompactionMask = USD_XSTATE.CompactionEnabled
+             ? ((ULONG64)1 << 63) | (src_xs->CompactionMask & feature_mask) : 0;
+ 
+ 
+@@ -1029,8 +1071,8 @@
+     {
+         if (feature_mask & 1)
+         {
+-            if (!dst_xs->CompactionMask) off = user_shared_data->XState.Features[i].Offset - sizeof(XSAVE_FORMAT);
+-            size = user_shared_data->XState.Features[i].Size;
++            if (!dst_xs->CompactionMask) off = USD_XSTATE.Features[i].Offset - sizeof(XSAVE_FORMAT);
++            size = USD_XSTATE.Features[i].Size;
+             if (src->XState.Length < off + size || dst->XState.Length < off + size) break;
+             memcpy( (BYTE *)dst_xs + off, (BYTE *)src_xs + off, size );
+         }
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -59,6 +59,244 @@
+ static void     (WINAPI *pUpdateProcessorInformation)(SYSTEM_CPU_INFORMATION*);
+ 
+ static BOOLEAN emulated_processor_features[PROCESSOR_FEATURE_MAX];
++
++/* vmmate: patch (x86-avx M2, xstate-ymm). The XSTATE features (XCR0 bits) of the emulated x64
++ * CPU, from the emulator DLL's optional VmmateXStateFeatures export: 0 or 3 (no AVX in x64
++ * contexts, as before), or 7 when x64 contexts carry YMM. exception.c's XSTATE configuration
++ * for x64 code follows it. Each thread's YMM upper halves are then in its CPU area's
++ * EmulatorData[2] (YMMCONTEXT layout; vmmate's xtajit64 sets it at thread init, clears it
++ * before the thread's emulator state goes), exact whenever the thread is not executing
++ * translated x64 code. ARM64EC code has no 256-bit state, so nothing native changes them. */
++ULONG64 arm64ec_xstate_features;
++#define VMMATE_XSTATE_MASK_AVX ((ULONG64)1 << XSTATE_AVX)
++
++/* the YMM upper halves of the current thread (NULL: none, or contexts carry no YMM); this
++ * thread's state cannot go while it runs here */
++static M128A *emulator_ymmh( TEB *teb )
++{
++    if (!(arm64ec_xstate_features & VMMATE_XSTATE_MASK_AVX) || !teb || !teb->ChpeV2CpuAreaInfo) return NULL;
++    return teb->ChpeV2CpuAreaInfo->EmulatorData[2];
++}
++
++/* Another thread's YMM upper halves, held: EmulatorData[3] counts the threads reading or
++ * writing them. xtajit64's ThreadTerm clears EmulatorData[2] and then waits for the count to
++ * drop to zero before the emulator state is freed (both sides sequentially consistent: either
++ * this sees NULL, or ThreadTerm sees the count). NULL: none. */
++static M128A *ymmh_hold( TEB *teb )
++{
++    CHPE_V2_CPU_AREA_INFO *area;
++    M128A *ymmh;
++
++    if (!(arm64ec_xstate_features & VMMATE_XSTATE_MASK_AVX) || !teb || !(area = teb->ChpeV2CpuAreaInfo))
++        return NULL;
++    __atomic_add_fetch( (LONG_PTR *)&area->EmulatorData[3], 1, __ATOMIC_SEQ_CST );
++    if (!(ymmh = __atomic_load_n( &area->EmulatorData[2], __ATOMIC_SEQ_CST )))
++        __atomic_sub_fetch( (LONG_PTR *)&area->EmulatorData[3], 1, __ATOMIC_SEQ_CST );
++    return ymmh;
++}
++
++static void ymmh_release( TEB *teb )
++{
++    __atomic_sub_fetch( (LONG_PTR *)&teb->ChpeV2CpuAreaInfo->EmulatorData[3], 1, __ATOMIC_SEQ_CST );
++}
++
++/* The TEB of thread `handle` when its YMM halves may be read or written now, else NULL:
++ * - this thread;
++ * - a thread of this process that is suspended and not terminated. It cannot reach ThreadTerm,
++ *   and its TEB is neither freed nor reused. A ResumeThread racing the copy is covered by
++ *   ymmh_hold.
++ * A running thread's halves change under the copy, so its context keeps no YMM. */
++static TEB *ymm_thread_teb( HANDLE handle )
++{
++    THREAD_BASIC_INFORMATION tbi;
++    ULONG count = 0, terminated = 1;
++
++    if (handle == GetCurrentThread()) return NtCurrentTeb();
++    if (NtQueryInformationThread( handle, ThreadBasicInformation, &tbi, sizeof(tbi), NULL ) ||
++        tbi.ClientId.UniqueProcess != NtCurrentTeb()->ClientId.UniqueProcess)
++        return NULL;
++    if (tbi.ClientId.UniqueThread == NtCurrentTeb()->ClientId.UniqueThread) return NtCurrentTeb();
++    if (NtQueryInformationThread( handle, ThreadIsTerminated, &terminated, sizeof(terminated), NULL ) ||
++        terminated)
++        return NULL;
++    if (NtQueryInformationThread( handle, ThreadSuspendCount, &count, sizeof(count), NULL ) || !count)
++        return NULL;
++    return tbi.TebBaseAddress;
++}
++
++/* (the application's memory: callers catch faults) */
++static BOOL xstate_layout_ok( const CONTEXT_EX *ex )
++{
++    return ex->All.Offset == -(LONG)sizeof(CONTEXT) && ex->Legacy.Offset == -(LONG)sizeof(CONTEXT) &&
++           ex->Legacy.Length == sizeof(CONTEXT) && ex->XState.Offset >= (LONG)sizeof(CONTEXT_EX) &&
++           ex->XState.Offset <= (LONG)(sizeof(CONTEXT_EX) + sizeof(EXCEPTION_RECORD)) + 63;
++}
++
++/* The YMM area of an x64 context whose flags (`flags`) ask for CONTEXT_XSTATE. NULL when it has
++ * none. The CONTEXT_EX after the context belongs to the application, and a context copied by
++ * value has garbage there. So it must have the layout InitializeContext gives, as Windows and
++ * Wine's x86_64 build check: legacy and all parts start at the context, the XSTATE area
++ * follows within 64 bytes of the CONTEXT_EX (InitializeContext) or of the EXCEPTION_RECORD after
++ * it (an exception frame, x86_64's layout). Its size must hold the AVX component, i.e. be a full
++ * XSTATE: RtlLocateExtendedFeature does not check XState.Length (x86-avx2). */
++static YMMCONTEXT *context_ymm( CONTEXT *context, ULONG flags )
++{
++    CONTEXT_EX *ex = (CONTEXT_EX *)(context + 1);
++    ULONG len = 0;
++    YMMCONTEXT *ymm;
++
++    if ((flags & CONTEXT_AMD64_XSTATE) != CONTEXT_AMD64_XSTATE) return NULL;
++    if (!xstate_layout_ok( ex ) || ex->XState.Length != sizeof(XSTATE)) return NULL;
++    ymm = RtlLocateExtendedFeature( ex, XSTATE_AVX, &len );
++    return ymm && len >= sizeof(*ymm) ? ymm : NULL;
++}
++
++/* a context with CONTEXT_XSTATE resumes on thread `teb` (ymm_thread_teb): its YMM upper halves
++ * become the thread's (XSTATE_BV without AVX: the initial state, zeros, as XRSTOR loads it) */
++static void ymm_from_context( const CONTEXT *context, TEB *teb )
++{
++    YMMCONTEXT *ymm;
++    M128A * volatile ymmh;
++
++    if (!(ymmh = ymmh_hold( teb ))) return;
++    /* (the context is the application's: a read that faults loads nothing) */
++    __TRY
++    {
++        const CONTEXT_EX *ex = (const CONTEXT_EX *)((const CONTEXT *)context + 1);
++
++        if ((context->ContextFlags & CONTEXT_AMD64_XSTATE) == CONTEXT_AMD64_XSTATE && xstate_layout_ok( ex ) &&
++            ex->XState.Length >= sizeof(XSAVE_AREA_HEADER) && ex->XState.Length <= sizeof(XSTATE))
++        {
++            /* Mask with AVX needs the whole component (a shorter area loads nothing: the Set
++             * path refused it with STATUS_BUFFER_OVERFLOW already); without, the header is enough */
++            if (!(RtlGetExtendedFeaturesMask( (CONTEXT_EX *)ex ) & VMMATE_XSTATE_MASK_AVX))
++                memset( ymmh, 0, sizeof(YMMCONTEXT) );
++            else if ((ymm = context_ymm( (CONTEXT *)context, context->ContextFlags )))
++                memcpy( ymmh, ymm, sizeof(*ymm) );
++        }
++    }
++    __EXCEPT_PAGE_FAULT
++    {
++    }
++    __ENDTRY
++    ymmh_release( teb );
++}
++
++/* whether the AVX state is in use (XINUSE[2]): an upper half is not zero. Clear, XSAVEOPT (which
++ * the CPUID profiles report) leaves the component out of XSTATE_BV, and contexts say so
++ * (ntdll:exception test_extended_context: Mask 0 for an unmodified state) */
++static BOOL ymm_in_use( const M128A *ymmh )
++{
++    ULONG64 any = 0;
++    for (unsigned int i = 0; i < 16; i++) any |= ymmh[i].Low | (ULONG64)ymmh[i].High;
++    return any != 0;
++}
++
++/* The status Wine's x86_64 build (and Windows) gives a Get/SetContextThread with CONTEXT_XSTATE
++ * for the XSTATE area's size (ntdll:exception test_extended_context): an area shorter than its
++ * header or longer than a full XSTATE is STATUS_INVALID_PARAMETER; a Set whose Mask has AVX
++ * without room for it is STATUS_BUFFER_OVERFLOW (a Get checks that after filling the header). A
++ * context without InitializeContext's layout (copied by value) carries no YMM and is no error. */
++static NTSTATUS xstate_area_status( const CONTEXT *context, BOOL set )
++{
++    const CONTEXT_EX *ex = (const CONTEXT_EX *)(context + 1);
++    NTSTATUS status = STATUS_SUCCESS;
++
++    __TRY
++    {
++        if (xstate_layout_ok( ex ))
++        {
++            const XSTATE *xs = (const XSTATE *)((const BYTE *)ex + ex->XState.Offset);
++
++            if (ex->XState.Length < sizeof(XSAVE_AREA_HEADER) || ex->XState.Length > sizeof(XSTATE))
++                status = STATUS_INVALID_PARAMETER;
++            else if (set && (xs->Mask & VMMATE_XSTATE_MASK_AVX) && ex->XState.Length < sizeof(XSTATE))
++                status = STATUS_BUFFER_OVERFLOW;
++        }
++    }
++    __EXCEPT_PAGE_FAULT
++    {
++        status = STATUS_ACCESS_VIOLATION;
++    }
++    __ENDTRY
++    return status;
++}
++
++/* thread `teb`'s (ymm_thread_teb) YMM upper halves into a context that asked for CONTEXT_XSTATE
++ * (`wanted`), as x86_64's NtGetContextThread fills it: the header's Mask becomes the requested
++ * extended features (AVX) that are in use (XINUSE), CompactionMask 0 (no XSAVEC), and the AVX
++ * component is written only when in Mask. A thread whose halves are not readable here (not
++ * started yet: its emulator state does not exist; or running) reports the initial state (Mask
++ * without AVX). */
++static NTSTATUS ymm_to_context( CONTEXT *context, ULONG wanted, TEB *teb )
++{
++    M128A * volatile ymmh;
++    NTSTATUS status;
++
++    if ((wanted & CONTEXT_AMD64_XSTATE) != CONTEXT_AMD64_XSTATE) return STATUS_SUCCESS;
++    context->ContextFlags |= CONTEXT_AMD64_XSTATE;
++    if ((status = xstate_area_status( context, FALSE ))) return status;
++    ymmh = ymmh_hold( teb );
++    __TRY
++    {
++        YMMCONTEXT *ymm = context_ymm( context, wanted );
++        CONTEXT_EX *ex = (CONTEXT_EX *)(context + 1);
++        XSTATE *xs = (XSTATE *)((BYTE *)ex + ex->XState.Offset);
++
++        if (xstate_layout_ok( ex ))  /* (and the size checked above) */
++        {
++            ULONG64 mask = xs->Mask & VMMATE_XSTATE_MASK_AVX;
++
++            xs->CompactionMask = 0;
++            memset( xs->Reserved, 0, sizeof(xs->Reserved) );
++            xs->Mask = mask && ymmh && ymm_in_use( ymmh ) ? VMMATE_XSTATE_MASK_AVX : 0;
++            if (xs->Mask)
++            {
++                if (!ymm) status = STATUS_BUFFER_OVERFLOW;
++                else memcpy( ymm, ymmh, sizeof(*ymm) );
++            }
++        }
++    }
++    __EXCEPT_PAGE_FAULT
++    {
++        status = STATUS_ACCESS_VIOLATION;
++    }
++    __ENDTRY
++    if (ymmh) ymmh_release( teb );
++    return status;
++}
++
++/* The exception dispatcher's frame (KiUserExceptionDispatcher): the x64 context, then a
++ * CONTEXT_EX and an XSTATE area with the faulting thread's YMM state, as on x86_64 Windows
++ * (handlers find it through LocateXStateFeature; a handler continuing the context restores it
++ * through NtContinue). The dispatcher's stack allocation reserves the space after the
++ * context (DISPATCH_XSTATE_ROOM, vmmate_dispatcher_xstate). Without YMM in contexts the
++ * frame is the one before this patch (vmmate_dispatcher_plain), and dispatch_context_xstate
++ * does nothing (emulator_ymmh is NULL): arm64ec_xstate_features is set once at process init. */
++#define DISPATCH_XSTATE_ROOM 0x240
++C_ASSERT( sizeof(CONTEXT_EX) + sizeof(EXCEPTION_RECORD) + 63 + sizeof(XSTATE) <= DISPATCH_XSTATE_ROOM );
++C_ASSERT( sizeof(ARM64EC_NT_CONTEXT) + DISPATCH_XSTATE_ROOM == 0x710 );  /* vmmate_dispatcher_xstate */
++static void dispatch_context_xstate( CONTEXT *context, const EXCEPTION_RECORD *rec )
++{
++    CONTEXT_EX *ex = (CONTEXT_EX *)(context + 1);
++    M128A *ymmh = emulator_ymmh( NtCurrentTeb() );
++    XSTATE *xs;
++
++    if (!ymmh) return;
++    /* x86_64's frame: CONTEXT, CONTEXT_EX, a copy of the EXCEPTION_RECORD, then the XSTATE area
++     * (ntdll:exception test_extended_context: XState.Offset past the record) */
++    memcpy( ex + 1, rec, sizeof(*rec) );
++    xs = (XSTATE *)(((ULONG_PTR)(ex + 1) + sizeof(*rec) + 63) & ~(ULONG_PTR)63);
++    ex->All.Offset = ex->Legacy.Offset = -(LONG)sizeof(CONTEXT);
++    ex->Legacy.Length = sizeof(CONTEXT);
++    ex->XState.Offset = (BYTE *)xs - (BYTE *)ex;
++    ex->XState.Length = sizeof(XSTATE);
++    ex->All.Length = sizeof(CONTEXT) + ex->XState.Offset + ex->XState.Length;
++    memset( xs, 0, sizeof(*xs) );
++    memcpy( &xs->YmmContext, ymmh, sizeof(xs->YmmContext) );
++    if (ymm_in_use( (const M128A *)&xs->YmmContext )) xs->Mask = VMMATE_XSTATE_MASK_AVX;
++    context->ContextFlags |= CONTEXT_AMD64_XSTATE;
++}
+ static BYTE KiUserExceptionDispatcher_orig[16]; /* to detect patching */
+ extern void KiUserExceptionDispatcher_thunk(void) asm("EXP+#KiUserExceptionDispatcher");
+ 
+@@ -236,8 +474,15 @@
+ 
+     enter_syscall_callback();
+     if (pProcessInit) status = pProcessInit();
++    /* vmmate: patch (x86-avx M2, xstate-ymm): before the first thread init publishes its YMM */
+     if (!status)
+     {
++        ULONG64 (WINAPI *pVmmateXStateFeatures)(void) =
++            arm64ec_redirect_ptr( module, RtlFindExportedRoutineByName( module, "VmmateXStateFeatures" ), metadata );
++        if (pVmmateXStateFeatures) arm64ec_xstate_features = pVmmateXStateFeatures();
++    }
++    if (!status)
++    {
+         for (unsigned int i = 0; i < PROCESSOR_FEATURE_MAX; i++)
+             emulated_processor_features[i] = pBTCpu64IsProcessorFeaturePresent( i );
+         status = create_cross_process_work_list( info );
+@@ -676,6 +921,7 @@
+     ARM64_NT_CONTEXT arm_ctx;
+ 
+     context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context );
++    ymm_from_context( context, NtCurrentTeb() );  /* vmmate: patch (xstate-ymm) */
+     return syscall_NtContinue( &arm_ctx, alertable );
+ }
+ 
+@@ -684,6 +930,7 @@
+     ARM64_NT_CONTEXT arm_ctx;
+ 
+     context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context );
++    ymm_from_context( context, NtCurrentTeb() );  /* vmmate: patch (xstate-ymm) */
+     return syscall_NtContinueEx( &arm_ctx, args );
+ }
+ 
+@@ -737,6 +984,10 @@
+      * as present instead of a context without CONTEXT_SEGMENTS / CONTEXT_DEBUG_REGISTERS. */
+     if (!status && (wanted & CONTEXT_AMD64) == CONTEXT_AMD64)
+         context->ContextFlags |= wanted & (CONTEXT_AMD64_SEGMENTS | CONTEXT_AMD64_DEBUG_REGISTERS);
++    /* vmmate: patch (x86-avx M2, xstate-ymm): the YMM upper halves are the emulator's (no ARM64
++     * register holds them), for a thread of this process */
++    if (!status && (wanted & CONTEXT_AMD64_XSTATE) == CONTEXT_AMD64_XSTATE && (arm64ec_xstate_features & VMMATE_XSTATE_MASK_AVX))
++        status = ymm_to_context( context, wanted, ymm_thread_teb( handle ) );
+     /* vmmate engine patch 0109: a thread that has not started yet is at RtlUserThreadStart's
+      * ARM64EC code; x64 code expects the address GetProcAddress gives it (the export thunk).
+      * NtSetContextThread maps it back, so a get/set round trip resumes the thread as before. For
+@@ -932,6 +1183,27 @@
+          * x64 -> ARM64EC call leaves sp after popping it. */
+         if (context->Rsp & 8) arm_ctx.Sp = context->Rsp + 8;
+     }
++    /* vmmate: patch (x86-avx M2, xstate-ymm): the YMM upper halves go to the emulator's state of
++     * the thread. This thread: before the call, which may not return here. Another thread: only
++     * once the call succeeded, and only if it is a suspended, live thread of this process
++     * (ymm_thread_teb). */
++    if ((arm64ec_xstate_features & VMMATE_XSTATE_MASK_AVX) &&
++        (context->ContextFlags & CONTEXT_AMD64_XSTATE) == CONTEXT_AMD64_XSTATE)
++    {
++        TEB *teb;
++        NTSTATUS status;
++
++        if ((status = xstate_area_status( context, TRUE ))) return status;
++        teb = ymm_thread_teb( handle );
++        if (teb == NtCurrentTeb())
++        {
++            ymm_from_context( context, teb );
++            return syscall_NtSetContextThread( handle, &arm_ctx );
++        }
++        if (!(status = syscall_NtSetContextThread( handle, &arm_ctx )))
++            ymm_from_context( context, ymm_thread_teb( handle ) );
++        return status;
++    }
+     return syscall_NtSetContextThread( handle, &arm_ctx );
+ }
+ 
+@@ -1390,10 +1662,12 @@
+ }
+ 
+ 
+-static void * __attribute__((used)) prepare_exception_arm64ec( EXCEPTION_RECORD *rec, ARM64EC_NT_CONTEXT *context, ARM64_NT_CONTEXT *arm_ctx )
++static void * __attribute__((used)) prepare_exception_arm64ec( EXCEPTION_RECORD *rec, ARM64EC_NT_CONTEXT *context, ARM64_NT_CONTEXT *arm_ctx, ULONG_PTR xstate_frame )
+ {
+     if (rec->ExceptionCode == STATUS_EMULATION_SYSCALL) dispatch_syscall( arm_ctx );
+     context_arm_to_x64( context, arm_ctx );
++    /* vmmate: patch (xstate-ymm): only vmmate_dispatcher_xstate's frame has the room */
++    if (xstate_frame) dispatch_context_xstate( &context->AMD64_Context, rec );
+     if (pResetToConsistentState) pResetToConsistentState( rec, &context->AMD64_Context, arm_ctx );
+     /* call x64 dispatcher if the thunk or the function pointer was modified */
+     if (pWow64PrepareForException || memcmp( KiUserExceptionDispatcher_thunk, KiUserExceptionDispatcher_orig,
+@@ -1405,9 +1679,16 @@
+ /*******************************************************************
+  *		KiUserExceptionDispatcher (NTDLL.@)
+  */
+-void __attribute__((naked)) KiUserExceptionDispatcher( EXCEPTION_RECORD *rec, CONTEXT *context )
++/* vmmate: patch (xstate-ymm): the entry only picks a frame. Without YMM in contexts it is the frame
++ * before this patch (dispatcher_plain: x64 context right below the ARM64 context, ARM64EC's layout,
++ * which ntdll:exception hook_KiUserExceptionDispatcher_arm64ec checks at context + 1). With YMM
++ * (dispatcher_xstate) the CONTEXT_EX, a copy of the record and the XSTATE follow the x64 context
++ * (x86_64's layout, what LocateXStateFeature reads) and the ARM64 context is DISPATCH_XSTATE_ROOM
++ * further. Each has its own stack allocation and unwind data, valid for its whole body, the x64
++ * dispatcher call included; the entry makes no call and touches no stack. */
++static void __attribute__((naked,used)) vmmate_dispatcher_plain( EXCEPTION_RECORD *rec, CONTEXT *context )
+ {
+-    asm( ".seh_proc \"#KiUserExceptionDispatcher\"\n\t"
++    asm( ".seh_proc \"#vmmate_dispatcher_plain\"\n\t"
+          ".seh_context\n\t"
+          "sub sp, sp, #0x4d0\n\t"       /* sizeof(ARM64EC_NT_CONTEXT) */
+          ".seh_stackalloc 0x4d0\n\t"
+@@ -1415,6 +1696,7 @@
+          "add x0, sp, #0x3b0+0x4d0\n\t" /* rec */
+          "mov x1, sp\n\t"               /* context */
+          "add x2, sp, #0x4d0\n\t"       /* arm_ctx (context + 1) */
++         "mov x3, #0\n\t"              /* no XSTATE room */
+          "bl \"#prepare_exception_arm64ec\"\n\t"
+          "cbz x0, 1f\n\t"
+          /* bypass exit thunk to avoid messing up the stack */
+@@ -1423,13 +1705,46 @@
+          "mov x9, x0\n\t"
+          "blr x16\n"
+          "1:\tadd x0, sp, #0x3b0+0x4d0\n\t" /* rec */
++         "mov x1, sp\n\t"                   /* context */
++         "bl #dispatch_exception\n\t"
++         "brk #1\n\t"
++         ".seh_endproc" );
++}
++
++static void __attribute__((naked,used)) vmmate_dispatcher_xstate( EXCEPTION_RECORD *rec, CONTEXT *context )
++{
++    asm( ".seh_proc \"#vmmate_dispatcher_xstate\"\n\t"
++         ".seh_context\n\t"
++         "sub sp, sp, #0x710\n\t"       /* sizeof(ARM64EC_NT_CONTEXT) + DISPATCH_XSTATE_ROOM */
++         ".seh_stackalloc 0x710\n\t"
++         ".seh_endprologue\n\t"
++         "add x0, sp, #0x3b0+0x710\n\t" /* rec */
++         "mov x1, sp\n\t"               /* context */
++         "add x2, sp, #0x710\n\t"       /* arm_ctx */
++         "mov x3, #1\n\t"              /* XSTATE room after the context */
++         "bl \"#prepare_exception_arm64ec\"\n\t"
++         "cbz x0, 1f\n\t"
++         "adrp x16, __os_arm64x_dispatch_call_no_redirect\n\t"
++         "ldr x16, [x16, #:lo12:__os_arm64x_dispatch_call_no_redirect]\n\t"
++         "mov x9, x0\n\t"
++         "blr x16\n"
++         "1:\tadd x0, sp, #0x3b0+0x710\n\t" /* rec */
+          "mov x1, sp\n\t"                   /* context */
+          "bl #dispatch_exception\n\t"
+          "brk #1\n\t"
+          ".seh_endproc" );
+ }
+ 
++void __attribute__((naked)) KiUserExceptionDispatcher( EXCEPTION_RECORD *rec, CONTEXT *context )
++{
++    asm( "adrp x16, arm64ec_xstate_features\n\t"
++         "ldr x16, [x16, #:lo12:arm64ec_xstate_features]\n\t"
++         "tbz x16, #2, 1f\n\t"          /* VMMATE_XSTATE_MASK_AVX */
++         "b \"#vmmate_dispatcher_xstate\"\n"
++         "1:\tb \"#vmmate_dispatcher_plain\"" );
++}
+ 
++
+ /*******************************************************************
+  *		KiUserApcDispatcher (NTDLL.@)
+  */

@@ -1,0 +1,207 @@
+vmmate patch 0038 (docs/designs/steam.md): scoped egress for the one Steam environment, and two
+fixes to the loopback namespace (patch 0034) that Steam needs. Applies on top of 0034/0035.
+- Egress: only when VMMATE_EGRESS names the controller's egress proxy socket (set by the
+  controller for an environment created with `egress: "steam"`, never otherwise), a stream
+  connect to a non-loopback IPv4 (or v4-mapped) address asks the proxy ("C <ipv4> <port>"). The
+  proxy (crates/vmmate/src/egress.rs, outside the sandbox) checks its allowlist and passes back a
+  connected TCP socket (SCM_RIGHTS), which replaces this socket's descriptor (kqueue filters
+  dropped first and re-added, non-blocking kept, a namespace name unbound). A refusal is
+  ECONNREFUSED. Loopback stays in the namespace; IPv6 proper and every datagram socket keep
+  0034's behaviour. The sandbox profile is unchanged: all direct IP stays denied.
+- A namespace (AF_UNIX) or proxied stream connect completes at once, where a TCP connect is in
+  progress. It is now reported the TCP way (EINPROGRESS, then POLLOUT completes it and posts
+  FD_CONNECT); otherwise WSAEventSelect and ConnectEx callers (Chromium) never hear of it.
+- get_tcp_connections reports a namespace socket's state from its Windows state (an AF_UNIX
+  socket has no TCP_INFO): Steam's WebUI transport checks the owning pid of its loopback peer
+  in GetExtendedTcpTable.
+Without VMMATE_EGRESS and VMMATE_NETNS nothing changes. Bridge; Rust destination: VMMate's
+socket layer.
+
+--- a/server/sock.c	2026-10-14 23:59:15
++++ b/server/sock.c	2026-10-14 23:59:15
+@@ -782,6 +782,95 @@
+     }
+ }
+ 
++/* VMMate egress (patch 0038, Steam environment only, docs/designs/steam.md). The sandbox denies
++ * every IP connect and bind. When VMMATE_EGRESS names the controller's proxy socket, a stream
++ * connect to a non-loopback address is asked of the proxy, which checks its allowlist, makes
++ * the connection outside the sandbox and passes back a connected TCP socket that replaces this
++ * socket's descriptor. Loopback stays in the environment's namespace (patch 0034). Bridge; Rust
++ * destination: VMMate's socket layer (the proxy is crates/vmmate/src/egress.rs). Without
++ * VMMATE_EGRESS nothing changes. */
++static int vmmate_egress_wanted( const struct WS_sockaddr *addr, int addr_len, union unix_sockaddr *uaddr )
++{
++    static const unsigned char v4mapped[12] = {0,0,0,0,0,0,0,0,0,0,0xff,0xff};
++    const unsigned char *b;
++
++    if (!getenv( "VMMATE_EGRESS" ) || !sockaddr_to_unix( addr, addr_len, uaddr )) return 0;
++    if (uaddr->addr.sa_family == AF_INET)
++        b = (const unsigned char *)&uaddr->in.sin_addr;
++    else if (uaddr->addr.sa_family == AF_INET6)
++    {
++        b = (const unsigned char *)&uaddr->in6.sin6_addr;
++        if (memcmp( b, v4mapped, 12 )) return 0;  /* IPv6 proper: not proxied (the proxy hands out IPv4) */
++        b += 12;
++    }
++    else return 0;
++    if (!memcmp( b, magic_loopback_addr, 4 )) return 0;
++    return b[0] != 127 && b[0] != 0;
++}
++
++/* Returns the proxy's connected socket for the destination, or -1 with errno set. */
++static int vmmate_egress_request( const union unix_sockaddr *addr )
++{
++    const char *path = getenv( "VMMATE_EGRESS" );
++    const unsigned char *b;
++    struct sockaddr_un sun;
++    struct timeval tv = { 10, 0 };
++    char req[64], reply[64];
++    union { struct cmsghdr h; char buf[CMSG_SPACE(sizeof(int))]; } cm;
++    struct msghdr msg;
++    struct iovec iov;
++    struct cmsghdr *c;
++    int s, fd = -1, port, len, n;
++
++    if (addr->addr.sa_family == AF_INET)
++    {
++        b = (const unsigned char *)&addr->in.sin_addr;
++        port = ntohs( addr->in.sin_port );
++    }
++    else
++    {
++        b = (const unsigned char *)&addr->in6.sin6_addr + 12;
++        port = ntohs( addr->in6.sin6_port );
++    }
++    if (!path || strlen( path ) >= sizeof(sun.sun_path) || (s = socket( AF_UNIX, SOCK_STREAM, 0 )) < 0)
++    {
++        errno = ENETUNREACH;
++        return -1;
++    }
++    memset( &sun, 0, sizeof(sun) );
++    sun.sun_family = AF_UNIX;
++    strcpy( sun.sun_path, path );
++    setsockopt( s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv) );
++    setsockopt( s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv) );
++    len = snprintf( req, sizeof(req), "C %u.%u.%u.%u %d\n", b[0], b[1], b[2], b[3], port );
++    if (connect( s, (struct sockaddr *)&sun, sizeof(sun) ) < 0 || write( s, req, len ) != len)
++    {
++        close( s );
++        errno = ENETUNREACH;
++        return -1;
++    }
++    memset( &msg, 0, sizeof(msg) );
++    memset( &cm, 0, sizeof(cm) );
++    iov.iov_base = reply;
++    iov.iov_len = sizeof(reply) - 1;
++    msg.msg_iov = &iov;
++    msg.msg_iovlen = 1;
++    msg.msg_control = cm.buf;
++    msg.msg_controllen = sizeof(cm.buf);
++    n = recvmsg( s, &msg, 0 );
++    close( s );
++    for (c = n > 0 ? CMSG_FIRSTHDR( &msg ) : NULL; c; c = CMSG_NXTHDR( &msg, c ))
++        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
++            memcpy( &fd, CMSG_DATA( c ), sizeof(fd) );
++    if (n < 2 || memcmp( reply, "OK", 2 ) || fd < 0)
++    {
++        if (fd >= 0) close( fd );
++        errno = ECONNREFUSED;  /* refused by the allowlist (the proxy logs it) */
++        return -1;
++    }
++    return fd;
++}
++
+ static socklen_t get_unix_sockaddr_any( union unix_sockaddr *uaddr, int ws_family )
+ {
+     memset( uaddr, 0, sizeof(*uaddr) );
+@@ -2766,7 +2855,7 @@
+         union unix_sockaddr unix_addr, peer_addr;
+         struct connect_req *req;
+         socklen_t unix_len;
+-        int send_len, ret;
++        int send_len, ret, vmm_connected_at_once = 0;
+ 
+         if (get_req_data_size() < sizeof(*params) ||
+             get_req_data_size() - sizeof(*params) < params->addr_len)
+@@ -2816,8 +2905,37 @@
+                 break;
+         }
+ 
+-        if (sock->vmm_lo)
++        if (sock->type == WS_SOCK_STREAM && vmmate_egress_wanted( addr, params->addr_len, &unix_addr ))
+         {
++            /* VMMate egress (0038): a stream connect to a non-loopback address in an egress
++             * environment goes to the controller's proxy; its connected TCP socket replaces this
++             * socket's descriptor (a namespace socket leaves the namespace). */
++            int fd = vmmate_egress_request( &unix_addr ), saved_errno = errno;
++
++            unix_len = sizeof(unix_addr.in);
++            memcpy( &peer_addr, &unix_addr, sizeof(unix_addr) );
++            ret = -1;
++            if (fd >= 0)
++            {
++                int flags = fcntl( unix_fd, F_GETFL );
++                if (sock->vmm_lo) vmm_lo_unbind( sock );
++                /* the descriptor is replaced: drop its kqueue filters, sock_reselect re-adds them */
++                set_fd_events( sock->fd, -1 );
++                fcntl( fd, F_SETFL, (flags < 0 ? 0 : flags) | O_NONBLOCK );
++                if (dup2( fd, unix_fd ) >= 0)
++                {
++                    ret = 0;
++                    sock->vmm_lo = 0;
++                    vmm_connected_at_once = 1;
++                }
++                saved_errno = errno;
++                close( fd );
++                sock_reselect( sock );
++            }
++            errno = saved_errno;
++        }
++        else if (sock->vmm_lo)
++        {
+             /* VMMate 0034: loopback destinations only; the socket gets a name first, so the
+              * peer sees 127.0.0.1:<port> as on Windows */
+             int len = vmm_netns_dest( (const uint8_t *)addr, params->addr_len, sock->type == WS_SOCK_DGRAM,
+@@ -2843,6 +2961,7 @@
+             memcpy( &peer_addr, &unix_addr, sizeof(unix_addr) );
+             ret = connect( unix_fd, &unix_addr.addr, unix_len );
+             if (ret < 0 && errno == ENOENT) errno = ECONNREFUSED;  /* nobody listens on that port */
++            if (!ret) vmm_connected_at_once = 1;
+         }
+         else
+         {
+@@ -2905,6 +3024,12 @@
+ 
+         sock->bound = 1;
+ 
++        /* VMMate: a namespace (AF_UNIX) or proxied stream socket is connected at once, where a
++         * TCP connect is in progress; report it the TCP way (POLLOUT, already pending, completes
++         * the connect and posts FD_CONNECT), or WSAEventSelect/ConnectEx callers never hear of it */
++        if (!ret && sock->type == WS_SOCK_STREAM && vmm_connected_at_once)
++            ret = -1, errno = EINPROGRESS;
++
+         if (!ret)
+         {
+             if (sock->type != WS_SOCK_DGRAM)
+@@ -4464,7 +4589,19 @@
+     if (sock->type != WS_SOCK_STREAM || !(sock->family == WS_AF_INET || sock->family == WS_AF_INET6))
+         return 0;
+ 
+-    socket_state = get_tcp_socket_state( get_unix_fd(sock->fd) );
++    if (sock->vmm_lo)
++    {
++        /* VMMate: a namespace (AF_UNIX) socket has no TCP state; Windows' view of it */
++        switch (sock->state)
++        {
++        case SOCK_LISTENING:  socket_state = MIB_TCP_STATE_LISTEN; break;
++        case SOCK_CONNECTING: socket_state = MIB_TCP_STATE_SYN_SENT; break;
++        case SOCK_CONNECTED:  socket_state = MIB_TCP_STATE_ESTAB; break;
++        default:              socket_state = MIB_TCP_STATE_CLOSED; break;
++        }
++    }
++    else
++        socket_state = get_tcp_socket_state( get_unix_fd(sock->fd) );
+     if (info->state_filter && socket_state != info->state_filter)
+         return 0;
+ 

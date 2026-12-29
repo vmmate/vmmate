@@ -1,0 +1,119 @@
+engine/patches-arm64ec 0062.
+Suspend settle (docs/designs/k6-threads-signals.md §12, crates/vmmate-nt/src/fault/settle.rs): NtSuspendThread returns
+once the target has stopped, not when the server has sent its SIGUSR1.
+- Stock Wine replies to suspend_thread as soon as the signal is sent. The x86 emulator defers a SIGUSR1 that lands in
+  generated code to the next block entry (vmmate-xtajit suspend.rs), so the target ran guest code for 0.01 to 33.9 ms
+  after SuspendThread returned (suspendprobe, 16 of 16 runs). Windows stops user-mode execution before
+  SuspendThread returns. Default off (no VMMATE_NT_SUSPEND_WAIT): the reply and the call are Wine's.
+- server: suspend_thread may reply with a SYNCHRONIZE handle to the sync event of the target's pending context (the
+  event get_thread_context waits on; the target's suspended select, or its death, signals it), as optional reply
+  data (one obj_handle_t): only when the client left room for it and vmm_suspend_wait_wanted() says the wait can end
+  without a resume (another started thread of an initialised process, context pending, not terminated). Never a
+  handle to the context object itself: get_thread_context accepts any such handle, so a caller holding only
+  THREAD_SUSPEND_RESUME could read the registers with it. protocol.def is unchanged; a client that asks
+  for nothing gets the old reply.
+- server: signal_object refuses an object of no type (STATUS_OBJECT_TYPE_MISMATCH). The handed-out event is a raw
+  sync object, which no client held before: SignalObjectAndWait naming it set it with no access check (msync off,
+  event_sync_signal), or a raw request hit inproc_sync_signal's assert and aborted the server (msync on).
+  The objects a client may signal (event, mutex, semaphore) all have a type.
+- ntdll: NtSuspendThread asks for the handle when vmm_suspend_wait_ms() is non-zero (VMMATE_NT_SUSPEND_WAIT=1) and
+  passes it to vmm_suspend_settle(), which waits at most VMMATE_NT_SUSPEND_WAIT_MS (default 100 ms; a timeout
+  returns success, counted and logged) and closes it. The status and count returned do not change.
+Glue only: the decision and the wait policy are Rust (vmmate-nt fault/settle.rs). Correctness fix for a Windows deviation
+under the crash/regression-fix exception for minimal glue.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -2546,12 +2546,33 @@
+ }
+ 
+ 
++/* VMMate: vmm_suspend_settle's wait and close (crates/vmmate-nt/src/fault/settle.rs) */
++static uint32_t vmm_settle_wait( void *cx, uint32_t handle, int64_t timeout )
++{
++    LARGE_INTEGER t;
++
++    t.QuadPart = timeout;
++    return NtWaitForSingleObject( wine_server_ptr_handle( handle ), FALSE, &t );
++}
++
++static void vmm_settle_close( void *cx, uint32_t handle )
++{
++    NtClose( wine_server_ptr_handle( handle ) );
++}
++
++static const struct vmm_settle_ops vmm_settle_ops =
++{
++    sizeof(struct vmm_settle_ops), vmm_settle_wait, vmm_settle_close
++};
++
+ /******************************************************************************
+  *              NtSuspendThread   (NTDLL.@)
+  */
+ NTSTATUS WINAPI NtSuspendThread( HANDLE handle, ULONG *count )
+ {
+     unsigned int ret;
++    obj_handle_t wait = 0;  /* VMMate: the target's pending context's sync event */
++    BOOL want_wait = vmm_suspend_wait_ms() != 0;
+ 
+     /* VMMate K8b: the thread's first resume must return the real count after this: no local resume */
+     vmm_start_held_drop( HandleToULong( handle ) );
+@@ -2559,12 +2580,16 @@
+     SERVER_START_REQ( suspend_thread )
+     {
+         req->handle = wine_server_obj_handle( handle );
++        if (want_wait) wine_server_set_reply( req, &wait, sizeof(wait) );
+         if (!(ret = wine_server_call( req )))
+         {
+             if (count) *count = reply->count;
+         }
++        if (ret || wine_server_reply_size( reply ) != sizeof(wait)) wait = 0;
+     }
+     SERVER_END_REQ;
++    /* VMMate: return once the target has stopped (bounded wait on its context's sync event) */
++    if (wait) vmm_suspend_settle( wait, &vmm_settle_ops, NULL );
+     return ret;
+ }
+ 
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -1499,7 +1499,10 @@
+     obj = get_handle_obj( current->process, handle, 0, NULL );
+     if (obj)
+     {
+-        ret = obj->ops->signal( obj, get_handle_access( current->process, handle ), -1 );
++        /* VMMate: a sync object of no type (a context's event, handed out by suspend_thread) is never
++         * signalled by a client: inproc_sync_signal asserts, event_sync_signal checks no access */
++        if (obj->ops->type == &no_type) set_error( STATUS_OBJECT_TYPE_MISMATCH );
++        else ret = obj->ops->signal( obj, get_handle_access( current->process, handle ), -1 );
+         release_object( obj );
+     }
+     return ret;
+@@ -2391,7 +2394,25 @@
+     if ((thread = get_thread_from_handle( req->handle, THREAD_SUSPEND_RESUME )))
+     {
+         if (thread->state == TERMINATED) set_error( STATUS_ACCESS_DENIED );
+-        else reply->count = suspend_thread( thread );
++        else
++        {
++            reply->count = suspend_thread( thread );
++            /* VMMate: with room for it (ntdll, VMMATE_NT_SUSPEND_WAIT), a handle to the sync event of the
++             * target's pending context, which its suspended select (or its death) signals: NtSuspendThread waits
++             * on it. Never a handle to the context object: get_thread_context would accept that one and give a
++             * caller with THREAD_SUSPEND_RESUME only the registers. */
++            if (!get_error() && get_reply_max_size() >= sizeof(obj_handle_t) && thread->context &&
++                vmm_suspend_wait_wanted( (thread == current ? VMM_SWANT_SELF : 0) |
++                                         (thread->context->status == STATUS_PENDING ? VMM_SWANT_PENDING : 0) |
++                                         (thread->unix_tid != -1 ? VMM_SWANT_STARTED : 0) |
++                                         (is_process_init_done( thread->process ) ? VMM_SWANT_INIT_DONE : 0) ))
++            {
++                obj_handle_t wait = alloc_handle( current->process, thread->context->sync, SYNCHRONIZE, 0 );
++
++                if (wait) set_reply_data( &wait, sizeof(wait) );
++                else clear_error();  /* the suspension itself succeeded */
++            }
++        }
+         release_object( thread );
+     }
+ }

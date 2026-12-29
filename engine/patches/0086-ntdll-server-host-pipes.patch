@@ -1,0 +1,389 @@
+vmmate engine patch 0086 (own runtime, file family; docs/designs/k3-sync.md section 13): host pipes.
+A program started from a Mac shell or by a coding agent (`wine node.exe ... | cat`) gets its standard handles
+from Unix descriptors, which the wineserver wraps as plain file objects. GetFileType says FILE_TYPE_PIPE (the
+volume query looks at the descriptor) but the pipe calls failed: SetNamedPipeHandleState got
+STATUS_OBJECT_TYPE_MISMATCH (ERROR_INVALID_HANDLE), which libuv reports as EBADF, so node could not open
+process.stdout and every node CLI (npm, coding agents) died on its first console.log into a pipe. On Windows
+such a handle is an anonymous pipe end. ntdll now asks vmmate-nt (crates/vmmate-nt/src/file/hostpipe.rs)
+when the descriptor is a FIFO or a socket:
+- NtSetInformationFile(FilePipeInformation): byte mode, blocking (message mode is STATUS_INVALID_PARAMETER as
+  on a byte pipe; non-blocking is not supported);
+- NtQueryInformationFile(FilePipeInformation, FilePipeLocalInformation): byte pipe, connected or closing,
+  bytes available (FIONREAD), the read end as the server end like CreatePipe;
+- NtFsControlFile(FSCTL_PIPE_PEEK) without event or APC: state and bytes available (data too for sockets),
+  STATUS_PIPE_BROKEN once the writer is gone and nothing is left;
+- NtReadFile: the end of a host pipe is STATUS_PIPE_BROKEN (ERROR_BROKEN_PIPE) instead of end of file, and a
+  zero-length synchronous read waits until data or the end arrives (libuv's readiness wait);
+- NtCancelSynchronousIoFile ends that wait with STATUS_CANCELLED (each wait has a wake pipe in vmmate-nt,
+  found by thread id and IOSB): libuv's uv_read_stop (node's stdin.pause(), readline.close()) spins on
+  CancelSynchronousIo until its reader thread returns, and spun at 100 % CPU forever with the writer open;
+  a thread terminated inside the wait gives its slot back (a pthread cleanup handler).
+Only FD_TYPE_CHAR descriptors are asked: a Winsock socket handle is never a pipe end. Other descriptors keep
+Wine's answers. Switch: VMMATE_NT_OFF=host_pipes (VMMATE_NT_FILE=0, VMMATE_NT=0).
+Second part: nothing Wine starts keeps a pipe on stderr open after the program. The wineserver (server/request.c)
+and detached processes (wineboot, services.exe, winedevice.exe, plugplay.exe, svchost.exe: dlls/ntdll/unix process.c, env.c,
+loader.c, server.c; vmmate-ntmem spawn.rs VMM_SPAWN_STDERR_FD) inherited the starter's stderr and held a
+pipe's write end until the server exited, ~3 s after the program, writing msync's start lines and the server's
+exit dump into it. When stderr is a pipe or a socket they now write to wineserver.log in the server directory;
+a terminal or a file stays as before, and wineserver -d keeps stderr. The same holds for every child Wine starts
+detached (a GUI program, a new console, another process group): with stderr a pipe, its debug output
+(WINEDEBUG, fixme lines) goes to wineserver.log, not to the pipe. The log is opened before fork() (the child
+of a threaded process must not allocate). LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -5563,6 +5563,7 @@
+     unsigned int reparse_tag;
+     unsigned int options;
+     unsigned int status;
++    enum server_fd_type vmm_type;  /* VMMate: patch 0086 */
+ 
+     TRACE( "(%p,%p,%p,0x%08x,0x%08x)\n", handle, io, ptr, len, class);
+ 
+@@ -5577,7 +5578,7 @@
+     if (len < info_sizes[class])
+         return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+ 
+-    if ((status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, &options )))
++    if ((status = server_get_unix_fd( handle, 0, &fd, &needs_close, &vmm_type, &options )))
+     {
+         if (status != STATUS_BAD_DEVICE_TYPE) return io->Status = status;
+         return server_get_file_info( handle, io, ptr, len, class );
+@@ -5719,6 +5720,16 @@
+             info->EffectiveAccess = FILE_ALL_ACCESS; /* FIXME */
+         }
+         break;
++    case FilePipeInformation:
++    case FilePipeLocalInformation:
++    {
++        /* VMMate: a host FIFO or socket answers as an anonymous pipe end (never a Winsock socket) */
++        UINT64 info = 0;
++        status = vmm_type == FD_TYPE_CHAR ? vmm_hostpipe_query( fd, class, ptr, len, &info ) : VMM_NOT_HOST_PIPE;
++        if (status == VMM_NOT_HOST_PIPE) status = STATUS_NOT_IMPLEMENTED;  /* as before */
++        else io->Information = info;
++        break;
++    }
+     default:
+         FIXME("Unsupported class (%d)\n", class);
+         status = STATUS_NOT_IMPLEMENTED;
+@@ -5829,6 +5840,18 @@
+                 status = STATUS_INVALID_PARAMETER;
+                 break;
+             }
++            {
++                /* VMMate: a host FIFO or socket answers as an anonymous pipe end (never a Winsock socket) */
++                int fd, needs_close;
++                enum server_fd_type type;
++                if (!server_get_unix_fd( handle, 0, &fd, &needs_close, &type, NULL ))
++                {
++                    status = type == FD_TYPE_CHAR ? vmm_hostpipe_set( fd, info->CompletionMode, info->ReadMode )
++                                                  : VMM_NOT_HOST_PIPE;
++                    if (needs_close) close( fd );
++                    if (status != VMM_NOT_HOST_PIPE) break;
++                }
++            }
+ 
+             SERVER_START_REQ( set_named_pipe_info )
+             {
+@@ -6637,6 +6660,14 @@
+     return NtReadFile( handle, event, apc, apc_user, io, buffer, length, offset, key );
+ }
+ 
++#ifdef __APPLE__
++/* VMMate: patch 0086, a thread terminated in a host pipe's zero-length read */
++static void vmm_hostpipe_wait_gone( void *tid )
++{
++    vmm_hostpipe_thread_gone( PtrToUlong( tid ) );
++}
++#endif
++
+ /******************************************************************************
+  *              NtReadFile   (NTDLL.@)
+  */
+@@ -6728,6 +6759,28 @@
+         }
+     }
+ 
++    if (!length && !async_read && type == FD_TYPE_CHAR)
++    {
++        /* VMMate: a zero-length read of a host FIFO or socket waits for data, as on Windows;
++         * NtCancelSynchronousIoFile ends the wait (libuv's uv_read_stop spins on it). A thread
++         * terminated in the wait gives its wait slot back (pthread_exit runs the cleanup). */
++        unsigned int st, tid = HandleToULong( NtCurrentTeb()->ClientId.UniqueThread );
++
++#ifdef __APPLE__  /* abort_thread's pthread_exit runs the handler; glibc's cleanup is unwinding-based */
++        pthread_cleanup_push( vmm_hostpipe_wait_gone, ULongToPtr( tid ) );
++#endif
++        st = vmm_hostpipe_wait_readable( unix_handle, tid, iosb_client_ptr( io ) );
++#ifdef __APPLE__
++        pthread_cleanup_pop( 0 );
++#endif
++        if (st != VMM_NOT_HOST_PIPE)
++        {
++            status = st;
++            if (status) goto err;
++            goto done;
++        }
++    }
++
+     for (;;)
+     {
+         if ((result = virtual_locked_read( unix_handle, (char *)buffer + total, length - total )) >= 0)
+@@ -6742,8 +6795,15 @@
+                 }
+                 switch (type)
+                 {
+-                case FD_TYPE_FILE:
+                 case FD_TYPE_CHAR:
++                    /* VMMate: the end of a host FIFO or socket is a broken pipe, as on Windows */
++                    if (length && vmm_hostpipe_eof( unix_handle ) != VMM_NOT_HOST_PIPE)
++                    {
++                        status = STATUS_PIPE_BROKEN;
++                        goto err;
++                    }
++                    /* fall through */
++                case FD_TYPE_FILE:
+                 case FD_TYPE_DEVICE:
+                     status = length ? STATUS_END_OF_FILE : STATUS_SUCCESS;
+                     goto done;
+@@ -7472,6 +7532,7 @@
+     int fd, needs_close;
+     ULONG_PTR size = 0;
+     NTSTATUS status;
++    enum server_fd_type vmm_type;  /* VMMate: patch 0086 */
+ 
+     TRACE( "(%p,%p,%p,%p,%p,0x%08x,%p,0x%08x,%p,0x%08x)\n",
+            handle, event, apc, apc_context, io, code,
+@@ -7479,9 +7540,25 @@
+ 
+     if (!io) return STATUS_INVALID_PARAMETER;
+ 
+-    status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, &options );
++    status = server_get_unix_fd( handle, 0, &fd, &needs_close, &vmm_type, &options );
+     if (status && status != STATUS_BAD_DEVICE_TYPE)
+         return status;
++    if (!status && code == FSCTL_PIPE_PEEK && !event && !apc && vmm_type == FD_TYPE_CHAR)
++    {
++        /* VMMate: a host FIFO or socket answers as an anonymous pipe end (never a Winsock socket) */
++        UINT64 info = 0;
++        NTSTATUS st = vmm_hostpipe_peek( fd, out_buffer, out_size, &info );
++        if (st != VMM_NOT_HOST_PIPE)
++        {
++            if (needs_close) close( fd );
++            if (!NT_ERROR( st ))
++            {
++                io->Status = st;
++                io->Information = info;
++            }
++            return st;
++        }
++    }
+     if (needs_close) close( fd );
+ 
+     ignore_server_ioctl_struct_holes( code, in_buffer, in_size );
+@@ -7709,6 +7786,26 @@
+     }
+     SERVER_END_REQ;
+ 
++    {
++        /* VMMate: patch 0086, a zero-length read waiting on a host pipe in this process. A handle with
++         * THREAD_TERMINATE but no query access (all CancelSynchronousIo needs) is reopened for the query. */
++        THREAD_BASIC_INFORMATION tbi;
++        HANDLE query = 0;
++        NTSTATUS qs = NtQueryInformationThread( handle, ThreadBasicInformation, &tbi, sizeof(tbi), NULL );
++        if (qs == STATUS_ACCESS_DENIED
++            && !NtDuplicateObject( NtCurrentProcess(), handle, NtCurrentProcess(), &query,
++                                   THREAD_QUERY_LIMITED_INFORMATION, 0, 0 ))
++        {
++            qs = NtQueryInformationThread( query, ThreadBasicInformation, &tbi, sizeof(tbi), NULL );
++            NtClose( query );
++        }
++        if (!qs
++            && tbi.ClientId.UniqueProcess == NtCurrentTeb()->ClientId.UniqueProcess
++            && vmm_hostpipe_cancel( HandleToULong( tbi.ClientId.UniqueThread ), wine_server_client_ptr( io ) )
++            && status == STATUS_NOT_FOUND)
++            status = STATUS_SUCCESS;
++    }
++
+     io_status->Status = status;
+     io_status->Information = 0;
+     return status;
+--- a/server/request.c
++++ b/server/request.c
+@@ -1168,6 +1168,13 @@
+ }
+ 
+ /* open the master server socket and start waiting for new clients */
++/* VMMate: whether our stderr is a pipe or a socket (a reader waits for its writers to go) */
++static int vmm_stderr_is_pipe(void)
++{
++    struct stat st;
++    return !fstat( 2, &st ) && (S_ISFIFO( st.st_mode ) || S_ISSOCK( st.st_mode ));
++}
++
+ void open_master_socket(void)
+ {
+     int fd, pid, status, sync_pipe[2];
+@@ -1198,6 +1205,16 @@
+             /* close stdin and stdout */
+             dup2( fd, 0 );
+             dup2( fd, 1 );
++            /* VMMate: and stderr when it is the pipe (or socket) of the program that started us:
++             * its reader would wait for the server to exit and read the server's messages. They go
++             * to wineserver.log in the server directory (the cwd) instead; -d keeps stderr, and a
++             * terminal or a file stays as it is. */
++            if (!debug_level && vmm_stderr_is_pipe())
++            {
++                int log = open( "wineserver.log", O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600 );
++                dup2( log != -1 ? log : fd, 2 );
++                if (log != -1) close( log );
++            }
+ 
+             /* signal parent */
+             dummy = 0;
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -260,6 +260,7 @@
+ extern NTSTATUS load_start_exe( UNICODE_STRING *nt_name, void **module );
+ extern ULONG_PTR redirect_arm64ec_rva( void *module, ULONG_PTR rva, const IMAGE_ARM64EC_METADATA *metadata );
+ extern void start_server( BOOL debug );
++extern int vmm_detached_stderr_fd(void);  /* VMMate patch 0086 */
+ 
+ extern unsigned int server_call_unlocked( void *req_ptr );
+ extern void server_enter_uninterrupted_section( pthread_mutex_t *mutex, sigset_t *sigset );
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -404,6 +404,28 @@
+ }
+ 
+ static const char *init_server_dir( dev_t dev, ino_t ino );
++
++/* VMMate: patch 0086. When our stderr is a pipe or a socket, a descriptor (O_CLOEXEC) on
++ * wineserver.log in the server directory for a detached child's stderr, so that the child does not
++ * keep our reader waiting for it; else -1 (the child keeps our stderr as before). */
++int vmm_detached_stderr_fd(void)
++{
++    const char *dir = server_dir;
++    struct stat st;
++    char *path;
++    int fd = -1;
++
++    if (fstat( 2, &st ) || !(S_ISFIFO( st.st_mode ) || S_ISSOCK( st.st_mode ))) return -1;
++    if (!dir && config_dir && !stat( config_dir, &st )) dir = init_server_dir( st.st_dev, st.st_ino );
++    if (dir && asprintf( &path, "%s/wineserver.log", dir ) != -1)
++    {
++        fd = open( path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600 );
++        free( path );
++    }
++    if (fd == -1) fd = open( "/dev/null", O_WRONLY | O_CLOEXEC );
++    if (dir != server_dir) free( (char *)dir );
++    return fd;
++}
+ 
+ static int regfast_init(void)
+ {
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -935,6 +935,8 @@
+     {
+         req.flags = VMM_SPAWN_NEW_SESSION;  /* setsid() */
+         req.stdin_fd = req.stdout_fd = -1;  /* set_stdio_fd( -1, -1 ) */
++        /* VMMate: patch 0086, a detached child does not hold our stderr pipe */
++        if ((req.stderr_fd = vmm_detached_stderr_fd()) != -1) req.flags |= VMM_SPAWN_STDERR_FD;
+     }
+     else
+     {
+@@ -990,6 +992,7 @@
+                wine_dbgstr_longlong( claimed ), wine_dbgstr_longlong( failed ) );
+     }
+ 
++    if (req.flags & VMM_SPAWN_STDERR_FD) close( req.stderr_fd );
+     for (i = first_owned; i < n; i++) free( (char *)set[i] );
+     free( set );
+     free( argv );
+@@ -1006,11 +1009,12 @@
+                                int unixdir, char *winedebug, const struct pe_image_info *pe_info )
+ {
+     NTSTATUS status = STATUS_SUCCESS;
+-    int stdin_fd = -1, stdout_fd = -1;
++    int stdin_fd = -1, stdout_fd = -1, err_fd = -1;
+     pid_t pid;
+     char **argv;
+     char *image_path_name_a;
+     int image_path_name_len;
++    BOOL detached;
+ 
+     if (wine_server_handle_to_fd( params->hStdInput, FILE_READ_DATA, &stdin_fd, NULL ) &&
+         isatty(0) && is_unix_console_handle( params->hStdInput ))
+@@ -1033,6 +1037,14 @@
+         goto done;
+ #endif
+ 
++    detached = (peb->ProcessParameters && params->ProcessGroupId != peb->ProcessParameters->ProcessGroupId) ||
++               params->ConsoleHandle == CONSOLE_HANDLE_ALLOC ||
++               params->ConsoleHandle == CONSOLE_HANDLE_ALLOC_NO_WINDOW ||
++               params->ConsoleHandle == NULL;
++    /* VMMate: patch 0086, a detached child does not hold our stderr pipe; the log is opened here,
++     * since the child of a threaded process must not allocate */
++    if (detached) err_fd = vmm_detached_stderr_fd();
++
+     if (!(pid = fork()))  /* child */
+     {
+         /* VMMate: on macOS the child prepares what the grandchild did and starts the loader
+@@ -1045,14 +1057,16 @@
+ #endif
+         if (spawn || !(pid = fork()))  /* grandchild */
+         {
+-            if ((peb->ProcessParameters && params->ProcessGroupId != peb->ProcessParameters->ProcessGroupId) ||
+-                params->ConsoleHandle == CONSOLE_HANDLE_ALLOC ||
+-                params->ConsoleHandle == CONSOLE_HANDLE_ALLOC_NO_WINDOW ||
+-                params->ConsoleHandle == NULL)
++            if (detached)
+             {
+                 if (spawn) spawn_wineloader_mode( TRUE );
+                 else setsid();
+                 set_stdio_fd( -1, -1 );  /* close stdin and stdout */
++                if (err_fd != -1)  /* VMMate: patch 0086 */
++                {
++                    dup2( err_fd, 2 );
++                    close( err_fd );
++                }
+             }
+             else
+             {
+@@ -1123,6 +1137,7 @@
+         _exit(pid == -1);
+     }
+ 
++    if (err_fd != -1) close( err_fd );  /* VMMate: patch 0086 */
+     if (pid != -1)
+     {
+         /* reap child */
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -890,7 +890,7 @@
+         argv[1] = paths[n - 1];
+         /* a spawned loader keeps this process's current directory: a spare is given it */
+         if (req->cwd_fd == -1) req->cwd_fd = dot = open( ".", O_RDONLY | O_CLOEXEC );
+-        ret = vmm_spare_claim( req, socketfd, 2, bits, pid );
++        ret = vmm_spare_claim( req, socketfd, (req->flags & VMM_SPAWN_STDERR_FD) ? req->stderr_fd : 2, bits, pid );
+         if (dot != -1)
+         {
+             req->cwd_fd = -1;
+--- a/dlls/ntdll/unix/env.c
++++ b/dlls/ntdll/unix/env.c
+@@ -1586,7 +1586,13 @@
+     ps_attr.Attributes[0].ValuePtr     = (WCHAR *)appnameW;
+     ps_attr.Attributes[0].ReturnLength = NULL;
+ 
+-    wine_server_fd_to_handle( 2, GENERIC_WRITE | SYNCHRONIZE, OBJ_INHERIT, &params.hStdError );
++    {
++        /* VMMate: patch 0086. wineboot hands this handle down to services.exe and the services it starts,
++         * which live as long as the server: a pipe on our stderr would stay open until then */
++        int err_fd = vmm_detached_stderr_fd();
++        wine_server_fd_to_handle( err_fd != -1 ? err_fd : 2, GENERIC_WRITE | SYNCHRONIZE, OBJ_INHERIT, &params.hStdError );
++        if (err_fd != -1) close( err_fd );
++    }
+ 
+     status = NtCreateUserProcess( &process, &thread, PROCESS_ALL_ACCESS, THREAD_ALL_ACCESS,
+                                   NULL, NULL, 0, THREAD_CREATE_FLAGS_CREATE_SUSPENDED, &params,

@@ -1,0 +1,107 @@
+From: vmmate lane A (arm64 Wine phase 3)
+Subject: ntdll: emulator fault hook for the x86 emulator on aarch64 hosts
+
+__wine_set_emulator_fault_handler(fn) (exported from ntdll.so; contract in
+include/wine/unixlib.h): the emulator sees SIGSEGV/SIGBUS/SIGILL/SIGTRAP/SIGFPE first
+(WINE_EMU_FAULT_FIRST, e.g. misaligned ordered accesses in its code cache), and again for a
+SIGSEGV/SIGBUS that Wine could not resolve (WINE_EMU_FAULT_UNRESOLVED, after W^X flips, guard
+pages and write watches, before handle_syscall_fault/setup_exception), so faults in translated
+code become guest exceptions in the guest's own context. No hook installed: one load per signal.
+
+--- a/include/wine/unixlib.h
++++ b/include/wine/unixlib.h
+@@ -54,6 +54,23 @@
+ 
+ NTSYSAPI void ntdll_set_exception_jmp_buf( jmp_buf jmp );
+ 
++/* VMMate: the x86 emulator's fault hook (aarch64 hosts; docs/designs/arm64-wine.md section 6.3).
++ * siginfo/ucontext are the host's siginfo_t / ucontext_t. Stages:
++ *   WINE_EMU_FAULT_FIRST       every SIGSEGV, SIGBUS, SIGILL, SIGTRAP and SIGFPE, before Wine
++ *                              looks at it; rec is NULL.
++ *   WINE_EMU_FAULT_UNRESOLVED  a SIGSEGV/SIGBUS that Wine did not resolve (not a W^X flip, a
++ *                              guard page or a write watch), before Wine raises it (or returns
++ *                              it from a system call); rec is the exception Wine would raise.
++ * A non-zero return means the hook took the signal: Wine returns from its handler at once, and
++ * the thread resumes from the (possibly modified) ucontext. The hook runs on the signal stack
++ * with signals blocked; it must be async-signal-safe and quick to decline (return 0). */
++#define WINE_EMU_FAULT_FIRST      0
++#define WINE_EMU_FAULT_UNRESOLVED 1
++typedef int (*wine_emulator_fault_handler)( int sig, void *siginfo, void *ucontext,
++                                            EXCEPTION_RECORD *rec, unsigned int stage );
++/* Installs fn (NULL removes it) for the whole process and returns the previous hook. */
++NTSYSAPI wine_emulator_fault_handler __wine_set_emulator_fault_handler( wine_emulator_fault_handler fn );
++
+ #define __TRY \
+     do { jmp_buf __jmp; \
+          int __first = 1; \
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1122,6 +1122,28 @@
+ 
+ 
+ /***********************************************************************
++ *           __wine_set_emulator_fault_handler
++ *
++ * VMMate: the x86 emulator (lane B, xtajit64/xtajit) sees host faults before Wine, and again
++ * when Wine could not resolve one, so faults in its code cache become guest exceptions in the
++ * guest's own context (docs/designs/arm64-wine.md section 6.3). Contract: include/wine/unixlib.h.
++ */
++static wine_emulator_fault_handler emulator_fault_handler;
++
++DECLSPEC_EXPORT wine_emulator_fault_handler __wine_set_emulator_fault_handler( wine_emulator_fault_handler fn )
++{
++    return __atomic_exchange_n( &emulator_fault_handler, fn, __ATOMIC_SEQ_CST );
++}
++
++static inline BOOL emulator_fault( int sig, siginfo_t *siginfo, void *sigcontext,
++                                   EXCEPTION_RECORD *rec, unsigned int stage )
++{
++    wine_emulator_fault_handler fn = __atomic_load_n( &emulator_fault_handler, __ATOMIC_ACQUIRE );
++    return fn && fn( sig, siginfo, sigcontext, rec, stage );
++}
++
++
++/***********************************************************************
+  *           handle_syscall_fault
+  *
+  * Handle a page fault happening during a system call.
+@@ -1198,6 +1220,7 @@
+     ucontext_t *context = sigcontext;
+     DWORD64 esr = get_fault_esr( context );
+ 
++    if (emulator_fault( signal, siginfo, sigcontext, NULL, WINE_EMU_FAULT_FIRST )) return;
+     rec.NumberParameters = 2;
+     if ((esr & 0xf0000000) == 0x80000000) rec.ExceptionInformation[0] = EXCEPTION_EXECUTE_FAULT;
+     else if (esr & 0x40) rec.ExceptionInformation[0] = EXCEPTION_WRITE_FAULT;
+@@ -1205,6 +1228,7 @@
+     rec.ExceptionInformation[1] = (ULONG_PTR)siginfo->si_addr;
+     rec.ExceptionAddress = (void *)PC_sig(context);  /* VMMate: virtual_handle_fault's W^X flips */
+     if (!virtual_handle_fault( &rec, (void *)SP_sig(context) )) return;
++    if (emulator_fault( signal, siginfo, sigcontext, &rec, WINE_EMU_FAULT_UNRESOLVED )) return;
+     if (handle_syscall_fault( context, &rec )) return;
+     setup_exception( context, &rec );
+ }
+@@ -1220,6 +1244,7 @@
+     EXCEPTION_RECORD rec = { EXCEPTION_ILLEGAL_INSTRUCTION };
+     ucontext_t *context = sigcontext;
+ 
++    if (emulator_fault( signal, siginfo, sigcontext, NULL, WINE_EMU_FAULT_FIRST )) return;
+     if (!(PSTATE_sig( context ) & 0x10) && /* AArch64 (not WoW) */
+         !(PC_sig( context ) & 3))
+     {
+@@ -1276,6 +1301,7 @@
+     ucontext_t *context = sigcontext;
+     CONTEXT ctx;
+ 
++    if (emulator_fault( signal, siginfo, sigcontext, NULL, WINE_EMU_FAULT_FIRST )) return;
+     rec.ExceptionAddress = (void *)PC_sig(context);
+     rec.ExceptionCode = EXCEPTION_BREAKPOINT;
+     if (foreign_thread_fault( context, &rec )) return;  /* vmmate: no TEB below */
+@@ -1336,6 +1362,7 @@
+ {
+     EXCEPTION_RECORD rec = { 0 };
+ 
++    if (emulator_fault( signal, siginfo, sigcontext, NULL, WINE_EMU_FAULT_FIRST )) return;
+     switch (siginfo->si_code & 0xffff )
+     {
+ #ifdef FPE_FLTSUB

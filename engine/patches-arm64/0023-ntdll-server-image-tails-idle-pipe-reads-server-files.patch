@@ -1,0 +1,201 @@
+ntdll, server: clear image section tails only where file data may lie; waits for pipes and terminals are idle waits; remove the native server's files at exit
+
+Footprint lane; native engine series (after patches-arm64 0022).
+- map_image_into_view cleared every section's tail, and the header's, up to the image's section
+  alignment (64 KiB on ARM64X), writing zeros into the new view's untouched anonymous pages:
+  11 MB of dirty zero pages in an idle explorer, 20 MB in Notepad++. Bytes past the file data
+  are still cleared up to the end of the last host page a mapping or read may have filled, and
+  past everything mapped earlier in the view; beyond that the view is fresh anonymous memory
+  (map_image_view), which reads as zero. VMMATE_IMAGE_CLEAR_ALL=1 restores Wine's clear.
+- NtReadFile's synchronous read of a blocking pipe, socket or terminal (FD_TYPE_CHAR), and the
+  poll a synchronous NtReadFile/NtWriteFile waits in, are idle waits for the server's clock tick
+  (patches 0115/0116): the controller's helper waiting for its next request kept the tick at
+  59 wakeups/s and 0.5 ms/s of server CPU in every GUI environment for 60 s after each agent
+  call; a console program waiting for input did the same.
+- With the native registry server (patch 0046), wineserver now removes vmmate-registry and
+  vmmate-ring at exit, as it already removes the handle and user mirrors.
+
+diff -ru a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+--- a/dlls/ntdll/unix/file.c	2026-10-22 08:12:05
++++ b/dlls/ntdll/unix/file.c	2026-10-22 08:12:12
+@@ -6814,6 +6814,20 @@
+ }
+ #endif
+ 
++/* VMMate (patches-arm64/0023): a synchronous read or write waiting for its descriptor is an idle wait
++ * for the server's clock tick (server-idle-tick.md); errno is the poll's */
++static int vmm_idle_poll( struct pollfd *pfd, int timeout )
++{
++    int ret, err;
++
++    vmm_idle_enter();
++    ret = poll( pfd, 1, timeout );
++    err = errno;
++    vmm_idle_leave();
++    errno = err;
++    return ret;
++}
++
+ /******************************************************************************
+  *              NtReadFile   (NTDLL.@)
+  */
+@@ -6822,6 +6836,7 @@
+                             LARGE_INTEGER *offset, ULONG *key )
+ {
+     int result, unix_handle, needs_close;
++    int vmm_blocking_char = 0;  /* VMMate (patches-arm64/0023): a blocking pipe, socket or terminal */
+     unsigned int options;
+     struct io_timeouts timeouts;
+     unsigned int status, ret_status;
+@@ -6927,10 +6942,28 @@
+         }
+     }
+ 
++    if (type == FD_TYPE_CHAR)
++    {
++        int fl = fcntl( unix_handle, F_GETFL );
++        vmm_blocking_char = fl != -1 && !(fl & O_NONBLOCK);
++    }
+     for (;;)
+     {
+-        if ((result = virtual_locked_read( unix_handle, (char *)buffer + total, length - total )) >= 0)
++        /* VMMate (patches-arm64/0023): a synchronous read of a blocking pipe, socket or terminal waits in
++         * read() until data comes (the helper's request pipe, a console program waiting for
++         * input): an idle wait for the server's clock tick (server-idle-tick.md), which otherwise
++         * ticks at 60 Hz for as long as the thread waits. A non-blocking descriptor waits in the
++         * poll below instead. The leave runs after any lock the read took. */
++        if (vmm_blocking_char) vmm_idle_enter();
++        result = virtual_locked_read( unix_handle, (char *)buffer + total, length - total );
++        if (vmm_blocking_char)
+         {
++            int err = errno;
++            vmm_idle_leave();
++            errno = err;
++        }
++        if (result >= 0)
++        {
+             total += result;
+             if (!result || total == length)
+             {
+@@ -7007,7 +7040,7 @@
+             pfd.fd = unix_handle;
+             pfd.events = POLLIN;
+ 
+-            if (!timeout || !(ret = poll( &pfd, 1, timeout )))
++            if (!timeout || !(ret = vmm_idle_poll( &pfd, timeout )))
+             {
+                 if (total)  /* return with what we got so far */
+                     status = STATUS_SUCCESS;
+@@ -7310,7 +7343,7 @@
+             pfd.fd = unix_handle;
+             pfd.events = POLLOUT;
+ 
+-            if (!timeout || !(ret = poll( &pfd, 1, timeout )))
++            if (!timeout || !(ret = vmm_idle_poll( &pfd, timeout )))
+             {
+                 /* return with what we got so far */
+                 status = total ? STATUS_SUCCESS : STATUS_TIMEOUT;
+diff -ru a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+--- a/dlls/ntdll/unix/virtual.c	2026-10-22 08:12:12
++++ b/dlls/ntdll/unix/virtual.c	2026-10-22 08:12:12
+@@ -3548,6 +3548,19 @@
+  * Map an executable (PE format) image into an existing view.
+  * virtual_mutex must be held by caller.
+  */
++/* VMMate (patches-arm64/0023): VMMATE_IMAGE_CLEAR_ALL=1 clears every image section's tail up to its
++ * alignment again, as Wine does (A/B and fallback switch) */
++static BOOL vmm_image_clear_all(void)
++{
++    static int clear_all = -1;
++    if (clear_all == -1)
++    {
++        const char *env = getenv( "VMMATE_IMAGE_CLEAR_ALL" );
++        clear_all = env && env[0] == '1';
++    }
++    return clear_all;
++}
++
+ static NTSTATUS map_image_into_view( struct file_view *view, const UNICODE_STRING *nt_name, int fd,
+                                      struct pe_image_info *image_info, USHORT machine,
+                                      int shared_fd, BOOL removable )
+@@ -3563,6 +3576,8 @@
+     char *header_end;
+     char *ptr = view->base;
+     SIZE_T header_size, header_map_size, total_size = view->size;
++    SIZE_T touched;  /* VMMate (patches-arm64/0023): end of the view's bytes written or mapped so far */
++    char *clear_end;
+     SIZE_T align_mask = max( image_info->alignment - 1, page_mask );
+     INT_PTR delta;
+     int layout_fd = -1;
+@@ -3581,7 +3596,11 @@
+     dos = (IMAGE_DOS_HEADER *)ptr;
+     nt = (IMAGE_NT_HEADERS *)(ptr + dos->e_lfanew);
+     header_end = ptr + ROUND_SIZE( 0, header_size, align_mask );
+-    memset( ptr + header_size, 0, header_end - (ptr + header_size) );
++    /* VMMate (patches-arm64/0023): clear only what the header mapping or read may have filled; the rest
++     * up to the alignment is the new view's untouched anonymous memory, already zero */
++    touched = max( header_map_size & ~host_page_mask, ROUND_SIZE( 0, header_size, host_page_mask ));
++    clear_end = vmm_image_clear_all() ? header_end : min( header_end, ptr + touched );
++    if (clear_end > ptr + header_size) memset( ptr + header_size, 0, clear_end - (ptr + header_size) );
+     if ((char *)(nt + 1) > header_end) return status;
+     sec = IMAGE_FIRST_SECTION( nt );
+     if ((char *)(sec + nt->FileHeader.NumberOfSections) > header_end) return status;
+@@ -3671,6 +3690,7 @@
+                                         pos + (base - sec[i].VirtualAddress),
+                                         VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY, FALSE );
+             }
++            touched = max( touched, ROUND_SIZE( 0, sec[i].VirtualAddress + map_size, host_page_mask ));
+             pos += map_size;
+             continue;
+         }
+@@ -3707,13 +3727,22 @@
+ 
+         if (file_size & align_mask)
+         {
++            /* VMMate (patches-arm64/0023): the file data reaches at most the end of its last host page
++             * (mmap) or exactly file_size (read); past that, and past everything mapped before,
++             * the view is untouched anonymous memory and already zero. Clearing it all dirtied
++             * up to 60 KiB of zero pages per section. */
++            SIZE_T filled = max( touched, ROUND_SIZE( 0, sec[i].VirtualAddress + file_size, host_page_mask ));
++
+             end = ROUND_SIZE( 0, file_size, align_mask );
+             if (end > map_size) end = map_size;
++            if (!vmm_image_clear_all() && sec[i].VirtualAddress + end > filled)
++                end = max( file_size, filled - sec[i].VirtualAddress );
+             TRACE_(module)("clearing %p - %p\n",
+                            ptr + sec[i].VirtualAddress + file_size,
+                            ptr + sec[i].VirtualAddress + end );
+             memset( ptr + sec[i].VirtualAddress + file_size, 0, end - file_size );
+         }
++        touched = max( touched, ROUND_SIZE( 0, sec[i].VirtualAddress + file_size, host_page_mask ));
+     }
+ 
+ #ifdef __aarch64__
+diff -ru a/server/registry.c b/server/registry.c
+--- a/server/registry.c	2026-10-22 08:12:05
++++ b/server/registry.c	2026-10-22 08:12:12
+@@ -543,6 +543,13 @@
+         fprintf( stderr, "wineserver: vmmate-server did not confirm saving the registry\n" );
+ }
+ 
++/* VMMate (patches-arm64/0023): at exit, the files vmmate-server made in the server dir */
++static void vmm_native_files_remove(void)
++{
++    vmm_mirror_remove();
++    unlinkat( server_dir_fd, vmm_ring_name, 0 );
++}
++
+ /* create the mirror (fd.c main_loop, once server_start_time is known); off with
+  * VMMATE_REGMIRROR=0 in the server's environment */
+ void init_registry_mirror(void)
+@@ -559,6 +566,10 @@
+         if (vmm_native_start())
+         {
+             vmm_native = 1;
++            /* VMMate (patches-arm64/0023): the native server's mirror and rings go with this server
++             * (they were left until the next server of the prefix, which a destroyed
++             * environment never starts) */
++            atexit( vmm_native_files_remove );
+             return;
+         }
+         fprintf( stderr, "wineserver: vmmate-server did not start; the registry stays in this server\n" );

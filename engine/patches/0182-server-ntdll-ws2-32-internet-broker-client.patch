@@ -1,0 +1,454 @@
+vmmate engine patch (docs/designs/network.md; internet on by default
+for Windows apps): the engine's side of an `internet` environment's network broker. Applies on top of the main series
+(0034/0035/0038/0039/0102/0138/0140/0167/0175). Active only with VMMATE_EGRESS and VMMATE_EGRESS_MODE=internet,
+which the controller sets for an internet environment; otherwise nothing changes (the Steam environment keeps 0038/0039).
+The Rust client is crates/vmmate-ntmem/src/netegress.rs; the broker crates/vmmate/src/egress/net.rs. The sandbox
+profile is unchanged: every IP connect and addressed send of the guest stays denied.
+- wineserver (server/sock.c):
+  - a stream connect to an off-machine address (IPv4, and now IPv6) goes to the broker (`vmm_net_connect`), which
+    checks the destination and hands over a host socket whose connect is in progress; it replaces the namespace
+    socket's descriptor as in 0038 (EINPROGRESS, then POLLOUT or the error). The socket keeps the broker's id
+    (`vmm_net_id`); sock_destroy tells the broker (`vmm_net_closed`), which logs the kernel's byte counts and drops
+    its copy. Its local address reads as the virtual adapter's (192.0.2.2), never the Mac's.
+  - a UDP connect off the machine (0140's sink, now also global IPv6) tells the broker the peer (`vmm_net_peer`) so the
+    socket's no-address sends reach it; a disconnect clears it. A dual-mode socket gets ::ffff:192.0.2.2 as its local
+    address only for a v4-mapped peer.
+  - the app name (the process image's file name) rides with each request for the per-app log and switch.
+- ntdll (unix/socket.c): a namespace datagram socket's send to an off-machine address, or a no-address send of one
+  connected off the machine, goes to the broker over a per-socket channel with a 32-byte header (`vmm_net_udp_send`);
+  receives go through a 32-byte scratch iovec so the broker's deliveries (header: the far address and the
+  association's tag, without which a header is not the broker's) and namespace peers' datagrams both arrive whole
+  (`vmm_net_recv_fixup`); a receive into 64 or more buffers goes through one bounce buffer, so no header ever lands
+  in the app's buffers.
+- ws2_32 (unixlib.c): getaddrinfo of a host name asks the broker (`A`: the Mac's resolver, the environment's policy
+  applied); numeric names, localhost and the machine's own names stay local. gethostbyname keeps 0039's `R`.
+LGPL-2.1-or-later, like the files it changes. Bridge; Rust destination: VMMate's socket layer.
+
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -327,6 +327,7 @@
+     unsigned int        vmm_oob_pending;  /* Urgent bytes waiting in vmm_oob, oldest first */
+     unsigned char       vmm_oob[16];      /* Those bytes (VMM_OOB_MAX) */
+     int                 vmm_error;        /* A TCP error the kernel cannot give (sock_error) */
++    unsigned int        vmm_net_id;       /* net-v1: the internet broker's id of this brokered TCP socket */
+     struct timeout_user *vmm_error_timeout; /* Delivers vmm_error (vmm_lo_post_error) */
+     struct { int level, option; unsigned int value; } vmm_opts[32]; /* See vmm_opt_set */
+     unsigned int        vmm_opt_count;
+@@ -964,7 +965,9 @@
+     else if (uaddr->addr.sa_family == AF_INET6)
+     {
+         b = (const unsigned char *)&uaddr->in6.sin6_addr;
+-        if (memcmp( b, v4mapped, 12 )) return 0;  /* IPv6 proper: not proxied (the proxy hands out IPv4) */
++        /* IPv6 proper: only in an internet environment (net-v1, lane patch 0001: the broker carries it);
++         * the Steam proxy hands out IPv4 */
++        if (memcmp( b, v4mapped, 12 )) return vmm_net_on() && vmm_net_offlink( (const uint8_t *)addr, addr_len );
+         b += 12;
+     }
+     else return 0;
+@@ -972,6 +975,27 @@
+     return b[0] != 127 && b[0] != 0;
+ }
+ 
++/* net-v1 (lane patch 0001, docs/designs/network.md): the calling process's image file name,
++ * lowercased, for the internet broker's per-app log and switch ("?" unless plain ASCII). */
++static const char *vmm_net_app( char buf[65] )
++{
++    const WCHAR *img = current && current->process ? current->process->image : NULL;
++    data_size_t len = img ? current->process->imagelen / sizeof(WCHAR) : 0, start = 0, i, n = 0;
++
++    for (i = 0; i < len; i++) if (img[i] == '\\' || img[i] == '/') start = i + 1;
++    for (i = start; i < len; i++)
++    {
++        WCHAR c = img[i];
++        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
++        if (n >= 64 || !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' || c == '+'))
++            return "?";
++        buf[n++] = (char)c;
++    }
++    if (!n) return "?";
++    buf[n] = 0;
++    return buf;
++}
++
+ /* Returns the proxy's connected socket for the destination, or -1 with errno set. */
+ static int vmmate_egress_request( const union unix_sockaddr *addr )
+ {
+@@ -2235,6 +2259,7 @@
+ 
+     vmm_lo_reset_peer( sock );
+     vmm_lo_unbind( sock );  /* VMMate 0034 */
++    if (sock->vmm_net_id) vmm_net_closed( sock->vmm_net_id );  /* net-v1: the broker logs and drops its copy */
+     list_remove( &sock->vmm_lo_entry );
+     if (sock->vmm_error_timeout) remove_timeout_user( sock->vmm_error_timeout );
+ 
+@@ -2260,6 +2285,7 @@
+     sock->vmm_lo_bound = 0;
+     sock->vmm_oob_pending = 0;
+     sock->vmm_error = 0;
++    sock->vmm_net_id = 0;  /* net-v1 */
+     sock->vmm_error_timeout = NULL;
+     sock->vmm_opt_count = 0;
+     list_add_tail( &vmm_lo_streams, &sock->vmm_lo_entry );
+@@ -3305,7 +3331,26 @@
+             /* VMMate egress (0038): a stream connect to a non-loopback address in an egress
+              * environment goes to the controller's proxy; its connected TCP socket replaces this
+              * socket's descriptor (a namespace socket leaves the namespace). */
+-            int fd = vmmate_egress_request( &unix_addr ), saved_errno = errno;
++            unsigned int vmm_id = 0;
++            int fd, saved_errno;
++
++            if (vmm_net_on())
++            {
++                /* net-v1 (lane patch 0001): the internet broker checks the destination and hands over a
++                 * host socket whose connect is in progress (EINPROGRESS below, then POLLOUT or an error,
++                 * as a TCP connect) */
++                char app[65];
++
++                fd = vmm_net_connect( (const uint8_t *)addr, params->addr_len, sock->family == WS_AF_INET6,
++                                      vmm_net_app( app ), &vmm_id );
++                if (fd < 0)
++                {
++                    errno = -fd;
++                    fd = -1;
++                }
++            }
++            else fd = vmmate_egress_request( &unix_addr );
++            saved_errno = errno;
+ 
+             unix_len = sizeof(unix_addr.in);
+             memcpy( &peer_addr, &unix_addr, sizeof(unix_addr) );
+@@ -3322,7 +3367,9 @@
+                     ret = 0;
+                     sock->vmm_lo = 0;
+                     vmm_connected_at_once = 1;
++                    sock->vmm_net_id = vmm_id;  /* net-v1 */
+                 }
++                else if (vmm_id) vmm_net_closed( vmm_id );
+                 saved_errno = errno;
+                 close( fd );
+                 sock_reselect( sock );
+@@ -3345,6 +3392,7 @@
+              * then fails the AF_UNSPEC lookup (ENOENT), so the error is ignored; no peer remains. */
+             struct sockaddr unspec = { .sa_family = AF_UNSPEC };
+             connect( unix_fd, &unspec, sizeof(unspec) );
++            if (vmm_net_on()) vmm_net_peer( unix_fd, NULL, 0 );  /* net-v1: the broker forgets the peer */
+             memset( &peer_addr, 0, sizeof(peer_addr) );
+             peer_addr.addr.sa_family = AF_UNSPEC;
+             ret = 0;
+@@ -3362,6 +3410,8 @@
+              * their own rules, and the view has no IPv6 default route */
+             if (len == -ENETUNREACH && sock->type == WS_SOCK_DGRAM
+                 && (vmm_netns_offlink_v4( (const uint8_t *)addr, params->addr_len )
++                    /* net-v1 (lane patch 0001): and an IPv6 internet address in an internet environment */
++                    || vmm_net_offlink( (const uint8_t *)addr, params->addr_len )
+                     /* And the limited broadcast address, which Windows connects a UDP
+                      * socket to (its sends then go nowhere here, as datagrams nobody receives) */
+                     || (addr->sa_family == WS_AF_INET && params->addr_len >= sizeof(struct WS_sockaddr_in)
+@@ -3380,10 +3430,14 @@
+                     set_error( sock_get_ntstatus( err ) );
+                     return;
+                 }
++                /* net-v1: the broker sends this socket's no-address datagrams to the peer */
++                if (vmm_net_on() && vmm_net_offlink( (const uint8_t *)addr, params->addr_len ))
++                    vmm_net_peer( unix_fd, (const uint8_t *)addr, params->addr_len );
+                 if (sock->addr.addr.sa_family == WS_AF_INET && !sock->addr.in.sin_addr.WS_s_addr)
+                     vmm_netns_virtual_v4( (uint8_t *)&sock->addr.in.sin_addr );
+                 else if (sock->addr.addr.sa_family == WS_AF_INET6
+-                         && IN6_IS_ADDR_UNSPECIFIED( (struct in6_addr *)&sock->addr.in6.sin6_addr ))
++                         && IN6_IS_ADDR_UNSPECIFIED( (struct in6_addr *)&sock->addr.in6.sin6_addr )
++                         && vmm_netns_offlink_v4( (const uint8_t *)addr, params->addr_len ))  /* net-v1: v4-mapped peers only */
+                 {
+                     /* a dual-mode socket connected to a v4-mapped peer: ::ffff:192.0.2.2 */
+                     unsigned char *a = (unsigned char *)&sock->addr.in6.sin6_addr;
+@@ -3535,6 +3589,8 @@
+         getsockname( unix_fd, &unix_addr.addr, &unix_len );
+         if (!sock->vmm_lo)  /* VMMate 0034: a namespace socket keeps the address it was bound to */
+             sock->addr_len = sockaddr_from_unix( &unix_addr, &sock->addr.addr, sizeof(sock->addr) );
++        /* net-v1: a brokered socket shows the virtual adapter's address, never the Mac's */
++        if (sock->vmm_net_id && sock->addr_len > 0) vmm_net_mask_local( (uint8_t *)&sock->addr, sock->addr_len );
+         sock->peer_addr_len = sockaddr_from_unix( &peer_addr, &sock->peer_addr.addr, sizeof(sock->peer_addr));
+ 
+         sock->bound = 1;
+--- a/dlls/ntdll/unix/socket.c
++++ b/dlls/ntdll/unix/socket.c
+@@ -916,6 +916,116 @@
+     }
+ #undef VMM_CMSG
+     hdr->msg_controllen = used;
++}
++
++/* net-v1 (lane patch 0001, docs/designs/network.md): this process's image file name, lowercased, for
++ * the internet broker's per-app log and switch ("?" unless plain ASCII) */
++static const char *vmm_net_app(void)
++{
++    static char name[65];
++    static int done;
++
++    if (!done)
++    {
++        const UNICODE_STRING *s = &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
++        unsigned int len = s->Buffer ? s->Length / sizeof(WCHAR) : 0, start = 0, i, n = 0;
++        char tmp[65];
++
++        for (i = 0; i < len; i++) if (s->Buffer[i] == '\\' || s->Buffer[i] == '/') start = i + 1;
++        for (i = start; i < len; i++)
++        {
++            WCHAR c = s->Buffer[i];
++            if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
++            if (n >= 64 || !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' || c == '+'))
++            {
++                n = 0;
++                break;
++            }
++            tmp[n++] = (char)c;
++        }
++        tmp[n] = 0;
++        memcpy( name, tmp, n + 1 );
++        done = 1;
++    }
++    return name[0] ? name : "?";
++}
++
++/* net-v1 (lane patch 0001): a namespace datagram socket of an internet environment receives into a 32-byte
++ * scratch buffer first: the broker's deliveries carry a header there (the far address and the association's
++ * tag, an unnamed AF_UNIX sender); a namespace peer's datagram is moved back into the caller's buffers
++ * (vmm_net_recv_fixup). A caller with 64 or more buffers receives through one bounce buffer, scattered after the
++ * fixup, so a header never lands in the app's buffers. */
++static ssize_t vmm_net_recvmsg( int fd, struct msghdr *hdr, int flags, union unix_sockaddr *name )
++{
++    struct iovec iov[64];
++    unsigned char scratch[VMM_NET_HDR_LEN];
++    union { struct sockaddr_un un; char pad[256]; } from;
++    struct msghdr h = *hdr;
++    uint32_t name_len = sizeof(*name);
++    struct iovec bounce_iov;
++    char *bounce = NULL;
++    int32_t mflags;
++    ssize_t ret;
++    size_t i;
++
++    iov[0].iov_base = scratch;
++    iov[0].iov_len = sizeof(scratch);
++    if (hdr->msg_iovlen >= ARRAY_SIZE(iov))
++    {
++        size_t total = 0;
++
++        for (i = 0; i < hdr->msg_iovlen; i++) total += hdr->msg_iov[i].iov_len;
++        if (total > 65536) total = 65536;  /* a datagram is at most 65535 bytes */
++        if (!(bounce = malloc( total ? total : 1 )))
++        {
++            errno = ENOMEM;
++            return -1;
++        }
++        bounce_iov.iov_base = bounce;
++        bounce_iov.iov_len = total;
++        iov[1] = bounce_iov;
++        h.msg_iovlen = 2;
++    }
++    else
++    {
++        memcpy( iov + 1, hdr->msg_iov, hdr->msg_iovlen * sizeof(*iov) );
++        h.msg_iovlen = hdr->msg_iovlen + 1;
++    }
++    h.msg_iov = iov;
++    memset( &from, 0, sizeof(from) );
++    h.msg_name = &from;
++    h.msg_namelen = sizeof(from);
++    if ((ret = virtual_locked_recvmsg( fd, &h, flags )) < 0)
++    {
++        free( bounce );
++        return ret;
++    }
++    mflags = h.msg_flags;
++    if (bounce)
++    {
++        size_t left, n;
++
++        ret = vmm_net_recv_fixup( fd, scratch, &bounce_iov, 1, ret, (const uint8_t *)&from, h.msg_namelen,
++                                  (uint8_t *)name, &name_len, &mflags );
++        for (i = 0, left = ret > 0 ? ret : 0; i < hdr->msg_iovlen && left; i++)
++        {
++            n = min( left, hdr->msg_iov[i].iov_len );
++            memcpy( hdr->msg_iov[i].iov_base, bounce + (ret - left), n );
++            left -= n;
++        }
++        free( bounce );
++    }
++    else
++        ret = vmm_net_recv_fixup( fd, scratch, hdr->msg_iov, hdr->msg_iovlen, ret, (const uint8_t *)&from,
++                                  h.msg_namelen, (uint8_t *)name, &name_len, &mflags );
++    hdr->msg_flags = mflags;
++    hdr->msg_controllen = h.msg_controllen;
++    if (hdr->msg_name)
++    {
++        if (hdr->msg_name != (void *)name) memcpy( hdr->msg_name, name, min( name_len, hdr->msg_namelen ) );
++        hdr->msg_namelen = name_len;
++    }
++    return ret;
+ }
+ 
+ static NTSTATUS try_recv( int fd, struct async_recv_ioctl *async, ULONG_PTR *size )
+@@ -940,6 +1050,14 @@
+     hdr.msg_control = control_buffer;
+     hdr.msg_controllen = sizeof(control_buffer);
+ 
++    if (vmm_net_on() && !(async->unix_flags & MSG_OOB) && vmm_lo_dgram( fd ))  /* net-v1 (lane patch 0001) */
++    {
++        union unix_sockaddr net_name;
++
++        while ((ret = vmm_net_recvmsg( fd, &hdr, async->unix_flags, &net_name )) < 0 && errno == EINTR);
++        if (ret >= 0 && hdr.msg_name) memcpy( &unix_addr, &net_name, min( hdr.msg_namelen, sizeof(unix_addr) ) );
++    }
++    else
+     while ((ret = virtual_locked_recvmsg( fd, &hdr, async->unix_flags )) < 0 && errno == EINTR);
+ 
+     if (ret < 0)
+@@ -1258,6 +1376,12 @@
+         return vmm_lo_send_oob( fd, async );  /* vmmate */
+ 
+     memset( &hdr, 0, sizeof(hdr) );
++    /* net-v1 (lane patch 0001): a UDP socket connected off the machine (to the namespace's sink) sends
++     * through the internet broker, to the peer the wineserver told it (vmm_net_peer) */
++    if (!async->addr && sock_type == SOCK_DGRAM && vmm_net_on() && vmm_netns_is_ns_fd( fd )
++        && vmm_net_sink_connected( fd )
++        && vmm_net_udp_send( fd, async->iov + async->iov_cursor, async->count - async->iov_cursor, NULL, 0, vmm_net_app() ))
++        return vmm_lo_drop( async );
+     if (async->addr && sock_type == SOCK_DGRAM && vmm_netns_enabled() && vmm_netns_is_ns_fd( fd ))
+     {
+         /* VMMate 0102: 1 datagram | 2 a send, which may name a multicast group */
+@@ -1274,6 +1398,12 @@
+ 
+             if (getsockopt( fd, SOL_SOCKET, SO_BROADCAST, &bcast, &blen ) || !bcast) return STATUS_ACCESS_DENIED;
+         }
++        /* net-v1 (lane patch 0001): off the machine, an internet environment's broker carries it (a refused or
++         * lost datagram is dropped, as on a network) */
++        if (ns_len == -ENETUNREACH && vmm_net_on()
++            && vmm_net_udp_send( fd, async->iov + async->iov_cursor, async->count - async->iov_cursor,
++                                 (const uint8_t *)async->addr, async->addr_len, vmm_net_app() ))
++            return vmm_lo_drop( async );
+         if (ns_len < 0) return vmm_lo_drop( async );
+         hdr.msg_name = &unix_addr;
+         hdr.msg_namelen = ns_len;
+--- a/dlls/ws2_32/unixlib.c
++++ b/dlls/ws2_32/unixlib.c
+@@ -752,6 +752,87 @@
+ 
+ /* VMMate patch 0035 (pro-tools gap G3): crates/vmmate-ntmem/src/netns.rs, exported by ntdll.so */
+ extern int32_t vmm_netns_own_name( const char *name );
++/* net-v1 (lane patch 0001): the internet broker's name lookups, crates/vmmate-ntmem/src/netegress.rs */
++extern int32_t vmm_net_on( void );
++extern int32_t vmm_net_resolve( const char *node, const char *app, uint8_t *out, uint32_t cap );
++
++/* net-v1: this process's image file name, lowercased, for the broker's per-app log ("?" unless plain ASCII) */
++static const char *vmm_ws_app( char buf[65] )
++{
++    const UNICODE_STRING *s = &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
++    unsigned int len = s->Buffer ? s->Length / sizeof(WCHAR) : 0, start = 0, i, n = 0;
++
++    for (i = 0; i < len; i++) if (s->Buffer[i] == '\\' || s->Buffer[i] == '/') start = i + 1;
++    for (i = start; i < len; i++)
++    {
++        WCHAR c = s->Buffer[i];
++        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
++        if (n >= 64 || !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' || c == '+'))
++            return "?";
++        buf[n++] = (char)c;
++    }
++    if (!n) return "?";
++    buf[n] = 0;
++    return buf;
++}
++
++/* net-v1 (lane patch 0001): the broker's answer for a host name as an addrinfo list in `ai` (up to 16 entries,
++ * filtered by the hints' family), with the service's port; NULL when nothing is left or the service is unknown. */
++static struct addrinfo *vmm_net_addrinfo( const char *node, const char *service, const struct addrinfo *hints,
++                                          const uint8_t *addrs, int n, struct addrinfo ai[16],
++                                          struct sockaddr_in6 sa[16] )
++{
++    int family = hints ? hints->ai_family : AF_UNSPEC, i, k = 0;
++    unsigned short port = 0;
++
++    if (service)
++    {
++        char *end;
++        unsigned long v = strtoul( service, &end, 10 );
++        if (*end || v > 65535)
++        {
++            const char *proto = hints && hints->ai_socktype == SOCK_DGRAM ? "udp" : "tcp";
++            struct servent *se = getservbyname( service, proto );
++            if (!se) return NULL;
++            port = se->s_port;
++        }
++        else port = htons( v );
++    }
++    memset( ai, 0, 16 * sizeof(*ai) );
++    memset( sa, 0, 16 * sizeof(*sa) );
++    for (i = 0; i < n && i < 16; i++)
++    {
++        const uint8_t *e = addrs + 17 * i;
++        if (e[0] == 4 && (family == AF_UNSPEC || family == AF_INET))
++        {
++            struct sockaddr_in *sin = (struct sockaddr_in *)&sa[k];
++            sin->sin_len = sizeof(*sin);
++            sin->sin_family = AF_INET;
++            sin->sin_port = port;
++            memcpy( &sin->sin_addr, e + 1, 4 );
++            ai[k].ai_family = AF_INET;
++            ai[k].ai_addrlen = sizeof(*sin);
++        }
++        else if (e[0] == 6 && (family == AF_UNSPEC || family == AF_INET6))
++        {
++            sa[k].sin6_len = sizeof(sa[k]);
++            sa[k].sin6_family = AF_INET6;
++            sa[k].sin6_port = port;
++            memcpy( &sa[k].sin6_addr, e + 1, 16 );
++            ai[k].ai_family = AF_INET6;
++            ai[k].ai_addrlen = sizeof(sa[k]);
++        }
++        else continue;
++        ai[k].ai_addr = (struct sockaddr *)&sa[k];
++        ai[k].ai_socktype = hints ? hints->ai_socktype : SOCK_STREAM;
++        ai[k].ai_protocol = hints ? hints->ai_protocol : IPPROTO_TCP;
++        if (k) ai[k - 1].ai_next = &ai[k];
++        k++;
++    }
++    if (!k) return NULL;
++    if (hints && (hints->ai_flags & AI_CANONNAME)) ai[0].ai_canonname = (char *)node;
++    return &ai[0];
++}
+ /* vmmate (patch 0140): the IPv4 address of the machine's own name (192.0.2.2 with the
+  * virtual adapter, 127.0.0.1 for localhost) */
+ extern int32_t vmm_netns_own_v4( const char *name, uint8_t *out );
+@@ -884,6 +965,32 @@
+             return vmm_addrinfo_to_ws( params, unix_info, FALSE );
+     }
+ 
++    if (params->node && vmm_net_on())
++    {
++        /* net-v1 (lane patch 0001): an internet environment's names come from its broker (the Mac's resolver,
++         * the environment's policy applied); numeric names stay local */
++        struct in_addr a4;
++        struct in6_addr a6;
++
++        if (inet_pton( AF_INET, params->node, &a4 ) != 1 && inet_pton( AF_INET6, params->node, &a6 ) != 1)
++        {
++            uint8_t addrs[16 * 17];
++            struct addrinfo net_ai[16];
++            struct sockaddr_in6 net_sa[16];
++            char app[65];
++            int n = vmm_net_resolve( params->node, vmm_ws_app( app ), addrs, 16 );
++
++            if (n < 0) return WS_EAI_NONAME;
++            if (n > 0)
++            {
++                if (!(unix_info = vmm_net_addrinfo( params->node, service, hints ? &unix_hints : NULL, addrs, n,
++                                                    net_ai, net_sa )))
++                    return WS_EAI_NONAME;
++                return vmm_addrinfo_to_ws( params, unix_info, FALSE );
++            }
++        }
++    }
++
+     {
+         char egress_ip[16];
+         int egress = vmmate_egress_resolve( params->node, egress_ip, sizeof(egress_ip) );

@@ -1,0 +1,233 @@
+From: vmmate (Windows sees P and E cores)
+Subject: ntdll + kernelbase: hybrid cores (EfficiencyClass, per-cluster L2, CPU-set and EcoQoS hints as QoS classes)
+Merged at integ-1103a as patches-arm64ec/0033 (lane patch 0001 before the merge; the series follows K8's 0030-0032).
+
+docs/designs/pecores.md, crates/vmmate-nt/src/cpus.rs. Opt-in: VMMATE_NT_ON=pecores; without it every table and
+call behaves as before: ntdll answers ThreadSelectedCpuSets with STATUS_NOT_IMPLEMENTED (wow64:
+STATUS_INVALID_INFO_CLASS) before any argument check, and kernelbase's SetThreadSelectedCpuSets stays the stub
+that returns TRUE.
+(1) system.c, Apple create_logical_proc_info: on a hybrid host, one package, one core per logical processor
+(Windows numbering, fastest level first = NtGetCurrentProcessorNumber = CPUID APIC IDs), EfficiencyClass
+from the performance level (higher = faster), per-core L1I/L1D and one L2 per cluster with the level's sizes.
+SystemCpuSetInformation inherits the classes; SchedulingClass = EfficiencyClass (faster = preferred).
+(2) thread.c: the current thread's affinity (ThreadAffinityMask / ThreadGroupInformation), selected CPU sets
+(new ThreadSelectedCpuSets case) and EcoQoS (ThreadPowerThrottlingState) become a QoS class: only the fastest
+level -> USER_INTERACTIVE, only slower levels or EcoQoS -> UTILITY, anything else -> the class it had. Never a
+hard pin (macOS has none on arm64). Other threads' hints: accepted, no effect (open item).
+(3) kernelbase SetThreadSelectedCpuSets calls NtSetInformationThread(ThreadSelectedCpuSets); NOT_IMPLEMENTED or
+INVALID_INFO_CLASS (switch off) -> the old stub's TRUE. A count whose byte size overflows a ULONG goes down as
+length ~0u (no multiple of 4: STATUS_INFO_LENGTH_MISMATCH when on).
+(4) wow64 NtSetInformationThread passes ThreadSelectedCpuSets (the same ULONG array) through; off, ntdll's
+NOT_IMPLEMENTED becomes the INVALID_INFO_CLASS wow64 answered for an unknown class before.
+
+--- a/dlls/kernelbase/memory.c
++++ b/dlls/kernelbase/memory.c
+@@ -1567,9 +1567,22 @@
+  */
+ BOOL WINAPI SetThreadSelectedCpuSets(HANDLE thread, const ULONG *cpu_set_ids, ULONG count)
+ {
+-    FIXME( "thread %p, cpu_set_ids %p, count %lu stub.\n", thread, cpu_set_ids, count );
++    NTSTATUS status;
+ 
+-    return TRUE;
++    /* vmmate pecores: with VMMATE_NT_ON=pecores ntdll maps a P-only / E-only set on the current thread to a QoS
++     * class. Off, ntdll answers STATUS_NOT_IMPLEMENTED (wow64: STATUS_INVALID_INFO_CLASS) before looking at any
++     * argument, and this stays Wine's stub: TRUE, last error untouched. A count whose byte size overflows a ULONG
++     * goes down as a length that is no multiple of 4 (on: STATUS_INFO_LENGTH_MISMATCH). */
++    status = NtSetInformationThread( thread, ThreadSelectedCpuSets, cpu_set_ids,
++                                     count > ~0u / sizeof(*cpu_set_ids) ? ~0u
++                                                                             : count * sizeof(*cpu_set_ids) );
++    if (status == STATUS_NOT_IMPLEMENTED || status == STATUS_INVALID_INFO_CLASS)
++    {
++        FIXME( "thread %p, cpu_set_ids %p, count %lu stub.\n", thread, cpu_set_ids, count );
++        return TRUE;
++    }
++    TRACE( "thread %p, cpu_set_ids %p, count %lu -> %#lx.\n", thread, cpu_set_ids, count, status );
++    return set_ntstatus( status );
+ }
+ 
+ 
+--- a/dlls/ntdll/unix/system.c
++++ b/dlls/ntdll/unix/system.c
+@@ -81,6 +81,7 @@
+ #include "wine/asm.h"
+ #include "unix_private.h"
+ #include "wine/debug.h"
++#include "vmmate_nt.h"  /* pecores: vmm_cpu_topology */
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(ntdll);
+ WINE_DECLARE_DEBUG_CHANNEL(tzcache);
+@@ -1254,6 +1255,62 @@
+ }
+ 
+ #elif defined(__APPLE__)
++
++/* vmmate pecores (crates/vmmate-nt/src/cpus.rs, VMMATE_NT_ON=pecores): a hybrid host as Windows shows one. One
++ * package; one core per logical processor (Windows numbering, as NtGetCurrentProcessorNumber) with the
++ * EfficiencyClass of its performance level (higher = faster); per-core L1I/L1D and one L2 per cluster with the
++ * level's sizes (no L3: the SLC is not published). FALSE: not hybrid or off, Wine's tables below. */
++static BOOL vmm_create_hybrid_proc_info( unsigned int lcpu_no, NTSTATUS *status )
++{
++    struct vmm_cpu cpus[64];
++    CACHE_DESCRIPTOR cache;
++    ULONG_PTR all_cpus_mask = 0, mask;
++    LONGLONG line = 128;
++    size_t size = sizeof(line);
++    unsigned int n, i, j, ofs;
++
++    if (lcpu_no > 64 || vmm_cpu_topology( cpus, 64 ) < lcpu_no) return FALSE;
++    n = lcpu_no;
++    if (sysctlbyname( "hw.cachelinesize", &line, &size, NULL, 0 ) || line <= 0 || line > 0xffff) line = 128;
++    *status = STATUS_NO_MEMORY;
++    for (i = 0; i < n; i++) all_cpus_mask |= (ULONG_PTR)1 << i;
++    for (i = 0; i < n; i++)
++    {
++        mask = (ULONG_PTR)1 << i;
++        if (!logical_proc_info_add_by_id( RelationProcessorPackage, 0, mask )) return TRUE;
++        if (!logical_proc_info_add_by_id( RelationProcessorCore, i, mask )) return TRUE;
++        memset( &cache, 0, sizeof(cache) );
++        cache.Associativity = 8;
++        cache.LineSize = line;
++        cache.Level = 1;
++        cache.Type = CacheInstruction;
++        cache.Size = cpus[i].l1i;
++        if (cache.Size && !logical_proc_info_add_cache( mask, &cache )) return TRUE;
++        cache.Type = CacheData;
++        cache.Size = cpus[i].l1d;
++        if (cache.Size && !logical_proc_info_add_cache( mask, &cache )) return TRUE;
++        /* L2: every CPU of this cluster (added once: the same mask is found again) */
++        mask = 0;
++        for (j = 0; j < n; j++) if (cpus[j].cluster == cpus[i].cluster) mask |= (ULONG_PTR)1 << j;
++        cache.Level = 2;
++        cache.Type = CacheUnified;
++        cache.Associativity = 16;
++        cache.Size = cpus[i].l2;
++        if (cache.Size && !logical_proc_info_add_cache( mask, &cache )) return TRUE;
++    }
++    /* the efficiency classes (logical_proc_info_ex_add_by_id has no Apple source for them) */
++    for (ofs = 0; ofs < logical_proc_info_ex_size; )
++    {
++        SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *dataex = (void *)((char *)logical_proc_info_ex + ofs);
++        if (dataex->Relationship == RelationProcessorCore && dataex->Processor.Reserved[1] < n)
++            dataex->Processor.EfficiencyClass = cpus[dataex->Processor.Reserved[1]].efficiency_class;
++        ofs += dataex->Size;
++    }
++    if (!logical_proc_info_add_numa_node( all_cpus_mask, 0 )) return TRUE;
++    logical_proc_info_add_group( n, all_cpus_mask );
++    *status = STATUS_SUCCESS;
++    return TRUE;
++}
+ 
+ /* for 'data', max_len is the array count. for 'dataex', max_len is in bytes */
+ static NTSTATUS create_logical_proc_info(void)
+@@ -1265,8 +1322,10 @@
+     LONGLONG cache_size, cache_line_size, cache_sharing[10];
+     size_t size;
+     unsigned int p, i, j, k;
++    NTSTATUS vmm_status;
+ 
+     lcpu_no = peb->NumberOfProcessors;
++    if (vmm_create_hybrid_proc_info( lcpu_no, &vmm_status )) return vmm_status;
+ 
+     size = sizeof(pkgs_no);
+     if (sysctlbyname("hw.packages", &pkgs_no, &size, NULL, 0))
+@@ -1726,6 +1785,11 @@
+                 {
+                     info[j].CpuSet.CoreIndex = core_index;
+                     info[j].CpuSet.EfficiencyClass = proc_info->Processor.EfficiencyClass;
++#ifdef __APPLE__
++                    /* vmmate pecores: the faster cores are the preferred ones (Windows: higher SchedulingClass =
++                     * more preferred); 0 everywhere when the switch is off, as before */
++                    if (vmm_pe_on()) info[j].CpuSet.SchedulingClass = proc_info->Processor.EfficiencyClass;
++#endif
+                 }
+             ++core_index;
+         }
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -2816,17 +2816,21 @@
+ /* vmmate: lane patch (board-fix5). macOS cannot pin a thread: a thread's own affinity mask is remembered and
+  * NtGetCurrentProcessorNumber answers within it. Set through the pseudo handle or a real handle to the thread
+  * itself (ThreadAffinityMask, ThreadGroupInformation); the whole system's mask clears it. */
+-static void vmm_note_own_affinity( HANDLE handle, ULONG_PTR mask, ULONG_PTR system_mask )
++static BOOL vmm_is_current_thread( HANDLE handle )
+ {
+     THREAD_BASIC_INFORMATION tbi;
+ 
+-    if (handle != GetCurrentThread())
+-    {
+-        if (NtQueryInformationThread( handle, ThreadBasicInformation, &tbi, sizeof(tbi), NULL ) ||
+-            tbi.ClientId.UniqueThread != NtCurrentTeb()->ClientId.UniqueThread)
+-            return;
+-    }
++    if (handle == GetCurrentThread()) return TRUE;
++    return !NtQueryInformationThread( handle, ThreadBasicInformation, &tbi, sizeof(tbi), NULL ) &&
++           tbi.ClientId.UniqueThread == NtCurrentTeb()->ClientId.UniqueThread;
++}
++
++static void vmm_note_own_affinity( HANDLE handle, ULONG_PTR mask, ULONG_PTR system_mask )
++{
++    if (!vmm_is_current_thread( handle )) return;
+     ntdll_get_thread_data()->affinity = mask == system_mask ? 0 : mask;
++    /* vmmate pecores: a mask of only P (or only E) cores becomes a QoS class (no-op unless VMMATE_NT_ON=pecores) */
++    vmm_pe_thread_affinity( mask );
+ }
+ 
+ 
+@@ -3025,11 +3029,33 @@
+         return STATUS_SUCCESS;
+ 
+     case ThreadPowerThrottlingState:
++    {
++        const THREAD_POWER_THROTTLING_STATE *state = data;
++
+         if (length != sizeof(THREAD_POWER_THROTTLING_STATE)) return STATUS_INFO_LENGTH_MISMATCH;
+         if (!data) return STATUS_ACCESS_VIOLATION;
+-        FIXME( "ThreadPowerThrottling stub!\n" );
++        /* vmmate pecores: EcoQoS (EXECUTION_SPEED throttled) on the current thread -> QOS_CLASS_UTILITY */
++        if (vmm_pe_on() && vmm_is_current_thread( handle ))
++            vmm_pe_thread_throttle( state->ControlMask, state->StateMask );
++        else
++            FIXME( "ThreadPowerThrottling stub!\n" );
+         return STATUS_SUCCESS;
++    }
+ 
++    case ThreadSelectedCpuSets:
++        /* vmmate pecores: CPU sets are a soft preference on Windows too; on the current thread a set of only P (or
++         * only E) cores becomes a QoS class. Other threads: accepted, no effect (as kernelbase's stub did). Off:
++         * STATUS_NOT_IMPLEMENTED before any argument check, byte for byte the default case below. */
++        if (!vmm_pe_on())  /* off: as before, Wine has no such class (kernelbase's stub answers TRUE) */
++        {
++            FIXME( "info class %d not supported yet\n", class );
++            return STATUS_NOT_IMPLEMENTED;
++        }
++        if (length % sizeof(ULONG)) return STATUS_INFO_LENGTH_MISMATCH;
++        if (length && !data) return STATUS_ACCESS_VIOLATION;
++        if (!vmm_is_current_thread( handle )) return STATUS_SUCCESS;
++        return vmm_pe_thread_cpu_sets( data, length / sizeof(ULONG) );
++
+     case ThreadIdealProcessor:
+     {
+         const ULONG *number = data;
+--- a/dlls/wow64/process.c
++++ b/dlls/wow64/process.c
+@@ -1110,6 +1110,19 @@
+         }
+         else return STATUS_INVALID_PARAMETER;
+ 
++    case ThreadSelectedCpuSets:   /* ULONG[] */
++    {
++        /* vmmate pecores: the same ULONG array on both sides. Off, ntdll answers STATUS_NOT_IMPLEMENTED and this
++         * stays the old wow64 answer for a class it did not know (kernelbase's stub takes either as TRUE). */
++        NTSTATUS status = NtSetInformationThread( handle, class, ptr, len );
++        if (status == STATUS_NOT_IMPLEMENTED)
++        {
++            FIXME( "unsupported class %u\n", class );
++            return STATUS_INVALID_INFO_CLASS;
++        }
++        return status;
++    }
++
+     case ThreadNameInformation:   /* THREAD_NAME_INFORMATION */
+     case ThreadWineNativeThreadName:
+         if (len == sizeof(THREAD_NAME_INFORMATION32))

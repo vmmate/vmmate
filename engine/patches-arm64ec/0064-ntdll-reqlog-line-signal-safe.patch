@@ -1,0 +1,53 @@
+From: vmmate
+Subject: ntdll: the request log's line without snprintf (safe in SIGUSR1's suspend handler)
+engine/patches-arm64ec 0064.
+
+Crash fix, glue only (CLAUDE.md: crash/regression fixes on main a Rust module cannot cover in time; the formatting is
+Rust, crates/vmmate-nt src/reqlog.rs). Since patches-arm64ec/0040, server_call_unlocked writes the census request
+log (<prefix>/.vmmate-reqlog), also for the select that server_select sends from SIGUSR1's suspend handler
+(susp_run -> susp_op_wait_syscall -> wait_suspend_no_kapc -> server_select). reqlog_write formatted with snprintf,
+which takes libc's locale os_unfair_lock: a suspend that interrupted another snprintf on the same thread (+syscall's
+trace_syscall -> wine_dbg_log, or reqlog_write itself after an earlier request) re-entered the lock and macOS aborted
+the process ("recursively lock an os_unfair_lock", EXC_CRASH from abort). The engine probe kapcstress, which runs with
++syscall and the request log, lost its child that way on every face (16 Nov: r58 and r59 alike, 19 of 19 host crash
+reports with this stack; 12 of 12 faces pass with the request log off).
+
+reqlog_write now formats with vmm_reqlog_line (core::fmt into the caller's buffer: no lock, no allocation); the text
+is byte for byte snprintf's (reqlog::tests::same_text_as_snprintf). Only census runs open the request log; without
+<prefix>/.vmmate-reqlog nothing changes. No switch: the old code is the crash.
+LGPL-2.1-or-later, like the file it changes. Rust successor: vmmate-server's client transport (0040's destination)
+owns the request log.
+Applies on top of patches-arm64ec/0063.
+
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -2405,16 +2405,22 @@
+ 
+ static void reqlog_write( unsigned int code, const struct __server_request_info *req, unsigned int ret )
+ {
+-    char line[96];
+-    int n;
++    /* VMMate KAPC-T75: formatted by vmm_reqlog_line (no libc): server_select logs from SIGUSR1's suspend
++     * handler too, and snprintf's locale lock on top of an interrupted snprintf aborted the process */
++    uint8_t line[96];
++    unsigned int msg[4] = { 0 };
++    size_t n;
+     if (code == REQ_get_message && !ret)
+-        n = snprintf( line, sizeof(line), "%04x %u M %x %x\n", (unsigned int)GetCurrentThreadId(), code,
+-                      req->u.reply.get_message_reply.msg, req->u.reply.get_message_reply.win );
++    {
++        msg[0] = req->u.reply.get_message_reply.msg;
++        msg[1] = req->u.reply.get_message_reply.win;
++        n = vmm_reqlog_line( line, sizeof(line), VMM_REQLOG_MESSAGE, (unsigned int)GetCurrentThreadId(), code, ret, msg );
++    }
+     else if (code == REQ_set_window_pos || code == REQ_set_window_info)  /* patch 0054: the request too */
+-        n = snprintf( line, sizeof(line), "%04x %u %x S %x %x %x %x\n", (unsigned int)GetCurrentThreadId(), code, ret,
+-                      reqlog_pre[0], reqlog_pre[1], reqlog_pre[2], reqlog_pre[3] );
++        n = vmm_reqlog_line( line, sizeof(line), VMM_REQLOG_WINDOW, (unsigned int)GetCurrentThreadId(), code, ret,
++                             reqlog_pre );
+     else
+-        n = snprintf( line, sizeof(line), "%04x %u %x\n", (unsigned int)GetCurrentThreadId(), code, ret );
++        n = vmm_reqlog_line( line, sizeof(line), VMM_REQLOG_PLAIN, (unsigned int)GetCurrentThreadId(), code, ret, NULL );
+     write( reqlog_fd, line, n );
+ }
+ 

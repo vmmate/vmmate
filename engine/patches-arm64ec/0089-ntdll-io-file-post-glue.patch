@@ -1,0 +1,33 @@
+From: vmmate
+Subject: ntdll: overlapped plain-file completion packets queued in the process (U4, VMMATE_NT_OFF=io_post)
+
+An overlapped read or write of a plain file that Wine serves synchronously sends add_fd_completion so the
+server queues its packet: one request per completion. add_completion (async TRUE only, after the IOSB was
+written) now asks vmmate-nt's vmm_io_file_post first: when the handle is bound to a local K3 port whose
+feed has a live, empty ring (io/bind.rs, io/post.rs, sync/iocp.rs local_ok) the packet is queued on the
+port in the process and the request is skipped; otherwise (returns 0) the request goes as before, behind
+the feed's packets. async FALSE keeps the request (the server applies the skip-on-success flag).
+NtDuplicateObject within this process copies the handle's binding record to the duplicate
+(vmm_io_bind_dup, beside vmm_dir_dup). All decisions are Rust's; this patch only routes the calls.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -7062,6 +7062,8 @@
+ 
+ static void add_completion( HANDLE handle, ULONG_PTR value, NTSTATUS status, ULONG info, BOOL async )
+ {
++    /* VMMate U4 (crates/vmmate-nt io/post.rs): the packet on a bound local port, after the IOSB */
++    if (async && vmm_io_file_post( HandleToULong( handle ), value, status, info )) return;
+     SERVER_START_REQ( add_fd_completion )
+     {
+         req->handle      = wine_server_obj_handle( handle );
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -4694,6 +4694,7 @@
+     {
+         vmm_nt_fd_share( wine_server_obj_handle( source ), wine_server_obj_handle( *dest ));
+         vmm_dir_dup( source, *dest );  /* VMMate: patch 0070 */
++        vmm_io_bind_dup( HandleToULong( source ), HandleToULong( *dest ));  /* VMMate U4 (io/bind.rs) */
+     }
+ 
+     server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );

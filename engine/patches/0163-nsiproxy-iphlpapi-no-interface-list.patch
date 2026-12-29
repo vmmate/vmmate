@@ -1,0 +1,59 @@
+vmmate engine lane patch 0002 (cinebench lane, 2026-10-21): nsiproxy, iphlpapi: no host interface list means no
+adapters, not a leaked lock and a crash.
+
+Inside a vmmate environment's sandbox `if_nameindex()` fails with EPERM. In environments on Wine's services
+(`wine`, `lean`, and `rust` when the controller finds no vmmate-svchost build), the NSI interface table lives in
+winedevice.exe's nsiproxy.sys, and two bugs followed:
+- nsiproxy: update_if_table() dereferenced the NULL result while holding if_list_lock. That was the first
+  enumeration winedevice does at start. ntdll turned the fault into a failed unix call, but the mutex stayed
+  locked by that thread, so every later NSI interface call (GetAdaptersAddresses, GetIfTable2, ...) from any
+  process blocked forever. Cinebench 2026 x64 hung at start on two threads in DeviceIoControl
+  (IOCTL_NSIPROXY_WINE_ENUMERATE_ALL), and `ipconfig /all` never returned.
+  Now a failed if_nameindex() leaves the table as it is (warn+nsi logs errno).
+- iphlpapi: adapters_addresses_alloc() assumed at least one interface. With none it walked a zero-sized
+  allocation as an adapter list (ipconfig: page fault in address_lists_iterate). It now returns ERROR_NO_DATA,
+  as Windows does with no adapters.
+`ipconfig /all` in a `lean` environment: before, blocked until stopped (60 s, twice); now it returns in 0.5 s,
+twice. LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/iphlpapi/iphlpapi_main.c
++++ b/dlls/iphlpapi/iphlpapi_main.c
+@@ -1261,6 +1261,13 @@
+                                   (void **)&rw, sizeof(*rw), (void **)&dyn, sizeof(*dyn),
+                                   (void **)&stat, sizeof(*stat), count, 0 );
+     if (err) return err;
++    /* vmmate: no interface at all (nsiproxy cannot read the host's list inside the sandbox):
++     * no adapters, as Windows reports it; the code below assumes at least one entry */
++    if (!*count)
++    {
++        NsiFreeTable( luids, rw, dyn, stat );
++        return ERROR_NO_DATA;
++    }
+ 
+     needed = *count * (sizeof(*aa) + ((CHARS_IN_GUID + 1) & ~1) + sizeof(stat->descr.String));
+     needed += *count * sizeof(rw->alias.String); /* GAA_FLAG_SKIP_FRIENDLY_NAME is ignored */
+--- a/dlls/nsiproxy.sys/ndis.c
++++ b/dlls/nsiproxy.sys/ndis.c
+@@ -24,6 +24,7 @@
+ 
+ #include "config.h"
+ 
++#include <errno.h>
+ #include <stdarg.h>
+ #include <sys/types.h>
+ #include <sys/socket.h>
+@@ -311,6 +312,14 @@
+ {
+     struct if_nameindex *indices = if_nameindex(), *entry;
+     unsigned int append_count = 0;
++
++    /* vmmate: if_nameindex() fails (NULL) where the sandbox denies the interface list; the
++     * callers hold if_list_lock, so a fault here would leave it locked for good. */
++    if (!indices)
++    {
++        WARN( "if_nameindex failed, errno %d.\n", errno );
++        return 0;
++    }
+ 
+     for (entry = indices; entry->if_index; entry++)
+     {

@@ -1,0 +1,79 @@
+app-v7 lane patch 0007 (merged as 0208 at integ-1030a): combase asks RpcSs for a local server's class
+object every 10 ms (for up to 30 s, as before) instead of once a second. When CoGetClassObject has to start
+the server (LocalServer32), the client waited a whole second before asking again, though the server
+registers within milliseconds: a 1 s floor on every out-of-process activation that starts its server
+(vmmate's on-demand ShellWindows server, explorer.exe /shellwindows). A server process that exits within
+its first second still ends the wait (E_NOINTERFACE), as before.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/combase/rpc.c
++++ b/dlls/combase/rpc.c
+@@ -635,6 +635,8 @@
+ HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
+ {
+     PMInterfacePointer objref = NULL;
++    HANDLE server = 0;
++    DWORD launch_ticks = 0;
+     IServiceProvider *local_server;
+     IStream *stream = NULL;
+     ULARGE_INTEGER newpos;
+@@ -642,39 +644,50 @@
+     int tries = 0;
+     ULONG length;
+     HRESULT hr;
+-    static const int MAXTRIES = 30; /* 30 seconds */
++    /* vmmate (engine patch): ask RpcSs every POLL_MS for 30 seconds, not once a second: a server
++     * started here registers its class within milliseconds, and the 1 s wait was a floor on every
++     * out-of-process COM activation that had to start its server. As before, a server process
++     * that exits within its first second ends the wait. */
++    static const DWORD POLL_MS = 10;
++    static const int MAXTRIES = 30 * 1000 / 10; /* 30 seconds */
+ 
+     TRACE("clsid %s, riid %s\n", debugstr_guid(rclsid), debugstr_guid(riid));
+ 
+     while (tries++ < MAXTRIES)
+     {
+         DWORD index, start_ticks;
+-        HANDLE process = 0;
+ 
+         if (SUCCEEDED(hr = rpcss_get_class_object(rclsid, &objref)))
+             break;
+ 
+         if (tries == 1)
+         {
+-            if ((hr = create_local_service(rclsid)) && (hr = create_server(rclsid, &process)) &&
+-                (hr = create_surrogate_server(rclsid, &process)) )
++            if ((hr = create_local_service(rclsid)) && (hr = create_server(rclsid, &server)) &&
++                (hr = create_surrogate_server(rclsid, &server)) )
+                 return hr;
++            launch_ticks = GetTickCount();
+         }
+ 
+-        /* Wait for one second, even if messages arrive. */
++        /* Wait for POLL_MS, even if messages arrive. */
+         start_ticks = GetTickCount();
+         do
+         {
+-            if (SUCCEEDED(CoWaitForMultipleHandles(0, 1000, (process != 0), &process, &index)) && process && !index)
++            if (SUCCEEDED(CoWaitForMultipleHandles(0, POLL_MS, (server != 0), &server, &index)) && server && !index)
+             {
+                 WARN("Server for %s failed to start.\n", debugstr_guid(rclsid));
+-                CloseHandle(process);
++                CloseHandle(server);
+                 return E_NOINTERFACE;
+             }
+-        } while (GetTickCount() - start_ticks < 1000);
++        } while (GetTickCount() - start_ticks < POLL_MS);
+ 
+-        if (process) CloseHandle(process);
++        if (server && GetTickCount() - launch_ticks >= 1000)
++        {
++            CloseHandle(server);
++            server = 0;
++        }
+     }
++
++    if (server) CloseHandle(server);
+ 
+     if (!objref || tries >= MAXTRIES)
+         return E_NOINTERFACE;

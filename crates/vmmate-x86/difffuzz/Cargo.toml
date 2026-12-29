@@ -1,0 +1,29 @@
+# The decoder differential fuzz (../tests/decoder_diff.rs) on its own: it compiles
+# ../src/decode.rs directly, without the rest of vmmate-x86 (whose JIT needs macOS), so it
+# builds and runs on any host, Linux CI included:
+#   cargo test --release --manifest-path crates/vmmate-x86/difffuzz/Cargo.toml -- --nocapture
+# Not a workspace member (its own [workspace] below); the same test also runs inside the
+# workspace as `cargo test -p vmmate-x86 --test decoder_diff`.
+[package]
+name = "vmmate-x86-difffuzz"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+autotests = false
+autobins = false
+autoexamples = false
+autobenches = false
+
+[workspace]
+
+[dev-dependencies]
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
+
+[[test]]
+name = "decoder_diff"
+path = "../tests/decoder_diff.rs"
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true

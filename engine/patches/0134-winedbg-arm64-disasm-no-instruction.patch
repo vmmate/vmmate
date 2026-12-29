@@ -1,0 +1,25 @@
+vmmate engine patch 0134 (wow-apc32 lane patch 0004 before the merge): programs/winedbg/be_arm64.c disassembles bytes that are no ARM64 instruction
+as "(bad)" instead of dereferencing the NULL instruction capstone returns for them. winedbg --auto (native ARM64)
+showing an x64 process's crash (an ARM64EC process) printed the faulting x64 instruction through this path and
+crashed ("winedbg: Internal crash"), so it never detached: the debuggee was killed with STATUS_DEBUGGER_INACTIVE
+(kernel32:debugger x86_64 "exit code = c0000354") instead of ending with its own exception code. winedbg still
+shows such a process with its ARM64 backend.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/programs/winedbg/be_arm64.c
++++ b/programs/winedbg/be_arm64.c
+@@ -251,6 +251,14 @@
+         }
+         cs_option( handle, CS_OPT_DETAIL, CS_OPT_ON );
+         count = cs_disasm( handle, buffer, len, addr->Offset, 0, &insn );
++        /* vmmate: patch 0134: no instruction (bytes that are no ARM64 code, such as an x64 process's
++         * code under ARM64EC, or a short read): insn is NULL */
++        if (!count)
++        {
++            dbg_printf( "(bad)" );
++            addr->Offset += 4;
++            return;
++        }
+         dbg_printf( "%s %s", insn[0].mnemonic, insn[0].op_str );
+         if (insn[0].id == ARM64_INS_B || insn[0].id == ARM64_INS_BL)
+         {

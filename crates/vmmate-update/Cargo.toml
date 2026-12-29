@@ -1,0 +1,29 @@
+[package]
+name = "vmmate-update"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's app updater: a signed update feed (P-256 ECDSA, key compiled in), download with size and sha256 from the feed, a strict zip extractor, the Developer ID / notarization / hardened-runtime check, and an atomic swap of vmmate.app with rollback (docs/designs/updater.md)"
+publish = false
+
+# No crypto or HTTP crates: signatures and code signing are checked by Apple's Security
+# framework, hashes by CommonCrypto, inflate by libcompression, CRC-32 by libz, transfers by
+# /usr/bin/curl (as the controller's fetch.rs). Everything here is base macOS.
+[features]
+# Honour VMMATE_UPDATE_FEED (a local, still signed test feed, loopback HTTP allowed) in a release
+# build. Debug builds always do; the shipped app is built without it.
+test-feed = []
+
+[dependencies]
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.145"
+libc = "=0.2.177"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "App updater: Apple Security framework ECDSA verify (src/crypto.rs:1-12), own strict zip reader; no Wine references."

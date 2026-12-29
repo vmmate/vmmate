@@ -1,0 +1,83 @@
+VMMate engine patch: DeriveAppContainerSidFromAppContainerName exists and fails.
+Licence: LGPL-2.1-or-later, as Wine.
+Chrome 157 binds this function late and calls it about three minutes after its start, when it launches a helper in an
+app container. Without the export the late binding raises 0xc06d007f in the browser process and Chrome closes. The
+function answers E_NOTIMPL, as CreateAppContainerProfile here: Chrome then gives up that one helper. A real SID would
+be worse today: Chrome goes on to kernelbase AppContainerRegisterSid, which is missing too, and stops on that.
+
+diff -urN a/dlls/userenv/tests/userenv.c b/dlls/userenv/tests/userenv.c
+--- a/dlls/userenv/tests/userenv.c	2026-12-26 01:13:03
++++ b/dlls/userenv/tests/userenv.c	2026-12-26 01:13:03
+@@ -457,6 +457,36 @@
+     CloseHandle( token );
+ }
+ 
++static void test_DeriveAppContainerSidFromAppContainerName(void)
++{
++    HRESULT (WINAPI *pDerive)(PCWSTR, PSID *);
++    PSID sid;
++    HRESULT hr;
++
++    pDerive = (void *)GetProcAddress(GetModuleHandleA("userenv.dll"), "DeriveAppContainerSidFromAppContainerName");
++    if (!pDerive && strcmp(winetest_platform, "wine"))
++    {
++        win_skip("DeriveAppContainerSidFromAppContainerName is not available.\n");
++        return;
++    }
++    ok(!!pDerive, "DeriveAppContainerSidFromAppContainerName is missing.\n");
++    if (!pDerive) return;
++
++    sid = (PSID)0xdeadbeef;
++    hr = pDerive(NULL, &sid);
++    ok(hr == E_INVALIDARG, "got %#lx.\n", hr);
++
++    sid = (PSID)0xdeadbeef;
++    hr = pDerive(L"winetest.container", &sid);
++    todo_wine ok(hr == S_OK, "got %#lx.\n", hr);
++    if (hr == S_OK)
++    {
++        ok(IsValidSid(sid), "invalid SID.\n");
++        FreeSid(sid);
++    }
++    else ok(!sid, "got %p.\n", sid);
++}
++
+ START_TEST(userenv)
+ {
+     pIsWow64Process = (void*)GetProcAddress(GetModuleHandleA("kernel32.dll"), "IsWow64Process");
+@@ -464,4 +494,5 @@
+     test_create_env();
+     test_get_profiles_dir();
+     test_get_user_profile_dir();
++    test_DeriveAppContainerSidFromAppContainerName();
+ }
+diff -urN a/dlls/userenv/userenv.spec b/dlls/userenv/userenv.spec
+--- a/dlls/userenv/userenv.spec	2026-12-26 01:13:03
++++ b/dlls/userenv/userenv.spec	2026-12-26 01:13:03
+@@ -2,6 +2,7 @@
+ 
+ @ stdcall CreateAppContainerProfile(wstr wstr wstr ptr long ptr)
+ @ stdcall CreateEnvironmentBlock(ptr ptr long)
++@ stdcall DeriveAppContainerSidFromAppContainerName(wstr ptr)
+ @ stdcall DestroyEnvironmentBlock(ptr)
+ @ stdcall EnterCriticalPolicySection(long)
+ @ stdcall ExpandEnvironmentStringsForUserA(ptr str ptr long)
+diff -urN a/dlls/userenv/userenv_main.c b/dlls/userenv/userenv_main.c
+--- a/dlls/userenv/userenv_main.c	2026-12-26 01:13:03
++++ b/dlls/userenv/userenv_main.c	2026-12-26 01:13:03
+@@ -697,3 +697,15 @@
+ 
+     return E_NOTIMPL;
+ }
++
++/* Fails as CreateAppContainerProfile does: with a SID a caller goes on to use an app container. */
++HRESULT WINAPI DeriveAppContainerSidFromAppContainerName(PCWSTR container_name, PSID *container_sid)
++{
++    FIXME("(%s, %p): stub\n", debugstr_w(container_name), container_sid);
++
++    if (!container_sid) return E_INVALIDARG;
++    *container_sid = NULL;
++    if (!container_name) return E_INVALIDARG;
++
++    return E_NOTIMPL;
++}

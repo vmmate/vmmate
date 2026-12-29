@@ -1,0 +1,60 @@
+[package]
+name = "vmmate-media"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "VMMate's Media Foundation codec layer (our own): H.264 on VideoToolbox, MFT semantics, Windows class registrations"
+publish = false
+
+# Sources (docs/designs/mfplat-rust.md §5.1, §7.7): ITU-T H.264, Microsoft's
+# Media Foundation documentation and Apple's SDK headers. Wine's tests check the behaviour.
+# Don't copy code from winegstreamer, msmpeg2vdec or any LGPL/GPL decoder into this crate.
+
+build = "build.rs"
+
+[lib]
+name = "vmmate_media"
+# rlib here; engine/media/build.sh builds the other two with `cargo rustc --crate-type`: a
+# cdylib for the native side (libvmmate_media.dylib, dlopened by the LGPL glue, never linked) and a cdylib,
+# vmmate_media.dll, for the PE targets (one crate type per build keeps fat LTO, which i686
+# needs to drop std's unwinding references under panic=abort).
+crate-type = ["rlib"]
+
+[dependencies]
+# Vorbis (WebM/Matroska audio, crate::vorbis): pure Rust, MIT OR Apache-2.0 (as vmmate-mci); no Ogg
+# container code (the Matroska demuxer hands it packets).
+lewton = { version = "=0.10.2", default-features = false }
+vmmate-vorbishdr = { path = "../vmmate-vorbishdr" }
+
+[target.'cfg(windows)'.dependencies]
+windows-core = "=0.62.2"
+windows = { version = "=0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_Media_DirectShow",
+  "Win32_Media_DxMediaObjects",
+  "Win32_Media_MediaFoundation",
+  "Win32_Media_WindowsMediaFormat",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_IO",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Registry",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+  "Win32_System_Variant",
+] }
+
+[dev-dependencies]
+vmmate-gpulock = { path = "../vmmate-gpulock" }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "RFC 6386 VP8 tables (src/vp8dec/tables.rs; IETF Trust / Google libvpx code components, BSD-3-Clause); lewton 0.10.2 (MIT OR Apache-2.0, vendored third_party/lewton-0.10.2); FFmpeg and libvpx only as test oracles and clip generators (tests/data/make-codec-clips.sh)"
+evidence = "Sources: Cargo.toml:10-13; native side libvmmate_media.dylib is dlopened by LGPL vmmmedia.so/winedmo.so (engine/notices.tsv:74, engine/media/build.sh:26-30). PE side mirrors Wine-private struct winedmo_stream from include/wine/winedmo.h (src/com/wmdemux.rs:46) and serves winegstreamer's private CLSID_WG_* CLSIDs (winegstreamer_classes.idl) and export winegstreamer_create_wm_sync_reader (src/com/dshow.rs:58-61, src/com/mod.rs:464-473), all across run-time DLL boundaries."

@@ -1,0 +1,201 @@
+engine patch 0217 (was WX-4c lane patch 0001; vmmate-gdi phase 2, the DC table; crates/vmmate-gdi src/objtab.rs; applies on top of
+engine/patches/0216): with VMMATE_GDI_DC=1, vmm_gdi_init (which now loads libvmmate_gdi.dylib for
+VMMATE_GDI=1 or VMMATE_GDI_DC=1; the primitives still need VMMATE_GDI=1) hands vmmate_gdi_objtab_v1 the DC
+layout (sizeof(DC), offsetof refcount/thread/attr, offsetof(DC_ATTR, disabled)); only when the library
+accepts it are the five hooks of struct vmm_objtab set: alloc_dc_ptr takes its DC from the library's
+type-stable pool (calloc when the pool declines), free_dc_state gives pool DCs back (free() otherwise),
+alloc_gdi_handle / free_gdi_handle tell the library's shadow table (under gdi_lock, after the entry is set /
+before the object is freed), and get_dc_ptr asks the library's lock-free lookup first; NULL from it (any
+error, a busy or disabled DC, a DC it does not track) runs Wine's get_dc_ptr unchanged. Saved DCs (SaveDC)
+stay calloc'd. Without VMMATE_GDI_DC=1 every hook is NULL and Wine's code runs as before. LGPL-2.1-or-later.
+
+--- a/dlls/win32u/dc.c
++++ b/dlls/win32u/dc.c
+@@ -56,6 +56,23 @@
+ 
+ static BOOL DC_DeleteObject( HGDIOBJ handle );
+ 
++/* VMMate: vmmate-gdi's DC table (crates/vmmate-gdi objtab.rs), set by vmm_gdi_init
++ * only with VMMATE_GDI_DC=1; all NULL otherwise (Wine's code unchanged). */
++struct vmm_objtab_funcs vmm_objtab;
++
++static DC *vmm_dc_calloc(void)
++{
++    DC *dc;
++    if (vmm_objtab.dc_alloc && (dc = vmm_objtab.dc_alloc())) return dc;
++    return calloc( 1, sizeof(DC) );
++}
++
++static void vmm_dc_free( DC *dc )
++{
++    if (vmm_objtab.dc_free && vmm_objtab.dc_free( dc )) return;
++    free( dc );
++}
++
+ static const struct gdi_obj_funcs dc_funcs =
+ {
+     NULL,             /* pGetObjectW */
+@@ -205,10 +222,10 @@
+ {
+     DC *dc;
+ 
+-    if (!(dc = calloc( 1, sizeof(*dc) ))) return NULL;
++    if (!(dc = vmm_dc_calloc())) return NULL;
+     if (!(dc->attr = alloc_dc_attr()))
+     {
+-        free( dc );
++        vmm_dc_free( dc );
+         return NULL;
+     }
+ 
+@@ -226,7 +243,7 @@
+     if (!(dc->hSelf = alloc_gdi_handle( &dc->obj, magic, &dc_funcs )))
+     {
+         free_dc_attr( dc->attr );
+-        free( dc );
++        vmm_dc_free( dc );
+         return NULL;
+     }
+     dc->nulldrv.hdc = dc->hSelf;
+@@ -255,7 +272,7 @@
+     if (dc->region) NtGdiDeleteObjectApp( dc->region );
+     if (dc->path) free_gdi_path( dc->path );
+     free_dc_attr( dc->attr );
+-    free( dc );
++    vmm_dc_free( dc );
+ }
+ 
+ 
+@@ -288,8 +305,13 @@
+  */
+ DC *get_dc_ptr( HDC hdc )
+ {
+-    DC *dc = get_dc_obj( hdc );
+-    if (!dc) return NULL;
++    DC *dc;
++
++    /* VMMate: vmmate-gdi's lock-free lookup; NULL means "ask Wine" (any error, a busy or
++     * disabled DC, a DC it does not track), and Wine's path below then decides */
++    if (vmm_objtab.get_dc && (dc = vmm_objtab.get_dc( HandleToULong( hdc ), GetCurrentThreadId() )))
++        return dc;
++    if (!(dc = get_dc_obj( hdc ))) return NULL;
+     if (dc->attr->disabled)
+     {
+         GDI_ReleaseObj( hdc );
+--- a/dlls/win32u/dibdrv/dc.c
++++ b/dlls/win32u/dibdrv/dc.c
+@@ -1098,6 +1098,45 @@
+  * missing library, a missing entry point, a table layout mismatch (size or slot offsets) or a
+  * failed mprotect leaves Wine's dibdrv unchanged. The tables live in __DATA_CONST,__vmm_gdi
+  * (VMM_GDI_TABLE): read-only after dyld's fixups, writable only around the install. */
++/* VMMate: vmmate-gdi's DC table (crates/vmmate-gdi objtab.rs), VMMATE_GDI_DC=1 only.
++ * The library gets the DC layout it reads (refcount, owner thread, attr->disabled) and refuses a
++ * mismatch; only when it accepts are the hooks set, before the first DC exists (gdi_init). Its
++ * get_dc is a lock-free get_dc_ptr for DCs allocated from its own type-stable pool; anything
++ * else, and every error, takes Wine's path. */
++struct vmm_objtab_layout
++{
++    unsigned int size, max_handles, dc_size, refcount_off, thread_off, attr_off, disabled_off;
++};
++
++static void vmm_objtab_init( void *lib )
++{
++    static const struct vmm_objtab_layout layout =
++    {
++        sizeof(struct vmm_objtab_layout), GDI_MAX_HANDLE_COUNT, sizeof(DC), offsetof(DC, refcount),
++        offsetof(DC, thread), offsetof(DC, attr), offsetof(DC_ATTR, disabled)
++    };
++    int (*init)( const struct vmm_objtab_layout *layout );
++    struct vmm_objtab_funcs funcs;
++    int ret;
++
++    if (!(init = dlsym( lib, "vmmate_gdi_objtab_v1" )) ||
++        !(funcs.get_dc = dlsym( lib, "vmmate_gdi_get_dc" )) ||
++        !(funcs.handle_set = dlsym( lib, "vmmate_gdi_handle_set" )) ||
++        !(funcs.handle_clear = dlsym( lib, "vmmate_gdi_handle_clear" )) ||
++        !(funcs.dc_alloc = dlsym( lib, "vmmate_gdi_dc_alloc" )) ||
++        !(funcs.dc_free = dlsym( lib, "vmmate_gdi_dc_free" )))
++    {
++        ERR( "VMMATE_GDI_DC=1 but the DC table entry points are missing\n" );
++        return;
++    }
++    if ((ret = init( &layout )) < 0)
++    {
++        ERR( "vmmate-gdi refused the DC layout (%d): Wine's DC table only\n", ret );
++        return;
++    }
++    vmm_objtab = funcs;
++}
++
+ void vmm_gdi_init(void)
+ {
+     static primitive_funcs *const tables[] =
+@@ -1119,7 +1158,8 @@
+     };
+     int (*install)( primitive_funcs *const *tables, unsigned int count, unsigned int size,
+                     const unsigned int *offsets, unsigned int noffsets );
+-    const char *env = getenv( "VMMATE_GDI" );
++    const char *env = getenv( "VMMATE_GDI" ), *env_dc = getenv( "VMMATE_GDI_DC" );
++    BOOL prims = env && !strcmp( env, "1" ), dctab = env_dc && !strcmp( env_dc, "1" );
+     char path[4096], *slash;
+     uintptr_t lo = UINTPTR_MAX, hi = 0, page = (uintptr_t)getpagesize();
+     Dl_info info;
+@@ -1127,7 +1167,7 @@
+     unsigned int i;
+     int ret;
+ 
+-    if (!env || strcmp( env, "1" )) return;
++    if (!prims && !dctab) return;
+     if (!dladdr( (void *)vmm_gdi_init, &info ) || !info.dli_fname) return;
+     if (snprintf( path, sizeof(path), "%s", info.dli_fname ) >= (int)sizeof(path)) return;
+     if (!(slash = strrchr( path, '/' ))) return;
+@@ -1137,6 +1177,8 @@
+         ERR( "VMMATE_GDI=1 but %s\n", dlerror() );
+         return;
+     }
++    if (dctab) vmm_objtab_init( lib );
++    if (!prims) return;
+     if (!(install = dlsym( lib, "vmmate_gdi_install_v2" )))
+     {
+         ERR( "VMMATE_GDI=1 but no vmmate_gdi_install_v2 in %s\n", path );
+--- a/dlls/win32u/gdiobj.c
++++ b/dlls/win32u/gdiobj.c
+@@ -744,6 +744,9 @@
+     entry->Type    = entry->ExtType & 0x1f;
+     if (++entry->Generation == 0x80) entry->Generation = 1;
+     ret = entry_to_handle( entry );
++    /* VMMate: vmmate-gdi's DC table follows the shared table (under gdi_lock, published last) */
++    if (vmm_objtab.handle_set)
++        vmm_objtab.handle_set( entry - gdi_shared->Handles, entry->Unique, entry->ExtType, obj );
+     pthread_mutex_unlock( &gdi_lock );
+     TRACE( "allocated %s %p %u/%u\n", gdi_obj_type(type), ret,
+            InterlockedIncrement( &debug_count ), GDI_MAX_HANDLE_COUNT );
+@@ -767,6 +770,8 @@
+         TRACE( "freed %s %p %u/%u\n", gdi_obj_type( entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT ),
+                handle, InterlockedDecrement( &debug_count ) + 1, GDI_MAX_HANDLE_COUNT );
+         object = entry_obj( entry );
++        /* VMMate: forgotten by vmmate-gdi's DC table before the object can be freed */
++        if (vmm_objtab.handle_clear) vmm_objtab.handle_clear( entry - gdi_shared->Handles );
+         entry->Type = 0;
+         entry->Object = (UINT_PTR)next_free;
+         next_free = entry;
+--- a/dlls/win32u/ntgdi_private.h
++++ b/dlls/win32u/ntgdi_private.h
+@@ -225,6 +225,17 @@
+ extern void dibdrv_set_window_surface( DC *dc, struct window_surface *surface );
+ extern void vmm_gdi_init(void);
+ 
++/* VMMate: vmmate-gdi's DC table (VMMATE_GDI_DC=1); every pointer NULL otherwise */
++struct vmm_objtab_funcs
++{
++    DC  *(*get_dc)( UINT handle, DWORD tid );
++    void (*handle_set)( UINT index, USHORT unique, UCHAR ext_type, void *obj );
++    void (*handle_clear)( UINT index );
++    DC  *(*dc_alloc)(void);
++    int  (*dc_free)( DC *dc );
++};
++extern struct vmm_objtab_funcs vmm_objtab;
++
+ /* driver.c */
+ extern const struct gdi_dc_funcs null_driver;
+ extern const struct gdi_dc_funcs dib_driver;

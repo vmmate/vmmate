@@ -1,0 +1,1257 @@
+vmmate: the handle table in shared memory (own runtime K2, docs/designs/k2-handles.md).
+
+The census found close_handle + get_handle_fd at 24 % of all wineserver round trips, only
+because the handle table lives in the server. This patch is K2's bridge in Wine's C; the logic is
+vmmate-nt's obj module (crates/vmmate-nt/src/obj, LGPL-2.1-or-later, in ntdll.so and the
+wineserver through vmmate-ntmem's staticlib):
+- server/handle.c publishes every entry of every process's handle table into
+  <server dir>/vmmate-handles (vmm_ht_*: generation, access, object, type, closability) at each
+  place an entry changes (alloc, inherit, copy, close, the in-place access/flag changes, table
+  destroy). Closability (VMM_HT_F_DEFER): ordinary files and directories, sections, events,
+  mutexes, semaphores, keyed events, processes, threads, tokens, directory objects and symbolic
+  links, unless a delete is pending on the file or its inode or the descriptor ever had a lock or
+  a queued async (fd.c refreshes the entries when that changes; mapping.c/file.c/change.c classify).
+- ntdll's NtClose queues such a close in the process's region of the mirror (vmm_nt_close, under
+  fd_cache_mutex as Wine's close) and returns STATUS_SUCCESS; request.c applies the queued closes
+  before handling any request from any process (whose (index, generation) still matches) and on a
+  doorbell FIFO that ntdll rings before a wait or signal while closes are queued.
+- create_file, create_mapping, open_mapping and get_mapping_info (its shared file) sent with
+  VMM_REQ_PUSH_FD get exactly one struct vmm_push_fd message on the process's fd socket after a
+  successful handler that returned a handle, carrying the descriptor when cacheable, so the first
+  read/write/listing/mapping of a new file or section needs no get_handle_fd (delete-on-close
+  opens are not asked: DeleteFile never uses the descriptor).
+- ntdll's fd cache is vmmate-nt's local table when the OBJ family is on, keyed by the mirror's
+  generation (a descriptor cached for a handle closed from another process is not handed out for
+  the reused value).
+Switches: VMMATE_NT=0 / VMMATE_NT_OBJ=0 (Wine's paths, decided once per process),
+VMMATE_NT_OFF=NtClose|push_fd|get_handle_fd, VMMATE_NT_OBJ_BELL=0|1|2, VMMATE_NT_VERIFY=OBJ
+(nothing queued: predictions and cache hits compared with the server), VMMATE_NT_OBJ_STATS=1;
+VMMATE_HANDLEMIRROR=0 in the wineserver's environment (no mirror: every client falls back).
+Bridge; Rust destination: the per-process handle table of vmmate-nt with vmmate-server (K2, K8).
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -5039,7 +5039,7 @@
+         req->attrs      = attributes;
+         wine_server_add_data( req, objattr, len );
+         wine_server_add_data( req, unix_name, strlen(unix_name) );
+-        status = wine_server_call( req );
++        status = vmm_obj_push_call( req );  /* VMMate: patch 0065, the descriptor comes along */
+         *handle = wine_server_ptr_handle( reply->handle );
+     }
+     SERVER_END_REQ;
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -97,6 +97,7 @@
+ #define LOCKNAME   "lock"          /* name of the lock file */
+ 
+ static const char *server_dir;
++static unsigned int vmm_obj;  /* VMMate: patch 0065, the OBJ features (see the fd cache) */
+ 
+ unsigned int supported_machines_count = 0;
+ USHORT supported_machines[8] = { 0 };
+@@ -1892,6 +1893,7 @@
+ void CDECL vmm_server_flush(void)
+ {
+     vmm_batch_flush_send();
++    if (vmm_obj & VMM_OBJ_CLOSE) vmm_nt_obj_flush();  /* VMMate: patch 0065, queued closes */
+ }
+ 
+ /* the thread's overlay while it keeps requests, else NULL */
+@@ -2014,7 +2016,7 @@
+     unsigned int ret;
+ 
+     struct __server_request_info *req = req_ptr;
+-    unsigned int code = req->u.req.request_header.req;
++    unsigned int code = req->u.req.request_header.req & ~VMM_REQ_PUSH_FD;  /* patch 0065: for the server */
+     unsigned int np_flags = 0, np_child;
+     obj_handle_t np_parent = 0;
+     data_size_t np_handles = 0;
+@@ -2724,7 +2726,7 @@
+  *
+  * Receive a file descriptor passed from the server.
+  */
+-int wine_server_receive_fd( obj_handle_t *handle )
++static int receive_one_fd( obj_handle_t *handle )
+ {
+     struct iovec vec;
+     struct msghdr msghdr;
+@@ -2771,7 +2773,49 @@
+     abort_thread(0);
+ }
+ 
++/* VMMate: patch 0065, descriptor messages of opens sent with VMM_REQ_PUSH_FD that another thread
++ * read first: their first word is VMM_PUSH_TAG, then the rest of struct vmm_push_fd. Kept here
++ * (under fd_cache_mutex, as every receive) until their thread collects them. */
++struct vmm_pushed
++{
++    struct vmm_push_fd msg;
++    int                fd;
++};
++static struct vmm_pushed vmm_pushed[64];
++static unsigned int vmm_pushed_count;
+ 
++static void vmm_push_stash( obj_handle_t first, int fd )
++{
++    struct vmm_push_fd msg;
++    size_t got = sizeof(first);
++    int ret;
++
++    msg.tag = first;
++    while (got < sizeof(msg))
++    {
++        if ((ret = read( fd_socket, (char *)&msg + got, sizeof(msg) - got )) > 0) got += ret;
++        else if (ret < 0 && errno == EINTR) continue;
++        else abort_thread( 0 );
++    }
++    if (vmm_pushed_count < ARRAY_SIZE(vmm_pushed))
++    {
++        vmm_pushed[vmm_pushed_count].msg = msg;
++        vmm_pushed[vmm_pushed_count++].fd = fd;
++    }
++    else if (fd != -1) close( fd );  /* its thread asks the server again */
++}
++
++int wine_server_receive_fd( obj_handle_t *handle )
++{
++    for (;;)
++    {
++        int fd = receive_one_fd( handle );
++        if (*handle != VMM_PUSH_TAG) return fd;
++        vmm_push_stash( *handle, fd );  /* VMMate: patch 0065 */
++    }
++}
++
++
+ /***********************************************************************/
+ /* fd cache support */
+ 
+@@ -2794,6 +2838,15 @@
+ 
+ static union fd_cache_entry *fd_cache[FD_CACHE_ENTRIES];
+ static union fd_cache_entry fd_cache_initial_block[FD_CACHE_BLOCK_SIZE];
++
++/* VMMate: K2, the handle table (patch 0065; crates/vmmate-nt obj/, docs/designs/k2-handles.md).
++ * With the OBJ family on, the descriptor cache is vmmate-nt's local table: keyed by the handle's
++ * generation in the wineserver's handle mirror, so a descriptor cached for a handle closed from
++ * outside is never handed out for its reused value. create_file replies bring their descriptor
++ * (VMM_REQ_PUSH_FD) and NtClose of an ordinary object is queued for the server in process.
++ * vmm_obj is decided once in server_init_process, before any handle exists; 0 = Wine's code below.
++ * Rust destination: vmmate-nt (K2). */
++static unsigned int vmm_obj;
+ 
+ static inline unsigned int handle_to_index( HANDLE handle, unsigned int *entry )
+ {
+@@ -2808,12 +2861,17 @@
+  *
+  * Caller must hold fd_cache_mutex.
+  */
+-static BOOL add_fd_to_cache( HANDLE handle, int fd, enum server_fd_type type,
++static BOOL add_fd_to_cache( HANDLE handle, unsigned int gen, int fd, enum server_fd_type type,
+                             unsigned int access, unsigned int options )
+ {
+     unsigned int entry, idx = handle_to_index( handle, &entry );
+     union fd_cache_entry cache;
+ 
++    if (vmm_obj)  /* VMMate: patch 0065 (an error is cached as FD_TYPE_INVALID, as below) */
++        return type == FD_TYPE_INVALID ?
++               vmm_nt_fd_add_error( wine_server_obj_handle( handle ), gen, fd ) :
++               vmm_nt_fd_add( wine_server_obj_handle( handle ), gen, fd, type, access, options );
++
+     if (entry >= FD_CACHE_ENTRIES)
+     {
+         FIXME( "too many allocated handles, not caching %p\n", handle );
+@@ -2852,6 +2910,8 @@
+     unsigned int entry, idx = handle_to_index( handle, &entry );
+     union fd_cache_entry cache;
+ 
++    if (vmm_obj)  /* VMMate: patch 0065 */
++        return vmm_nt_fd_get( wine_server_obj_handle( handle ), fd, (unsigned int *)type, access, options );
+     if (entry >= FD_CACHE_ENTRIES || !fd_cache[entry]) return STATUS_INVALID_HANDLE;
+ 
+     cache.data = InterlockedCompareExchange64( &fd_cache[entry][idx].data, 0, 0 );
+@@ -2876,6 +2936,7 @@
+     unsigned int entry, idx = handle_to_index( handle, &entry );
+     int fd = -1;
+ 
++    if (vmm_obj) return vmm_nt_fd_remove( wine_server_obj_handle( handle ));  /* VMMate: patch 0065 */
+     if (entry < FD_CACHE_ENTRIES && fd_cache[entry])
+     {
+         union fd_cache_entry cache;
+@@ -2887,6 +2948,125 @@
+ }
+ 
+ 
++/* VMMate: patch 0065, VMMATE_NT_VERIFY=OBJ: a cache hit is compared with the server's answer */
++static void vmm_obj_verify_fd( HANDLE handle, int fd, unsigned int access, enum server_fd_type *ptype,
++                               unsigned int *poptions )
++{
++    sigset_t sigset;
++    obj_handle_t fd_handle;
++    struct stat a, b;
++    unsigned int ret;
++    int sfd = -1;
++
++    server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
++    SERVER_START_REQ( get_handle_fd )
++    {
++        req->handle = wine_server_obj_handle( handle );
++        if (!(ret = wine_server_call( req )))
++        {
++            sfd = wine_server_receive_fd( &fd_handle );
++            vmm_nt_obj_verified( 1, (reply->access & 7) == access, access, reply->access & 7 );
++            if (ptype) vmm_nt_obj_verified( 2, reply->type == *ptype, *ptype, reply->type );
++            if (poptions) vmm_nt_obj_verified( 3, (reply->options & 0xffffff) == *poptions, *poptions, reply->options );
++        }
++        else vmm_nt_obj_verified( 4, 0, 0, ret );
++    }
++    SERVER_END_REQ;
++    server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
++    if (sfd != -1)
++    {
++        int same = !fstat( fd, &a ) && !fstat( sfd, &b ) && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
++        vmm_nt_obj_verified( 5, same, same ? 0 : a.st_ino, same ? 0 : b.st_ino );
++        close( sfd );
++    }
++}
++
++/* VMMate: patch 0065, decide the OBJ features once (server_init_process, single-threaded, before
++ * any handle exists): the handle mirror and its doorbell in the server directory */
++static void vmm_obj_setup( DWORD pid )
++{
++    const char *dir = server_dir;
++    char *mirror = NULL, *bell = NULL;
++    struct stat st;
++
++    if (!dir && config_dir && !stat( config_dir, &st )) dir = init_server_dir( st.st_dev, st.st_ino );
++    if (dir && (asprintf( &mirror, "%s/vmmate-handles", dir ) == -1 ||
++                asprintf( &bell, "%s/vmmate-handles-bell", dir ) == -1))
++        mirror = bell = NULL;
++    vmm_obj = vmm_nt_obj_init( mirror, bell, server_start_time, pid );
++    free( mirror );
++    free( bell );
++    if (dir != server_dir) free( (char *)dir );
++}
++
++/* VMMate: patch 0065, a create_file reply's descriptor (VMM_REQ_PUSH_FD): exactly one
++ * struct vmm_push_fd message follows a successful reply. Called with fd_cache_mutex held, as
++ * every descriptor receiver. */
++static void vmm_obj_receive_push( obj_handle_t handle )
++{
++    struct vmm_pushed *p;
++    unsigned int i;
++    obj_handle_t first;
++    int fd;
++
++    for (;;)
++    {
++        for (i = 0, p = vmm_pushed; i < vmm_pushed_count; i++, p++)
++        {
++            if (p->msg.handle != handle) continue;
++            fd = p->fd;
++            vmm_nt_obj_pushed( fd != -1 );
++            if (fd != -1 && !vmm_nt_fd_add( handle, vmm_nt_handle_gen( handle ), fd, p->msg.type,
++                                            p->msg.access, p->msg.options ))
++                close( fd );
++            *p = vmm_pushed[--vmm_pushed_count];
++            return;
++        }
++        /* only descriptor messages can be in the socket now: every other receiver holds the mutex
++         * from its request to its receive */
++        fd = receive_one_fd( &first );
++        if (first != VMM_PUSH_TAG) server_protocol_error( "descriptor %x where a pushed one was expected\n", first );
++        vmm_push_stash( first, fd );
++    }
++}
++
++/* VMMate: patch 0065, a create_file / create_mapping / open_mapping / get_mapping_info request
++ * whose reply brings the descriptor of the handle it returns (none: no message) */
++unsigned int vmm_obj_push_call( void *req_ptr )
++{
++    struct __server_request_info *req = req_ptr;
++    unsigned int code = req->u.req.request_header.req;
++    obj_handle_t handle;
++    sigset_t sigset;
++    unsigned int ret;
++
++    /* a delete-on-close open (DeleteFile, RemoveDirectory) rarely uses its descriptor */
++    if (!(vmm_obj & VMM_OBJ_PUSH) ||
++        (code == REQ_create_file && (req->u.req.create_file_request.options & FILE_DELETE_ON_CLOSE)))
++        return wine_server_call( req );
++    req->u.req.request_header.req |= VMM_REQ_PUSH_FD;
++    ret = wine_server_call( req );
++    req->u.req.request_header.req &= ~VMM_REQ_PUSH_FD;
++    if (!ret)
++    {
++        switch (code)
++        {
++        case REQ_create_file:    handle = req->u.reply.create_file_reply.handle; break;
++        case REQ_create_mapping: handle = req->u.reply.create_mapping_reply.handle; break;
++        case REQ_open_mapping:   handle = req->u.reply.open_mapping_reply.handle; break;
++        default:                 handle = req->u.reply.get_mapping_info_reply.shared_file; break;
++        }
++        if (handle)  /* only the collection holds the mutex: opens of other threads run meanwhile */
++        {
++            server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
++            vmm_obj_receive_push( handle );
++            server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
++        }
++    }
++    return ret;
++}
++
++
+ /***********************************************************************
+  *           server_get_unix_fd
+  *
+@@ -2905,12 +3085,19 @@
+     wanted_access &= FILE_READ_DATA | FILE_WRITE_DATA | FILE_APPEND_DATA;
+ 
+     ret = get_cached_fd( handle, &fd, type, &access, options );
+-    if (ret != STATUS_INVALID_HANDLE) goto done;
++    if (ret != STATUS_INVALID_HANDLE)
++    {
++        if (!ret && (vmm_obj & VMM_OBJ_VERIFY)) vmm_obj_verify_fd( handle, fd, access, type, options );
++        goto done;
++    }
+ 
+     server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
+     ret = get_cached_fd( handle, &fd, type, &access, options );
+     if (ret == STATUS_INVALID_HANDLE)
+     {
++        /* VMMate: patch 0065, the generation the reply belongs to */
++        unsigned int gen = vmm_obj ? vmm_nt_handle_gen( wine_server_obj_handle( handle )) : 0;
++
+         SERVER_START_REQ( get_handle_fd )
+         {
+             req->handle = wine_server_obj_handle( handle );
+@@ -2923,14 +3110,14 @@
+                 {
+                     assert( wine_server_ptr_handle(fd_handle) == handle );
+                     *needs_close = (!reply->cacheable ||
+-                                    !add_fd_to_cache( handle, fd, reply->type,
++                                    !add_fd_to_cache( handle, gen, fd, reply->type,
+                                                       reply->access, reply->options ));
+                 }
+                 else ret = STATUS_TOO_MANY_OPENED_FILES;
+             }
+             else if (reply->cacheable)
+             {
+-                add_fd_to_cache( handle, ret, FD_TYPE_INVALID, 0, 0 );
++                add_fd_to_cache( handle, gen, ret, FD_TYPE_INVALID, 0, 0 );
+             }
+         }
+         SERVER_END_REQ;
+@@ -3394,7 +3581,7 @@
+     pthread_sigmask( SIG_BLOCK, &server_block_set, NULL );
+ 
+     /* receive the first thread request fd on the main socket */
+-    data->request_fd = wine_server_receive_fd( &version );
++    data->request_fd = receive_one_fd( &version );  /* VMMate: patch 0065, the version may be odd */
+ 
+ #ifdef SO_PASSCRED
+     /* now that we hopefully received the server_pid, disable SO_PASSCRED */
+@@ -3488,6 +3675,7 @@
+     }
+ 
+     set_thread_id( NtCurrentTeb(), pid, tid );
++    vmm_obj_setup( pid );  /* VMMate: patch 0065 */
+ 
+     for (i = 0; i < supported_machines_count; i++)
+         if (supported_machines[i] == current_machine) return info_size;
+@@ -3686,6 +3874,11 @@
+     }
+     SERVER_END_REQ;
+ 
++    /* VMMate: patch 0065, a duplicate in this process shares the source's cached descriptor */
++    if (!ret && dest && *dest != source && vmm_obj && source_process == NtCurrentProcess() &&
++        dest_process == NtCurrentProcess() && !(options & DUPLICATE_CLOSE_SOURCE))
++        vmm_nt_fd_share( wine_server_obj_handle( source ), wine_server_obj_handle( *dest ));
++
+     server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
+ 
+     if (fd != -1) close( fd );
+@@ -3730,7 +3923,7 @@
+     sigset_t sigset;
+     HANDLE port;
+     unsigned int ret;
+-    int fd;
++    int fd, predicted;
+ 
+     if (HandleToLong( handle ) >= ~5 && HandleToLong( handle ) <= ~0)
+         return STATUS_SUCCESS;
+@@ -3745,6 +3938,17 @@
+      * call to remove_fd_from_cache and close_handle */
+     server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
+ 
++    /* VMMate: patch 0065, an ordinary object's close is queued in process: the server applies it
++     * before any other request (from any process) and on the doorbell */
++    if ((vmm_obj & VMM_OBJ_CLOSE) && vmm_nt_close( wine_server_obj_handle( handle ), &fd ))
++    {
++        close_inproc_sync( handle );
++        server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
++        if (fd != -1) close( fd );
++        return STATUS_SUCCESS;
++    }
++    predicted = (vmm_obj & VMM_OBJ_VERIFY) && vmm_nt_close_predict( wine_server_obj_handle( handle ));
++
+     /* always remove the cached fd; if the server request fails we'll just
+      * retrieve it again */
+     fd = remove_fd_from_cache( handle );
+@@ -3760,6 +3964,7 @@
+     server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
+ 
+     if (fd != -1) close( fd );
++    if (predicted) vmm_nt_obj_verified( 6, ret == STATUS_SUCCESS, STATUS_SUCCESS, ret );
+ 
+     if (ret != STATUS_INVALID_HANDLE || !handle) return ret;
+     if (!peb->BeingDebugged) return ret;
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -3392,7 +3392,7 @@
+         req->file_access = file_access;
+         req->size        = size ? size->QuadPart : 0;
+         wine_server_add_data( req, objattr, len );
+-        ret = wine_server_call( req );
++        ret = vmm_obj_push_call( req );  /* VMMate: patch 0065, the section's descriptor comes along */
+         *handle = wine_server_ptr_handle( reply->handle );
+     }
+     SERVER_END_REQ;
+@@ -3431,7 +3431,7 @@
+         req->rootdir    = wine_server_obj_handle( attr->RootDirectory );
+         if (attr->ObjectName)
+             wine_server_add_data( req, attr->ObjectName->Buffer, attr->ObjectName->Length );
+-        ret = wine_server_call( req );
++        ret = vmm_obj_push_call( req );  /* VMMate: patch 0065, the section's descriptor comes along */
+         *handle = wine_server_ptr_handle( reply->handle );
+     }
+     SERVER_END_REQ;
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -238,6 +238,7 @@
+ extern unsigned int server_wait_for_object( HANDLE handle, BOOL alertable, const LARGE_INTEGER *timeout );
+ extern unsigned int server_queue_process_apc( HANDLE process, const union apc_call *call,
+                                               union apc_result *result );
++extern unsigned int vmm_obj_push_call( void *req_ptr );  /* VMMate: patch 0065 (server.c) */
+ extern int server_get_unix_fd( HANDLE handle, unsigned int wanted_access, int *unix_fd,
+                                int *needs_close, enum server_fd_type *type, unsigned int *options );
+ extern int wine_server_receive_fd( obj_handle_t *handle );
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -3493,7 +3493,7 @@
+             req->handle = wine_server_obj_handle( handle );
+             req->access = access;
+             wine_server_set_reply( req, image_info, size );
+-            status = wine_server_call( req );
++            status = vmm_obj_push_call( req );  /* VMMate: patch 0065, the shared file's descriptor */
+             *sec_flags   = reply->flags;
+             *full_size   = reply->size;
+             namelen      = reply->name_len;
+--- a/server/change.c
++++ b/server/change.c
+@@ -48,6 +48,7 @@
+ #include "process.h"
+ #include "security.h"
+ #include "winternl.h"
++#include "vmmate_nt.h"
+ 
+ /* dnotify support */
+ 
+@@ -452,6 +453,18 @@
+     }
+ }
+ 
++/* VMMate: patch 0065, the handle mirror's view of a directory (handle.c): closing one releases its
++ * client cache entry (applied by this server); one that queued a notification async is not queued */
++int vmm_dir_class( struct object *obj, unsigned int *type, unsigned int *flags )
++{
++    struct dir *dir = (struct dir *)obj;
++
++    if (obj->ops != &dir_ops) return 0;
++    *type = VMM_HT_DIRECTORY;
++    *flags = VMM_HT_F_FD | (vmm_fd_closable( dir->fd ) ? VMM_HT_F_DEFER : 0);
++    return 1;
++}
++
+ struct dir *get_dir_obj( struct process *process, obj_handle_t handle, unsigned int access )
+ {
+     return (struct dir *)get_handle_obj( process, handle, access, &dir_ops );
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -101,6 +101,7 @@
+ #include "handle.h"
+ #include "process.h"
+ #include "request.h"
++#include "vmmate_nt.h"
+ 
+ #include "winternl.h"
+ #include "winioctl.h"
+@@ -155,6 +156,7 @@
+     unsigned int         no_fd_status;/* status to return when unix_fd is -1 */
+     unsigned int         cacheable :1;/* can the fd be cached on the client side? */
+     unsigned int         fs_locks :1; /* can we use filesystem locks for this fd? */
++    unsigned int         vmm_nodefer :1; /* VMMate: patch 0065, had a lock or an async (handle.c) */
+     int                  poll_index;  /* index of fd in poll array */
+     struct async_queue   read_q;      /* async readers of this fd */
+     struct async_queue   write_q;     /* async writers of this fd */
+@@ -978,6 +980,7 @@
+     server_start_time = current_time;
+     init_registry_mirror();  /* VMMate: patch 0040 */
+     init_user_mirror();      /* VMMate: patch 0049 */
++    init_handle_mirror();    /* VMMate: patch 0065 */
+ 
+     main_loop_epoll();
+     /* fall through to normal poll loop */
+@@ -1206,13 +1209,90 @@
+         if (!strcmp( fd->unix_name, path )) return 1;
+     return 0;
+ }
++
++static struct fd *get_handle_fd_obj( struct process *process, obj_handle_t handle, unsigned int access );
+ 
++/* VMMate: patch 0065, a delete pending on the inode makes the last close of any of its files visible
++ * outside the server (the file disappears), so the handle mirror must not let those closes be
++ * queued: republish the handles of the inode's open files and of sections using them */
++static void vmm_refresh_inode( struct inode *inode )
++{
++    struct fd *other;
++
++    LIST_FOR_EACH_ENTRY( other, &inode->open, struct fd, inode_entry )
++        vmm_ht_refresh_fd( other, other->user );
++}
++
++/* VMMate: patch 0065, an fd that got a lock or a queued async: closing its last handle releases the
++ * lock or completes the async, which another thread or process may be waiting for without asking
++ * this server, so its closes are not queued in process any more */
++static void vmm_fd_nodefer( struct fd *fd )
++{
++    if (fd->vmm_nodefer) return;
++    fd->vmm_nodefer = 1;
++    if (fd->user && vmm_ht_may_defer( fd->user )) vmm_ht_refresh_fd( fd, fd->user );
++}
++
++/* VMMate: patch 0065, may the last close of this fd's object be queued in process? */
++int vmm_fd_closable( struct fd *fd )
++{
++    return !fd->vmm_nodefer && !vmm_fd_unlink_pending( fd );
++}
++
++/* VMMate: patch 0065, will closing this fd (or the last one of its inode) delete a file? */
++int vmm_fd_unlink_pending( struct fd *fd )
++{
++    struct closed_fd *closed;
++
++    if (!fd) return 0;
++    if (fd->options & FILE_DELETE_ON_CLOSE) return 1;
++    if (fd->closed && (fd->closed->disp_flags & FILE_DISPOSITION_DELETE)) return 1;
++    if (fd->inode)
++        LIST_FOR_EACH_ENTRY( closed, &fd->inode->closed, struct closed_fd, entry )
++            if (closed->disp_flags & FILE_DISPOSITION_DELETE) return 1;
++    return 0;
++}
++
++/* VMMate: patch 0065, the reply to an open asked for its descriptor (VMM_REQ_PUSH_FD): send one
++ * struct vmm_push_fd message, with the descriptor when the object has a cacheable one. The current
++ * error (the request's result) is kept. */
++void vmm_push_handle_fd( struct process *process, obj_handle_t handle )
++{
++    struct vmm_push_fd msg;
++    unsigned int error = get_error();
++    struct fd *fd;
++    int unix_fd = -1;
++
++    memset( &msg, 0, sizeof(msg) );
++    msg.tag = VMM_PUSH_TAG;
++    msg.handle = handle;
++    if ((fd = get_handle_fd_obj( process, handle, 0 )))
++    {
++        if (fd->cacheable)
++        {
++            msg.flags |= VMM_PUSH_CACHEABLE;
++            if (fd->unix_fd != -1)
++            {
++                unix_fd = fd->unix_fd;
++                msg.flags |= VMM_PUSH_HAS_FD;
++                msg.type = fd->fd_ops->get_fd_type( fd );
++                msg.options = fd->options;
++                msg.access = get_handle_access( process, handle );
++            }
++        }
++        release_object( fd );
++    }
++    set_error( error );
++    vmm_send_client_msg( process, unix_fd, &msg, sizeof(msg) );
++}
++
+ /* add fd to the inode list of file descriptors to close */
+ static void inode_add_closed_fd( struct inode *inode, struct closed_fd *fd )
+ {
+     if (!list_empty( &inode->locks ))
+     {
+         list_add_head( &inode->closed, &fd->entry );
++        if (fd->disp_flags & FILE_DISPOSITION_DELETE) vmm_refresh_inode( inode );  /* VMMate: patch 0065 */
+     }
+     else if ((fd->disp_flags & FILE_DISPOSITION_DELETE) &&
+         (fd->disp_flags & FILE_DISPOSITION_POSIX_SEMANTICS))
+@@ -1229,6 +1309,7 @@
+         if (fd->unix_fd != -1) close( fd->unix_fd );
+         fd->unix_fd = -1;
+         list_add_head( &inode->closed, &fd->entry );
++        vmm_refresh_inode( inode );  /* VMMate: patch 0065 */
+     }
+     else  /* no locks on this inode and no unlink, get rid of the fd */
+     {
+@@ -1456,6 +1537,7 @@
+     if (!set_unix_lock( lock->fd, lock->start, lock->end, lock->shared ? F_RDLCK : F_WRLCK )) goto error;
+     list_add_tail( &fd->locks, &lock->fd_entry );
+     list_add_tail( &fd->inode->locks, &lock->inode_entry );
++    vmm_fd_nodefer( fd );  /* VMMate: patch 0065 */
+     list_add_tail( &lock->process->locks, &lock->proc_entry );
+     return lock;
+ 
+@@ -1724,6 +1806,7 @@
+     fd->nt_name    = NULL;
+     fd->nt_namelen = 0;
+     fd->cacheable  = 0;
++    fd->vmm_nodefer = 0;
+     fd->fs_locks   = 1;
+     fd->poll_index = -1;
+     fd->completion = NULL;
+@@ -1766,6 +1849,7 @@
+     fd->nt_namelen = 0;
+     fd->unix_fd    = -1;
+     fd->cacheable  = 0;
++    fd->vmm_nodefer = 0;
+     fd->fs_locks   = 0;
+     fd->poll_index = -1;
+     fd->completion = NULL;
+@@ -1795,6 +1879,7 @@
+ 
+     fd->options    = options;
+     fd->cacheable  = orig->cacheable;
++    fd->vmm_nodefer = 0;
+ 
+     if (orig->unix_name)
+     {
+@@ -2298,6 +2383,7 @@
+     }
+ 
+     queue_async( queue, async );
++    vmm_fd_nodefer( fd );  /* VMMate: patch 0065 */
+ 
+     if (type != ASYNC_TYPE_WAIT)
+     {
+@@ -3304,6 +3390,7 @@
+     if (fd)
+     {
+         set_fd_disposition( fd, req->flags );
++        vmm_ht_refresh_fd( fd, fd->user );  /* VMMate: patch 0065 */
+         release_object( fd );
+     }
+ }
+--- a/server/file.c
++++ b/server/file.c
+@@ -48,6 +48,7 @@
+ #include "request.h"
+ #include "process.h"
+ #include "security.h"
++#include "vmmate_nt.h"
+ 
+ static const WCHAR file_name[] = {'F','i','l','e'};
+ 
+@@ -291,6 +292,24 @@
+     fprintf( stderr, "File fd=%p\n", file->fd );
+ }
+ 
++/* VMMate: patch 0065, the handle mirror's view of a file object (handle.c) */
++int vmm_file_class( struct object *obj, unsigned int *type, unsigned int *flags )
++{
++    struct file *file = (struct file *)obj;
++
++    if (obj->ops != &file_ops) return 0;
++    if (S_ISREG(file->mode) || S_ISBLK(file->mode)) *type = VMM_HT_FILE;
++    else if (S_ISDIR(file->mode)) *type = VMM_HT_DIRECTORY;
++    else
++    {
++        *type = VMM_HT_FILE_OTHER;  /* character devices: serial ports, /dev/null ... */
++        *flags = 0;
++        return 1;
++    }
++    *flags = VMM_HT_F_FD | (vmm_fd_closable( file->fd ) ? VMM_HT_F_DEFER : 0);
++    return 1;
++}
++
+ static enum server_fd_type file_get_fd_type( struct fd *fd )
+ {
+     struct file *file = get_fd_user( fd );
+--- a/server/file.h
++++ b/server/file.h
+@@ -26,6 +26,17 @@
+ #include "object.h"
+ 
+ struct fd;
++struct process;
++
++/* VMMate: patch 0065, the handle mirror (handle.c): types/closability of file objects, and the
++ * descriptor sent with an open's reply (request.c) */
++extern int vmm_file_class( struct object *obj, unsigned int *type, unsigned int *flags );
++extern int vmm_dir_class( struct object *obj, unsigned int *type, unsigned int *flags );
++extern int vmm_fd_unlink_pending( struct fd *fd );
++extern int vmm_fd_closable( struct fd *fd );
++extern int vmm_mapping_class( struct object *obj, unsigned int *type, unsigned int *flags );
++extern int vmm_mapping_uses_fd( struct object *obj, struct fd *fd );
++extern void vmm_push_handle_fd( struct process *process, obj_handle_t handle );
+ struct mapping;
+ struct async_queue;
+ struct completion;
+--- a/server/handle.c
++++ b/server/handle.c
+@@ -34,11 +34,13 @@
+ #include "winternl.h"
+ 
+ #include "handle.h"
++#include "file.h"
+ #include "process.h"
+ #include "thread.h"
+ #include "security.h"
+ #include "request.h"
+ #include "vmmate_server.h"
++#include "vmmate_nt.h"
+ 
+ struct handle_entry
+ {
+@@ -54,6 +56,7 @@
+     int                  last;        /* last used entry */
+     int                  free;        /* first entry that may be free */
+     struct handle_entry *entries;     /* handle entries */
++    int                  vmm_region;  /* VMMate: region in the handle mirror (patch 0065), -1 = none */
+ };
+ 
+ static struct handle_table *global_table;
+@@ -113,6 +116,160 @@
+     vmm_regm_shadow( table->process->id, index, serial, entry->access );
+ }
+ 
++/* VMMate: K2, the handle mirror (patch 0065; crates/vmmate-nt obj/, docs/designs/k2-handles.md).
++ * Every entry of every process's table is published into <server dir>/vmmate-handles, so a process
++ * reads its own handles without a round trip: ntdll keys its descriptor cache by the entry's
++ * generation, and queues the closes this server only has to apply (VMM_HT_F_DEFER: objects whose
++ * close has no effect another process could see without asking this server first). The queues are
++ * applied before every request (request.c) and on the doorbell. Entries change only here: alloc,
++ * inherit, copy, the in-place access/flag changes, close and the table's destruction; plus
++ * vmm_ht_refresh_object when a pending delete changes a file's closability (fd.c).
++ * Rust destination: vmmate-nt's per-process handle table with vmmate-server (K2, K8). */
++#define VMM_HT_REGIONS 512
++static struct handle_table *vmm_ht_tables[VMM_HT_REGIONS];
++
++/* the mirror's type and flags of an object */
++static void vmm_ht_class( struct object *obj, unsigned int *type, unsigned int *flags )
++{
++    const struct type_descr *t = obj->ops->type;
++
++    *type = VMM_HT_OTHER;
++    *flags = 0;
++    if (t == &file_type)
++    {
++        if (!vmm_file_class( obj, type, flags ) && !vmm_dir_class( obj, type, flags ))
++            *type = VMM_HT_FILE_OTHER;  /* pipes, sockets, consoles, devices: their close is seen */
++        return;
++    }
++    if (t == &mapping_type)
++    {
++        if (!vmm_mapping_class( obj, type, flags )) *type = VMM_HT_SECTION;
++        return;
++    }
++    if (t == &event_type) *type = VMM_HT_EVENT;
++    else if (t == &mutex_type) *type = VMM_HT_MUTANT;
++    else if (t == &semaphore_type) *type = VMM_HT_SEMAPHORE;
++    else if (t == &keyed_event_type) *type = VMM_HT_KEYED_EVENT;
++    else if (t == &process_type) *type = VMM_HT_PROCESS;
++    else if (t == &thread_type) *type = VMM_HT_THREAD;
++    else if (t == &token_type) *type = VMM_HT_TOKEN;
++    else if (t == &directory_type) *type = VMM_HT_DIRECTORY_OBJECT;
++    else if (t == &symlink_type) *type = VMM_HT_SYMBOLIC_LINK;
++    else
++    {
++        /* closes with effects: timers (APCs), completion ports and jobs (waiters, kill on close),
++         * keys (notifications), window stations and desktops (may refuse) */
++        if (t == &timer_type) *type = VMM_HT_TIMER;
++        else if (t == &completion_type) *type = VMM_HT_COMPLETION;
++        else if (t == &job_type) *type = VMM_HT_JOB;
++        else if (t == &key_type) *type = VMM_HT_KEY;
++        else if (t == &winstation_type) *type = VMM_HT_WINSTATION;
++        else if (t == &desktop_type) *type = VMM_HT_DESKTOP;
++        else if (t == &debug_obj_type) *type = VMM_HT_DEBUG_OBJECT;
++        return;
++    }
++    *flags = VMM_HT_F_DEFER;
++}
++
++/* publish entry `index` of `table` (a new handle: a new generation) */
++static void vmm_ht_publish( struct handle_table *table, int index, int new_handle )
++{
++    struct handle_entry *entry;
++    unsigned int type, flags;
++
++    if (table->vmm_region < 0 || index < 0 || index >= VMM_HT_ENTRIES) return;
++    entry = table->entries + index;
++    if (!entry->ptr)
++    {
++        vmm_ht_clear( table->vmm_region, index );
++        return;
++    }
++    vmm_ht_class( entry->ptr, &type, &flags );
++    vmm_ht_set( table->vmm_region, index, entry->access, (unsigned long)entry->ptr, type, flags, new_handle );
++}
++
++static int vmm_ht_refresh_cb( struct process *process, void *obj )
++{
++    struct handle_table *table = process->handles;
++    int i, n = 0;
++
++    if (!table || table->vmm_region < 0) return 0;
++    for (i = 0; i <= table->last && i < VMM_HT_ENTRIES; i++)
++        if (table->entries[i].ptr == obj)
++        {
++            vmm_ht_publish( table, i, 0 );
++            n++;
++        }
++    if (n) vmm_ht_note_refresh( n );
++    return 0;
++}
++
++/* an object's closability changed (a delete became pending): republish its handles everywhere */
++void vmm_ht_refresh_object( struct object *obj )
++{
++    if (obj && vmm_ht_active()) enum_processes( vmm_ht_refresh_cb, obj );
++}
++
++struct vmm_ht_fd_refresh
++{
++    struct fd     *fd;
++    struct object *user;
++};
++
++static int vmm_ht_refresh_fd_cb( struct process *process, void *arg )
++{
++    const struct vmm_ht_fd_refresh *r = arg;
++    struct handle_table *table = process->handles;
++    int i, n = 0;
++
++    if (!table || table->vmm_region < 0) return 0;
++    for (i = 0; i <= table->last && i < VMM_HT_ENTRIES; i++)
++    {
++        struct object *obj = table->entries[i].ptr;
++        if (obj && ((r->user && obj == r->user) || vmm_mapping_uses_fd( obj, r->fd )))
++        {
++            vmm_ht_publish( table, i, 0 );
++            n++;
++        }
++    }
++    if (n) vmm_ht_note_refresh( n );
++    return 0;
++}
++
++/* the closability of an fd changed: republish the handles of its object and of sections mapping it */
++void vmm_ht_refresh_fd( struct fd *fd, struct object *user )
++{
++    struct vmm_ht_fd_refresh r = { fd, user };
++    if (fd && vmm_ht_active()) enum_processes( vmm_ht_refresh_fd_cb, &r );
++}
++
++/* would a close of this object be queued now? */
++int vmm_ht_may_defer( struct object *obj )
++{
++    unsigned int type, flags;
++    vmm_ht_class( obj, &type, &flags );
++    return !!(flags & VMM_HT_F_DEFER);
++}
++
++/* apply the closes processes queued in their mirror regions (before every request, and on the
++ * doorbell): a slot is applied only if its (index, generation) is still the live entry */
++void vmm_ht_apply_closes(void)
++{
++    struct thread *saved = current;
++    int region;
++    unsigned int index;
++
++    if (!vmm_ht_drain_begin()) return;
++    current = NULL;
++    while (vmm_ht_take( &region, &index ))
++    {
++        struct handle_table *table = (region >= 0 && region < VMM_HT_REGIONS) ? vmm_ht_tables[region] : NULL;
++        if (table && table->process && table->process->handles == table)
++            close_handle( table->process, index_to_handle( index ));
++    }
++    current = saved;
++}
++
+ /* grab an object and increment its handle count */
+ static struct object *grab_object_for_handle( struct object *obj )
+ {
+@@ -196,12 +353,19 @@
+     {
+         struct object *obj = entry->ptr;
+         entry->ptr = NULL;
++        if (obj) vmm_ht_publish( table, i, 0 );  /* VMMate: patch 0065 */
+         if (obj)
+         {
+             if (table->process)
+                 obj->ops->close_handle( obj, table->process, index_to_handle(i) );
+             release_object_from_handle( obj );
+         }
++    }
++    if (table->vmm_region >= 0)  /* VMMate: patch 0065 */
++    {
++        if (table->vmm_region < VMM_HT_REGIONS) vmm_ht_tables[table->vmm_region] = NULL;
++        vmm_ht_proc_gone( table->vmm_region, table->process ? table->process->id : 0 );
++        table->vmm_region = -1;
+     }
+     free( table->entries );
+ }
+@@ -227,7 +391,16 @@
+     table->count   = count;
+     table->last    = -1;
+     table->free    = 0;
+-    if ((table->entries = mem_alloc( count * sizeof(*table->entries) ))) return table;
++    table->vmm_region = -1;
++    if ((table->entries = mem_alloc( count * sizeof(*table->entries) )))
++    {
++        if (process && (table->vmm_region = vmm_ht_proc_new( process->id )) >= 0)  /* VMMate: patch 0065 */
++        {
++            if (table->vmm_region < VMM_HT_REGIONS) vmm_ht_tables[table->vmm_region] = table;
++            else table->vmm_region = -1;
++        }
++        return table;
++    }
+     release_object( table );
+     return NULL;
+ }
+@@ -267,6 +440,7 @@
+     entry->ptr    = grab_object_for_handle( obj );
+     entry->access = access;
+     vmm_shadow_entry( table, i );
++    vmm_ht_publish( table, i, 1 );  /* VMMate: patch 0065 */
+     return index_to_handle(i);
+ }
+ 
+@@ -391,6 +565,7 @@
+     dst[index] = *src;
+     table->last = max( table->last, index );
+     vmm_shadow_entry( table, index );
++    vmm_ht_publish( table, index, 1 );  /* VMMate: patch 0065 */
+ }
+ 
+ /* copy the handle table of the parent process */
+@@ -435,6 +610,7 @@
+                 if (ptr->access & RESERVED_INHERIT) grab_object_for_handle( ptr->ptr );
+                 else ptr->ptr = NULL; /* don't inherit this entry */
+                 vmm_shadow_entry( table, i );
++                if (ptr->ptr) vmm_ht_publish( table, i, 1 );  /* VMMate: patch 0065 */
+             }
+         }
+     }
+@@ -459,6 +635,7 @@
+     table = handle_is_global(handle) ? global_table : process->handles;
+     if (table->process && vmm_key_serial( obj )) vmm_regm_shadow( table->process->id, index, 0, 0 );
+     table->entries[index].ptr = NULL;
++    vmm_ht_publish( table, index, 0 );  /* VMMate: patch 0065 (cleared) */
+     if (index < table->free) table->free = index;
+     if (index == table->last) shrink_handle_table( table );
+     release_object_from_handle( obj );
+@@ -587,6 +764,8 @@
+     mask  = (mask << RESERVED_SHIFT) & RESERVED_ALL;
+     flags = (flags << RESERVED_SHIFT) & mask;
+     entry->access = (entry->access & ~mask) | flags;
++    if (!handle_is_global( handle ) && process->handles)  /* VMMate: patch 0065 */
++        vmm_ht_publish( process->handles, entry - process->handles->entries, 0 );
+     return (old_access & RESERVED_ALL) >> RESERVED_SHIFT;
+ }
+ 
+@@ -637,7 +816,11 @@
+             if (attr & OBJ_INHERIT) access |= RESERVED_INHERIT;
+             entry->access = access;
+             res = src_handle;
+-            if (!handle_is_global( src_handle )) vmm_shadow_entry( src->handles, handle_to_index( src_handle ));
++            if (!handle_is_global( src_handle ))
++            {
++                vmm_shadow_entry( src->handles, handle_to_index( src_handle ));
++                vmm_ht_publish( src->handles, handle_to_index( src_handle ), 0 );  /* VMMate: patch 0065 */
++            }
+         }
+         else
+             res = alloc_handle_entry( dst, obj, access, attr );
+--- a/server/handle.h
++++ b/server/handle.h
+@@ -26,6 +26,8 @@
+ #include "wine/server_protocol.h"
+ 
+ struct process;
++struct object;
++struct fd;
+ struct object_ops;
+ struct namespace;
+ struct unicode_str;
+@@ -39,6 +41,11 @@
+ extern obj_handle_t alloc_handle_no_access_check( struct process *process, void *ptr,
+                                                   unsigned int access, unsigned int attr );
+ extern unsigned int close_handle( struct process *process, obj_handle_t handle );
++/* VMMate: patch 0065, the handle mirror (handle.c) */
++extern void vmm_ht_refresh_object( struct object *obj );
++extern void vmm_ht_refresh_fd( struct fd *fd, struct object *user );
++extern int vmm_ht_may_defer( struct object *obj );
++extern void vmm_ht_apply_closes(void);
+ extern struct object *get_handle_obj( struct process *process, obj_handle_t handle,
+                                       unsigned int access, const struct object_ops *ops );
+ extern unsigned int get_handle_access( struct process *process, obj_handle_t handle );
+--- a/server/mapping.c
++++ b/server/mapping.c
+@@ -42,6 +42,7 @@
+ #include "process.h"
+ #include "request.h"
+ #include "security.h"
++#include "vmmate_nt.h"
+ 
+ /* list of memory ranges, used to store committed info */
+ struct ranges
+@@ -1259,6 +1260,24 @@
+     }
+ }
+ 
++/* VMMate: patch 0065, the handle mirror's view of a section (handle.c): its close may be queued
++ * unless its file's descriptor makes the last close visible (a pending delete, locks, asyncs) */
++int vmm_mapping_class( struct object *obj, unsigned int *type, unsigned int *flags )
++{
++    struct mapping *mapping = (struct mapping *)obj;
++
++    if (obj->ops != &mapping_ops) return 0;
++    *type = VMM_HT_SECTION;
++    *flags = (!mapping->fd || vmm_fd_closable( mapping->fd )) ? VMM_HT_F_DEFER : 0;
++    return 1;
++}
++
++/* VMMate: patch 0065, does this object map with this fd? */
++int vmm_mapping_uses_fd( struct object *obj, struct fd *fd )
++{
++    return obj->ops == &mapping_ops && ((struct mapping *)obj)->fd == fd;
++}
++
+ static void mapping_dump( struct object *obj, int verbose )
+ {
+     struct mapping *mapping = (struct mapping *)obj;
+--- a/server/object.h
++++ b/server/object.h
+@@ -279,6 +279,7 @@
+ extern void flush_registry(void);
+ extern void init_registry_mirror(void);
+ extern void init_user_mirror(void);
++extern void init_handle_mirror(void);  /* VMMate: patch 0065 (request.c) */
+ extern unsigned long long vmm_key_serial( struct object *obj );
+ 
+ static inline int is_machine_32bit( unsigned short machine )
+--- a/server/request.c
++++ b/server/request.c
+@@ -61,6 +61,7 @@
+ #include "security.h"
+ #include "handle.h"
+ #include "request_handlers.h"
++#include "vmmate_nt.h"
+ 
+ /* Some versions of glibc don't define this */
+ #ifndef SCM_RIGHTS
+@@ -286,8 +287,90 @@
+         kill_thread( current, 0 );  /* normal death */
+     else
+         fatal_protocol_error( current, "reply write: %s\n", strerror( errno ));
++}
++
++/* VMMate: patch 0065, the handle mirror's doorbell (crates/vmmate-nt obj/): a FIFO clients write one
++ * byte into when they queue the first close; this server then applies the queued closes (they are
++ * also applied before every request). */
++struct vmm_bell
++{
++    struct object obj;
++    struct fd    *fd;
++};
++
++static void vmm_bell_dump( struct object *obj, int verbose )
++{
++    fprintf( stderr, "vmmate handle mirror doorbell\n" );
++}
++
++static void vmm_bell_poll_event( struct fd *fd, int event )
++{
++    char buf[256];
++    int unix_fd = get_unix_fd( fd );
++
++    while (read( unix_fd, buf, sizeof(buf) ) > 0) ;
++    vmm_ht_note_bell();
++    vmm_ht_apply_closes();
++}
++
++static const struct object_ops vmm_bell_ops =
++{
++    sizeof(struct vmm_bell),       /* size */
++    &no_type,                      /* type */
++    vmm_bell_dump,                 /* dump */
++    NULL,                          /* add_queue */
++    NULL,                          /* remove_queue */
++    NULL,                          /* signaled */
++    NULL,                          /* satisfied */
++    no_signal,                     /* signal */
++    no_get_fd,                     /* get_fd */
++    default_get_sync,              /* get_sync */
++    default_map_access,            /* map_access */
++    default_get_sd,                /* get_sd */
++    default_set_sd,                /* set_sd */
++    no_get_full_name,              /* get_full_name */
++    no_lookup_name,                /* lookup_name */
++    no_link_name,                  /* link_name */
++    NULL,                          /* unlink_name */
++    no_open_file,                  /* open_file */
++    no_kernel_obj_list,            /* get_kernel_obj_list */
++    no_close_handle,               /* close_handle */
++    no_destroy                     /* destroy */
++};
++
++static const struct fd_ops vmm_bell_fd_ops =
++{
++    NULL,                          /* get_poll_events */
++    vmm_bell_poll_event,           /* poll_event */
++    NULL,                          /* flush */
++    NULL,                          /* get_fd_type */
++    NULL,                          /* ioctl */
++    NULL,                          /* queue_async */
++    NULL                           /* reselect_async */
++};
++
++static void vmm_handle_mirror_remove(void)
++{
++    vmm_ht_remove( server_dir_fd );
+ }
+ 
++/* create the handle mirror and its doorbell (fd.c main_loop, once server_start_time is known);
++ * off with VMMATE_HANDLEMIRROR=0 in the server's environment */
++void init_handle_mirror(void)
++{
++    struct vmm_bell *bell;
++    int fd = vmm_ht_init( server_dir_fd, server_start_time );
++
++    if (!vmm_ht_active()) return;
++    atexit( vmm_handle_mirror_remove );
++    if (fd == -1) return;
++    if (!(bell = alloc_object( &vmm_bell_ops )) ||
++        !(bell->fd = create_anonymous_fd( &vmm_bell_fd_ops, fd, &bell->obj, 0 )))
++        fatal_error( "out of memory\n" );
++    set_fd_events( bell->fd, POLLIN );
++    make_object_permanent( &bell->obj );
++}
++
+ /* call a request handler */
+ extern void vmm_update_flush(void);  /* VMMate: patch 0061, server/window.c */
+ extern void vmm_userm_set_thread( unsigned int tid );  /* VMMate: patch 0061, vmmate_server.h */
+@@ -296,7 +379,17 @@
+ {
+     union generic_reply reply;
+     enum request req = thread->req.request_header.req;
++    int vmm_push = 0;
+ 
++    vmm_ht_apply_closes();  /* VMMate: patch 0065, closes queued in process come first */
++    if (req & VMM_REQ_PUSH_FD)  /* VMMate: patch 0065, the client wants an open's descriptor */
++    {
++        req &= ~VMM_REQ_PUSH_FD;
++        thread->req.request_header.req = req;
++        /* unix files and sections (device opens may wait on drivers: not asked) */
++        vmm_push = (req == REQ_create_file || req == REQ_create_mapping || req == REQ_open_mapping ||
++                    req == REQ_get_mapping_info);
++    }
+     current = thread;
+     current->reply_size = 0;
+     clear_error();
+@@ -316,6 +409,20 @@
+     {
+         if (current->reply_fd)
+         {
++            /* VMMate: patch 0065, one message for a successful request that asked and returned a
++             * handle (before the reply, as get_handle_fd sends its descriptor) */
++            if (vmm_push && !current->error)
++            {
++                obj_handle_t h;
++                switch (req)
++                {
++                case REQ_create_file:      h = reply.create_file_reply.handle; break;
++                case REQ_create_mapping:   h = reply.create_mapping_reply.handle; break;
++                case REQ_open_mapping:     h = reply.open_mapping_reply.handle; break;
++                default:                   h = reply.get_mapping_info_reply.shared_file; break;
++                }
++                if (h) vmm_push_handle_fd( current->process, h );
++            }
+             reply.reply_header.error = current->error;
+             reply.reply_header.reply_size = current->reply_size;
+             if (debug_level) trace_reply( req, &reply );
+@@ -592,6 +699,56 @@
+             perror( "recvmsg" );
+             kill_process( process, 1 );
+         }
++    }
++    return -1;
++}
++
++/* VMMate: patch 0065, send a message (and a descriptor when fd != -1) to a client */
++int vmm_send_client_msg( struct process *process, int fd, const void *msg, unsigned int size )
++{
++    struct iovec vec;
++    struct msghdr msghdr;
++    char cmsg_buffer[256];
++    struct cmsghdr *cmsg;
++    int ret;
++
++    msghdr.msg_name    = NULL;
++    msghdr.msg_namelen = 0;
++    msghdr.msg_iov     = &vec;
++    msghdr.msg_iovlen  = 1;
++    msghdr.msg_control = NULL;
++    msghdr.msg_controllen = 0;
++    msghdr.msg_flags   = 0;
++    vec.iov_base = (void *)msg;
++    vec.iov_len  = size;
++    if (fd != -1)
++    {
++        msghdr.msg_control = cmsg_buffer;
++        msghdr.msg_controllen = sizeof(cmsg_buffer);
++        cmsg = CMSG_FIRSTHDR( &msghdr );
++        cmsg->cmsg_len   = CMSG_LEN( sizeof(fd) );
++        cmsg->cmsg_level = SOL_SOCKET;
++        cmsg->cmsg_type  = SCM_RIGHTS;
++        *(int *)CMSG_DATA(cmsg) = fd;
++        msghdr.msg_controllen = cmsg->cmsg_len;
++    }
++    if (debug_level)
++        fprintf( stderr, "%04x: *vmm msg* %u bytes fd %d\n", current ? current->id : process->id, size, fd );
++
++    ret = sendmsg( get_unix_fd( process->msg_fd ), &msghdr, 0 );
++    if (ret == size) return 0;
++    if (ret >= 0)
++    {
++        fprintf( stderr, "Protocol error: process %04x: partial sendmsg %d\n", process->id, ret );
++        kill_process( process, 1 );
++    }
++    else if (errno == EPIPE)
++        kill_process( process, 0 );
++    else
++    {
++        fprintf( stderr, "Protocol error: process %04x: ", process->id );
++        perror( "sendmsg" );
++        kill_process( process, 1 );
+     }
+     return -1;
+ }
+--- a/server/request.h
++++ b/server/request.h
+@@ -52,6 +52,7 @@
+ extern const void *get_req_data_after_objattr( const struct object_attributes *attr, data_size_t *len );
+ extern int receive_fd( struct process *process );
+ extern int send_client_fd( struct process *process, int fd, obj_handle_t handle );
++extern int vmm_send_client_msg( struct process *process, int fd, const void *msg, unsigned int size );
+ extern void read_request( struct thread *thread );
+ extern void write_reply( struct thread *thread );
+ extern timeout_t monotonic_counter(void);

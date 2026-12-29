@@ -1,0 +1,37 @@
+# cargo-fuzz targets for vmmate-d3d12 (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). Pipeline library blobs come from the app's
+# disk and are hostile input.
+#   cd crates/vmmate-d3d12/fuzz && cargo +nightly fuzz run -a psolib -- -max_total_time=300
+# Targets: psolib (Blob::parse of any bytes under a fixed key, and the same bytes sealed with a
+# valid tag so the entry parser runs; a parsed blob re-encodes to the same bytes). The body is
+# ../tests/fuzz_bodies/psolib.rs, which ../tests/fuzz32.rs runs on i686 under wine32.
+# tiles: an app's CreateReservedResource description and its UpdateTileMappings /
+# CopyTileMappings / CopyTiles arguments, all app-controlled (tile math).
+#   cd crates/vmmate-d3d12/fuzz && cargo +nightly fuzz run -a tiles -- -max_total_time=600
+# (-a: debug assertions, so integer overflow panics instead of wrapping)
+[package]
+name = "vmmate-d3d12-fuzz"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-d3d12 = { path = ".." }
+
+[workspace]
+
+[[bin]]
+name = "tiles"
+path = "fuzz_targets/tiles.rs"
+
+[[bin]]
+name = "psolib"
+path = "fuzz_targets/psolib.rs"
+test = false
+doc = false
+bench = false

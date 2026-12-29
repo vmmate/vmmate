@@ -1,0 +1,46 @@
+[package]
+name = "vmmate-desktop"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "VMMate's desktop process: the desktop window of every desktop of an environment, the display-settings restorer and the notification area, in one small process in place of Wine's explorer.exe /desktop"
+publish = false
+
+[[bin]]
+name = "vmmate-desktop"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+# the performance mode's switch and mode choice (docs/designs/perfmode.md)
+vmmate-perfmode = { path = "../vmmate-perfmode" }
+windows-core = "=0.62.2"
+windows = { version = "=0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_Variant",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_Controls",
+  "Win32_UI_HiDpi",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_System_DataExchange",
+  "Win32_System_Environment",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Registry",
+  "Win32_System_StationsAndDesktops",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "wine-port"
+wine-sources = ["programs/explorer/desktop.c", "programs/explorer/systray.c", "dlls/shell32/systray.c", "dlls/shell32/appbar.c", "dlls/win32u/winstation.c", "dlls/shell32/tests/appbar.c", "programs/explorer/appbar.c"]
+evidence = "Serves Wine-private interfaces as the peer of Wine's shell32/win32u: src/notify.rs:3-8 parses struct notify_data (shell32/systray.c:46), src/appbar.rs:21-25 the WineAppBar window and appbar_cmd record (shell32/appbar.c:45,125), src/win.rs:522-560,799-811 publish GraphicsDriver/DriverError and the __wine_display_settings_restorer class and mutex as explorer desktop.c:737-1066 does; appbar.rs:625 replays Wine's tests/appbar.c test_setpos; programs/explorer is its source. Moved to engine (LGPL-2.1-or-later) by LIC3 2026-11-11; LICENSE names Wine's authors; it links vmmate-perfmode (on Windows), own-shared."

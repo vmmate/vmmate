@@ -1,0 +1,76 @@
+[package]
+name = "vmmate-d3d"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "VMMate's Direct3D 11 / DXGI implementation (Windows side), presenting into winemagic frames"
+publish = false
+
+[lib]
+name = "vmmate_d3d"
+crate-type = ["cdylib"]
+
+[dependencies]
+# product names and environment switches
+vmmate-brand = { path = "../vmmate-brand" }
+# single runtime switch registry (docs/designs/switch-registry.md)
+vmmate-switches = { path = "../vmmate-switches" }
+vmmate-gpucmd = { path = "../vmmate-gpucmd" }
+# the WOW64-D3D-NATIVE contract: the i686 faces (src/wow64face) are generated from its table
+vmmate-d3d-w64abi = { path = "../vmmate-d3d-w64abi" }
+# boundary counters (VMMATE_BOUNDARY_STATS=1): readbacks and fence waits by cause, ring bytes, upload copies
+vmmate-bstats = { path = "../vmmate-bstats" }
+vmmate-d3d9 = { path = "../vmmate-d3d9" }
+vmmate-dxbc = { path = "../vmmate-dxbc" }
+vmmate-d3d12 = { path = "../vmmate-d3d12" }
+# FSR 3.1 / DLSS entry points on MetalFX (com/upscale.rs)
+vmmate-upscale = { path = "../vmmate-upscale" }
+vmmate-d2dfx = { path = "../vmmate-d2dfx" }
+vmmate-d2dgeom = { path = "../vmmate-d2dgeom" }
+
+[target.'cfg(windows)'.dependencies]
+windows-core = "=0.62.2"
+windows-numerics = "=0.3.1"
+windows = { version = "=0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D10",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Direct3D11on12",
+  "Win32_Graphics_Direct3D12",
+  "Win32_Graphics_Direct3D9",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Kernel",
+  "Win32_System_LibraryLoader",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Console",
+  "Win32_System_IO",
+  "Win32_System_Memory",
+  "Win32_System_Performance",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+  "Wdk_Graphics_Direct3D",
+] }
+
+# model checking of F3's lock protocol (src/unlocked_wait_loom.rs; test-only, never shipped):
+# RUSTFLAGS="--cfg loom" CARGO_TARGET_DIR=target/loom cargo test -p vmmate-d3d --release --lib unlocked_wait_loom
+[target.'cfg(loom)'.dev-dependencies]
+loom = "=0.7.2"
+
+[features]
+# src/wow64face/mock.rs in the built DLL (scripts/w64face-probe.sh): an in-process stand-in for the native
+# D3D provider behind the private call, for the i686 probe exe. Never in a shipped build.
+w64-mock = []
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "Rewritten from our specifications: src/d3d9/stateblock.rs from docs/specs/d3d9-tables.md section A (confirmed on Windows, runs 3 and 4), Core::resz in src/d3d9/core.rs from section E.3, the UpdateSurface multisample check in src/d3d9/com.rs from MS-13, and the D3D9 fullscreen styles (src/d3d9/fullscreen9_style.rs, enter_window and restore_window in src/d3d9/fullscreen9.rs) from section B FS-2 to FS-5 (Windows runs 3 and 4; old functions redacted; Wine citation at com.rs RESZ dispatch gone). FS-3a added for activation. D3D8 (src/d3d9/d3d8.rs): F8-2 Life kept the original wrapper design; a later check found the citation comment-only; WP-20 run 19 measured the behaviour, with an additional swap chain fix in c4f16ebf2f; F8-3 lock_validated was rewritten (8689dce9e8, 4e85aafee3; cube face case unconfirmed). Independent DX-5 style masks and matching assertions; original topmost placement, queue and restore retained. Integration: strip child frames for client coverage; D3D8 uses tagged live slots and preserves all other vertex formats. See docs/specs."

@@ -1,0 +1,18 @@
+vmmate engine patch 0139 (drivers-icmp3/vnet lane patch 0003 before the merge): in an egress environment
+(0038, Steam) every stream connect to an address that is not 127.x or 0.x went to the controller's proxy, which
+refused the virtual adapter's own 192.0.2.2 (and ::ffff:192.0.2.2), although a bind to it works and outside egress
+environments the connect reaches the listener. vmmate_egress_wanted now leaves the addresses the namespace serves
+(vmm_netns_is_local, vmmate-ntmem netns.rs) in the namespace. Nothing new reaches the network.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -918,6 +918,8 @@
+     const unsigned char *b;
+ 
+     if (!getenv( "VMMATE_EGRESS" ) || !sockaddr_to_unix( addr, addr_len, uaddr )) return 0;
++    /* vmmate (patch 0139): the namespace's own addresses (the virtual adapter's) stay local */
++    if (vmm_netns_on() && vmm_netns_is_local( (const uint8_t *)addr, addr_len )) return 0;
+     if (uaddr->addr.sa_family == AF_INET)
+         b = (const unsigned char *)&uaddr->in.sin_addr;
+     else if (uaddr->addr.sa_family == AF_INET6)

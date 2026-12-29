@@ -1,0 +1,6 @@
+system32/d3d9.dll prefix=437a3f15d952328d build=c0b757d78e75ee82
+system32/d3d8.dll prefix=15d04e4aaeb67e8c build=3fb9b7f10e272ed4
+system32/ddraw.dll prefix=cb539c6e96b0d544 build=ae92833b551f9e60
+syswow64/d3d9.dll prefix=57b0fe2f8837e57f build=57b0fe2f8837e57f
+syswow64/d3d8.dll prefix=78dcee74de50d316 build=78dcee74de50d316
+syswow64/ddraw.dll prefix=f268544d93de9752 build=f268544d93de9752

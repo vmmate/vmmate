@@ -1,0 +1,1261 @@
+kernel-diet: C glue for ovdone, locklease, thr_self and ctxfast (Rust side: crates/vmmate-nt).
+All four are off unless VMMATE_NT_ON names them. Renumbered 0045 -> 0048 (msgq-inproc holds 0045; protocol files regenerated on top of it).
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -122,6 +122,7 @@
+ #include "wine/condrv.h"  /* VMMate: patch 0070 */
+ #include "wine/list.h"
+ #include "wine/debug.h"
++#include <sys/mman.h>
+ #include "unix_private.h"
+ #include "vmmate_ntmem.h"
+ 
+@@ -6474,6 +6475,26 @@
+     }
+ }
+ 
++/* VMMate kernel-diet ovdone (crates/vmmate-nt sync/iocp.rs): the reply left this I/O's packet to the
++ * caller, whose IOSB is written now: to its local port, else through the server behind older packets */
++static void vmm_ovdone_finish( uint64_t cookie, uint64_t key, void *apc_context, unsigned int status, ULONG_PTR info )
++{
++    uint64_t port;
++
++    if (!cookie) return;
++    if (!(port = vmm_ovdone_post( cookie, key, (ULONG_PTR)apc_context, status, info ))) return;
++    SERVER_START_REQ( add_completion )
++    {
++        req->handle      = wine_server_obj_handle( (HANDLE)(ULONG_PTR)port );
++        req->ckey        = key;
++        req->cvalue      = (ULONG_PTR)apc_context;
++        req->status      = status;
++        req->information = info;
++        wine_server_call( req );
++    }
++    SERVER_END_REQ;
++}
++
+ /* do a read call through the server */
+ static unsigned int server_read_file( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context,
+                                       IO_STATUS_BLOCK *io, void *buffer, ULONG size,
+@@ -6484,7 +6505,10 @@
+     HANDLE wait_handle;
+     ULONG options;
+     /* VMMate: K4b slice 1, I/O that finishes at once needs no wait round trip */
+-    int iodone = vmm_io_done_ask( (ULONG_PTR)event, (ULONG_PTR)apc, (ULONG_PTR)apc_context );
++    int ovdone = vmm_ovdone_ask( (ULONG_PTR)event, (ULONG_PTR)apc, (ULONG_PTR)apc_context );
++    int iodone = ovdone || vmm_io_done_ask( (ULONG_PTR)event, (ULONG_PTR)apc, (ULONG_PTR)apc_context );
++    uint64_t vmm_cookie = 0, vmm_key = 0;
++    ULONG_PTR vmm_info = 0;
+ 
+     if (!(async = (struct async_irp *)alloc_fileio( sizeof(*async), irp_completion, handle )))
+         return STATUS_NO_MEMORY;
+@@ -6504,10 +6528,16 @@
+         if (wait_handle && status != STATUS_PENDING)
+             set_sync_iosb( io, status, wine_server_reply_size( reply ), options );
+         else if (iodone && vmm_io_done_seen( status, HandleToULong( wait_handle ) ))  /* VMMate: K4b, finished in the request */
++        {
+             set_sync_iosb( io, status, wine_server_reply_size( reply ), options );
++            vmm_cookie = reply->vmm_cookie;
++            vmm_key    = reply->vmm_key;
++            vmm_info   = wine_server_reply_size( reply );
++        }
+     }
+     SERVER_END_REQ;
+ 
++    vmm_ovdone_finish( vmm_cookie, vmm_key, apc_context, status, vmm_info );
+     if (status != STATUS_PENDING) free( async );
+ 
+     if (wait_handle) status = wait_async( wait_handle, (options & FILE_SYNCHRONOUS_IO_ALERT) );
+@@ -6540,7 +6570,10 @@
+     ULONG options;
+     int nowait = vmm_console_nowait( event, apc, apc_context );  /* VMMate: patch 0070, K4.2 */
+     /* VMMate: K4b slice 1, I/O that finishes at once needs no wait round trip */
+-    int iodone = vmm_io_done_ask( (ULONG_PTR)event, (ULONG_PTR)apc, (ULONG_PTR)apc_context );
++    int ovdone = vmm_ovdone_ask( (ULONG_PTR)event, (ULONG_PTR)apc, (ULONG_PTR)apc_context );
++    int iodone = ovdone || vmm_io_done_ask( (ULONG_PTR)event, (ULONG_PTR)apc, (ULONG_PTR)apc_context );
++    uint64_t vmm_cookie = 0, vmm_key = 0;
++    ULONG_PTR vmm_info = 0;
+ 
+     if (!(async = (struct async_irp *)alloc_fileio( sizeof(*async), irp_completion, handle )))
+         return STATUS_NO_MEMORY;
+@@ -6563,10 +6596,16 @@
+         else if (nowait && vmm_console_done( status, wait_handle ))
+             set_sync_iosb( io, status, reply->size, options );
+         else if (iodone && vmm_io_done_seen( status, HandleToULong( wait_handle ) ))  /* VMMate: K4b */
++        {
+             set_sync_iosb( io, status, reply->size, options );
++            vmm_cookie = reply->vmm_cookie;
++            vmm_key    = reply->vmm_key;
++            vmm_info   = reply->size;
++        }
+     }
+     SERVER_END_REQ;
+ 
++    vmm_ovdone_finish( vmm_cookie, vmm_key, apc_context, status, vmm_info );
+     if (status != STATUS_PENDING) free( async );
+ 
+     if (wait_handle) status = wait_async( wait_handle, (options & FILE_SYNCHRONOUS_IO_ALERT) );
+@@ -6593,7 +6632,10 @@
+     uint64_t vmm_mode_key = 0;
+     int vmm_pred = 0;
+     /* VMMate: K4b slice 1, I/O that finishes at once needs no wait round trip */
+-    int iodone = vmm_io_done_ask( (ULONG_PTR)event, (ULONG_PTR)apc, (ULONG_PTR)apc_context );
++    int ovdone = vmm_ovdone_ask( (ULONG_PTR)event, (ULONG_PTR)apc, (ULONG_PTR)apc_context );
++    int iodone = ovdone || vmm_io_done_ask( (ULONG_PTR)event, (ULONG_PTR)apc, (ULONG_PTR)apc_context );
++    uint64_t vmm_cookie = 0, vmm_key = 0;
++    ULONG_PTR vmm_info = 0;
+ 
+     if (vmm_mode_q && (vmm_nt_file_features() & VMM_FILE_CONSOLE_MODE))
+     {
+@@ -6638,10 +6680,16 @@
+                 vmm_console_mode_learn( HandleToULong( handle ), vmm_mode_key, options );
+         }
+         else if (iodone && vmm_io_done_seen( status, HandleToULong( wait_handle ) ))  /* VMMate: K4b */
++        {
+             set_sync_iosb( io, status, wine_server_reply_size( reply ), options );
++            vmm_cookie = reply->vmm_cookie;
++            vmm_key    = reply->vmm_key;
++            vmm_info   = wine_server_reply_size( reply );
++        }
+     }
+     SERVER_END_REQ;
+ 
++    vmm_ovdone_finish( vmm_cookie, vmm_key, apc_context, status, vmm_info );
+     if (status == STATUS_NOT_SUPPORTED)
+         WARN("Unsupported ioctl %x (device=%x access=%x func=%x method=%x)\n",
+              code, code >> 16, (code >> 14) & 3, (code >> 2) & 0xfff, code & 3);
+@@ -8096,7 +8144,29 @@
+     io_status->Information = 0;
+     return status;
+ }
++
++/* VMMate kernel-diet locklease: the process's lease page, once */
++static void vmm_lease_map_area(void)
++{
++    obj_handle_t tag = 0;
++    sigset_t sigset;
++    unsigned int ret;
++    int fd = -1;
++    void *p;
+ 
++    server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
++    SERVER_START_REQ( vmm_lock_area )
++    {
++        if (!(ret = wine_server_call( req ))) fd = wine_server_receive_fd( &tag );
++    }
++    SERVER_END_REQ;
++    server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
++    if (ret || fd == -1) return;
++    if (tag == 1 && (p = mmap( NULL, VMM_LEASE_AREA_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 )) != MAP_FAILED)
++        vmm_lease_set_area( p );
++    close( fd );
++}
++
+ /******************************************************************
+  *           NtLockFile   (NTDLL.@)
+  */
+@@ -8108,6 +8178,7 @@
+     unsigned int ret;
+     HANDLE handle;
+     BOOLEAN async;
++    uint64_t vmm_key;
+ 
+     if (apc || io_status || key)
+     {
+@@ -8115,6 +8186,15 @@
+         return STATUS_NOT_IMPLEMENTED;
+     }
+     if (apc_user && !warn++) FIXME("I/O completion on lock not implemented yet\n");
++
++    /* VMMate kernel-diet locklease (crates/vmmate-nt file/lease.rs): a file nobody else locks */
++    if (vmm_lease_need_area()) vmm_lease_map_area();
++    if (vmm_lease_lock( HandleToULong( file ), offset->QuadPart, count->QuadPart, !exclusive ))
++    {
++        if (event) NtSetEvent( event, NULL );
++        return STATUS_SUCCESS;
++    }
++    vmm_key = vmm_lease_ask( HandleToULong( file ));
+ 
+     for (;;)
+     {
+@@ -8125,9 +8205,11 @@
+             req->count       = count->QuadPart;
+             req->shared      = !exclusive;
+             req->wait        = !dont_wait;
++            req->vmm_ask     = vmm_key != 0;
+             ret = wine_server_call( req );
+             handle = wine_server_ptr_handle( reply->handle );
+             async  = reply->overlapped;
++            if (!ret && reply->vmm_lease) vmm_lease_learn( HandleToULong( file ), vmm_key, reply->vmm_lease, reply->vmm_gen );
+         }
+         SERVER_END_REQ;
+         if (ret != STATUS_PENDING)
+@@ -8174,6 +8256,10 @@
+         return (io_status->Status = STATUS_NOT_IMPLEMENTED);
+     }
+ 
++    /* VMMate kernel-diet locklease */
++    if (vmm_lease_unlock( HandleToULong( handle ), offset->QuadPart, count->QuadPart ))
++        return (io_status->Status = STATUS_SUCCESS);
++
+     SERVER_START_REQ( unlock_file )
+     {
+         req->handle = wine_server_obj_handle( handle );
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -3766,6 +3766,7 @@
+     unsigned int ret;
+     int fd = -1;
+     void *p;
++    uint64_t cookie = *out;  /* kernel-diet ovdone: in, what the server echoes for this feed */
+ 
+     *out = 0;
+     server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
+@@ -3773,6 +3774,7 @@
+     {
+         req->handle = wine_server_obj_handle( (HANDLE)(ULONG_PTR)h );
+         req->detach = 0;
++        req->cookie = cookie;
+         if (!(ret = wine_server_call( req )))
+         {
+             fd = wine_server_receive_fd( &fd_handle );
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -3087,6 +3087,16 @@
+     }
+     return ret;
+ }
++
++/* VMMate kernel-diet thr_self (crates/vmmate-nt obj/life.rs): this thread's last get_thread_info answer about
++ * itself and the process's change counter when it was asked */
++static __thread struct
++{
++    uint64_t                     epoch;
++    struct get_thread_info_reply r;
++    uint64_t                     base_epoch;  /* the change counter after this thread's last ThreadBasePriority */
++    DWORD                        base_value;  /* that value, recomputed by the server, with nothing since */
++} vmm_thr_self;
+ 
+ /******************************************************************************
+  *              NtQueryInformationThread  (NTDLL.@)
+@@ -3107,8 +3117,12 @@
+         /* VMMate K8a: an ended thread's answer from its life record (crates/vmmate-nt obj/life.rs) */
+         struct get_thread_info_reply vmm_r;
+         UINT vmm_sw = vmm_life_switches();
+-        int vmm_local = (vmm_sw & VMM_LIFE_ON) && handle != GetCurrentThread() &&
+-                        vmm_life_get( VMM_LIFE_THREAD, (ULONG_PTR)handle, (uint8_t *)&vmm_r, sizeof(vmm_r) );
++        /* VMMate kernel-diet thr_self: the current thread's last answer, while nothing changed */
++        int vmm_self = handle == GetCurrentThread();
++        uint64_t vmm_ep = vmm_self ? vmm_thrinfo_epoch() : 0;
++        int vmm_local = ((vmm_sw & VMM_LIFE_ON) && !vmm_self &&
++                         vmm_life_get( VMM_LIFE_THREAD, (ULONG_PTR)handle, (uint8_t *)&vmm_r, sizeof(vmm_r) )) ||
++                        (vmm_ep && vmm_thr_self.epoch == vmm_ep && (vmm_r = vmm_thr_self.r, 1));
+ 
+         if (vmm_local && !(vmm_sw & VMM_LIFE_VERIFY_THREAD))
+         {
+@@ -3137,6 +3151,11 @@
+                 info.AffinityMask           = reply->affinity & affinity_mask;
+                 info.Priority               = reply->priority;
+                 info.BasePriority           = reply->base_priority;
++                if (vmm_ep)  /* VMMate kernel-diet thr_self */
++                {
++                    vmm_thr_self.r = *reply;
++                    vmm_thr_self.epoch = vmm_ep;
++                }
+             }
+             if (vmm_local)
+                 vmm_life_verified( VMM_LIFE_THREAD, !status && reply->exit_code == vmm_r.exit_code &&
+@@ -3543,7 +3562,13 @@
+     case ThreadBasePriority:
+     {
+         const DWORD *base_priority = data;
++        uint64_t vmm_ep;
+         if (length != sizeof(DWORD)) return STATUS_INVALID_PARAMETER;
++        /* VMMate kernel-diet thr_self: a thread repeating the base priority it just set (Mach calls in the server).
++         * Only after its own set, with nothing since: a ThreadPriority set in between needs Wine's recompute. */
++        vmm_ep = handle == GetCurrentThread() ? vmm_thrinfo_epoch() : 0;
++        if (vmm_ep && vmm_thr_self.base_epoch == vmm_ep && vmm_thr_self.base_value == *base_priority)
++            return STATUS_SUCCESS;
+         SERVER_START_REQ( set_thread_info )
+         {
+             req->handle         = wine_server_obj_handle( handle );
+@@ -3553,6 +3578,12 @@
+         }
+         SERVER_END_REQ;
+         if (!status) vmm_note_priority( handle );  /* vmmate pecores-qos */
++        /* its set bumps the counter exactly twice (server/thread.c): anything else means another change came too */
++        if (!status && vmm_ep && vmm_thrinfo_epoch() == vmm_ep + 2)
++        {
++            vmm_thr_self.base_value = *base_priority;
++            vmm_thr_self.base_epoch = vmm_ep + 2;
++        }
+         return status;
+     }
+ 
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -339,6 +339,15 @@
+         frame->sp = (ULONG_PTR)user_context;
+         frame->pc = (ULONG_PTR)pKiUserEmulationDispatcher;
+     }
++    /* VMMate kernel-diet ctxfast (VMMATE_NT_ON=ctxfast): a context unwound to a call (a catch's landing): x16
++     * and x17 are volatile there (AAPCS64, Windows ARM64), so the return needs no SIGUSR2 to restore them
++     * (42 % of an exception's time, sample 2026-11-04). Not for ARM64EC x64 code: there they carry x87 state. */
++    else if (!status && (context->ContextFlags & (CONTEXT_INTEGER | CONTEXT_UNWOUND_TO_CALL)) ==
++             (CONTEXT_INTEGER | CONTEXT_UNWOUND_TO_CALL) && vmm_ctxfast_on())
++    {
++        frame->x[16] = frame->pc;
++        frame->x[17] = frame->sp;
++    }
+     return status;
+ }
+ 
+--- a/server/async.c
++++ b/server/async.c
+@@ -135,6 +135,7 @@
+     unsigned int         is_system :1;    /* background system operation not affecting userspace visible state. */
+     unsigned int         vmm_read :1;     /* VMMate k9g: from DECL_HANDLER(read) (client: irp_completion) */
+     unsigned int         vmm_ringed :1;   /* VMMate k9g: completed as a data packet of a feed's ring */
++    unsigned int         vmm_ovdone :1;   /* VMMate kernel-diet: the caller posts the packet (vmm_async_iodone) */
+     unsigned int         vmm_rwant :1;    /* VMMate k9j: wanted back (a wait on its file, a cancel of it) */
+     struct list          vmm_ring_entry;  /* VMMate k9i: in its feed's list of ringed reads (completion.c) */
+     unsigned int         vmm_rstart;      /* VMMate k9i: its record's start in the ring's data area (running) */
+@@ -607,6 +608,7 @@
+     async->is_system     = 0;
+     async->vmm_read      = 0;
+     async->vmm_ringed    = 0;
++    async->vmm_ovdone    = 0;
+     async->vmm_rwant     = 0;
+     list_init( &async->vmm_ring_entry );
+     async->completion    = fd_get_completion( fd, &async->comp_key );
+@@ -870,7 +872,7 @@
+                 data.user.args[2] = 0;
+                 thread_queue_apc( NULL, async->thread, NULL, &data );
+             }
+-            else if (async->data.apc_context && !async->vmm_ringed && (async->pending ||
++            else if (async->data.apc_context && !async->vmm_ringed && !async->vmm_ovdone && (async->pending ||
+                      !(async->comp_flags & FILE_SKIP_COMPLETION_PORT_ON_SUCCESS)))  /* VMMate k9g: the ring has it */
+             {
+                 add_async_completion( async, async->data.apc_context, status, total );
+@@ -1198,13 +1200,39 @@
+  * then the wait handle is closed and the reply carries wait 0. Final non-error statuses only. That wait was a second request for
+  * every such I/O. A handle with FILE_SYNCHRONOUS_IO_ALERT keeps it (its wait is alertable).
+  * Returns the wait handle for the reply. */
+-obj_handle_t vmm_async_iodone( struct async *async, obj_handle_t wait, unsigned int options )
++obj_handle_t vmm_async_iodone( struct async *async, obj_handle_t wait, unsigned int options,
++                               client_ptr_t *cookie, apc_param_t *key )
+ {
+     if (!vmm_req_iodone || !wait || wait != async->wait_handle || (options & FILE_SYNCHRONOUS_IO_ALERT))
+         return wait;
+     /* synchronous handles only (as K4.2): an overlapped handle's I/O keeps Wine's order of events
+-     * (VSCodium's main process aborted in 5 of 10 starts with overlapped handles included) */
+-    if (!async->blocking) return wait;
++     * (VSCodium's main process aborted in 5 of 10 starts with overlapped handles included), except
++     * with a completion context (VMMate kernel-diet ovdone, only asked with VMMATE_NT_ON=ovdone): the
++     * packet is not queued here, the caller posts it to its local port after writing the IOSB, which is
++     * the order the abort needed. Not with a port that is not this process's ringed feed. */
++    if (!async->blocking)
++    {
++        client_ptr_t feed = 0;
++
++        if (!async->data.apc_context || async->event || async->data.apc) return wait;
++        if (!async->iosb || async->iosb->status == STATUS_PENDING || NT_ERROR( async->iosb->status ) ||
++            !async->signaled || !async->direct_result || async->unknown_status || async->alerted ||
++            async->terminated == 0 || async->pending || async->vmm_ringed)
++            return wait;
++        if (async->fd && !async->completion) async->completion = fd_get_completion( async->fd, &async->comp_key );
++        if (async->completion && !(async->comp_flags & FILE_SKIP_COMPLETION_PORT_ON_SUCCESS))
++        {
++            if (!(feed = vmm_completion_ovdone_cookie( async->completion, async->thread->process ))) return wait;
++            *cookie = feed;
++            *key = async->comp_key;
++        }
++        async->vmm_ovdone = 1;
++        async_set_result( &async->obj, async->iosb->status, async->iosb->result );
++        async->direct_result = 0;
++        close_handle( async->thread->process, async->wait_handle );
++        async->wait_handle = 0;
++        return 0;
++    }
+     /* an error that came with a wait handle (sockets mark their asyncs pending) fills the IOSB too; the
+      * client fills it only for a final non-error status without one, so errors keep the wait */
+     if (!async->iosb || async->iosb->status == STATUS_PENDING || NT_ERROR( async->iosb->status ) ||
+--- a/server/completion.c
++++ b/server/completion.c
+@@ -96,6 +96,7 @@
+      * 0 for every other port: only a feed gets a ring, only for that process */
+     process_id_t        vmm_feed_pid;
+     timeout_t           vmm_feed_start;  /* k9g: its start time (ids are reused) */
++    client_ptr_t        vmm_cookie;      /* kernel-diet ovdone: from vmm_port_ring, the process's name for this feed */
+     /* VMMate k9i: reads whose data packets are in the ring, oldest first (async.c
+      * vmm_async_ring_link): their asyncs get their result once the process consumed the record (sweep),
+      * or take Wine's path when the server takes the ring back (reclaim); a timer looks after them */
+@@ -261,6 +262,16 @@
+ {
+     return process && completion->vmm_ring_pid && process->id == completion->vmm_ring_pid
+            && process->start_time == completion->vmm_ring_start;
++}
++
++/* VMMate kernel-diet ovdone: what a read/write/ioctl reply carries so that process posts the packet
++ * itself, or 0: not its ringed feed, or older packets are on the list or waiters on the server */
++client_ptr_t vmm_completion_ovdone_cookie( const struct completion *completion, const struct process *process )
++{
++    if (!completion->vmm_ring.ring || !completion->vmm_cookie || !vmm_ring_owner( completion, process ) ||
++        !list_empty( &completion->queue ) || !list_empty( &completion->wait_queue ))
++        return 0;
++    return completion->vmm_cookie;
+ }
+ 
+ static struct object *completion_get_sync( struct object *obj )
+@@ -1118,6 +1129,7 @@
+     vmm_cring_init( &completion->vmm_ring, ring );
+     completion->vmm_ring_pid = current->process->id;
+     completion->vmm_ring_start = current->process->start_time;
++    completion->vmm_cookie = req->cookie;
+     vmm_ring_publish( completion, 0 );  /* packets already on the list stay in front */
+     send_client_fd( current->process, fd, req->handle );
+     close( fd );
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -101,6 +101,7 @@
+ #include "handle.h"
+ #include "process.h"
+ #include "request.h"
++#include <sys/mman.h>
+ #include "vmmate_nt.h"
+ #include "vmmate_server.h"
+ 
+@@ -158,6 +159,10 @@
+     unsigned int         cacheable :1;/* can the fd be cached on the client side? */
+     unsigned int         fs_locks :1; /* can we use filesystem locks for this fd? */
+     unsigned int         vmm_nodefer :1; /* VMMate: patch 0065, had a lock or an async (handle.c) */
++    unsigned int         vmm_lease_tried :1; /* VMMate kernel-diet: leased once, never again */
++    unsigned int         vmm_lease;      /* VMMate kernel-diet: its lease record + 1 (file/lease.rs), 0 none */
++    struct process      *vmm_lease_proc; /* VMMate kernel-diet: the process holding it (cleared when it dies) */
++    struct list          vmm_lease_entry; /* VMMate kernel-diet: in that process's vmm_leases */
+     unsigned int         vmm_except :1;  /* vmmate: patch 0113 ("winsock"), an EVFILT_EXCEPT filter is registered */
+     unsigned int         vmm_img_out :1; /* VMMate: patch 0081, kept out of the shared image table */
+     unsigned int         vmm_ringed;  /* VMMate k9i: its reads a completion feed's ring holds (async.c) */
+@@ -252,6 +257,7 @@
+     ino_t               ino;        /* inode number */
+     struct list         open;       /* list of open file descriptors */
+     struct list         locks;      /* list of file locks */
++    unsigned int        vmm_leases; /* VMMate kernel-diet: leased fds among open (file/lease.rs) */
+     struct list         closed;     /* list of file descriptors to close at destroy time */
+ };
+ 
+@@ -1333,6 +1339,7 @@
+         inode->ino    = ino;
+         list_init( &inode->open );
+         list_init( &inode->locks );
++        inode->vmm_leases = 0;
+         list_init( &inode->closed );
+         list_add_head( &device->inode_hash[hash], &inode->entry );
+     }
+@@ -1452,10 +1459,25 @@
+ }
+ 
+ /* add fd to the inode list of file descriptors to close */
++static void vmm_lease_break_inode( struct inode *inode );
++
++/* VMMate kernel-diet locklease: closes an inode with a lease keeps open (its Unix lock) before the lease breaks */
++#define VMM_LEASE_CLOSED_CAP 16
++
+ static void inode_add_closed_fd( struct inode *inode, struct closed_fd *fd )
+ {
+-    if (!list_empty( &inode->locks ))
++    /* VMMate kernel-diet locklease: a lease keeps this inode's closed fds open (a close would drop its Unix lock), so
++     * a file reopened often beside a long-lived leased handle, or deleted with POSIX semantics, breaks the lease first:
++     * its locks move to our lists, and with none left the pending closes go now, as Wine's would */
++    if (inode->vmm_leases && (list_count( &inode->closed ) >= VMM_LEASE_CLOSED_CAP ||
++        ((fd->disp_flags & FILE_DISPOSITION_DELETE) && (fd->disp_flags & FILE_DISPOSITION_POSIX_SEMANTICS))))
+     {
++        unsigned int err = get_error();  /* an open's error path closes through here */
++        vmm_lease_break_inode( inode );
++        set_error( err );
++    }
++    if (!list_empty( &inode->locks ) || inode->vmm_leases)  /* VMMate kernel-diet: a lease holds a Unix lock */
++    {
+         list_add_head( &inode->closed, &fd->entry );
+         if (fd->disp_flags & FILE_DISPOSITION_DELETE) vmm_refresh_inode( inode );  /* VMMate: patch 0065 */
+     }
+@@ -1685,7 +1707,10 @@
+ }
+ 
+ /* create a new lock on a fd */
+-static struct file_lock *add_lock( struct fd *fd, int shared, file_pos_t start, file_pos_t end )
++/* VMMate kernel-diet locklease: add_lock for a given owner (a lease's moved locks: a break can run from a close
++ * with no current thread, kill_process -> close_process_handles) */
++static struct file_lock *vmm_add_lock_owned( struct fd *fd, int shared, file_pos_t start, file_pos_t end,
++                                             struct process *process )
+ {
+     struct file_lock *lock;
+ 
+@@ -1695,7 +1720,7 @@
+     lock->start   = start;
+     lock->end     = end;
+     lock->fd      = fd;
+-    lock->process = current->process;
++    lock->process = process;
+ 
+     if (!(lock->sync = create_internal_sync( 1, 0 ))) goto error;
+     /* now try to set a Unix lock */
+@@ -1711,6 +1736,11 @@
+     return NULL;
+ }
+ 
++static struct file_lock *add_lock( struct fd *fd, int shared, file_pos_t start, file_pos_t end )
++{
++    return vmm_add_lock_owned( fd, shared, start, end, current->process );
++}
++
+ /* remove an existing lock */
+ static void remove_lock( struct file_lock *lock, int remove_unix )
+ {
+@@ -1724,13 +1754,144 @@
+     lock->process = NULL;
+     signal_sync( lock->sync );
+     release_object( lock );
++}
++
++/* VMMate kernel-diet locklease (crates/vmmate-nt file/lease.rs): the fd's lease record is free again */
++static void vmm_lease_end( struct fd *fd )
++{
++    vmm_lease_srv_free( fd->vmm_lease_proc->vmm_lease_area, fd->vmm_lease - 1 );
++    list_remove( &fd->vmm_lease_entry );
++    fd->inode->vmm_leases--;
++    fd->vmm_lease = 0;
++    fd->vmm_lease_proc = NULL;
++}
++
++/* VMMate kernel-diet locklease: the whole-file Unix lock of an ended lease goes, except where a lock of our lists
++ * now holds it (the lease's moved locks); the inode's pending closes may then close (as remove_lock does) */
++static void vmm_lease_unix_release( struct fd *fd )
++{
++    remove_unix_locks( fd, 0, ~(file_pos_t)0 );  /* not 0 as the end: remove_unix_locks returns at once when start == end */
++    if (list_empty( &fd->inode->locks )) inode_close_pending( fd->inode, 1 );
++}
++
++/* VMMate kernel-diet locklease: the fd's locks that lived in the process move to the server's lists; the lease's
++ * whole-file Unix lock stays held until they are in, so no Mac program can take a range in between */
++static void vmm_lease_break( struct fd *fd )
++{
++    struct vmm_lease_lock moved[VMM_LEASE_SLOTS];
++    struct process *owner = fd->vmm_lease_proc;
++    unsigned int i, n = vmm_lease_srv_break( owner->vmm_lease_area, fd->vmm_lease - 1, moved );
++
++    vmm_lease_end( fd );
++    for (i = 0; i < n; i++)
++    {
++        if (!vmm_add_lock_owned( fd, moved[i].shared, moved[i].start, moved[i].end, owner ))
++            fprintf( stderr, "wineserver: locklease: lost a moved lock of process %04x (a Unix lock elsewhere?)\n", owner->id );
++    }
++    vmm_lease_unix_release( fd );
++    clear_error();  /* a Unix lock another wineserver holds: as a lock it has not seen */
++}
++
++/* VMMate kernel-diet locklease: a lock request on the inode: every lease on it ends first */
++static void vmm_lease_break_inode( struct inode *inode )
++{
++    struct fd *fd;
++
++    if (!inode->vmm_leases) return;
++    LIST_FOR_EACH_ENTRY( fd, &inode->open, struct fd, inode_entry )
++        if (fd->vmm_lease) vmm_lease_break( fd );
++}
++
++/* VMMate kernel-diet locklease: the first lock of a file nobody locks goes into a lease, not our lists */
++int vmm_fd_lease_grant( struct fd *fd, file_pos_t start, file_pos_t count, int shared,
++                        unsigned int *lease, unsigned int *generation )
++{
++    struct process *process = current->process;
++    file_pos_t end = start + count;
++    struct flock fl;
++    int idx;
++
++    if (!process->vmm_lease_area || !fd->inode || !count || (end && end < start) || fd->vmm_lease_tried ||
++        !list_empty( &fd->inode->locks ) || fd->inode->vmm_leases)
++        return 0;
++    fd->vmm_lease_tried = 1;
++    /* only a file no other wineserver or Mac program is shown to reach */
++    if (!vmm_lease_srv_private( fd->unix_fd, config_dir_fd )) return 0;
++    /* and the lease holds the whole file's Unix write lock, so a Mac program that reaches it all the same (a parent
++     * folder renamed out of drive_c, a direct open) sees it locked, and the break's moved locks cannot fail */
++    fl.l_type   = F_WRLCK;
++    fl.l_whence = SEEK_SET;
++    fl.l_start  = 0;
++    fl.l_len    = 0;
++    if (!fd->fs_locks || fcntl( fd->unix_fd, F_SETLK, &fl ) == -1) return 0;
++    if ((idx = vmm_lease_srv_grant( process->vmm_lease_area, start, end, shared, generation )) < 0)
++    {
++        fl.l_type = F_UNLCK;
++        fcntl( fd->unix_fd, F_SETLK, &fl );
++        return 0;
++    }
++    fd->vmm_lease = idx + 1;
++    fd->vmm_lease_proc = process;
++    list_add_tail( &process->vmm_leases, &fd->vmm_lease_entry );
++    fd->inode->vmm_leases++;
++    vmm_fd_nodefer( fd );  /* its closes reach us while it holds locks (as a lock of our lists) */
++    *lease = fd->vmm_lease;
++    return 1;
+ }
+ 
++/* VMMate kernel-diet locklease: the process's lease page, once */
++DECL_HANDLER(vmm_lock_area)
++{
++    static unsigned int counter;
++    struct process *process = current->process;
++    char name[32];
++    void *area;
++    int fd, tries;
++
++    if (process->vmm_lease_area)
++    {
++        set_error( STATUS_INVALID_PARAMETER );
++        return;
++    }
++    for (tries = 0, fd = -1; tries < 8 && fd == -1; tries++)
++    {
++        /* vmmate's sandbox allows shm names starting with /mvg (crates/vmmate/src/policy.rs) */
++        snprintf( name, sizeof(name), "/mvg%u.l%u.%x", (unsigned int)getpid(), counter++, arc4random() );
++        fd = shm_open( name, O_RDWR | O_CREAT | O_EXCL, 0600 );
++        if (fd == -1 && errno != EEXIST) break;
++    }
++    if (fd == -1)
++    {
++        set_error( STATUS_NO_MEMORY );
++        return;
++    }
++    shm_unlink( name );
++    fcntl( fd, F_SETFD, FD_CLOEXEC );
++    if (ftruncate( fd, VMM_LEASE_AREA_SIZE ) == -1 ||
++        (area = mmap( NULL, VMM_LEASE_AREA_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 )) == MAP_FAILED)
++    {
++        close( fd );
++        set_error( STATUS_NO_MEMORY );
++        return;
++    }
++    process->vmm_lease_area = area;
++    send_client_fd( process, fd, 1 );
++    close( fd );
++}
++
+ /* remove all locks owned by a given process */
+ void remove_process_locks( struct process *process )
+ {
+     struct list *ptr;
+ 
++    /* VMMate kernel-diet locklease: its local locks die with it */
++    while ((ptr = list_head( &process->vmm_leases )))
++    {
++        struct fd *fd = LIST_ENTRY( ptr, struct fd, vmm_lease_entry );
++        vmm_lease_end( fd );
++        vmm_lease_unix_release( fd );
++    }
++
+     while ((ptr = list_head( &process->locks )))
+     {
+         struct file_lock *lock = LIST_ENTRY( ptr, struct file_lock, proc_entry );
+@@ -1774,6 +1935,8 @@
+         return 0;
+     }
+ 
++    vmm_lease_break_inode( fd->inode );  /* VMMate kernel-diet locklease */
++
+     /* check if another lock on that file overlaps the area */
+     LIST_FOR_EACH_ENTRY( lock, &fd->inode->locks, struct file_lock, inode_entry )
+     {
+@@ -1804,6 +1967,10 @@
+ {
+     struct file_lock *lock;
+     file_pos_t end = start + count;
++
++    /* VMMate kernel-diet locklease: not a lock the holder found in its record (a duplicated handle, a handle
++     * out of its cache, another process): it may be there all the same, and our list decides */
++    if (fd->vmm_lease) vmm_lease_break( fd );
+ 
+     /* find an existing lock with the exact same parameters */
+     LIST_FOR_EACH_ENTRY( lock, &fd->locks, struct file_lock, fd_entry )
+@@ -1855,6 +2022,11 @@
+ 
+     if (!vmm_fd_image_gone( fd ) && fd->map_addr) free_map_addr( fd->map_addr, fd->map_size );  /* VMMate: patch 0081 */
+     if (fd->completion) release_object( fd->completion );
++    if (fd->vmm_lease)  /* VMMate kernel-diet locklease */
++    {
++        vmm_lease_end( fd );
++        vmm_lease_unix_release( fd );
++    }
+     remove_fd_locks( fd );
+     list_remove( &fd->inode_entry );
+     if (fd->poll_index != -1) remove_poll_user( fd, fd->poll_index );
+@@ -1982,6 +2154,7 @@
+ 
+     if (fd->poll_index != -1) set_fd_events( fd, -1 );
+ 
++    if (fd->vmm_lease) vmm_lease_break( fd );  /* VMMate kernel-diet locklease: its local locks first, as Wine's go */
+     if (fd->unix_fd != -1) close( fd->unix_fd );
+ 
+     fd->unix_fd = -1;
+@@ -2016,6 +2189,9 @@
+     fd->nt_namelen = 0;
+     fd->cacheable  = 0;
+     fd->vmm_nodefer = 0;
++    fd->vmm_lease_tried = 0;
++    fd->vmm_lease = 0;
++    fd->vmm_lease_proc = NULL;
+     fd->vmm_ringed = 0;  /* VMMate k9i */
+     fd->vmm_except = 0;
+     fd->vmm_img_out = 0;  /* VMMate: patch 0081 */
+@@ -2063,6 +2239,9 @@
+     fd->unix_fd    = -1;
+     fd->cacheable  = 0;
+     fd->vmm_nodefer = 0;
++    fd->vmm_lease_tried = 0;
++    fd->vmm_lease = 0;
++    fd->vmm_lease_proc = NULL;
+     fd->vmm_ringed = 0;  /* VMMate k9i */
+     fd->vmm_except = 0;
+     fd->vmm_img_out = 0;  /* VMMate: patch 0081 */
+@@ -2097,6 +2276,9 @@
+     fd->options    = options;
+     fd->cacheable  = orig->cacheable;
+     fd->vmm_nodefer = 0;
++    fd->vmm_lease_tried = 0;
++    fd->vmm_lease = 0;
++    fd->vmm_lease_proc = NULL;
+     fd->vmm_ringed = 0;  /* VMMate k9i */
+     fd->vmm_except = 0;
+     fd->vmm_img_out = 0;  /* VMMate: patch 0081 */
+@@ -3422,6 +3604,8 @@
+         set_error( STATUS_OBJECT_TYPE_MISMATCH );
+         return;
+     }
++    /* VMMate kernel-diet locklease: the new name or link may be outside drive_c, in a granted folder */
++    vmm_lease_break_inode( fd->inode );
+     if (fd->unix_fd == -1)
+     {
+         set_error( fd->no_fd_status );
+@@ -3717,7 +3901,7 @@
+     {
+         vmm_async_mark_read( async );  /* VMMate k9g stage A */
+         fd->fd_ops->read( fd, async, req->pos );
+-        reply->wait = vmm_async_iodone( async, async_handoff( async, NULL, 0 ), fd->options );  /* VMMate: K4b */
++        reply->wait = vmm_async_iodone( async, async_handoff( async, NULL, 0 ), fd->options, &reply->vmm_cookie, &reply->vmm_key );  /* VMMate: K4b */
+         reply->options = fd->options;
+         release_object( async );
+     }
+@@ -3735,7 +3919,7 @@
+     if ((async = create_request_async( fd, fd->comp_flags, &req->async, 0 )))
+     {
+         fd->fd_ops->write( fd, async, req->pos );
+-        reply->wait = vmm_async_iodone( async, async_handoff( async, &reply->size, 0 ), fd->options );  /* VMMate: K4b */
++        reply->wait = vmm_async_iodone( async, async_handoff( async, &reply->size, 0 ), fd->options, &reply->vmm_cookie, &reply->vmm_key );  /* VMMate: K4b */
+         reply->options = fd->options;
+         release_object( async );
+     }
+@@ -3754,7 +3938,7 @@
+     if ((async = create_request_async( fd, fd->comp_flags, &req->async, 0 )))
+     {
+         fd->fd_ops->ioctl( fd, req->code, async );
+-        reply->wait = vmm_async_iodone( async, async_handoff( async, NULL, 0 ), fd->options );  /* VMMate: K4b */
++        reply->wait = vmm_async_iodone( async, async_handoff( async, NULL, 0 ), fd->options, &reply->vmm_cookie, &reply->vmm_key );  /* VMMate: K4b */
+         reply->options = fd->options;
+         release_object( async );
+     }
+--- a/server/file.c
++++ b/server/file.c
+@@ -824,7 +824,10 @@
+ 
+     if ((file = get_file_obj( current->process, req->handle, 0 )))
+     {
+-        reply->handle = lock_fd( file->fd, req->offset, req->count, req->shared, req->wait );
++        /* VMMate kernel-diet locklease */
++        if (!req->vmm_ask || !vmm_fd_lease_grant( file->fd, req->offset, req->count, req->shared,
++                                                  &reply->vmm_lease, &reply->vmm_gen ))
++            reply->handle = lock_fd( file->fd, req->offset, req->count, req->shared, req->wait );
+         reply->overlapped = is_fd_overlapped( file->fd );
+         release_object( file );
+     }
+--- a/server/file.h
++++ b/server/file.h
+@@ -294,7 +294,11 @@
+ /* VMMate: patch 0070 */
+ extern int vmm_req_nowait;
+ extern int vmm_req_iodone;  /* VMMate: K4b */
+-extern obj_handle_t vmm_async_iodone( struct async *async, obj_handle_t wait, unsigned int options );
++extern obj_handle_t vmm_async_iodone( struct async *async, obj_handle_t wait, unsigned int options,
++                                      client_ptr_t *cookie, apc_param_t *key );
++extern int vmm_fd_lease_grant( struct fd *fd, file_pos_t start, file_pos_t count, int shared,
++                               unsigned int *lease, unsigned int *generation );
++extern client_ptr_t vmm_completion_ovdone_cookie( const struct completion *completion, const struct process *process );
+ extern void vmm_async_mark_read( struct async *async );  /* VMMate k9g stage A */
+ extern int vmm_ring_add_data( struct completion *completion, struct process *process, apc_param_t ckey,
+                               apc_param_t cvalue, unsigned int status, apc_param_t information,
+--- a/server/process.c
++++ b/server/process.c
+@@ -67,6 +67,7 @@
+ #include "request.h"
+ #include "user.h"
+ #include "security.h"
++#include <sys/mman.h>
+ #include "vmmate_nt.h"  /* VMMate: K7b, vmm_ht_token_changed */
+ 
+ /* process object */
+@@ -728,6 +729,16 @@
+     if (!ptr) return NULL;
+     return LIST_ENTRY( ptr, struct thread, proc_entry );
+ }
++
++/* VMMate (crates/vmmate-nt obj/life.rs): the class, base priority and first thread the process's
++ * threads map their own priority sets from */
++static void vmm_prio_class_put( struct process *process )
++{
++    struct thread *first = get_process_first_thread( process );
++
++    vmm_prio_class_publish( vmm_ht_process_region( process ), process->id, process->priority,
++                            process->base_priority, first ? get_thread_id( first ) : 0 );
++}
+ 
+ /* set the state of the process startup info */
+ static void set_process_startup_state( struct process *process, enum startup_state state )
+@@ -871,6 +882,8 @@
+     process->vmm_app_role    = 0;  /* vmmate pecores-mmcss */
+     process->rawinput_devices = NULL;
+     process->vmm_afd         = NULL;  /* VMMate afdfast */
++    process->vmm_lease_area  = NULL;  /* VMMate kernel-diet */
++    list_init( &process->vmm_leases );
+     process->vmm_msgq        = NULL;  /* VMMate msgq */
+     process->rawinput_device_count = 0;
+     process->rawinput_mouse  = NULL;
+@@ -954,6 +967,7 @@
+     assert( obj->ops == &process_ops );
+ 
+     vmm_life_forget( (unsigned long)process );  /* VMMate K8a */
++    if (process->vmm_lease_area) munmap( process->vmm_lease_area, VMM_LEASE_AREA_SIZE );  /* VMMate kernel-diet */
+     if (process->vmm_msgq) vmm_msgq_srv_free( process->vmm_msgq );  /* VMMate msgq: its threads' queues let go first */
+     if (process->vmm_afd) vmm_afd_srv_unref( process->vmm_afd );  /* VMMate afdfast: sockets' slots may keep it */
+     /* we can't have a thread remaining */
+@@ -1213,6 +1227,7 @@
+ void add_process_thread( struct process *process, struct thread *thread )
+ {
+     list_add_tail( &process->thread_list, &thread->proc_entry );
++    if (!process->running_threads) vmm_prio_class_put( process );  /* VMMate: the first thread */
+     vmm_life_running( vmm_ht_process_region( process ), process->id, process->running_threads + 1 );  /* VMMate K8a */
+     if (!process->running_threads++)
+     {
+@@ -1236,7 +1251,11 @@
+     assert( process->running_threads > 0 );
+     assert( !list_empty( &process->thread_list ));
+ 
++    int vmm_was_first = get_process_first_thread( process ) == thread;  /* VMMate kernel-diet thr_self */
+     list_remove( &thread->proc_entry );
++    /* VMMate kernel-diet thr_self: the first thread's +1 (get_effective_thread_priority) moves to the next one */
++    if (vmm_was_first) vmm_thrinfo_bump( vmm_ht_process_region( process ), process->id );
++    if (vmm_was_first) vmm_prio_class_put( process );  /* VMMate: the next one is the first */
+     vmm_life_running( vmm_ht_process_region( process ), process->id, process->running_threads - 1 );  /* VMMate K8a */
+ 
+     if (!--process->running_threads)
+@@ -1924,13 +1943,16 @@
+     {
+         set_thread_base_priority( thread, thread->base_priority );
+     }
++    vmm_prio_class_put( process );  /* VMMate: every class and base change comes here */
+ }
+ 
+ static void set_process_priority( struct process *process, int priority )
+ {
+     int base_priority;
+ 
+     process->priority = priority;
++    /* VMMate kernel-diet thr_self: a thread whose base is out of range for the class returns before its own bump */
++    vmm_thrinfo_bump( vmm_ht_process_region( process ), process->id );
+ 
+     switch (priority)
+     {
+--- a/server/process.h
++++ b/server/process.h
+@@ -91,6 +91,8 @@
+     struct list          rawinput_entry;  /* entry in the rawinput process list */
+     struct list          kernel_object;   /* list of kernel object pointers */
+     struct pe_image_info image_info;      /* main exe image info */
++    void                *vmm_lease_area;  /* VMMate kernel-diet: the lease page (file/lease.rs) */
++    struct list          vmm_leases;      /* VMMate kernel-diet: its leased fds (fd.c) */
+     struct vmm_afd_srv  *vmm_afd;         /* VMMate afdfast: the process's AFD table (sock.c vmm_sock_fast), or NULL */
+     struct vmm_msgq_srv *vmm_msgq;        /* VMMate msgq: the process's areas (queue.c vmm_msgq_area), or NULL */
+ };
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -879,11 +879,19 @@
+         if (thread->unix_pid == pid) return thread;
+     }
+     return NULL;
++}
++
++/* VMMate kernel-diet thr_self (crates/vmmate-nt obj/life.rs): a thread's own cached answer is stale now */
++static void vmm_thrinfo_changed( struct thread *thread )
++{
++    vmm_thrinfo_bump( vmm_ht_process_region( thread->process ), thread->process->id );
+ }
+ 
+ int set_thread_affinity( struct thread *thread, affinity_t affinity )
+ {
+     int ret = 0;
++
++    vmm_thrinfo_changed( thread );
+ #ifdef HAVE_SCHED_SETAFFINITY
+     if (thread->unix_tid != -1)
+     {
+@@ -966,6 +974,7 @@
+     if (priority_class != PROCESS_PRIOCLASS_REALTIME && priority >= LOW_REALTIME_PRIORITY) return STATUS_PRIVILEGE_NOT_HELD;
+ 
+     thread->priority = priority;
++    vmm_thrinfo_changed( thread );  /* VMMate kernel-diet */
+ 
+     /* if thread is gone or hasn't started yet, this will be called again from init_thread with a unix_tid */
+     if (thread->state == RUNNING && thread->unix_tid != -1) apply_thread_priority( thread );
+@@ -992,6 +1001,7 @@
+     }
+ 
+     thread->base_priority = base_priority;
++    vmm_thrinfo_changed( thread );  /* VMMate kernel-diet */
+ 
+     switch (base_priority)
+     {
+@@ -1012,6 +1022,7 @@
+ void set_thread_disable_boost( struct thread *thread, int disable_boost )
+ {
+     thread->disable_boost = disable_boost;
++    vmm_thrinfo_changed( thread );  /* VMMate kernel-diet: also from SetProcessPriorityBoost */
+     apply_thread_priority( thread );
+ }
+ 
+--- a/server/protocol.def
++++ b/server/protocol.def
+@@ -1691,9 +1691,12 @@
+     file_pos_t   count;         /* count of bytes to lock */
+     int          shared;        /* shared or exclusive lock? */
+     int          wait;          /* do we want to wait? */
++    int          vmm_ask;       /* VMMate kernel-diet locklease: a lease is welcome */
+ @REPLY
+     obj_handle_t handle;        /* handle to wait on */
+     int          overlapped;    /* is it an overlapped I/O handle? */
++    unsigned int vmm_lease;     /* VMMate kernel-diet locklease: its record + 1: the lock is in it */
++    unsigned int vmm_gen;       /* VMMate kernel-diet locklease: the record's generation */
+ @END
+ 
+ 
+@@ -2536,6 +2539,8 @@
+ @REPLY
+     obj_handle_t   wait;          /* handle to wait on for blocking read */
+     unsigned int   options;       /* device open options */
++    client_ptr_t   vmm_cookie;    /* VMMate kernel-diet ovdone: the feed the caller posts the packet to */
++    apc_param_t    vmm_key;       /* VMMate kernel-diet ovdone: that packet's key */
+     VARARG(data,bytes);           /* read data */
+ @END
+ 
+@@ -2549,6 +2554,8 @@
+     obj_handle_t   wait;          /* handle to wait on for blocking write */
+     unsigned int   options;       /* device open options */
+     data_size_t    size;          /* size written */
++    client_ptr_t   vmm_cookie;    /* VMMate kernel-diet ovdone: the feed the caller posts the packet to */
++    apc_param_t    vmm_key;       /* VMMate kernel-diet ovdone: that packet's key */
+ @END
+ 
+ 
+@@ -2560,6 +2567,8 @@
+ @REPLY
+     obj_handle_t   wait;          /* handle to wait on for blocking ioctl */
+     unsigned int   options;       /* device open options */
++    client_ptr_t   vmm_cookie;    /* VMMate kernel-diet ovdone: the feed the caller posts the packet to */
++    apc_param_t    vmm_key;       /* VMMate kernel-diet ovdone: that packet's key */
+     VARARG(out_data,bytes);       /* ioctl output data */
+ @END
+ 
+@@ -4331,6 +4340,7 @@
+ @REQ(vmm_port_ring)
+     obj_handle_t   handle;         /* the feed's handle */
+     int            detach;         /* 0 ring, 1 turn the ring off, 2 make a feed */
++    client_ptr_t   cookie;         /* kernel-diet ovdone: detach 0: echoed in read/write/ioctl replies */
+ @REPLY
+     obj_handle_t   feed;           /* detach 2: the new feed's handle */
+ @END
+@@ -4387,3 +4397,8 @@
+ @REPLY
+     int            same;
+ @END
++
++/* VMMate kernel-diet locklease: the process's lease page (crates/vmmate-nt file/lease.rs); the fd comes on
++ * the process's fd socket, tagged 1 */
++@REQ(vmm_lock_area)
++@END
+--- a/server/request_handlers.h
++++ b/server/request_handlers.h
+@@ -321,6 +321,7 @@
+ DECL_HANDLER(vmm_msgq_area);
+ DECL_HANDLER(vmm_msgq_detach);
+ DECL_HANDLER(vmm_msgq_shadow);
++DECL_HANDLER(vmm_lock_area);
+ 
+ typedef void (*req_handler)( const void *req, void *reply );
+ static const req_handler req_handlers[REQ_NB_REQUESTS] =
+@@ -639,6 +640,7 @@
+     (req_handler)req_vmm_msgq_area,
+     (req_handler)req_vmm_msgq_detach,
+     (req_handler)req_vmm_msgq_shadow,
++    (req_handler)req_vmm_lock_area,
+ };
+ 
+ C_ASSERT( sizeof(abstime_t) == 8 );
+@@ -1033,10 +1035,13 @@
+ C_ASSERT( offsetof(struct lock_file_request, count) == 24 );
+ C_ASSERT( offsetof(struct lock_file_request, shared) == 32 );
+ C_ASSERT( offsetof(struct lock_file_request, wait) == 36 );
+-C_ASSERT( sizeof(struct lock_file_request) == 40 );
++C_ASSERT( offsetof(struct lock_file_request, vmm_ask) == 40 );
++C_ASSERT( sizeof(struct lock_file_request) == 48 );
+ C_ASSERT( offsetof(struct lock_file_reply, handle) == 8 );
+ C_ASSERT( offsetof(struct lock_file_reply, overlapped) == 12 );
+-C_ASSERT( sizeof(struct lock_file_reply) == 16 );
++C_ASSERT( offsetof(struct lock_file_reply, vmm_lease) == 16 );
++C_ASSERT( offsetof(struct lock_file_reply, vmm_gen) == 20 );
++C_ASSERT( sizeof(struct lock_file_reply) == 24 );
+ C_ASSERT( offsetof(struct unlock_file_request, handle) == 12 );
+ C_ASSERT( offsetof(struct unlock_file_request, offset) == 16 );
+ C_ASSERT( offsetof(struct unlock_file_request, count) == 24 );
+@@ -1459,20 +1464,26 @@
+ C_ASSERT( sizeof(struct read_request) == 64 );
+ C_ASSERT( offsetof(struct read_reply, wait) == 8 );
+ C_ASSERT( offsetof(struct read_reply, options) == 12 );
+-C_ASSERT( sizeof(struct read_reply) == 16 );
++C_ASSERT( offsetof(struct read_reply, vmm_cookie) == 16 );
++C_ASSERT( offsetof(struct read_reply, vmm_key) == 24 );
++C_ASSERT( sizeof(struct read_reply) == 32 );
+ C_ASSERT( offsetof(struct write_request, async) == 16 );
+ C_ASSERT( offsetof(struct write_request, pos) == 56 );
+ C_ASSERT( sizeof(struct write_request) == 64 );
+ C_ASSERT( offsetof(struct write_reply, wait) == 8 );
+ C_ASSERT( offsetof(struct write_reply, options) == 12 );
+ C_ASSERT( offsetof(struct write_reply, size) == 16 );
+-C_ASSERT( sizeof(struct write_reply) == 24 );
++C_ASSERT( offsetof(struct write_reply, vmm_cookie) == 24 );
++C_ASSERT( offsetof(struct write_reply, vmm_key) == 32 );
++C_ASSERT( sizeof(struct write_reply) == 40 );
+ C_ASSERT( offsetof(struct ioctl_request, code) == 12 );
+ C_ASSERT( offsetof(struct ioctl_request, async) == 16 );
+ C_ASSERT( sizeof(struct ioctl_request) == 56 );
+ C_ASSERT( offsetof(struct ioctl_reply, wait) == 8 );
+ C_ASSERT( offsetof(struct ioctl_reply, options) == 12 );
+-C_ASSERT( sizeof(struct ioctl_reply) == 16 );
++C_ASSERT( offsetof(struct ioctl_reply, vmm_cookie) == 16 );
++C_ASSERT( offsetof(struct ioctl_reply, vmm_key) == 24 );
++C_ASSERT( sizeof(struct ioctl_reply) == 32 );
+ C_ASSERT( offsetof(struct set_irp_result_request, handle) == 12 );
+ C_ASSERT( offsetof(struct set_irp_result_request, status) == 16 );
+ C_ASSERT( offsetof(struct set_irp_result_request, size) == 20 );
+@@ -2411,7 +2422,8 @@
+ C_ASSERT( sizeof(struct vmm_task_port_reply) == 16 );
+ C_ASSERT( offsetof(struct vmm_port_ring_request, handle) == 12 );
+ C_ASSERT( offsetof(struct vmm_port_ring_request, detach) == 16 );
+-C_ASSERT( sizeof(struct vmm_port_ring_request) == 24 );
++C_ASSERT( offsetof(struct vmm_port_ring_request, cookie) == 24 );
++C_ASSERT( sizeof(struct vmm_port_ring_request) == 32 );
+ C_ASSERT( offsetof(struct vmm_port_ring_reply, feed) == 8 );
+ C_ASSERT( sizeof(struct vmm_port_ring_reply) == 16 );
+ C_ASSERT( offsetof(struct vmm_sock_fast_request, handle) == 12 );
+@@ -2443,3 +2455,4 @@
+ C_ASSERT( sizeof(struct vmm_msgq_shadow_request) == 64 );
+ C_ASSERT( offsetof(struct vmm_msgq_shadow_reply, same) == 8 );
+ C_ASSERT( sizeof(struct vmm_msgq_shadow_reply) == 16 );
++C_ASSERT( sizeof(struct vmm_lock_area_request) == 16 );
+--- a/server/request_trace.h
++++ b/server/request_trace.h
+@@ -737,12 +737,15 @@
+     dump_uint64( ", count=", &req->count );
+     fprintf( stderr, ", shared=%d", req->shared );
+     fprintf( stderr, ", wait=%d", req->wait );
++    fprintf( stderr, ", vmm_ask=%d", req->vmm_ask );
+ }
+ 
+ static void dump_lock_file_reply( const struct lock_file_reply *req )
+ {
+     fprintf( stderr, " handle=%04x", req->handle );
+     fprintf( stderr, ", overlapped=%d", req->overlapped );
++    fprintf( stderr, ", vmm_lease=%08x", req->vmm_lease );
++    fprintf( stderr, ", vmm_gen=%08x", req->vmm_gen );
+ }
+ 
+ static void dump_unlock_file_request( const struct unlock_file_request *req )
+@@ -1615,6 +1618,8 @@
+ {
+     fprintf( stderr, " wait=%04x", req->wait );
+     fprintf( stderr, ", options=%08x", req->options );
++    dump_uint64( ", vmm_cookie=", &req->vmm_cookie );
++    dump_uint64( ", vmm_key=", &req->vmm_key );
+     dump_varargs_bytes( ", data=", cur_size );
+ }
+ 
+@@ -1630,6 +1635,8 @@
+     fprintf( stderr, " wait=%04x", req->wait );
+     fprintf( stderr, ", options=%08x", req->options );
+     fprintf( stderr, ", size=%u", req->size );
++    dump_uint64( ", vmm_cookie=", &req->vmm_cookie );
++    dump_uint64( ", vmm_key=", &req->vmm_key );
+ }
+ 
+ static void dump_ioctl_request( const struct ioctl_request *req )
+@@ -1643,6 +1650,8 @@
+ {
+     fprintf( stderr, " wait=%04x", req->wait );
+     fprintf( stderr, ", options=%08x", req->options );
++    dump_uint64( ", vmm_cookie=", &req->vmm_cookie );
++    dump_uint64( ", vmm_key=", &req->vmm_key );
+     dump_varargs_bytes( ", out_data=", cur_size );
+ }
+ 
+@@ -3554,6 +3563,7 @@
+ {
+     fprintf( stderr, " handle=%04x", req->handle );
+     fprintf( stderr, ", detach=%d", req->detach );
++    dump_uint64( ", cookie=", &req->cookie );
+ }
+ 
+ static void dump_vmm_port_ring_reply( const struct vmm_port_ring_reply *req )
+@@ -3610,6 +3620,10 @@
+ static void dump_vmm_msgq_shadow_reply( const struct vmm_msgq_shadow_reply *req )
+ {
+     fprintf( stderr, " same=%d", req->same );
++}
++
++static void dump_vmm_lock_area_request( const struct vmm_lock_area_request *req )
++{
+ }
+ 
+ typedef void (*dump_func)( const void *req );
+@@ -3930,6 +3944,7 @@
+     (dump_func)dump_vmm_msgq_area_request,
+     (dump_func)dump_vmm_msgq_detach_request,
+     (dump_func)dump_vmm_msgq_shadow_request,
++    (dump_func)dump_vmm_lock_area_request,
+ };
+ 
+ static const dump_func reply_dumpers[REQ_NB_REQUESTS] =
+@@ -4248,6 +4263,7 @@
+     (dump_func)dump_vmm_msgq_area_reply,
+     NULL,
+     (dump_func)dump_vmm_msgq_shadow_reply,
++    NULL,
+ };
+ 
+ static const char * const req_names[REQ_NB_REQUESTS] =
+@@ -4566,6 +4582,7 @@
+     "vmm_msgq_area",
+     "vmm_msgq_detach",
+     "vmm_msgq_shadow",
++    "vmm_lock_area",
+ };
+ 
+ static const struct
+--- a/include/wine/server_protocol.h
++++ b/include/wine/server_protocol.h
+@@ -2001,12 +2001,16 @@
+     file_pos_t   count;
+     int          shared;
+     int          wait;
++    int          vmm_ask;
++    char __pad_44[4];
+ };
+ struct lock_file_reply
+ {
+     struct reply_header __header;
+     obj_handle_t handle;
+     int          overlapped;
++    unsigned int vmm_lease;
++    unsigned int vmm_gen;
+ };
+ 
+ 
+@@ -3367,6 +3371,8 @@
+     struct reply_header __header;
+     obj_handle_t   wait;
+     unsigned int   options;
++    client_ptr_t   vmm_cookie;
++    apc_param_t    vmm_key;
+     /* VARARG(data,bytes); */
+ };
+ 
+@@ -3387,6 +3393,8 @@
+     unsigned int   options;
+     data_size_t    size;
+     char __pad_20[4];
++    client_ptr_t   vmm_cookie;
++    apc_param_t    vmm_key;
+ };
+ 
+ 
+@@ -3403,6 +3411,8 @@
+     struct reply_header __header;
+     obj_handle_t   wait;
+     unsigned int   options;
++    client_ptr_t   vmm_cookie;
++    apc_param_t    vmm_key;
+     /* VARARG(out_data,bytes); */
+ };
+ 
+@@ -6236,6 +6246,7 @@
+     obj_handle_t   handle;
+     int            detach;
+     char __pad_20[4];
++    client_ptr_t   cookie;
+ };
+ struct vmm_port_ring_reply
+ {
+@@ -6317,8 +6328,20 @@
+ {
+     struct reply_header __header;
+     int            same;
++    char __pad_12[4];
++};
++
++/* VMMate kernel-diet locklease: the process's lease page (crates/vmmate-nt file/lease.rs); the fd comes on
++ * the process's fd socket, tagged 1 */
++struct vmm_lock_area_request
++{
++    struct request_header __header;
+     char __pad_12[4];
+ };
++struct vmm_lock_area_reply
++{
++    struct reply_header __header;
++};
+ 
+ 
+ enum request
+@@ -6637,6 +6660,7 @@
+     REQ_vmm_msgq_area,
+     REQ_vmm_msgq_detach,
+     REQ_vmm_msgq_shadow,
++    REQ_vmm_lock_area,
+     REQ_NB_REQUESTS
+ };
+ 
+@@ -6958,6 +6982,7 @@
+     struct vmm_msgq_area_request vmm_msgq_area_request;
+     struct vmm_msgq_detach_request vmm_msgq_detach_request;
+     struct vmm_msgq_shadow_request vmm_msgq_shadow_request;
++    struct vmm_lock_area_request vmm_lock_area_request;
+ };
+ union generic_reply
+ {
+@@ -7277,8 +7302,9 @@
+     struct vmm_msgq_area_reply vmm_msgq_area_reply;
+     struct vmm_msgq_detach_reply vmm_msgq_detach_reply;
+     struct vmm_msgq_shadow_reply vmm_msgq_shadow_reply;
++    struct vmm_lock_area_reply vmm_lock_area_reply;
+ };
+ 
+-#define SERVER_PROTOCOL_VERSION 1811
++#define SERVER_PROTOCOL_VERSION 1813
+ 
+ #endif /* __WINE_WINE_SERVER_PROTOCOL_H */

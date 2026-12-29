@@ -1,0 +1,42 @@
+vmmate engine patch 0256 (lane patch 0001 before integ-train41, docs/designs/audio-latency.md): IAudioClient::Initialize in exclusive event mode
+reaches the driver for a render stream when VMMATE_AUDIO=1 and VMMATE_AUDIO_LOWLAT=1. mmdevapi refused it with
+AUDCLNT_E_DEVICE_IN_USE before any driver saw the call, which stops pro audio applications falling through to their
+low-latency path. The Rust driver gives such a stream a double buffer behind one reported buffer (vmmate-audio mix.rs).
+Capture stays refused here whatever the switches: the Rust driver forwards capture to Wine's driver, which could open
+the microphone and trigger a TCC prompt. So Wine's own driver never sees an exclusive event stream of either flow: a
+capture stream stops here, and a render stream only passes with both switches, when the Rust driver serves it.
+Glue only; untested on an engine.
+--- a/dlls/mmdevapi/client.c
++++ b/dlls/mmdevapi/client.c
+@@ -125,6 +125,16 @@
+     return params.result;
+ }
+ 
++/* vmmate's Rust driver serves exclusive event render streams with VMMATE_AUDIO_LOWLAT=1; Wine's does not.
++ * Capture never: it would reach Wine's driver and the microphone (TCC). */
++static BOOL vmmate_exclusive_event(const struct audio_client *client)
++{
++    char v[2];
++    return client->dataflow == eRender &&
++           GetEnvironmentVariableA("VMMATE_AUDIO", v, sizeof(v)) == 1 && v[0] == '1' &&
++           GetEnvironmentVariableA("VMMATE_AUDIO_LOWLAT", v, sizeof(v)) == 1 && v[0] == '1';
++}
++
+ static HRESULT adjust_timing(struct audio_client *client, const BOOLEAN force_def_period,
+                              REFERENCE_TIME *duration, REFERENCE_TIME *period,
+                              const AUDCLNT_SHAREMODE mode, const DWORD flags,
+@@ -163,9 +173,12 @@
+                 if (*duration != *period)
+                     return AUDCLNT_E_BUFDURATION_PERIOD_NOT_EQUAL;
+ 
+-                FIXME("EXCLUSIVE mode with EVENTCALLBACK\n");
++                if (!vmmate_exclusive_event(client))
++                {
++                    FIXME("EXCLUSIVE mode with EVENTCALLBACK\n");
+ 
+-                return AUDCLNT_E_DEVICE_IN_USE;
++                    return AUDCLNT_E_DEVICE_IN_USE;
++                }
+             } else if (*duration < 8 * *period)
+                 *duration = 8 * *period; /* May grow above 2s. */
+         }

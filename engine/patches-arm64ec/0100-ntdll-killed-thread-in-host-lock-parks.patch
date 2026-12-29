@@ -1,0 +1,72 @@
+From: VMMate
+Subject: ntdll: a thread killed inside a host library's lock parks instead of running pthread_exit
+
+A process ended by another one gets SIGQUIT in every thread, wherever it is. A thread interrupted inside
+macOS's malloc, dyld or libobjc held their os_unfair_lock; the handler then ran abort_thread and
+pthread_exit, whose clean-up allocates and frees. Either it took the same lock again ("Trying to
+recursively lock an os_unfair_lock"), or the thread ended with the lock held and the next thread that
+wanted it found a dead owner. Both make macOS abort the process and leave a crash record (page processes
+of Chrome, the graphics process of VS Code, 2026-12-26).
+
+susp_op_exit_park now parks such a thread as ExitProcess's kills already do (patch 0068): it is counted
+out, so the last thread still ends the process with _exit, and the wineserver's sigkill timer stays the
+backstop. The interrupted pc, lr and frame records are looked up with vmm_kapc_safe (vmmate-nt), up to the
+system call's frame or, for the emulator's host code, which runs on the Windows stack, up to its base.
+Every other thread ends as before. VMMATE_NT_KAPC=0 turns the lookup off.
+
+Not covered: TerminateThread on one thread of a process that lives on. The lookup asks whether the thread is
+inside such a library, not whether it holds a lock, so a thread parked there stays with its stack, also where it
+ended cleanly before; one that does hold the lock keeps it, and the process can hang where it crashed before.
+That kill has to wait until the library call is done.
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1820,6 +1820,40 @@
+     context.ContextFlags |= CONTEXT_EXCEPTION_REPORTING;
+     wait_suspend( &context );
+     restore_context( &context, cx->sigcontext );
++}
++
++/* vmmate: a thread ended by SIGQUIT while inside macOS malloc/dyld/libobjc cannot run
++ * pthread_exit from the handler: its clean-up takes the same os_unfair_lock again and macOS
++ * aborts the process. Park it instead when pc, lr or a frame return lies in such a library. */
++static BOOL susp_in_host_lock( ucontext_t *uc )
++{
++    ULONG_PTR pc = PC_sig(uc), lr = LR_sig(uc), sp = SP_sig(uc), fp = FP_sig(uc), hi;
++    struct syscall_frame *frame = get_syscall_frame();
++    unsigned int i;
++
++    if (!frame) return FALSE;
++    if (!vmm_kapc_safe( pc, lr, ~(uint64_t)0, 0, 0 )) return TRUE;
++    if (is_inside_syscall( sp ))
++    {
++        hi = (ULONG_PTR)frame;
++    }
++    else
++    {
++        TEB *teb = NtCurrentTeb();
++
++        hi = (ULONG_PTR)teb->Tib.StackBase;
++        if (sp < (ULONG_PTR)teb->Tib.StackLimit || sp >= hi) return FALSE;
++    }
++    for (i = 0; i < 128 && fp >= sp && !(fp & 15) && fp < hi && hi - fp >= 16; i++)
++    {
++        ULONG_PTR next = ((ULONG_PTR *)fp)[0];
++        ULONG_PTR ret = ((ULONG_PTR *)fp)[1];
++
++        if (!vmm_kapc_safe( pc, ret, ~(uint64_t)0, 0, 0 )) return TRUE;
++        if (next <= fp) break;
++        fp = next;
++    }
++    return FALSE;
+ }
+ 
+ static void susp_op_exit_park( void *p )
+@@ -1827,7 +1861,7 @@
+     struct susp_cx *cx = p;
+ 
+     susp_end( cx, susp_begin( cx, VMM_SSTAGE_EXIT_PARK ), 0 );
+-    if (!vmm_exit_pending) return;
++    if (!vmm_exit_pending && !susp_in_host_lock( cx->sigcontext )) return;
+     if (cx->trace) vmm_suspend_replay( cx->signal, cx->trace, 1 );  /* parks for good */
+     vmm_park_thread();  /* VMMate: patch 0068 */
+ }

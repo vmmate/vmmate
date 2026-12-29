@@ -1,0 +1,45 @@
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -6694,14 +6694,12 @@
+         free( path );
+     }
+ 
+-    LIST_FOR_EACH_ENTRY_SAFE( key, next, &external_keys, struct external_key, entry )
+-    {
+-        reg_delete_value( win9x_key, key->value );
+-        reg_delete_value( winnt_key, key->value );
+-        reg_delete_value( hkey, key->value );
+-        list_remove( &key->entry );
+-        free( key );
+-    }
++    /* VMMate: values are written first and only the stale ones deleted afterwards. Deleting
++     * every unmatched value and adding it back (the vertical "@" faces of the host's CJK
++     * fonts are never matched by full name) changed the registry in every GUI process and
++     * made wineserver rewrite user.reg/system.reg on every session exit; writing a value
++     * with its current data changes nothing. Same final values.
++     * Rust destination: VMMate's font provider (native track). */
+     WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
+     {
+         LIST_FOR_EACH_ENTRY( face, &family->faces, struct gdi_font_face, entry )
+@@ -6726,7 +6724,21 @@
+             set_reg_value( winnt_key, value, REG_SZ, file, len );
+             set_reg_value( win9x_key, value, REG_SZ, file, len );
+             set_reg_value( hkey, value, REG_SZ, file, len );
++            LIST_FOR_EACH_ENTRY_SAFE( key, next, &external_keys, struct external_key, entry )
++            {
++                if (wcsicmp( key->value, value )) continue;
++                list_remove( &key->entry );
++                free( key );
++            }
+         }
++    }
++    LIST_FOR_EACH_ENTRY_SAFE( key, next, &external_keys, struct external_key, entry )
++    {
++        reg_delete_value( win9x_key, key->value );
++        reg_delete_value( winnt_key, key->value );
++        reg_delete_value( hkey, key->value );
++        list_remove( &key->entry );
++        free( key );
+     }
+     NtClose( win9x_key );
+     NtClose( winnt_key );

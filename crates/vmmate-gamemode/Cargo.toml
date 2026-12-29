@@ -1,0 +1,24 @@
+[package]
+name = "vmmate-gamemode"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's Game Mode support (docs/designs/gm1-game-mode.md): the VMMATE_GAMEMODE switch, the fullscreen-Space policy for winemac windows (a game's covering window enters a native fullscreen Space, where macOS gives a games-category app Game Mode) and the controller Home button handed to the game (GCControllerElement.preferredSystemGestureState), in the game's own process through libvmmate_display"
+publish = false
+
+[lib]
+name = "vmmate_gamemode"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "=0.2.177"
+objc2 = "=0.6.5"
+block2 = "=0.6.2"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "Own code: AppKit window-collection and GameController calls through the Objective-C runtime; no Wine source. winemac's lane glue (engine/patches-lane) reaches it only through dlopen/dlsym of libvmmate_display (vmmate-display, own), never by linking."

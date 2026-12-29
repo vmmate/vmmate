@@ -1,0 +1,19 @@
+[package]
+name = "vmmate-vorbishdr"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Bounds checks for Vorbis I headers before lewton parses them (shared by vmmate-media and vmmate-mci)"
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "Vorbis I specification (Xiph) only"
+evidence = "0 Wine mentions; 1 commit ee7de2fda 2026-11-03; bounds checks before lewton."

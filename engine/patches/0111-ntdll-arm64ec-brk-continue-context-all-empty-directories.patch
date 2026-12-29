@@ -1,0 +1,103 @@
+vmmate engine patch 0111 (after patch 0109): three ARM64EC fixes for x64 programs on the native
+arm64 engine, found by Wine's ntdll:rtl and dbghelp:minidump units, which crashed on x86_64 only.
+1. dlls/ntdll/exception.c: a breakpoint raised by a `brk` in ARM64EC code (DbgBreakPoint, heap checks) reaches x64
+   handlers with Rip at the brk; a handler written for x64 steps over an int3 with Rip += 1, which resumed inside the
+   4-byte instruction (access violation). When the handler continues at exactly brk+1 and the address is an ARM64EC
+   `brk` (below the x64 user-space ceiling, its page committed and readable), execution continues after it
+   (brk+4), as an ARM64 handler's Pc += 4 does.
+2. dlls/ntdll/signal_arm64ec.c NtGetContextThread: CONTEXT_ALL came back as CONTEXT_FULL: the conversion always
+   fills the fixed x64 segment registers and leaves the debug registers zero but did not report them; now the
+   requested CONTEXT_SEGMENTS / CONTEXT_DEBUG_REGISTERS flags are reported (minidumps, debuggers; kernel32:process
+   "wrong flags 10000b").
+3. dlls/ntdll/loader.c RtlImageDirectoryEntryToData: size is 0 unless a directory is returned (as dbghelp's
+   ImageDirectoryEntryToDataEx does). ARM64X images have empty
+   directories in their ARM64EC view (kernel32's exception directory), and a caller looping over the returned size
+   with a NULL start crashed (dbghelp:minidump).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/exception.c
++++ b/dlls/ntdll/exception.c
+@@ -185,6 +185,30 @@
+     return ret;
+ }
+ 
++
++#ifdef __arm64ec__
++/* vmmate engine patch 0111: a breakpoint raised by a `brk` in ARM64EC code (DbgBreakPoint, heap
++ * checks) reaches x64 handlers with Rip at the brk. A handler written for x64 steps over an int3
++ * with Rip += 1, which would resume in the middle of the 4-byte ARM64 instruction; continue after
++ * the brk instead, as an ARM64 handler's Pc += 4 does. Anything else the handler did is kept. */
++static void continue_after_ec_brk( const EXCEPTION_RECORD *rec, CONTEXT *context )
++{
++    ULONG_PTR addr = (ULONG_PTR)rec->ExceptionAddress;
++
++    MEMORY_BASIC_INFORMATION info;
++
++    if (rec->ExceptionCode != STATUS_BREAKPOINT || context->Rip != addr + 1 || (addr & 3)) return;
++    if (addr >= 0x800000000000ull || !RtlIsEcCode( addr )) return;  /* within the EC bitmap */
++    if (NtQueryVirtualMemory( GetCurrentProcess(), (void *)addr, MemoryBasicInformation, &info,
++                              sizeof(info), NULL ) || info.State != MEM_COMMIT ||
++        (info.Protect & (PAGE_GUARD | PAGE_NOACCESS)) ||
++        !(info.Protect & (PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY |
++                          PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY)))
++        return;
++    if ((*(const DWORD *)addr & 0xffe0001f) != 0xd4200000) return;  /* brk #imm */
++    context->Rip = addr + 4;
++}
++#endif
+ 
+ /*******************************************************************
+  *		dispatch_exception
+@@ -247,10 +271,20 @@
+     TRACE_CONTEXT( context );
+ 
+     if (call_vectored_handlers( rec, context ) == EXCEPTION_CONTINUE_EXECUTION)
++    {
++#ifdef __arm64ec__
++        continue_after_ec_brk( rec, context );  /* vmmate engine patch 0111 */
++#endif
+         NtContinue( context, FALSE );
++    }
+ 
+     if ((status = call_seh_handlers( rec, context )) == STATUS_SUCCESS)
++    {
++#ifdef __arm64ec__
++        continue_after_ec_brk( rec, context );  /* vmmate engine patch 0111 */
++#endif
+         NtContinue( context, FALSE );
++    }
+ 
+     if (status != STATUS_UNHANDLED_EXCEPTION) RtlRaiseStatus( status );
+     return NtRaiseException( rec, context, FALSE );
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -5301,6 +5301,10 @@
+     const IMAGE_NT_HEADERS *nt;
+     DWORD addr;
+ 
++    /* vmmate engine patch 0111: an absent directory reports size 0, as dbghelp's
++     * ImageDirectoryEntryToDataEx does (ARM64X images have empty directories in their ARM64EC
++     * view, and callers loop over the size) */
++    *size = 0;
+     if ((ULONG_PTR)module & 1) image = FALSE;  /* mapped as data file */
+     module = (HMODULE)((ULONG_PTR)module & ~3);
+     if (!(nt = RtlImageNtHeader( module ))) return NULL;
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -727,9 +727,16 @@
+ NTSTATUS SYSCALL_API NtGetContextThread( HANDLE handle, CONTEXT *context )
+ {
+     ARM64_NT_CONTEXT arm_ctx = { .ContextFlags = ctx_flags_x64_to_arm( context->ContextFlags ) };
++    ULONG wanted = context->ContextFlags;
+     NTSTATUS status = syscall_NtGetContextThread( handle, &arm_ctx );
+ 
+     if (!status) context_arm_to_x64( (ARM64EC_NT_CONTEXT *)context, &arm_ctx );
++    /* vmmate engine patch 0111: the conversion always fills the segment registers with their fixed
++     * x64 values and leaves the debug registers zero (no x64 hardware breakpoints in an ARM64EC
++     * process), so a caller asking for them (CONTEXT_ALL: minidumps, debuggers) gets them reported
++     * as present instead of a context without CONTEXT_SEGMENTS / CONTEXT_DEBUG_REGISTERS. */
++    if (!status && (wanted & CONTEXT_AMD64) == CONTEXT_AMD64)
++        context->ContextFlags |= wanted & (CONTEXT_AMD64_SEGMENTS | CONTEXT_AMD64_DEBUG_REGISTERS);
+     /* vmmate engine patch 0109: a thread that has not started yet is at RtlUserThreadStart's
+      * ARM64EC code; x64 code expects the address GetProcAddress gives it (the export thunk).
+      * NtSetContextThread maps it back, so a get/set round trip resumes the thread as before. For

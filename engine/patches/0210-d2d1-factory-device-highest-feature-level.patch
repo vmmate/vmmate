@@ -1,0 +1,65 @@
+app-v8 lane patch 0009 (merged as 0210 at integ-1030a): d2d1's factory device (behind WIC, DC and HWND
+render targets) gets the adapter's highest feature level: D3D11CreateDevice with [11_1, 11_0, 10_1, 10_0]
+and BGRA support, made a D3D10 device as well through a device context state that emulates ID3D10Device1
+(how a D3D11 device answers ID3D10Device1 on Windows), multithread-protected as D3D10CreateDevice1's
+devices are; D3D10CreateDevice1 at 10_0 stays the fallback. Wine's 10_0 device made every effect context
+of Paint.NET 5 report feature level 10_0, so its ps_5_0 effects failed in LoadPixelShader
+(D2DERR_INSUFFICIENT_DEVICE_CAPABILITIES). d2d1 now imports d3d11.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/d2d1/factory.c
++++ b/dlls/d2d1/factory.c
+@@ -383,7 +383,43 @@
+ 
+ static HRESULT d2d_factory_get_device(struct d2d_factory *factory, ID3D10Device1 **device)
+ {
++    /* vmmate (engine patch): the device behind the factory's WIC, DC and HWND render targets gets the
++     * highest feature level the adapter has, as Windows' Direct2D draws them with every effect: a
++     * D3D10_FEATURE_LEVEL_10_0 device made Paint.NET 5's ps_5_0 effects fail in LoadPixelShader
++     * (D2DERR_INSUFFICIENT_DEVICE_CAPABILITIES). D3D10CreateDevice1 stays the fallback. */
++    static const D3D_FEATURE_LEVEL levels[] =
++    {
++        D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0,
++    };
++    ID3D10Multithread *multithread;
++    ID3D11Device1 *d3d11_device1;
++    ID3D11Device *d3d11_device;
+     HRESULT hr = S_OK;
++
++    if (!factory->device && SUCCEEDED(D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL,
++            D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAY_SIZE(levels), D3D11_SDK_VERSION, &d3d11_device, NULL, NULL)))
++    {
++        /* A D3D11 device answers ID3D10Device1 once a device context state emulates it (a probe
++         * without a state object is enough), as on Windows. */
++        if (SUCCEEDED(ID3D11Device_QueryInterface(d3d11_device, &IID_ID3D11Device1, (void **)&d3d11_device1)))
++        {
++            ID3D11Device1_CreateDeviceContextState(d3d11_device1, 0, levels, ARRAY_SIZE(levels),
++                    D3D11_SDK_VERSION, &IID_ID3D10Device1, NULL, NULL);
++            ID3D11Device1_Release(d3d11_device1);
++        }
++        if (FAILED(ID3D11Device_QueryInterface(d3d11_device, &IID_ID3D10Device1, (void **)&factory->device)))
++        {
++            WARN("D3D11 device without ID3D10Device1, using D3D10CreateDevice1.\n");
++            factory->device = NULL;
++        }
++        else if (SUCCEEDED(ID3D10Device1_QueryInterface(factory->device, &IID_ID3D10Multithread, (void **)&multithread)))
++        {
++            /* As D3D10CreateDevice1's devices. */
++            ID3D10Multithread_SetMultithreadProtected(multithread, TRUE);
++            ID3D10Multithread_Release(multithread);
++        }
++        ID3D11Device_Release(d3d11_device);
++    }
+ 
+     if (!factory->device && FAILED(hr = D3D10CreateDevice1(NULL, D3D10_DRIVER_TYPE_HARDWARE, NULL, D3D10_CREATE_DEVICE_BGRA_SUPPORT,
+             D3D10_FEATURE_LEVEL_10_0, D3D10_1_SDK_VERSION, &factory->device)))
+--- a/dlls/d2d1/Makefile.in
++++ b/dlls/d2d1/Makefile.in
+@@ -1,6 +1,6 @@
+ MODULE    = d2d1.dll
+ IMPORTLIB = d2d1
+-IMPORTS   = d3d10_1 dxguid uuid gdi32 user32 advapi32 d3dcompiler
++IMPORTS   = d3d10_1 d3d11 dxguid uuid gdi32 user32 advapi32 d3dcompiler
+ DELAYIMPORTS = dwrite xmllite ole32
+ 
+ SOURCES = \

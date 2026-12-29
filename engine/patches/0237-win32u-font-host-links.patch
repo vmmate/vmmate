@@ -1,0 +1,223 @@
+vmmate patch (crates/vmmate/src/winfonts.rs): update_external_font_keys
+writes a host (Mac) font's value in the two HKLM Fonts keys as the drive path of the controller's link
+`C:\windows\Fonts\host\<unix path>` when that link resolves, instead of `\??\unix\<unix path>`. DirectWrite builds
+its system collection from those keys, and WPF turns its file paths into System.Uri, which rejects `\??\unix`
+paths: every WPF app died measuring its first text. `HKCU\Software\Wine\Fonts\External Fonts` keeps the face's own
+file, so later sessions find the face registered (FOUND) and write nothing. No link: the value is the unix path, as
+before. Not for the vertical `@` names (DirectWrite skips them; load_registry_fonts adds their never-matched value's file
+in every GUI process, which at a link path would be an unindexed FreeType parse, +3 ms per process). The
+controller makes the links (only to system-owned read-only files under /System/Library/Fonts and the MobileAsset
+fonts, which the sandbox already lets every engine process read). Glue only: the links and their hygiene rule live in
+crates/vmmate (winfonts.rs, env.rs). A host face that has no link (a font
+in ~/Library/Fonts or /Library/Fonts) gets no HKLM Fonts value when its family is a Replacements name
+(Calibri -> Carlito, ...) or has a face at a drive path (vmmate's set): DirectWrite adds a replacement only
+for a family it lacks, so a user's Calibri at its \??\unix path shadowed Carlito and WPF threw for every
+Calibri text. GDI keeps the face. A value an earlier session wrote for such
+a face is deleted, only when its data is a \??\unix path (an installer's
+"Calibri (TrueType)"="calibri.ttf" stays). The registry font snapshot (patch 0020) moves to
+magic "MFS2": an environment with a steady "MFS1" snapshot skipped update_external_font_keys and kept the
+shadowing value. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -6776,8 +6776,125 @@
+             free( dir );
+         }
+     }
++}
++
++/* VMMate: the host link of a Mac font file: the controller makes
++ * C:\windows\Fonts\host\<unix path> -> /<unix path> for the Mac font files it registers
++ * (crates/vmmate/src/winfonts.rs). The two HKLM Fonts keys get that drive path when the link
++ * resolves: DirectWrite reads them, and WPF's System.Uri rejects \??\unix paths (every WPF app
++ * died measuring text). External Fonts keeps the face's own file, so update_external_font_keys
++ * still matches the face (FOUND) and writes nothing in later sessions. NULL: no link, the value
++ * is the unix path as before.
++ * Rust destination: VMMate's font provider (native track). */
++static const WCHAR *host_font_link( const WCHAR *file, WCHAR *buf, DWORD count )
++{
++    static const WCHAR unixW[] = {'\\','?','?','\\','u','n','i','x','\\'};
++    static const WCHAR hostW[] = {'\\','?','?','\\','C',':','\\','w','i','n','d','o','w','s','\\',
++                                  'F','o','n','t','s','\\','h','o','s','t','\\'};
++    FILE_BASIC_INFORMATION info;
++    OBJECT_ATTRIBUTES attr;
++    UNICODE_STRING name;
++    DWORD rest;
++
++    if (wcsnicmp( file, unixW, ARRAY_SIZE(unixW) )) return NULL;
++    rest = lstrlenW( file + ARRAY_SIZE(unixW) );
++    if (!rest || ARRAY_SIZE(hostW) + rest >= count) return NULL;
++    memcpy( buf, hostW, sizeof(hostW) );
++    memcpy( buf + ARRAY_SIZE(hostW), file + ARRAY_SIZE(unixW), (rest + 1) * sizeof(WCHAR) );
++    name.Buffer = buf;
++    name.Length = name.MaximumLength = (ARRAY_SIZE(hostW) + rest) * sizeof(WCHAR);
++    InitializeObjectAttributes( &attr, &name, OBJ_CASE_INSENSITIVE, 0, NULL );
++    if (NtQueryAttributesFile( &attr, &info ) || (info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY))
++        return NULL;
++    return buf + ARRAY_SIZE(nt_prefixW);
+ }
+ 
++/* VMMate: the families a host (Mac) font without a drive path must not claim in the HKLM
++ * Fonts keys: the Replacements names (Calibri -> Carlito, ...)
++ * and every family that has a face at a drive path (vmmate's set, Windows fonts). DirectWrite
++ * builds its system collection from those keys and adds a replacement only for a family it
++ * does not have: a user's ~/Library/Fonts/Calibri.ttf at its \??\unix path shadowed Carlito,
++ * and WPF's System.Uri threw on the unix path for every text in Calibri. GDI keeps the face
++ * (External Fonts and the host list still name it).
++ * Rust destination: VMMate's font provider (native track). */
++struct host_font_names
++{
++    WCHAR (*names)[LF_FACESIZE];
++    UINT    count;
++    BOOL    loaded;
++};
++
++static void load_host_font_names( struct host_font_names *n )
++{
++    static const WCHAR replacementsW[] = {'R','e','p','l','a','c','e','m','e','n','t','s'};
++    char buffer[2048];  /* as load_gdi_font_replacements: a longer value ends the walk there too */
++    KEY_VALUE_FULL_INFORMATION *info = (KEY_VALUE_FULL_INFORMATION *)buffer;
++    WCHAR name[LF_FULLFACESIZE];
++    UINT i = 0, capacity = 0;
++    HKEY hkey;
++
++    n->loaded = TRUE;
++    if (!(hkey = reg_open_key( wine_fonts_key, replacementsW, sizeof(replacementsW) ))) return;
++    while (reg_enum_value( hkey, i++, info, sizeof(buffer), name, sizeof(name) ))
++    {
++        if (lstrlenW( name ) >= LF_FACESIZE) continue;
++        if (n->count == capacity)
++        {
++            UINT grow = capacity ? capacity * 2 : 32;
++            WCHAR (*names)[LF_FACESIZE] = realloc( n->names, grow * sizeof(*names) );
++            if (!names) break;
++            n->names = names;
++            capacity = grow;
++        }
++        lstrcpyW( n->names[n->count++], name );
++    }
++    NtClose( hkey );
++}
++
++static BOOL is_unix_font_file( const WCHAR *file )
++{
++    static const WCHAR unixW[] = {'\\','?','?','\\','u','n','i','x','\\'};
++    return file && !wcsnicmp( file, unixW, ARRAY_SIZE(unixW) );
++}
++
++/* deletes the HKLM Fonts value `name` only when its data is a \??\unix path (what update_external_font_keys
++ * wrote for an unlinked host face): an installer's "Calibri (TrueType)"="calibri.ttf" for a font in
++ * C:\windows\Fonts keeps its value when a Mac face of the same full name wins the version tie-break */
++static void delete_host_font_value( HKEY key, const WCHAR *name )
++{
++    char buffer[offsetof( KEY_VALUE_PARTIAL_INFORMATION, Data[(MAX_PATH + 1) * sizeof(WCHAR)] )];
++    KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)buffer;
++    ULONG size;
++    WCHAR *data;
++
++    if (!key) return;
++    /* a value longer than MAX_PATH is not one win32u wrote: kept */
++    if (!(size = query_reg_value( key, name, info, sizeof(buffer) - sizeof(WCHAR) ))) return;
++    if (info->Type != REG_SZ && info->Type != REG_EXPAND_SZ) return;
++    data = (WCHAR *)info->Data;
++    data[size / sizeof(WCHAR)] = 0;
++    if (is_unix_font_file( data )) reg_delete_value( key, name );
++}
++
++/* whether a host face at a \??\unix path claims a family named by Replacements or held by a
++ * face at a drive path; memory only (the Replacements names are read once per update) */
++static BOOL host_font_shadows( const struct gdi_font_family *family, const struct gdi_font_face *face,
++                               struct host_font_names *n )
++{
++    const struct gdi_font_face *other;
++    UINT i;
++
++    if (!is_unix_font_file( face->file )) return FALSE;
++    LIST_FOR_EACH_ENTRY( other, &family->faces, const struct gdi_font_face, entry )
++        if (other->file && !is_unix_font_file( other->file )) return TRUE;
++    if (!n->loaded) load_host_font_names( n );
++    for (i = 0; i < n->count; i++)
++        if (!facename_compare( n->names[i], family->family_name, -1 ) ||
++            (family->second_name[0] && !facename_compare( n->names[i], family->second_name, -1 )))
++            return TRUE;
++    return FALSE;
++}
++
+ struct external_key
+ {
+     struct list entry;
+@@ -6795,7 +6912,9 @@
+     WCHAR value[LF_FULLFACESIZE + 12], *tmp, *path;
+     char buffer[2048];
+     KEY_VALUE_FULL_INFORMATION *info = (KEY_VALUE_FULL_INFORMATION *)buffer;
+-    WCHAR *file;
++    WCHAR *file, link[MAX_PATH];
++    const WCHAR *view;
++    struct host_font_names shadow_names = { 0 };
+     HKEY hkey;
+ 
+     static const WCHAR external_fontsW[] = {'E','x','t','e','r','n','a','l',' ','F','o','n','t','s'};
+@@ -6837,7 +6956,22 @@
+     {
+         LIST_FOR_EACH_ENTRY( face, &family->faces, struct gdi_font_face, entry )
+         {
++            BOOL shadows;
++
+             if (!(face->flags & ADDFONT_EXTERNAL_FONT)) continue;
++
++            /* a host face without a link that claims a set/Replacements family gets no HKLM
++             * value (a FOUND face too: a value an earlier session wrote goes; deleting an
++             * absent value changes nothing) */
++            shadows = host_font_shadows( family, face, &shadow_names ) &&
++                      !host_font_link( face->file, link, ARRAY_SIZE(link) );
++            if (shadows)
++            {
++                lstrcpyW( value, face->full_name );
++                if (face->scalable) lstrcatW( value, true_type_suffixW );
++                delete_host_font_value( winnt_key, value );
++                delete_host_font_value( win9x_key, value );
++            }
+             if ((face->flags & ADDFONT_EXTERNAL_FOUND)) continue;
+ 
+             lstrcpyW( value, face->full_name );
+@@ -6853,9 +6987,19 @@
+             else
+                 file = face->file;
+ 
++            /* not for the vertical "@" faces: DirectWrite skips them, and load_registry_fonts adds
++             * their (never matched) value's file in every GUI process, which at a link path is an
++             * unindexed FreeType parse */
++            if (shadows) view = NULL;
++            else if (value[0] == '@' || !(view = host_font_link( face->file, link, ARRAY_SIZE(link) )))
++                view = file;
++            if (view)
++            {
++                len = (lstrlenW(view) + 1) * sizeof(WCHAR);
++                set_reg_value( winnt_key, value, REG_SZ, view, len );
++                set_reg_value( win9x_key, value, REG_SZ, view, len );
++            }
+             len = (lstrlenW(file) + 1) * sizeof(WCHAR);
+-            set_reg_value( winnt_key, value, REG_SZ, file, len );
+-            set_reg_value( win9x_key, value, REG_SZ, file, len );
+             set_reg_value( hkey, value, REG_SZ, file, len );
+             LIST_FOR_EACH_ENTRY_SAFE( key, next, &external_keys, struct external_key, entry )
+             {
+@@ -6873,6 +7017,7 @@
+         list_remove( &key->entry );
+         free( key );
+     }
++    free( shadow_names.names );
+     NtClose( win9x_key );
+     NtClose( winnt_key );
+     NtClose( hkey );
+@@ -6991,7 +7136,9 @@
+  * it too (fontpaths.rs). Deleting the value turns the snapshot off until the next steady session.
+  * Rust destination: VMMate's font provider (native track), which will own both lists. */
+ 
+-#define REGFONT_SNAPSHOT_MAGIC 0x3153464d /* "MFS1" */
++/* VMMate (patch 0237): "MFS2" since update_external_font_keys deletes a shadowing
++ * host face's HKLM value: an "MFS1" snapshot skipped that update in every steady environment */
++#define REGFONT_SNAPSHOT_MAGIC 0x3253464d /* "MFS2" */
+ 
+ static const WCHAR regfont_snapshotW[] =
+     {'V','m','m','a','t','e',' ','R','e','g','i','s','t','r','y',' ','F','o','n','t','s',0};

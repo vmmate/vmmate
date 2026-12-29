@@ -1,0 +1,175 @@
+vmmate engine patch 0120 (engine-next10 lane patch 0117 before the merge): write-copy on read-only views of sections never writes to the
+section. Off Linux, Wine maps a read-only view MAP_SHARED with the section's own fd (a read-only MAP_PRIVATE mapping on
+macOS keeps the bytes it had when first touched instead of following later writes to the file, measured). Two faults
+followed. With a read-only fd, macOS refuses PROT_WRITE, so VirtualProtect(PAGE_WRITECOPY) failed with
+ERROR_ACCESS_DENIED where Windows grants it (kernel32:virtual, 8 checks per arch, Rosetta too). With a writable fd (a
+pagefile section's temporary file, a file opened for writing) PROT_WRITE was granted on the shared mapping, and writes
+made under PAGE_WRITECOPY reached the section, every other view of it and the file, even from a process holding only
+SECTION_MAP_READ (security review, 2026-10-19; upstream Wine on macOS has it too). Before a write-copy protection is
+set on such a view, the host pages of the range still backed by the section's file (an external pager) are replaced
+by private anonymous copies, atomically (mach_vm_read_overwrite, which fails instead of raising SIGBUS on an
+unreadable page, then mach_vm_remap with VM_FLAGS_OVERWRITE, so no other thread sees them missing), for views of files
+and of committed pagefile sections, and only when no other view shares those host pages (with 4 KB pages on 16 KB host pages a host page may be shared with a neighbouring
+view, which must not be touched: then the call fails; the part of a host page outside this view, where there is no
+view, becomes zero pages and only the view's bytes are copied). A read-only SEC_RESERVE view refuses write-copy (its pages may
+still be committed by other processes, and PROT_WRITE on it would write into the section); FILE_MAP_COPY views are
+private mappings already and keep Wine's path. The file-backed VM entries are found with one mach_vm_region query per
+entry (the extended info walks the entry; a per-page query was quadratic), and the whole range is copied at once.
+If the protection still cannot be set, the page table
+and the protections are restored (upstream left the table saying write-copy); pages already copied stay private. The
+copied pages, and the other 4 KB pages of the same host pages (which then also accept writes while marked read-only,
+the 4 KB emulation's host-page union), no longer follow later writes to the section (Windows keeps an untouched
+write-copy page shared until it is written). Glue.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -2147,8 +2147,91 @@
+     }
+     return !mprotect_range( base, size, 0, 0 );
+ }
++
++
++#if defined(__APPLE__) && defined(__aarch64__)
++/* vmmate: patch 0120. The VM entry at or after addr: its range clipped to [addr, end) in *from/*to,
++ * and whether it is backed by a file (an external pager: the section's file, or the server's
++ * temporary file of a pagefile section). Private copies made here, and memory Wine filled by
++ * read(), are anonymous. One query per entry: the extended info walks the whole entry. */
++static BOOL vmm_entry_file_backed( char *addr, char *end, char **from, char **to )
++{
++    mach_vm_address_t region = (mach_vm_address_t)addr;
++    mach_vm_size_t region_size;
++    vm_region_extended_info_data_t info;
++    mach_msg_type_number_t count = VM_REGION_EXTENDED_INFO_COUNT;
++    mach_port_t object;
++
++    *from = addr;
++    *to = end;
++    if (mach_vm_region( mach_task_self(), &region, &region_size, VM_REGION_EXTENDED_INFO,
++                        (vm_region_info_t)&info, &count, &object ) != KERN_SUCCESS) return FALSE;
++    if ((char *)region > addr)  /* a hole: nothing mapped before the next entry */
++    {
++        *to = min( end, (char *)region );
++        return FALSE;
++    }
++    *to = min( end, (char *)(region + region_size) );
++    return info.external_pager != 0;
++}
++
++/* vmmate: patch 0120. Replace the file-backed host pages of [start, start+len) (host-page aligned)
++ * by private anonymous pages holding the same contents for [data, data_end) (the view), zero
++ * elsewhere. Each file-backed entry is copied beside itself with mach_vm_read_overwrite (an
++ * unreadable page, e.g. past the end of a file, fails the call instead of raising SIGBUS) and moved
++ * over the originals with mach_vm_remap(VM_FLAGS_OVERWRITE), one atomic step: another thread never
++ * sees the pages missing or zero. Anonymous pages (copies made before) are left alone. The copied
++ * pages are left read-write; the caller applies the real protections. */
++static BOOL vmm_private_copy( char *start, size_t len, char *data, char *data_end )
++{
++    char *end = start + len, *p = start, *run, *run_end;
+ 
++    while (p < end)
++    {
++        mach_vm_address_t tmp = 0, dst;
++        mach_vm_size_t copied;
++        vm_prot_t cur, max;
++        size_t run_len;
++        char *cfrom, *cto;
+ 
++        if (!vmm_entry_file_backed( p, end, &run, &run_end ) || run_end <= run)
++        {
++            p = run_end > p ? run_end : p + host_page_size;
++            continue;
++        }
++        run_len = run_end - run;
++        dst = (mach_vm_address_t)run;
++        if (mach_vm_allocate( mach_task_self(), &tmp, run_len, VM_FLAGS_ANYWHERE ) != KERN_SUCCESS) return FALSE;
++        /* only the bytes of [data, data_end) are copied: the rest of a host page (no view there,
++         * checked by the caller; possibly a file page past the end of the file) stays zero */
++        cfrom = max( run, data );
++        cto = min( run_end, data_end );
++        if (mprotect( run, run_len, PROT_READ ) ||
++            (cfrom < cto &&
++             (mach_vm_read_overwrite( mach_task_self(), (mach_vm_address_t)cfrom, cto - cfrom,
++                                      tmp + (cfrom - run), &copied ) != KERN_SUCCESS ||
++              copied != (mach_vm_size_t)(cto - cfrom))) ||
++            mach_vm_remap( mach_task_self(), &dst, run_len, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
++                           mach_task_self(), tmp, FALSE, &cur, &max, VM_INHERIT_COPY ) != KERN_SUCCESS)
++        {
++            mach_vm_deallocate( mach_task_self(), tmp, run_len );
++            return FALSE;
++        }
++        mach_vm_deallocate( mach_task_self(), tmp, run_len );
++        p = run_end;
++    }
++    return TRUE;
++}
++
++/* vmmate: patch 0120. Is the host page at addr part of a file-backed entry? */
++static BOOL vmm_host_page_file_backed( char *addr )
++{
++    char *from, *to;
++    return vmm_entry_file_backed( addr, addr + host_page_size, &from, &to );
++}
++#endif
++
++
+ /***********************************************************************
+  *           set_protection
+  *
+@@ -2169,7 +2252,57 @@
+         BYTE access = vprot & (VPROT_READ | VPROT_WRITE | VPROT_EXEC);
+         if ((view->protect & access) != access) return STATUS_INVALID_PAGE_PROTECTION;
+     }
++
++#if defined(__APPLE__) && defined(__aarch64__)
++    /* vmmate: patch 0120. Off Linux, Wine maps a read-only view of a section MAP_SHARED (a read-only
++     * MAP_PRIVATE mapping on macOS does not follow later writes to the file) with the section's own
++     * fd. Write-copy on such a view must never write to the section: when the fd is read-only macOS
++     * refused PROT_WRITE, so PAGE_WRITECOPY failed with ERROR_ACCESS_DENIED where Windows grants it;
++     * when the fd is writable (a pagefile section's temporary file, a file opened for writing),
++     * PROT_WRITE was granted on the shared mapping and the writes reached the section, every other
++     * view of it and the file, even from a process holding only SECTION_MAP_READ. So before the
++     * protection is set, the host pages of the range that are still backed by the file become
++     * private copies, when no other view shares them: with 4 KB pages on 16 KB host pages a host
++     * page can be shared with a neighbouring view, whose mapping must never be replaced (then the
++     * call fails); the part of a host page outside this view (no view there) becomes zero pages.
++     * Views of files and of committed pagefile sections; a read-only SEC_RESERVE view refuses
++     * write-copy (ERROR_ACCESS_DENIED): its pages may still be committed by other processes, and
++     * PROT_WRITE on it would write into the section. Views mapped write-copy (FILE_MAP_COPY) are
++     * private mappings already and keep Wine's path. The whole range is copied at once (Windows
++     * copies a page when it is first written). The copied pages, and the other 4 KB pages of the same host pages
++     * (which then also accept writes while marked read-only: the 4 KB emulation's host-page union),
++     * no longer follow later writes to the section (Windows keeps an untouched write-copy page shared
++     * until it is written). When the protection cannot be set, the page table and the protections
++     * are restored; pages already copied stay private. */
++    if ((vprot & VPROT_WRITECOPY) && !is_view_valloc( view ) &&
++        !(view->protect & (VPROT_WRITE | VPROT_WRITECOPY | SEC_IMAGE)) && (view->protect & SEC_RESERVE))
++        return STATUS_ACCESS_DENIED;  /* a read-only SEC_RESERVE view: never write-through, never a stale copy */
++    if ((vprot & VPROT_WRITECOPY) && !is_view_valloc( view ) && (view->protect & (SEC_FILE | SEC_COMMIT)) &&
++        !(view->protect & (VPROT_WRITE | VPROT_WRITECOPY | SEC_IMAGE | SEC_RESERVE)))
++    {
++        char *start = ROUND_ADDR( base, host_page_mask ), *view_end = (char *)view->base + view->size;
++        size_t len = ROUND_SIZE( base, size, host_page_mask ), i, pages = size >> page_shift;
++        BYTE *old_vprot = malloc( pages );
+ 
++        if (!old_vprot) return STATUS_NO_MEMORY;
++        for (i = 0; i < pages; i++) old_vprot[i] = get_page_vprot( (char *)base + (i << page_shift) );
++        /* an edge host page partly outside the view is copied only if no other view lives there */
++        if ((start >= (char *)view->base || !vmm_host_page_file_backed( start ) ||
++             !find_view_range( start, (char *)view->base - start )) &&
++            (start + len <= view_end || !vmm_host_page_file_backed( start + len - host_page_size ) ||
++             !find_view_range( view_end, start + len - view_end )) &&
++            vmm_private_copy( start, len, view->base, view_end ) &&
++            set_vprot( view, base, size, vprot | VPROT_COMMITTED ))
++        {
++            free( old_vprot );
++            return STATUS_SUCCESS;
++        }
++        for (i = 0; i < pages; i++) set_page_vprot( (char *)base + (i << page_shift), page_size, old_vprot[i] );
++        mprotect_range( base, size, 0, 0 );
++        free( old_vprot );
++        return STATUS_ACCESS_DENIED;
++    }
++#endif
+     if (!set_vprot( view, base, size, vprot | VPROT_COMMITTED )) return STATUS_ACCESS_DENIED;
+     return STATUS_SUCCESS;
+ }

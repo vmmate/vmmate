@@ -1,0 +1,73 @@
+# win-oracle probe record (scripts/win-oracle-run.ps1)
+# probe resprobe3 | source docs/specs/probes/ff/resprobe3.c | sha256 1999e3b7515a5604d62e6e67e2a309fcf589f2c2af93ca3b6b003ae3635a0540 | commit 0a07dffaab9d8485355241056166162425881b08
+# answered-by WIN+WARP: runtime and ddraw.dll answers; device calls on this runner are answered by the software driver WARP (no GPU)
+# runner arm64 | arch i686 | windows Microsoft Windows 11 Enterprise build 26200.9725 (25H2) | display adapter Microsoft Hyper-V Video
+# SysWOW64\d3d9.dll 10.0.26100.9549 (WinBuild.160101.0800) | SysWOW64\ddraw.dll 10.0.26100.8115 (WinBuild.160101.0800) | SysWOW64\d3d10warp.dll 10.0.26100.9711 (WinBuild.160101.0800)
+# complete yes: the last line is '# resprobe3 done', exit 0
+# end header
+# resprobe 3
+L3a DXT1 managed volume NULL hr=00000000 row=32 slice=128
+L3a DXT1 managed volume box=4,4,0,8,8,1 hr=00000000 row=32 slice=128 offset=40
+L3a DXT1 managed volume box=1,1,0,8,8,1 hr=8876086c
+L3a DXT1 managed volume box=4,4,0,6,6,1 hr=8876086c
+L3a DXT1 managed volume box=0,0,0,16,16,4 hr=00000000 row=32 slice=128 offset=0
+L3a DXT1 managed volume box=0,0,1,16,16,3 hr=00000000 row=32 slice=128 offset=128
+L3a DXT1 managed volume box=2,0,0,16,16,1 hr=8876086c
+L3a DXT5 managed volume NULL hr=00000000 row=64 slice=256
+L3a DXT5 managed volume box=4,4,0,8,8,1 hr=00000000 row=64 slice=256 offset=80
+L3a DXT5 managed volume box=1,1,0,8,8,1 hr=8876086c
+L3a DXT5 managed volume box=4,4,0,6,6,1 hr=8876086c
+L3a DXT5 managed volume box=0,0,0,16,16,4 hr=00000000 row=64 slice=256 offset=0
+L3a DXT5 managed volume box=0,0,1,16,16,3 hr=00000000 row=64 slice=256 offset=256
+L3a DXT5 managed volume box=2,0,0,16,16,1 hr=8876086c
+L3a DXT1 systemmem volume NULL hr=00000000 row=32 slice=128
+L3a DXT1 systemmem volume box=4,4,0,8,8,1 hr=00000000 row=32 slice=128 offset=40
+L3a DXT1 systemmem volume box=1,1,0,8,8,1 hr=8876086c
+L3a DXT1 systemmem volume box=4,4,0,6,6,1 hr=8876086c
+L3a DXT1 systemmem volume box=0,0,0,16,16,4 hr=00000000 row=32 slice=128 offset=0
+L3a DXT1 systemmem volume box=0,0,1,16,16,3 hr=00000000 row=32 slice=128 offset=128
+L3a DXT1 systemmem volume box=2,0,0,16,16,1 hr=8876086c
+L3a DXT5 systemmem volume NULL hr=00000000 row=64 slice=256
+L3a DXT5 systemmem volume box=4,4,0,8,8,1 hr=00000000 row=64 slice=256 offset=80
+L3a DXT5 systemmem volume box=1,1,0,8,8,1 hr=8876086c
+L3a DXT5 systemmem volume box=4,4,0,6,6,1 hr=8876086c
+L3a DXT5 systemmem volume box=0,0,0,16,16,4 hr=00000000 row=64 slice=256 offset=0
+L3a DXT5 systemmem volume box=0,0,1,16,16,3 hr=00000000 row=64 slice=256 offset=256
+L3a DXT5 systemmem volume box=2,0,0,16,16,1 hr=8876086c
+L3a DXT1 scratch volume NULL hr=00000000 row=32 slice=128
+L3a DXT1 scratch volume box=4,4,0,8,8,1 hr=00000000 row=32 slice=128 offset=40
+L3a DXT1 scratch volume box=1,1,0,8,8,1 hr=8876086c
+L3a DXT1 scratch volume box=4,4,0,6,6,1 hr=8876086c
+L3a DXT1 scratch volume box=0,0,0,16,16,4 hr=00000000 row=32 slice=128 offset=0
+L3a DXT1 scratch volume box=0,0,1,16,16,3 hr=00000000 row=32 slice=128 offset=128
+L3a DXT1 scratch volume box=2,0,0,16,16,1 hr=8876086c
+L3a DXT5 scratch volume NULL hr=00000000 row=64 slice=256
+L3a DXT5 scratch volume box=4,4,0,8,8,1 hr=00000000 row=64 slice=256 offset=80
+L3a DXT5 scratch volume box=1,1,0,8,8,1 hr=8876086c
+L3a DXT5 scratch volume box=4,4,0,6,6,1 hr=8876086c
+L3a DXT5 scratch volume box=0,0,0,16,16,4 hr=00000000 row=64 slice=256 offset=0
+L3a DXT5 scratch volume box=0,0,1,16,16,3 hr=00000000 row=64 slice=256 offset=256
+L3a DXT5 scratch volume box=2,0,0,16,16,1 hr=8876086c
+P3a ATI1N volume check=8876086a
+P3a ATI1N scratch volume create=8876086c
+P3a ATI1N managed volume create=8876086c
+P3a ATI1N systemmem volume create=8876086c
+P3a ATI2N volume check=8876086a
+P3a ATI2N scratch volume create=8876086c
+P3a ATI2N managed volume create=8876086c
+P3a ATI2N systemmem volume create=8876086c
+P3a DXT1 volume check=00000000
+P3a DXT1 scratch volume create=00000000 lock=00000000 row=32 slice=128
+P3a DXT1 managed volume create=00000000 lock=00000000 row=32 slice=128
+P3a DXT1 systemmem volume create=00000000 lock=00000000 row=32 slice=128
+D cooperative=00000000
+D2a allfaces no-texture system create=88760064
+D2a +x-x+z no-texture system create=88760064
+D2b allfaces mip3 system create=00000000 root=[caps=00401808 caps2=00000600 w=64] root-get: 00000000[caps=00401808 caps2=00010600 w=32] 00000000[caps=00401808 caps2=00000a00 w=64] 00000000[caps=00401808 caps2=00001200 w=64] 00000000[caps=00401808 caps2=00002200 w=64] 00000000[caps=00401808 caps2=00004200 w=64] 00000000[caps=00401808 caps2=00008200 w=64] mip-get=00000000[caps=00401808 caps2=00008200 w=64] level1-get: 887600ff 887600ff 887600ff 887600ff 887600ff 00000000[caps=00401808 caps2=00018200 w=32]
+D2b +x-x+z mip3 system create=00000000 root=[caps=00401808 caps2=00000600 w=64] root-get: 00000000[caps=00401808 caps2=00010600 w=32] 00000000[caps=00401808 caps2=00000a00 w=64] 887600ff 887600ff 00000000[caps=00401808 caps2=00004200 w=64] 887600ff mip-get=00000000[caps=00401808 caps2=00004200 w=64] level1-get: 887600ff 887600ff 887600ff 887600ff 00000000[caps=00401808 caps2=00014200 w=32] 887600ff
+D2a allfaces no-texture video create=88760064
+D2a +x-x+z no-texture video create=88760064
+D2b allfaces mip3 video create=00000000 root=[caps=10405008 caps2=00000600 w=64] root-get: 00000000[caps=10405008 caps2=00010600 w=32] 00000000[caps=10405008 caps2=00000a00 w=64] 00000000[caps=10405008 caps2=00001200 w=64] 00000000[caps=10405008 caps2=00002200 w=64] 00000000[caps=10405008 caps2=00004200 w=64] 00000000[caps=10405008 caps2=00008200 w=64] mip-get=00000000[caps=10405008 caps2=00008200 w=64] level1-get: 887600ff 887600ff 887600ff 887600ff 887600ff 00000000[caps=10405008 caps2=00018200 w=32]
+D2b +x-x+z mip3 video create=00000000 root=[caps=10405008 caps2=00000600 w=64] root-get: 00000000[caps=10405008 caps2=00010600 w=32] 00000000[caps=10405008 caps2=00000a00 w=64] 887600ff 887600ff 00000000[caps=10405008 caps2=00004200 w=64] 887600ff mip-get=00000000[caps=10405008 caps2=00004200 w=64] level1-get: 887600ff 887600ff 887600ff 887600ff 00000000[caps=10405008 caps2=00014200 w=32] 887600ff
+# resprobe3 done
+exit 0 20.4

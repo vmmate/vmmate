@@ -1,0 +1,38 @@
+vmmate engine patch 0138 (drivers-icmp3 lane patch 0002 before the merge): a UDP connect to a loopback port
+nobody holds succeeds on Windows and every send on the socket succeeds (the datagrams are lost). In the loopback
+namespace the AF_UNIX connect to the missing name failed with ENOENT, Wine's state said connected and the
+kernel's did not, so every send() failed with WSAENOTCONN (ws2_32:sock test_UDP and its sender thread: about 520
+failing checks). server/sock.c connects such a datagram socket to the namespace's sink (lo/u-sink, drained by a
+thread of the wineserver, vmmate-ntmem netns.rs vmm_netns_sink_connect); its peer address stays the port asked for.
+dlls/ntdll/unix/socket.c try_send: a namespace datagram send that finds the receiver full (ENOBUFS: macOS AF_UNIX
+datagram sockets never block on it) is dropped and succeeds, as a UDP datagram is on Windows.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ntdll/unix/socket.c
++++ b/dlls/ntdll/unix/socket.c
+@@ -1139,6 +1139,8 @@
+             hdr.msg_name = NULL;
+             hdr.msg_namelen = 0;
+         }
++        else if (errno == ENOBUFS && sock_type == SOCK_DGRAM && (vmm_lo || (vmm_netns_enabled() && vmm_netns_is_ns_fd( fd ))))
++            return vmm_lo_drop( async );  /* vmmate (patch 0138): a full receiver drops the datagram, as UDP does */
+         else if (vmm_lo && (errno == ENOENT || errno == ECONNREFUSED))
+         {
+             /* no socket has that port's first name; a multicast group's shared names may */
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -3115,6 +3115,14 @@
+             unix_len = len;
+             memcpy( &peer_addr, &unix_addr, sizeof(unix_addr) );
+             ret = connect( unix_fd, &unix_addr.addr, unix_len );
++            /* vmmate (patch 0138): a UDP connect to a port nobody holds succeeds on Windows and its
++             * sends are lost: connect to the namespace's sink (the peer stays the port asked for) */
++            if (ret < 0 && errno == ENOENT && sock->type == WS_SOCK_DGRAM)
++            {
++                int err = vmm_netns_sink_connect( unix_fd );
++                if (!err) ret = 0;
++                else errno = ENOENT;
++            }
+             if (ret < 0 && errno == ENOENT) errno = ECONNREFUSED;  /* nobody listens on that port */
+             if (!ret) vmm_connected_at_once = 1;
+         }

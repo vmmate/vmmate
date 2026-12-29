@@ -1,0 +1,85 @@
+--- a/dlls/win32u/d3dkmt.c
++++ b/dlls/win32u/d3dkmt.c
+@@ -24,6 +24,8 @@
+ 
+ #include <assert.h>
+ #include <pthread.h>
++#include <stdlib.h>
++#include <string.h>
+ 
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+@@ -987,6 +989,65 @@
+     if (rank1 != rank2) return rank1 - rank2;
+ 
+     return memcmp( &d1->id.deviceUUID, &d2->id.deviceUUID, sizeof(d1->id.deviceUUID) );
++}
++
++/* VMMate: the GPU as the engine's MoltenVK would list it, computed natively by the
++ * controller (Rust destination: VMMate's GPU/display layer,
++ * crates/vmmate/src/gpuid.rs makes the value, checked against this engine's MoltenVK once
++ * by engine_warm). The desktop process otherwise creates a Vulkan instance (MoltenVK and the
++ * Metal driver under Rosetta, ~25 ms and ~2.4 MB) only to read these facts.
++ * VMMATE_GPU = "vendor:device:uuid:memory:name" (hex, hex, 32 hex digits, decimal, the
++ * device name: printable ASCII, at most 255 bytes); anything else and Vulkan is asked. */
++static BOOL get_vmmate_gpu( struct list *gpus )
++{
++    const char *s = getenv( "VMMATE_GPU" ), *name;
++    unsigned long long vendor, device, memory;
++    struct vulkan_gpu *gpu;
++    BYTE uuid[16];
++    char *end;
++    UINT i;
++
++    if (!s || strlen( s ) > 512) return FALSE;
++    vendor = strtoull( s, &end, 16 );
++    if (end == s || *end != ':' || vendor > 0xffffffff) return FALSE;
++    s = end + 1;
++    device = strtoull( s, &end, 16 );
++    if (end == s || *end != ':' || device > 0xffffffff) return FALSE;
++    s = end + 1;
++    for (i = 0; i < 32; i++)
++    {
++        char c = s[i];
++        BYTE v;
++        if (c >= '0' && c <= '9') v = c - '0';
++        else if (c >= 'a' && c <= 'f') v = c - 'a' + 10;
++        else return FALSE;
++        if (i % 2) uuid[i / 2] |= v;
++        else uuid[i / 2] = v << 4;
++    }
++    if (s[32] != ':') return FALSE;
++    s += 33;
++    if (*s < '0' || *s > '9') return FALSE;
++    memory = strtoull( s, &end, 10 );
++    if (*end != ':') return FALSE;
++    name = end + 1;
++    if (!*name || strlen( name ) > 255) return FALSE;
++    for (s = name; *s; s++) if (*s < 0x20 || *s > 0x7e) return FALSE;
++
++    if (!(gpu = calloc( 1, sizeof(*gpu) ))) return FALSE;
++    memcpy( &gpu->uuid, uuid, sizeof(gpu->uuid) );
++    if (!(gpu->name = strdup( name )))
++    {
++        free( gpu );
++        return FALSE;
++    }
++    /* as below: the PCI ids keep the low 16 bits of Vulkan's 32-bit ids */
++    gpu->pci_id.vendor = vendor;
++    gpu->pci_id.device = device;
++    gpu->memory = memory;
++    TRACE( "vmmate GPU %s %04x:%04x, %s, memory %#llx\n", debugstr_a(gpu->name), gpu->pci_id.vendor,
++           gpu->pci_id.device, debugstr_guid(&gpu->uuid), (long long)gpu->memory );
++    list_add_tail( gpus, &gpu->entry );
++    return TRUE;
+ }
+ 
+ BOOL get_vulkan_gpus( struct list *gpus )
+@@ -995,6 +1056,7 @@
+     struct vk_physdev_info *devinfo;
+     UINT i, j;
+ 
++    if (get_vmmate_gpu( gpus )) return TRUE;
+     if (!(instance = get_d3dkmt_vulkan_instance())) return FALSE;
+     if (!(devinfo = calloc( instance->physical_device_count, sizeof(*devinfo) ))) return FALSE;
+ 

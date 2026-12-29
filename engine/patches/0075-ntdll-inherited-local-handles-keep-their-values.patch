@@ -1,0 +1,135 @@
+vmmate engine patch 0075 (own runtime K3): a process-local sync handle (an
+unnamed event, semaphore, mutex or timer: vmmate-nt's obj::local value V) that the program makes
+inheritable with SetHandleInformation(HANDLE_FLAG_INHERIT) is promoted to a server handle S, which a child
+created with inheritance receives at S's own value; the program still hands the child V (a command line,
+a structure), which meant nothing there (SetEvent failed with ERROR_INVALID_HANDLE). NtCreateUserProcess now
+adds VMMATE_NT_ALIAS=V:S,... (hex; only listed handles when a handle list is given; a list inherited from
+our own parent is replaced) to the child's environment, and a host function (vmm_sync_host alias_env)
+lets vmmate-nt in the child read it on its first miss in the local range and make each V a handle of the
+object promoted to S. LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -783,6 +783,49 @@
+     }
+     ptr++;
+     return (ptr - params->Environment) * sizeof(WCHAR);
++}
++
++
++/* VMMate: patch 0075 (docs/designs/k3-sync.md 7). A process-local sync handle the program made
++ * inheritable is promoted to a server handle S, which the child inherits at S's value, while the program
++ * hands the child its own value V (on a command line, in a structure). The child's environment gets
++ * VMMATE_NT_ALIAS=V:S,... (hex; an inherited list from our own parent is replaced), and vmmate-nt in the
++ * child makes each V a handle of S on first use. With a handle list, only the listed ones are named. */
++static WCHAR *vmm_inherit_env( const WCHAR *env, ULONG env_size, const obj_handle_t *list,
++                               data_size_t list_size, ULONG *size )
++{
++    static const WCHAR name[] = {'V','M','M','A','T','E','_','N','T','_','A','L','I','A','S','='};
++    uint64_t pairs[64];
++    char text[64 * 20 + 32];
++    unsigned int n = vmm_sync_inherit_aliases( pairs, 64 ), i, j, k = 0, len, chars = env_size / sizeof(WCHAR);
++    const WCHAR *p;
++    WCHAR *out, *q;
++
++    if (!n) return NULL;
++    len = snprintf( text, sizeof(text), "VMMATE_NT_ALIAS=" );
++    for (i = 0; i < n; i++)
++    {
++        obj_handle_t s = (obj_handle_t)pairs[i];
++        if (list_size)
++        {
++            for (j = 0; j < list_size / sizeof(*list); j++) if (list[j] == s) break;
++            if (j == list_size / sizeof(*list)) continue;
++        }
++        len += snprintf( text + len, sizeof(text) - len, "%s%x:%x", k++ ? "," : "",
++                         (unsigned int)(pairs[i] >> 32), s );
++    }
++    if (!k || !(out = malloc( (chars + len + 1) * sizeof(WCHAR) ))) return NULL;
++    q = out;
++    for (p = env; *p; p += wcslen( p ) + 1)
++    {
++        if (!wcsncmp( p, name, ARRAY_SIZE(name) )) continue;
++        memcpy( q, p, (wcslen( p ) + 1) * sizeof(WCHAR) );
++        q += wcslen( p ) + 1;
++    }
++    for (i = 0; i <= len; i++) *q++ = (unsigned char)text[i];
++    *q++ = 0;
++    *size = (q - out) * sizeof(WCHAR);
++    return out;
+ }
+ 
+ 
+@@ -1339,6 +1382,8 @@
+     const PS_ATTRIBUTE *handles_attr = NULL, *jobs_attr = NULL;
+     data_size_t handles_size, jobs_size;
+     obj_handle_t *handles, *jobs;
++    WCHAR *vmm_env = NULL;  /* VMMate: patch 0075 */
++    ULONG vmm_env_size = 0;
+ 
+     if (thread_flags & THREAD_CREATE_FLAGS_HIDE_FROM_DEBUGGER)
+     {
+@@ -1449,6 +1494,9 @@
+     wine_server_send_fd( socketfd[1] );
+ 
+     /* create the process on the server side */
++
++    if (process_flags & PROCESS_CREATE_FLAGS_INHERIT_HANDLES)  /* VMMate: patch 0075 */
++        vmm_env = vmm_inherit_env( params->Environment, env_size, handles, handles_size, &vmm_env_size );
+ 
+     SERVER_START_REQ( new_process )
+     {
+@@ -1466,7 +1514,8 @@
+         wine_server_add_data( req, handles, handles_size );
+         wine_server_add_data( req, jobs, jobs_size );
+         wine_server_add_data( req, startup_info, startup_info_size );
+-        wine_server_add_data( req, params->Environment, env_size );
++        if (vmm_env) wine_server_add_data( req, vmm_env, vmm_env_size );  /* VMMate: patch 0075 */
++        else wine_server_add_data( req, params->Environment, env_size );
+         if (!(status = wine_server_call( req )))
+         {
+             process_handle = wine_server_ptr_handle( reply->handle );
+@@ -1479,6 +1528,7 @@
+     free( objattr );
+     free( handles );
+     free( jobs );
++    free( vmm_env );  /* VMMate: patch 0075 */
+ 
+     if (status)
+     {
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -1172,6 +1172,25 @@
+ static uint32_t vmm_host_wait_single( uint64_t h, uint32_t alertable, const int64_t *timeout )
+ {
+     return NtWaitForSingleObject( (HANDLE)(ULONG_PTR)h, alertable, (const LARGE_INTEGER *)timeout );
++}
++
++/* VMMate: patch 0075, the value of VMMATE_NT_ALIAS in this process's Windows environment (ASCII) */
++static uint32_t vmm_host_alias_env( uint8_t *buf, uint32_t cap )
++{
++    static const WCHAR name[] = {'V','M','M','A','T','E','_','N','T','_','A','L','I','A','S','='};
++    RTL_USER_PROCESS_PARAMETERS *params = NtCurrentTeb()->Peb->ProcessParameters;
++    const WCHAR *p = params ? params->Environment : NULL;
++    uint32_t n = 0;
++
++    if (!cap) return 0;
++    for (; p && *p; p += wcslen( p ) + 1)
++    {
++        if (wcsncmp( p, name, ARRAY_SIZE(name) )) continue;
++        for (p += ARRAY_SIZE(name); *p && n + 1 < cap; p++) buf[n++] = (uint8_t)*p;
++        break;
++    }
++    buf[n] = 0;
++    return n;
+ }
+ 
+ void vmm_sync_host_init(void)
+@@ -1181,6 +1200,7 @@
+         sizeof(struct vmm_sync_host), 0, vmm_host_tid, vmm_host_flush, vmm_host_create, vmm_host_close,
+         vmm_msync_tid_word, vmm_host_alert_word, vmm_msync_register, vmm_host_sync_ref,
+         vmm_host_sync_unref, vmm_msync_try, vmm_host_run_apcs, vmm_host_timeres, vmm_host_wait_single,
++        vmm_host_alias_env,  /* VMMate: patch 0075 */
+     };
+     host.msync = do_msync() && inproc_device_fd >= 0;
+     vmm_sync_init( &host );

@@ -1,0 +1,268 @@
+gfx1 lane patch 0002 (an engine patch number at merge; docs/designs/present-desktop.md "Vulkan
+layer feed"): Vulkan windows of display "desktop" present through vmmate's layer feed instead of MoltenVK's
+CAMetalLayer swapchain. MoltenVK takes a swapchain drawable inside the app's vkQueueSubmit (the render pass's
+attachment), and -[CAMetalLayer nextDrawable] blocks until the compositor returns one: two per refresh on a 60 Hz
+display, so every Vulkan app ran at 120 FPS with vsync off (DDNet's Vulkan renderer: 929 of 984 samples of its render
+thread in nextDrawable). Now, when winemagic.so beside win32u.so exports vmmate_vk_layer/_present/_wait and the window
+gets a winemac client-area Metal layer (engine/patches-arm64/0018), the host surface is a MoltenVK headless one
+(VK_EXT_headless_surface, enabled on the host instance for it); each present hands the image's MTLTexture and the
+present queue's MTLCommandQueue (vkGetMTLTextureMVK, vkGetMTLCommandQueueMVK) to the display core, which copies it on
+that queue (after the frame) into its feed's mailbox, and the feed thread waits for drawables. Acquire hands an image
+back only once its last copy completed, and destroy waits for the swapchain's copies (both wait as long as the copy
+takes; a minute without completion, a GPU fault, is reported). The copy is ordered after the frame because MoltenVK's
+synchronous queue submits (its default) commit the present's semaphore waits on that queue before vkQueuePresentKHR
+returns; with asynchronous submits (MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS=0) the feed is not used. The present
+mode decides pacing: FIFO waits until the feed took the previous image (the display's pace), IMMEDIATE and MAILBOX
+never wait. VMMATE_VK_FEED=0, no winemagic.so, or no winemac client layer (headless display, other drivers) keep the
+driver's surfaces. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/win32u/vulkan.c
++++ b/dlls/win32u/vulkan.c
+@@ -143,8 +143,83 @@
+     struct vulkan_surface obj;
+     struct client_surface *client;
+     HWND hwnd;
++    BOOL feed;  /* vmmate: a headless host surface presented through winemagic's layer feed */
+ };
+ 
++/* vmmate (engine patch): Vulkan windows of display "desktop" (winemac) render
++ * into MoltenVK headless swapchain images, and every present copies the image into a Metal layer of
++ * the window's client area through vmmate's display core (winemagic.so's vmmate_vk_* exports, the
++ * layer Direct3D and OpenGL present into). With MoltenVK's own CAMetalLayer swapchain the app's
++ * vkQueueSubmit took a drawable (-[CAMetalLayer nextDrawable]), which blocks at the compositor's
++ * pace: every Vulkan app ran at most 120 FPS on a 60 Hz display, vsync off or not. The copy is
++ * committed on the present queue's own MTLCommandQueue (MoltenVK's vkGetMTLCommandQueueMVK and
++ * vkGetMTLTextureMVK), after the frame; the core's feed thread waits for drawables, never the app.
++ * An image is handed out again by acquire only once its last copy completed. VMMATE_VK_FEED=0, a
++ * missing winemagic.so or no winemac client layer (headless display, other drivers) keep the
++ * driver's surfaces. */
++static struct
++{
++    int (*layer)( UINT64 hwnd, int enable );
++    UINT64 (*present)( UINT64 hwnd, void *queue, void *texture, UINT sync_interval );
++    int (*wait)( UINT64 n, UINT timeout_ms );
++    void (*get_texture)( VkImage image, void **texture );
++    void (*get_queue)( VkQueue queue, void **queue_mtl );
++} layer_feed;
++
++static void layer_feed_init(void)
++{
++    const char *env = getenv( "VMMATE_VK_FEED" );
++    char path[4096], *slash;
++    Dl_info info;
++    void *module;
++
++    if ((env && !strcmp( env, "0" )) || !vulkan_handle) return;
++    if (!dladdr( (void *)layer_feed_init, &info ) || !info.dli_fname || strlen( info.dli_fname ) >= sizeof(path) - 16)
++        return;
++    strcpy( path, info.dli_fname );
++    if (!(slash = strrchr( path, '/' ))) return;
++    strcpy( slash + 1, "winemagic.so" );
++    if (!(module = dlopen( path, RTLD_NOW | RTLD_LOCAL ))) return;  /* kept loaded once resolved */
++    layer_feed.layer = dlsym( module, "vmmate_vk_layer" );
++    layer_feed.present = dlsym( module, "vmmate_vk_present" );
++    layer_feed.wait = dlsym( module, "vmmate_vk_wait" );
++    layer_feed.get_texture = dlsym( vulkan_handle, "vkGetMTLTextureMVK" );
++    layer_feed.get_queue = dlsym( vulkan_handle, "vkGetMTLCommandQueueMVK" );
++    if (!layer_feed.layer || !layer_feed.present || !layer_feed.wait || !layer_feed.get_texture || !layer_feed.get_queue)
++    {
++        memset( &layer_feed, 0, sizeof(layer_feed) );
++        dlclose( module );
++        return;
++    }
++    /* The copy goes on the present queue's MTLCommandQueue right after vkQueuePresentKHR returned:
++     * it runs after the frame only because MoltenVK, submitting synchronously (its default), has
++     * by then committed the present's semaphore waits on that queue. Asynchronous submits
++     * (MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS=0) commit them later from a dispatch queue: then the
++     * driver's own surfaces are kept. MVKConfiguration starts debugMode,
++     * shaderConversionFlipVertexY, synchronousQueueSubmits (VkBool32 each, every version). */
++    {
++        VkResult (*get_config)( VkInstance, void *, size_t * ) = dlsym( vulkan_handle, "vkGetMoltenVKConfigurationMVK" );
++        VkBool32 config[3] = { 0, 0, 0 };
++        size_t size = sizeof(config);
++
++        if (!get_config || get_config( VK_NULL_HANDLE, config, &size ) < 0 || size < sizeof(config) || !config[2])
++        {
++            WARN( "MoltenVK submits asynchronously (or cannot say): no layer feed\n" );
++            memset( &layer_feed, 0, sizeof(layer_feed) );
++            dlclose( module );
++            return;
++        }
++    }
++    TRACE( "Vulkan presents of desktop windows through winemagic's layer feed\n" );
++}
++
++static BOOL layer_feed_available(void)
++{
++    static pthread_once_t once = PTHREAD_ONCE_INIT;
++    pthread_once( &once, layer_feed_init );
++    return layer_feed.present != NULL;
++}
++
+ static struct surface *surface_from_handle( VkSurfaceKHR handle )
+ {
+     struct vulkan_surface *obj = vulkan_surface_from_handle( handle );
+@@ -167,6 +242,12 @@
+     UINT64 drain_seq;       /* the last present without a fence of ours (on present_queue) */
+     UINT64 *fence_seqs;     /* per image index: the present its fence belongs to, and its queue */
+     VkQueue *fence_queues;
++    /* vmmate (layer_feed): per image index its host image and the number of its last copy */
++    uint32_t feed_count;
++    VkImage *feed_images;
++    UINT64 *feed_copies;
++    UINT64 feed_last;       /* the last copy of any image */
++    UINT feed_sync;         /* the present mode's sync interval: 0 immediate/mailbox, 1 FIFO */
+ };
+ 
+ static struct swapchain *swapchain_from_handle( VkSwapchainKHR handle )
+@@ -470,6 +551,9 @@
+         if (vulkan_funcs.host_extensions.has_VK_KHR_get_physical_device_properties2)
+             instance->obj.extensions.has_VK_KHR_get_physical_device_properties2 = 1;
+     }
++    /* vmmate (layer_feed): headless host surfaces for desktop windows */
++    if (win32_surface && vulkan_funcs.host_extensions.has_VK_EXT_headless_surface && layer_feed_available())
++        instance->obj.extensions.has_VK_EXT_headless_surface = 1;
+     if (use_external_memory())
+     {
+         instance->obj.extensions.has_VK_KHR_get_physical_device_properties2 = 1;
+@@ -1655,8 +1739,26 @@
+         surface->hwnd = dummy;
+     }
+ 
+-    if ((res = driver_funcs->p_vulkan_surface_create( surface->hwnd, instance, &host_surface, &surface->client )))
++    /* vmmate (layer_feed): a headless host surface and a layer of the window's client area */
++    if (!dummy && instance->extensions.has_VK_EXT_headless_surface && instance->p_vkCreateHeadlessSurfaceEXT &&
++        layer_feed_available() && layer_feed.layer( (UINT64)(ULONG_PTR)surface->hwnd, 1 ))
+     {
++        VkHeadlessSurfaceCreateInfoEXT info = {.sType = VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT};
++
++        if ((surface->client = nulldrv_client_surface_create( surface->hwnd )) &&
++            !instance->p_vkCreateHeadlessSurfaceEXT( instance->host.instance, &info, NULL, &host_surface ))
++            surface->feed = TRUE;
++        else
++        {
++            if (surface->client) client_surface_release( surface->client );
++            surface->client = NULL;
++            layer_feed.layer( (UINT64)(ULONG_PTR)surface->hwnd, 0 );
++        }
++        TRACE( "hwnd %p: %s\n", surface->hwnd, surface->feed ? "headless surface, layer feed" : "no headless surface" );
++    }
++    if (!surface->feed &&
++        (res = driver_funcs->p_vulkan_surface_create( surface->hwnd, instance, &host_surface, &surface->client )))
++    {
+         if (dummy) NtUserDestroyWindow( dummy );
+         free( surface );
+         return res;
+@@ -1686,6 +1788,7 @@
+ 
+     instance->p_vkDestroySurfaceKHR( instance->host.instance, surface->obj.host.surface, NULL /* allocator */ );
+     client_surface_release( surface->client );
++    if (surface->feed) layer_feed.layer( (UINT64)(ULONG_PTR)surface->hwnd, 0 );  /* vmmate */
+ 
+     instance->p_remove_object( instance, &surface->obj.obj );
+ 
+@@ -1990,6 +2093,19 @@
+             (swapchain->fence_queues = calloc( count, sizeof(*swapchain->fence_queues) )))
+             swapchain->fence_count = count;
+     }
++    if (surface->feed)  /* vmmate (layer_feed): the host images (their MTLTexture is asked for at each present) */
++    {
++        uint32_t count = 0;
++        if (!device->p_vkGetSwapchainImagesKHR( device->host.device, host_swapchain, &count, NULL ) && count &&
++            (swapchain->feed_images = calloc( count, sizeof(*swapchain->feed_images) )) &&
++            !device->p_vkGetSwapchainImagesKHR( device->host.device, host_swapchain, &count, swapchain->feed_images ) &&
++            (swapchain->feed_copies = calloc( count, sizeof(*swapchain->feed_copies) )))
++            swapchain->feed_count = count;
++        swapchain->feed_sync = create_info->presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR ||
++                               create_info->presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? 0 : 1;
++        TRACE( "swapchain %p: %u images, present mode %d, layer feed\n", swapchain, swapchain->feed_count,
++               create_info->presentMode );
++    }
+     instance->p_insert_object( instance, &swapchain->obj.obj );
+ 
+     *ret = swapchain->obj.client.swapchain;
+@@ -2125,6 +2241,22 @@
+ /* vmmate: the present of image `index` with its fence of ours failed with `res`. Out of memory:
+  * nothing was queued and the fence (never submitted) cannot signal, so it is freed at once.
+  * Device lost: no fence signals any more, so none is used from now on (present_fence). */
++
++/* vmmate (layer_feed): waits until layer copy n (and those before it) completed: the image is
++ * written by the app (or freed) next. A copy always completes (or fails) unless the GPU hangs, in
++ * which case Metal's watchdog fails it within seconds; past a minute something else is wrong and the
++ * wait ends with an error rather than hanging the app. */
++static void feed_wait_copy( struct swapchain *swapchain, UINT64 n )
++{
++    unsigned int s;
++
++    for (s = 0; s < 60; s++)
++    {
++        if (layer_feed.wait( n, 1000 )) return;
++        WARN( "swapchain %p: layer copy %s not done after %u s\n", swapchain, wine_dbgstr_longlong( n ), s + 1 );
++    }
++    ERR( "swapchain %p: layer copy %s never completed\n", swapchain, wine_dbgstr_longlong( n ) );
++}
+ static void present_fence_failed( struct vulkan_device *device, struct swapchain *swapchain, uint32_t index,
+                                   VkResult res )
+ {
+@@ -2151,15 +2283,26 @@
+             present_done( swapchain, i );
+     if (swapchain->present_queue) drain_presents( device, swapchain->present_queue );
+     wait_present_fences( device, swapchain );
++    if (swapchain->feed_last) feed_wait_copy( swapchain, swapchain->feed_last );  /* vmmate: copies read the images */
+     device->p_vkDestroySwapchainKHR( device->host.device, swapchain->obj.host.swapchain, NULL );
+     instance->p_remove_object( instance, &swapchain->obj.obj );
+ 
++    free( swapchain->feed_images );
++    free( swapchain->feed_copies );
+     free( swapchain->fences );
+     free( swapchain->fence_seqs );
+     free( swapchain->fence_queues );
+     free( swapchain );
+ }
+ 
++/* vmmate (layer_feed): an acquired image is written by the app next, so its last copy into the
++ * layer must be done (normally long done: it was presented images-in-flight frames ago) */
++static void feed_acquired( struct swapchain *swapchain, VkResult res, uint32_t index )
++{
++    if (res < VK_SUCCESS || index >= swapchain->feed_count || !swapchain->feed_copies[index]) return;
++    feed_wait_copy( swapchain, swapchain->feed_copies[index] );
++}
++
+ static VkResult win32u_vkAcquireNextImage2KHR( VkDevice client_device, const VkAcquireNextImageInfoKHR *acquire_info,
+                                                uint32_t *image_index )
+ {
+@@ -2176,6 +2319,7 @@
+     acquire_info_host.semaphore = semaphore ? semaphore->host.semaphore : 0;
+     acquire_info_host.fence = fence ? fence->host.fence : 0;
+     res = device->p_vkAcquireNextImage2KHR( device->host.device, &acquire_info_host, image_index );
++    feed_acquired( swapchain, res, *image_index );
+ 
+     if (!res && get_surface_rect( surface->hwnd, &client_rect, NtUserGetDpiForWindow( surface->hwnd ) ) &&
+         !extents_equals( &swapchain->extents, &client_rect ))
+@@ -2202,6 +2346,7 @@
+     res = device->p_vkAcquireNextImageKHR( device->host.device, swapchain->obj.host.swapchain, timeout,
+                                               semaphore ? semaphore->host.semaphore : 0, fence ? fence->host.fence : 0,
+                                               image_index );
++    feed_acquired( swapchain, res, *image_index );
+ 
+     if (!res && get_surface_rect( surface->hwnd, &client_rect, NtUserGetDpiForWindow( surface->hwnd ) ) &&
+         !extents_equals( &swapchain->extents, &client_rect ))
+@@ -2301,6 +2446,18 @@
+         }
+ 
+         if (swapchain_res < VK_SUCCESS) continue;
++        if (swapchain->feed_count)  /* vmmate (layer_feed): the image into the window's layer */
++        {
++            uint32_t index = present_info->pImageIndices[i];
++            void *queue_mtl = NULL, *texture = NULL;
++            UINT64 copy = 0;
++
++            layer_feed.get_queue( queue->host.queue, &queue_mtl );
++            if (index < swapchain->feed_count) layer_feed.get_texture( swapchain->feed_images[index], &texture );
++            if (texture && queue_mtl)
++                copy = layer_feed.present( (UINT64)(ULONG_PTR)surface->hwnd, queue_mtl, texture, swapchain->feed_sync );
++            if (copy) swapchain->feed_copies[index] = swapchain->feed_last = copy;
++        }
+         if (!get_surface_rect( surface->hwnd, &client_rect, NtUserGetDpiForWindow( surface->hwnd ) ))
+         {
+             WARN( "Swapchain window %p is invalid, returning VK_ERROR_OUT_OF_DATE_KHR\n", surface->hwnd );

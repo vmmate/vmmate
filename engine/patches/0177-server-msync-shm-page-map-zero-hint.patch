@@ -1,0 +1,72 @@
+server: msync shm pages are mapped from a zero address hint (hangs lane; engine patch number new)
+
+get_shm passed an uninitialised mach_vm_address_t to mach_vm_map(VM_FLAGS_ANYWHERE). XNU searches upward from
+*address and never wraps, so whenever the stack garbage lay above the last free hole the map failed with
+KERN_NO_SPACE. Patch 0069 then failed the object with STATUS_NO_MEMORY, and so every later create down the same
+call path (CodeWeavers' original aborted the server). The 0069/0124 "under heavy load" failures were this: their
+dumps always showed tens of GB of free holes. Bug inherited from crossover-sources-26.3.0 server/msync.c get_shm.
+
+Test hook VMMATE_MSYNC_POISON_STACK=1 (engine probe msyncmap): 16 KiB of 0xff bytes below msync_alloc_shm, once
+per allocation before its first get_shm (now noinline, so its frame lies there). An unfixed server then fails at
+once; a fixed one creates every object.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/server/msync.c
++++ b/server/msync.c
+@@ -285,6 +285,18 @@
+ static void **shm_addrs;
+ static int shm_addrs_size;  /* length of the allocated shm_addrs array */
+ static unsigned int msync_fail_map, msync_map_count;  /* VMMate: patch 0069, failure injection */
++static int msync_poison_stack;  /* vmmate: patch new (hangs lane), VMMATE_MSYNC_POISON_STACK=1 for the probe */
++
++/* vmmate: patch new (hangs lane). The probe's stand-in for unlucky stack garbage: fills the stack below the
++ * caller (where get_shm's frame goes next) with 0xff bytes, so a local that get_shm forgot to initialise
++ * reads as an address above the top of the address space. get_shm stays noinline for this. */
++static void __attribute__((noinline)) msync_poison_stack_below(void)
++{
++    volatile unsigned char junk[16384];
++    unsigned int i;
++
++    for (i = 0; i < sizeof(junk); i++) junk[i] = 0xff;
++}
+ 
+ static void send_shm_to_client( mach_map_message_t *message )
+ {
+@@ -605,6 +617,7 @@
+                       MAP_PRIVATE | MAP_ANON, -1, 0 );
+     if (shm_addrs == MAP_FAILED) fatal_error( "could not map the msync page table\n" );
+     if (getenv( "VMMATE_MSYNC_FAIL_MAP" )) msync_fail_map = atoi( getenv( "VMMATE_MSYNC_FAIL_MAP" ) );
++    msync_poison_stack = getenv( "VMMATE_MSYNC_POISON_STACK" ) != NULL;
+ 
+     kr = mach_vm_map( mach_task_self(), (mach_vm_address_t *)&shm_tid_map, shm_tid_size, 0, VM_FLAGS_ANYWHERE,
+                       MACH_PORT_NULL, 0, FALSE, VM_PROT_DEFAULT, VM_PROT_DEFAULT, VM_INHERIT_SHARE );
+@@ -757,7 +770,8 @@
+              (unsigned long long)hole_at, (unsigned long long)end );
+ }
+ 
+-static void *get_shm( unsigned int idx )
++/* vmmate: patch new (hangs lane): noinline, VMMATE_MSYNC_POISON_STACK needs this frame below its caller's */
++static void * __attribute__((noinline)) get_shm( unsigned int idx )
+ {
+     /* VMMate: patch 0069. The index is 28 bits; the table of pages is mapped whole at startup and never
+      * moves (it grew with realloc while the pump thread read it). */
+@@ -770,7 +784,10 @@
+     if (!shm_addrs[entry])
+     {
+         kern_return_t kr = KERN_FAILURE;
+-        mach_vm_address_t address;
++        /* vmmate: patch new (hangs lane). With VM_FLAGS_ANYWHERE the kernel searches upward from *address
++         * and never wraps; the uninitialised stack value passed here made the map fail with KERN_NO_SPACE
++         * whenever that garbage lay above the last free hole (the "under heavy load" failures below) */
++        mach_vm_address_t address = 0;
+         int try, inject = msync_fail_map && !(++msync_map_count % msync_fail_map);
+ 
+         /* VMMate: patch 0069. A failed page map (KERN_NO_SPACE seen under heavy load) is retried, then
+@@ -811,6 +828,7 @@
+ 
+     shm_idx = min( last_destroyed_idx, last_allocated_idx + 1 );
+ 
++    if (msync_poison_stack) msync_poison_stack_below();
+     for(;;)
+     {
+         shm = get_shm( shm_idx );

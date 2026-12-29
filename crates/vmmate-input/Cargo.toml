@@ -1,0 +1,31 @@
+[package]
+name = "vmmate-input"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's game input service (docs/designs/wine-exit.md §6 rank 10): the pads service vmmate-pads (GameController.framework, CoreHaptics) that writes the pad table (protocol: the LGPL-2.1-or-later shared crate vmmate-padtable, re-exported) the Windows modules (vmmate-xinput) read lock-free, and the GameController -> XINPUT_GAMEPAD mapping"
+publish = false
+
+[lib]
+name = "vmmate_input"
+
+[[bin]]
+name = "vmmate-pads"
+path = "src/bin/vmmate-pads.rs"
+
+[dependencies]
+vmmate-padtable = { path = "../vmmate-padtable" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "=0.2.177"
+objc2 = "=0.6.5"
+block2 = "=0.6.2"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "macOS pads service (GameController/CoreHaptics); links vmmate-padtable (own-shared, LGPL-2.1-or-later); Wine hits describe file-attribute behaviour (src/host.rs:16-20)."

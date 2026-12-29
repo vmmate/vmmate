@@ -1,0 +1,89 @@
+From: vmmate lane ecunwind
+Subject: ntdll: RtlVirtualUnwind of an ARM64EC frame writes back only the registers it unwinds
+
+RtlVirtualUnwind2 unwinds an ARM64EC frame by converting the x64 CONTEXT to ARM64, unwinding, and
+converting back with context_arm_to_x64, which memsets the whole 0x4d0-byte ARM64EC_NT_CONTEXT first.
+That zeroes every x64 field the ARM64 state does not map (home space, debug registers, x87 state, the
+0x300.. AVX/debug-control tail), and RtlUnwindEx then copies the full context back into the caller's
+CONTEXT after each frame. Windows and x86_64 Wine only change the unwound registers, and Free Pascal
+relies on it: fpc_local_unwind keeps its RtlUnwindEx CONTEXT at rsp+0x30 of a 0x4a8-byte frame, so
+bytes 0x478.. of that CONTEXT are its own return address and the target frame's locals, saved rbp and
+return address. Every 64-bit Free Pascal / Lazarus program (PeaZip 11.4) lost them on its first
+try/finally unwind through the ARM64EC RtlUnwindEx: the unwind ended at rip 0 without calling the target
+frame's handler and the target frame returned to 0 (exit 1).
+context_arm_to_x64_unwound writes the ARM64-mapped registers (and, as before, the segments, EFlags and MxCsr
+derived from them) only. Probe fpcunwind (tests/engine/fpcunwind.c).
+
+--- a/dlls/ntdll/unwind.c
++++ b/dlls/ntdll/unwind.c
+@@ -2057,7 +2057,7 @@
+         status = RtlVirtualUnwind2_arm64( type, base, pc, (ARM64_RUNTIME_FUNCTION *)function,
+                                           &arm_context, NULL, data, frame_ret, NULL,
+                                           limit_low, limit_high, handler_ret, flags );
+-        context_arm_to_x64( (ARM64EC_NT_CONTEXT *)context, &arm_context );
++        context_arm_to_x64_unwound( (ARM64EC_NT_CONTEXT *)context, &arm_context );
+         context->ContextFlags = flags | (arm_context.ContextFlags & CONTEXT_UNWOUND_TO_CALL);
+         return status;
+     }
+--- a/dlls/ntdll/unwind.h
++++ b/dlls/ntdll/unwind.h
+@@ -226,6 +226,59 @@
+     memcpy( ec_ctx->V, arm_ctx->V, sizeof(ec_ctx->V) );
+ }
+ 
++/* RtlVirtualUnwind of an ARM64EC frame: write back only the registers the ARM64 unwind can change and
++ * leave every other byte of the x64 context alone (home space, debug registers, x87 state, the
++ * AVX/debug-control tail at 0x300). Callers own a CONTEXT whose unused tail may overlap
++ * live stack: Free Pascal's fpc_local_unwind keeps its RtlUnwindEx CONTEXT at rsp+0x30 of a 0x4a8-byte
++ * frame, so bytes 0x478.. are its own return address and the target frame (vmmate, lane ecunwind). */
++static inline void context_arm_to_x64_unwound( ARM64EC_NT_CONTEXT *ec_ctx, const ARM64_NT_CONTEXT *arm_ctx )
++{
++    /* the fields context_arm_to_x64 derives from the ARM64 state, as before */
++    ec_ctx->AMD64_SegCs  = 0x33;
++    ec_ctx->AMD64_SegDs  = 0x2b;
++    ec_ctx->AMD64_SegEs  = 0x2b;
++    ec_ctx->AMD64_SegFs  = 0x53;
++    ec_ctx->AMD64_SegGs  = 0x2b;
++    ec_ctx->AMD64_SegSs  = 0x2b;
++    ec_ctx->AMD64_EFlags = cpsr_to_eflags( arm_ctx->Cpsr );
++    ec_ctx->AMD64_MxCsr  = ec_ctx->AMD64_MxCsr_copy = fpcsr_to_mxcsr( arm_ctx->Fpcr, arm_ctx->Fpsr );
++
++    ec_ctx->X8    = arm_ctx->X8;
++    ec_ctx->X0    = arm_ctx->X0;
++    ec_ctx->X1    = arm_ctx->X1;
++    ec_ctx->X27   = arm_ctx->X27;
++    ec_ctx->Sp    = arm_ctx->Sp;
++    ec_ctx->Fp    = arm_ctx->Fp;
++    ec_ctx->X25   = arm_ctx->X25;
++    ec_ctx->X26   = arm_ctx->X26;
++    ec_ctx->X2    = arm_ctx->X2;
++    ec_ctx->X3    = arm_ctx->X3;
++    ec_ctx->X4    = arm_ctx->X4;
++    ec_ctx->X5    = arm_ctx->X5;
++    ec_ctx->X19   = arm_ctx->X19;
++    ec_ctx->X20   = arm_ctx->X20;
++    ec_ctx->X21   = arm_ctx->X21;
++    ec_ctx->X22   = arm_ctx->X22;
++    ec_ctx->Pc    = arm_ctx->Pc;
++    ec_ctx->Lr    = arm_ctx->Lr;
++    ec_ctx->X6    = arm_ctx->X6;
++    ec_ctx->X7    = arm_ctx->X7;
++    ec_ctx->X9    = arm_ctx->X9;
++    ec_ctx->X10   = arm_ctx->X10;
++    ec_ctx->X11   = arm_ctx->X11;
++    ec_ctx->X12   = arm_ctx->X12;
++    ec_ctx->X15   = arm_ctx->X15;
++    ec_ctx->X16_0 = arm_ctx->X16;
++    ec_ctx->X16_1 = arm_ctx->X16 >> 16;
++    ec_ctx->X16_2 = arm_ctx->X16 >> 32;
++    ec_ctx->X16_3 = arm_ctx->X16 >> 48;
++    ec_ctx->X17_0 = arm_ctx->X17;
++    ec_ctx->X17_1 = arm_ctx->X17 >> 16;
++    ec_ctx->X17_2 = arm_ctx->X17 >> 32;
++    ec_ctx->X17_3 = arm_ctx->X17 >> 48;
++    memcpy( ec_ctx->V, arm_ctx->V, sizeof(ec_ctx->V) );
++}
++
+ #endif /* __aarch64__ || __arm64ec__ */
+ 
+ #endif /* __WINE_NTDLL_UNWIND_H */

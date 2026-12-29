@@ -1,0 +1,982 @@
+vmmate: kept window requests (window manager + message queue phase 2, docs/designs/vmmate-server.md
+"User mirror").
+
+Several requests of one thread in one wineserver round trip. A new request, vmm_batch (appended to
+protocol.def; SERVER_PROTOCOL_VERSION stays 1809), carries a thread's kept requests followed by the
+request it is sending now; the server runs them in order (server/request.c) and returns the last
+one's reply. win32u marks requests whose replies their callers do not use with VMM_REQ_DEFER in the
+request code: redraw_window and set_win_timer of the thread's own windows (a window timer keeps its
+id), kill_win_timer of a timer the thread set itself (per-thread table: the kill succeeds),
+init_window_info and set_window_text. ntdll keeps them per thread (8 KB) and sends them ahead of
+the thread's next request, in the same order as before, only later: they travel with the next
+window/queue request (get_message, set_caret_info, set_window_pos, ...: request.c
+vmm_batchable), or alone before any other request, before every NtWait*/NtDelayExecution, before
+win32u reads its queue's shared memory (vmm_server_flush; check_queue_bits says "not signaled"
+while requests are kept, so the server request that follows carries them) and before a window
+record read of the user mirror after a kept init_window_info. The server also republishes a
+window's mirror record at the end of set_window_pos, so the next shape read and move are answered
+in process (and drops the records of a mirrored (WS_EX_LAYOUTRTL) parent's children when its resize
+moves them: a 0049 gap that the eager republish exposed in user32 win.c under verify). Used when the server announces it (the user mirror's VMM_USER_FEAT_BATCH) and not with
+VMMATE_BATCH=0 or VMMATE_USERFAST_VERIFY=1. The thread's buffer is freed when it exits.
+Dev feature: when <prefix>/.vmmate-reqlog/ exists, every request a process sends is appended to
+<dir>/<unix pid>.log (scripts/hotspots.py VMMATE_HS_REQLOG=1). The stats line (patch 0040/0049)
+gets batch=<kept>,<batches>,<requests carried>.
+Known limit: another thread of the process killing a timer on this thread's window before this
+thread kills it makes the second KillTimer return TRUE (Wine: FALSE).
+Bridge; Rust destination: vmmate-server's ring transport, which takes over the window manager.
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -318,6 +318,7 @@
+ static unsigned int regfast_sent[REQ_NB_REQUESTS];
+ 
+ static unsigned int userfast_bad;  /* VMMate: patch 0049, VMMATE_USERFAST_VERIFY differences */
++static unsigned int vmm_batch_counts[3];  /* VMMate: patch 0050, kept, batches sent, requests carried */
+ 
+ /* VMMate: patch 0049, the user mirror's counters and every request type this process sent
+  * (by request number: include/wine/server_protocol.h enum request), one line */
+@@ -332,7 +333,8 @@
+     for (i = 0; i < 9; i++) n += snprintf( line + n, size - n, i ? ",%llu" : "%llu", st[i] );
+     n += snprintf( line + n, size - n, " misses=" );
+     for (i = 9; i < 18; i++) n += snprintf( line + n, size - n, i > 9 ? ",%llu" : "%llu", st[i] );
+-    n += snprintf( line + n, size - n, " verify_bad=%u reqs", userfast_bad );
++    n += snprintf( line + n, size - n, " verify_bad=%u batch=%u,%u,%u reqs", userfast_bad,
++                   vmm_batch_counts[0], vmm_batch_counts[1], vmm_batch_counts[2] );
+     for (i = 0; i < REQ_NB_REQUESTS && n < size - 24; i++)
+         if (regfast_sent[i]) n += snprintf( line + n, size - n, " %u:%u", i, regfast_sent[i] );
+     n += snprintf( line + n, size - n, "\n" );
+@@ -1196,6 +1198,8 @@
+     return 1;
+ }
+ 
++static int vmm_batch_win_dirty(void);  /* patch 0050 */
++
+ static int userfast_call( struct __server_request_info *req, unsigned int *ret )
+ {
+     struct vmm_user_call c;
+@@ -1221,6 +1225,11 @@
+     }
+     if (userfast_state <= 0 && (userfast_state < 0 || userfast_init() < 0)) return 0;
+     if (code == REQ_finish_hook_chain) return userfast_finish( req, ret );
++    /* patch 0050: a window record read after a kept window change (init_window_info) goes to the
++     * server and carries it (paints, timers and text are not in the records) */
++    if ((code == REQ_get_window_info || code == REQ_get_window_tree || code == REQ_get_window_list ||
++         code == REQ_get_window_region) && vmm_batch_win_dirty())
++        return 0;
+ 
+     memset( &c, 0, sizeof(c) );
+     c.pid = GetCurrentProcessId();
+@@ -1319,11 +1328,16 @@
+ }
+ 
+ /* a request to the server (counted for VMMATE_REGFAST_STATS) */
++static void vmm_batch_flush_send(void);
++
+ static unsigned int vmm_send( void *req_ptr )
+ {
+     sigset_t old_set;
+     unsigned int ret;
+ 
++    if (((struct __server_request_info *)req_ptr)->u.req.request_header.req != REQ_vmm_batch)
++        vmm_batch_flush_send();  /* VMMate: patch 0050 */
++
+     if (regfast_stats)
+     {
+         unsigned int code = ((struct __server_request_info *)req_ptr)->u.req.request_header.req;
+@@ -1333,8 +1347,265 @@
+     ret = server_call_unlocked( req_ptr );
+     pthread_sigmask( SIG_SETMASK, &old_set, NULL );
+     return ret;
++}
++
++/* VMMate: patch 0050, several requests of one thread in one round trip (protocol.def vmm_batch,
++ * server/request.c). win32u marks requests whose replies their callers do not need with
++ * VMM_REQ_DEFER in the request code (redraw_window and window timer changes of the thread's own
++ * windows); they are kept here, per thread, and sent ahead of the thread's next request to the
++ * wineserver in one vmm_batch, which returns that request's reply. So the server sees this
++ * thread's requests in the same order as before, only later: before the thread waits (every
++ * NtWait*, NtDelayExecution, ... flushes), before win32u reads its queue's shared memory
++ * (vmm_server_flush from get_shared_queue) and before any other request. Used only when the
++ * server announces it (the user mirror's FEAT_BATCH) and not with VMMATE_BATCH=0 or
++ * VMMATE_USERFAST_VERIFY=1. Bridge; Rust destination: vmmate-server's ring transport. */
++#define VMM_BATCH_MAX 8192
++static int reqlog_fd = -1;  /* the request log, below */
++
++struct vmm_batch
++{
++    unsigned int count;
++    unsigned int used;
++    unsigned int busy;
++    unsigned int win_dirty;  /* a kept request changes a window record */
++    char buf[VMM_BATCH_MAX];
++};
++static __thread struct vmm_batch *vmm_batch;
++static int vmm_batch_state;  /* 0 not decided, 1 on, -1 off */
++
++static unsigned int vmm_send( void *req_ptr );
++
++static int vmm_batch_on(void)
++{
++    if (vmm_batch_state) return vmm_batch_state > 0;
++    if (userfast_state == 0) userfast_init();
++    {
++        const char *env = getenv( "VMMATE_BATCH" );
++        if ((env && !strcmp( env, "0" )) || userfast_state <= 0 || userfast_verify ||
++            !(vmm_userfast_features() & VMM_USER_FEAT_BATCH))
++            vmm_batch_state = -1;
++        else vmm_batch_state = 1;
++    }
++    return vmm_batch_state > 0;
++}
++
++/* append a request (header, fixed part, data) as one batch entry */
++static int vmm_batch_append( struct vmm_batch *b, struct __server_request_info *req, data_size_t reply_max )
++{
++    data_size_t len = req->u.req.request_header.request_size, head = sizeof(data_size_t) + sizeof(union generic_request);
++    data_size_t size = head + len, step = (size + 7) & ~7;
++    union generic_request r = req->u.req;
++    unsigned int i;
++    char *p;
++
++    if (step > VMM_BATCH_MAX - b->used) return 0;
++    p = b->buf + b->used;
++    r.request_header.reply_size = reply_max;
++    memcpy( p, &size, sizeof(size) );
++    memcpy( p + sizeof(size), &r, sizeof(r) );
++    p += head;
++    for (i = 0; i < req->data_count; i++)
++    {
++        memcpy( p, req->data[i].ptr, req->data[i].size );
++        p += req->data[i].size;
++    }
++    memset( p, 0, step - size );
++    b->used += step;
++    b->count++;
++    return 1;
++}
++
++/* send the kept requests, followed by `req` (whose reply is returned) when it is given */
++static unsigned int vmm_batch_send( struct vmm_batch *b, struct __server_request_info *req )
++{
++    struct __server_request_info br;
++    data_size_t reply_max = req ? req->u.req.request_header.reply_size : 0;
++    unsigned int ret, cap = sizeof(union generic_reply) + reply_max;
++    char stack[sizeof(union generic_reply) + 512], *rbuf = cap <= sizeof(stack) ? stack : malloc( cap );
++
++    if (!rbuf) return STATUS_NO_MEMORY;
++    if (req) vmm_batch_append( b, req, reply_max );  /* room checked by the caller */
++    memset( &br, 0, sizeof(br) );
++    br.u.req.request_header.req = REQ_vmm_batch;
++    br.u.req.request_header.request_size = b->used;
++    br.u.req.request_header.reply_size = cap;
++    br.u.req.vmm_batch_request.count = b->count;
++    br.data_count = 1;
++    br.data[0].ptr = b->buf;
++    br.data[0].size = b->used;
++    br.reply_data = rbuf;
++    __atomic_fetch_add( &vmm_batch_counts[1], 1, __ATOMIC_RELAXED );
++    __atomic_fetch_add( &vmm_batch_counts[2], b->count, __ATOMIC_RELAXED );
++    b->busy = 1;
++    ret = vmm_send( &br );
++    b->busy = 0;
++    if (reqlog_fd != -1)
++    {
++        char line[64];
++        int n = snprintf( line, sizeof(line), "%04x %u %x B %u %u\n", (unsigned int)GetCurrentThreadId(),
++                          REQ_vmm_batch, ret, b->count, req ? req->u.req.request_header.req : 0 );
++        write( reqlog_fd, line, n );
++    }
++    b->count = b->used = b->win_dirty = 0;
++    if (!ret && br.u.reply.reply_header.reply_size >= sizeof(union generic_reply) && req)
++    {
++        data_size_t size = br.u.reply.reply_header.reply_size - sizeof(union generic_reply);
++        memcpy( &req->u.reply, rbuf, sizeof(union generic_reply) );
++        if (size > reply_max) size = reply_max;
++        if (size) memcpy( req->reply_data, rbuf + sizeof(union generic_reply), size );
++        ret = req->u.reply.reply_header.error;
++    }
++    else if (req && !ret) ret = STATUS_INTERNAL_ERROR;
++    if (rbuf != stack) free( rbuf );
++    return ret;
++}
++
++/* keep a request win32u marked: 1 when it is kept (its reply is what the server would send) */
++static int vmm_batch_defer( struct __server_request_info *req )
++{
++    struct vmm_batch *b = vmm_batch;
++    unsigned int code = req->u.req.request_header.req;
++    union generic_reply reply;
++
++    if (!b && !(b = vmm_batch = calloc( 1, sizeof(*b) ))) return 0;
++    if (b->busy) return 0;
++    memset( &reply, 0, sizeof(reply) );
++    switch (code)
++    {
++    case REQ_redraw_window:
++        break;
++    case REQ_set_win_timer:  /* a window timer keeps its id */
++        if (!req->u.req.set_win_timer_request.win) return 0;
++        reply.set_win_timer_reply.id = req->u.req.set_win_timer_request.id;
++        break;
++    case REQ_kill_win_timer:
++        if (!req->u.req.kill_win_timer_request.win) return 0;
++        break;
++    case REQ_init_window_info:
++        b->win_dirty = 1;
++        break;
++    case REQ_set_window_text:
++        break;
++    default:
++        return 0;
++    }
++    if (!vmm_batch_append( b, req, 0 ))
++    {
++        vmm_batch_send( b, NULL );
++        if (!vmm_batch_append( b, req, 0 )) return 0;
++    }
++    __atomic_fetch_add( &vmm_batch_counts[0], 1, __ATOMIC_RELAXED );
++    req->u.reply = reply;
++    return 1;
++}
++
++/* may this request carry the kept ones (server/request.c vmm_batchable, last) */
++static int vmm_batch_carrier( unsigned int code )
++{
++    switch (code)
++    {
++    case REQ_redraw_window: case REQ_set_win_timer: case REQ_kill_win_timer:
++    case REQ_get_message: case REQ_send_message: case REQ_reply_message:
++    case REQ_get_message_reply: case REQ_set_caret_window: case REQ_set_caret_info:
++    case REQ_get_update_region: case REQ_get_visible_region: case REQ_get_window_region:
++    case REQ_set_window_pos: case REQ_set_window_info: case REQ_get_window_info: case REQ_init_window_info:
++    case REQ_get_window_tree: case REQ_get_window_list: case REQ_get_window_children_from_point:
++    case REQ_get_window_rectangles: case REQ_get_windows_offset: case REQ_create_window:
++    case REQ_destroy_window: case REQ_set_parent: case REQ_set_window_owner: case REQ_set_window_text:
++    case REQ_get_window_text: case REQ_set_window_property: case REQ_remove_window_property:
++    case REQ_get_window_property: case REQ_set_window_region: case REQ_update_window_zorder:
++    case REQ_set_cursor: case REQ_get_key_state: case REQ_set_key_state: case REQ_get_thread_input:
++    case REQ_set_focus_window: case REQ_set_active_window: case REQ_set_capture_window:
++    case REQ_set_foreground_window: case REQ_set_queue_mask: case REQ_get_queue_status:
++    case REQ_is_window_hung: case REQ_get_clipboard_info: case REQ_send_hardware_message:
++    case REQ_accept_hardware_message:
++        return 1;
++    }
++    return 0;
++}
++
++static void vmm_batch_flush_send(void)
++{
++    struct vmm_batch *b = vmm_batch;
++    if (b && b->count && !b->busy) vmm_batch_send( b, NULL );
++}
++
++/* before anything could observe this thread's kept requests: send them */
++void CDECL vmm_server_flush(void)
++{
++    vmm_batch_flush_send();
++}
++
++static int vmm_batch_win_dirty(void)
++{
++    struct vmm_batch *b = vmm_batch;
++    return b && b->count && b->win_dirty;
++}
++
++/* the thread exits: its kept requests went with its last request (terminate_thread) */
++void vmm_batch_thread_exit(void)
++{
++    free( vmm_batch );
++    vmm_batch = NULL;
+ }
+ 
++/* does this thread keep requests (its queue's shared memory may not show them yet)? */
++int CDECL vmm_server_pending(void)
++{
++    struct vmm_batch *b = vmm_batch;
++    return b && b->count;
++}
++
++/* a request to the wineserver from this thread: the kept requests travel with it, or first */
++static int vmm_batch_before( struct __server_request_info *req, unsigned int code, unsigned int *ret )
++{
++    struct vmm_batch *b = vmm_batch;
++    data_size_t head = sizeof(data_size_t) + sizeof(union generic_request);
++
++    if (!b || !b->count || b->busy) return 0;
++    if (vmm_batch_carrier( code ) && b->count < 1024 &&
++        ((head + req->u.req.request_header.request_size + 7) & ~7) <= VMM_BATCH_MAX - b->used)
++    {
++        *ret = vmm_batch_send( b, req );
++        return 1;
++    }
++    vmm_batch_send( b, NULL );
++    return 0;
++}
++
++/* VMMate: patch 0050, a request log for the census of event paths: when <prefix>/.vmmate-reqlog/
++ * exists, every request a process sends to the wineserver is appended to <dir>/<unix pid>.log as
++ * "<tid> <request number>" (get_message also with the message it returned, a batch with its
++ * request count and the request it carried) */
++
++static void reqlog_init(void)
++{
++    char *path;
++    if (!config_dir || asprintf( &path, "%s/.vmmate-reqlog", config_dir ) == -1) return;
++    if (!access( path, W_OK ))
++    {
++        char *file;
++        if (asprintf( &file, "%s/%d.log", path, (int)getpid() ) != -1)
++        {
++            reqlog_fd = open( file, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644 );
++            free( file );
++        }
++    }
++    free( path );
++}
++
++static void reqlog_write( unsigned int code, const struct __server_request_info *req, unsigned int ret )
++{
++    char line[96];
++    int n;
++    if (code == REQ_get_message && !ret)
++        n = snprintf( line, sizeof(line), "%04x %u M %x %x\n", (unsigned int)GetCurrentThreadId(), code,
++                      req->u.reply.get_message_reply.msg, req->u.reply.get_message_reply.win );
++    else
++        n = snprintf( line, sizeof(line), "%04x %u %x\n", (unsigned int)GetCurrentThreadId(), code, ret );
++    write( reqlog_fd, line, n );
++}
++
+ /***********************************************************************
+  *           wine_server_call
+  *
+@@ -1351,9 +1622,16 @@
+     obj_handle_t np_parent = 0;
+     data_size_t np_handles = 0;
+ 
++    if (code & VMM_REQ_DEFER)  /* VMMate: patch 0050, a request win32u lets wait */
++    {
++        code &= ~VMM_REQ_DEFER;
++        req->u.req.request_header.req = code;
++        if (vmm_batch_on() && vmm_batch_defer( req )) return STATUS_SUCCESS;
++    }
+     if (regfast_state >= 0 && regfast_call( req_ptr, &ret )) return ret;
+     if (vmmsrv_state >= 0 && vmmsrv_serve( req, &ret )) return ret;  /* VMMate: patch 0046 */
+     if (userfast_state >= 0 && userfast_call( req, &ret )) return ret;  /* VMMate: patch 0049 */
++    if (vmm_batch && vmm_batch_before( req, code, &ret )) return ret;  /* VMMate: patch 0050 */
+     if (regfast_stats && code < REQ_NB_REQUESTS) __atomic_fetch_add( &regfast_sent[code], 1, __ATOMIC_RELAXED );
+     if (code == REQ_new_process)
+     {
+@@ -1364,6 +1642,7 @@
+     pthread_sigmask( SIG_BLOCK, &server_block_set, &old_set );
+     ret = server_call_unlocked( req_ptr );
+     pthread_sigmask( SIG_SETMASK, &old_set, NULL );
++    if (reqlog_fd != -1) reqlog_write( code, req, ret );
+     if (code == REQ_new_process && !ret && vmmsrv_state > 0)
+     {
+         np_child = req->u.reply.new_process_reply.pid;
+@@ -2763,6 +3042,7 @@
+             info_size         = reply->info_size;
+             server_start_time = reply->server_start;
+             regfast_stats_init();
++            reqlog_init();
+             supported_machines_count = wine_server_reply_size( reply ) / sizeof(*supported_machines);
+             if (reply->inproc_device)
+             {
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -2463,6 +2463,7 @@
+     UINT i, flags = SELECT_INTERRUPTIBLE;
+     unsigned int ret;
+ 
++    vmm_server_flush();  /* VMMate: patch 0050, kept requests go before the thread waits */
+     if (!count || count > MAXIMUM_WAIT_OBJECTS) return STATUS_INVALID_PARAMETER_1;
+     if (type != WaitAll && type != WaitAny) FIXME( "Unsupported wait type %u\n", type );
+ 
+@@ -2503,6 +2504,7 @@
+     UINT flags = SELECT_INTERRUPTIBLE;
+     unsigned int ret;
+ 
++    vmm_server_flush();  /* VMMate: patch 0050, kept requests go before the thread waits */
+     TRACE( "handle %p, alertable %u, timeout %s\n", handle, alertable, debugstr_timeout(timeout) );
+ 
+     if ((ret = inproc_wait( 1, &handle, WaitAny, alertable, timeout )) != STATUS_NOT_IMPLEMENTED)
+@@ -2530,6 +2532,7 @@
+     UINT flags = SELECT_INTERRUPTIBLE;
+     NTSTATUS ret;
+ 
++    vmm_server_flush();  /* VMMate: patch 0050, kept requests go before the thread waits */
+     TRACE( "signal %p, wait %p, alertable %u, timeout %s\n", signal, wait, alertable, debugstr_timeout(timeout) );
+ 
+     if (!signal) return STATUS_INVALID_HANDLE;
+@@ -2576,6 +2579,7 @@
+ {
+     unsigned int status = STATUS_SUCCESS;
+ 
++    vmm_server_flush();  /* VMMate: patch 0050, kept requests go before the thread waits */
+     /* if alertable, we need to query the server */
+     if (alertable)
+     {
+@@ -3778,6 +3782,7 @@
+ {
+     union tid_alert_entry *entry = get_tid_alert_entry( NtCurrentTeb()->ClientId.UniqueThread );
+ 
++    vmm_server_flush();  /* VMMate: patch 0050, kept requests go before the thread waits */
+     TRACE( "%p %s\n", address, debugstr_timeout( timeout ) );
+ 
+     if (!entry) return STATUS_INVALID_CID;
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -1104,6 +1104,7 @@
+  */
+ static DECLSPEC_NORETURN void pthread_exit_wrapper( int status )
+ {
++    vmm_batch_thread_exit();  /* VMMate: patch 0050 */
+     close( ntdll_get_thread_data()->alert_fd );
+     close( ntdll_get_thread_data()->wait_fd[0] );
+     close( ntdll_get_thread_data()->wait_fd[1] );
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -332,6 +332,7 @@
+ extern void signal_init_process(void);
+ #if defined(__APPLE__) && defined(__x86_64__)
+ extern void vmm_note_image( const UNICODE_STRING *nt_name, USHORT machine );  /* VMMate patch 0006 */
+ #endif
++extern void vmm_batch_thread_exit(void);  /* VMMate patch 0050 */
+ extern void DECLSPEC_NORETURN signal_start_thread( PRTL_THREAD_START_ROUTINE entry, void *arg,
+                                                    BOOL suspend, TEB *teb );
+--- a/dlls/win32u/dce.c
++++ b/dlls/win32u/dce.c
+@@ -1708,6 +1708,8 @@
+         req->window = wine_server_user_handle( hwnd );
+         req->flags  = flags;
+         wine_server_add_data( req, rects, count * sizeof(RECT) );
++        /* VMMate: patch 0050, the thread's own live window: nothing waits for the reply */
++        if (is_current_thread_window( hwnd )) __req.u.req.request_header.req |= VMM_REQ_DEFER;
+         ret = !wine_server_call_err( req );
+     }
+     SERVER_END_REQ;
+--- a/dlls/win32u/defwnd.c
++++ b/dlls/win32u/defwnd.c
+@@ -317,6 +317,8 @@
+     {
+         req->handle = wine_server_user_handle( hwnd );
+         if (str) wine_server_add_data( req, str, lstrlenW( str ) * sizeof(WCHAR) );
++        /* VMMate: patch 0050, nobody waits for the reply */
++        if (win != WND_OTHER_PROCESS && win != WND_DESKTOP) __req.u.req.request_header.req |= VMM_REQ_DEFER;
+         wine_server_call( req );
+     }
+     SERVER_END_REQ;
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -834,6 +834,7 @@
+     const queue_shm_t *queue_shm;
+     UINT status;
+ 
++    vmm_server_flush();  /* VMMate: patch 0050, kept paints and timers change the queue */
+     *wake_bits = *changed_bits = 0;
+     while ((status = get_shared_queue( &lock, &queue_shm )) == STATUS_PENDING)
+     {
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -2922,6 +2922,8 @@
+         req->id     = deferred_timer.id;
+         req->rate   = deferred_timer.rate;
+         req->lparam = deferred_timer.lparam;
++        /* VMMate: patch 0050, the timer goes with the request that observes the queue */
++        if (is_current_thread_window( deferred_timer.hwnd )) __req.u.req.request_header.req |= VMM_REQ_DEFER;
+         wine_server_call( req );
+     }
+     SERVER_END_REQ;
+@@ -2967,7 +2969,41 @@
+     deferred_timer.absent_hwnd = hwnd;
+     deferred_timer.absent_id = id;
+ }
++
++/* VMMate: patch 0050, window timers this thread set on its own windows and has not killed
++ * since: the server has them, so a KillTimer of one succeeds and need not wait for its reply
++ * (it goes with the thread's next request, dlls/ntdll/unix/server.c). A timer of a destroyed
++ * window is not one (is_current_thread_window fails). */
++static __thread struct { HWND hwnd; UINT_PTR id; UINT msg; } known_timers[16];
+ 
++static void known_timer_set( HWND hwnd, UINT_PTR id, UINT msg, BOOL present )
++{
++    int i, free = -1;
++    for (i = 0; i < ARRAY_SIZE(known_timers); i++)
++    {
++        if (known_timers[i].hwnd == hwnd && known_timers[i].id == id && known_timers[i].msg == msg)
++        {
++            if (!present) known_timers[i].hwnd = 0;
++            return;
++        }
++        if (!known_timers[i].hwnd && free == -1) free = i;
++    }
++    if (present && free != -1)
++    {
++        known_timers[free].hwnd = hwnd;
++        known_timers[free].id = id;
++        known_timers[free].msg = msg;
++    }
++}
++
++static BOOL known_timer( HWND hwnd, UINT_PTR id, UINT msg )
++{
++    int i;
++    for (i = 0; i < ARRAY_SIZE(known_timers); i++)
++        if (known_timers[i].hwnd == hwnd && known_timers[i].id == id && known_timers[i].msg == msg) return TRUE;
++    return FALSE;
++}
++
+ /***********************************************************************
+  *           check_queue_bits
+  *
+@@ -2989,6 +3025,9 @@
+     BOOL skip = FALSE;
+     UINT status;
+ 
++    /* VMMate: patch 0050, kept paints and timers change the queue: the server request that
++     * would follow carries them */
++    if (vmm_server_pending()) return FALSE;
+     while ((status = get_shared_queue( &lock, &queue_shm )) == STATUS_PENDING)
+     {
+         if (internal) skip = !(queue_shm->internal_bits & QS_HARDWARE);
+@@ -3379,6 +3418,7 @@
+     BOOL signaled = FALSE;
+     UINT status;
+ 
++    vmm_server_flush();  /* VMMate: patch 0050, kept paints and timers change the queue */
+     while ((status = get_shared_queue( &lock, &queue_shm )) == STATUS_PENDING)
+         signaled = (queue_shm->wake_bits & queue_shm->wake_mask) ||
+                    (queue_shm->changed_bits & queue_shm->changed_mask);
+@@ -3547,6 +3587,7 @@
+     BOOL usable = FALSE;
+     UINT status;
+ 
++    vmm_server_flush();  /* VMMate: patch 0050, kept paints and timers change the queue */
+     while ((status = get_shared_queue( &lock, &queue_shm )) == STATUS_PENDING)
+     {
+         usable = !(queue_shm->internal_bits & (QS_DRIVER | QS_HARDWARE)) &&
+@@ -4667,17 +4708,22 @@
+ 
+     SERVER_START_REQ( set_win_timer )
+     {
++        BOOL own = hwnd && is_current_thread_window( hwnd );
++
+         req->win    = wine_server_user_handle( hwnd );
+         req->msg    = WM_TIMER;
+         req->id     = id;
+         req->rate   = timeout;
+         req->lparam = (ULONG_PTR)winproc;
++        /* VMMate: patch 0050, a timer of the thread's own window keeps its id */
++        if (own) __req.u.req.request_header.req |= VMM_REQ_DEFER;
+         if (!wine_server_call_err( req ))
+         {
+             ret = reply->id;
+             if (!ret) ret = TRUE;
+             if (deferred_timer.absent_hwnd == hwnd && deferred_timer.absent_id == id)
+                 deferred_timer.absent_hwnd = 0;
++            if (own) known_timer_set( hwnd, id, WM_TIMER, TRUE );
+         }
+         else ret = 0;
+     }
+@@ -4700,15 +4746,20 @@
+ 
+     SERVER_START_REQ( set_win_timer )
+     {
++        BOOL own = hwnd && is_current_thread_window( hwnd );
++
+         req->win    = wine_server_user_handle( hwnd );
+         req->msg    = WM_SYSTIMER;
+         req->id     = id;
+         req->rate   = timeout;
+         req->lparam = 0;
++        /* VMMate: patch 0050, a timer of the thread's own window (the caret's) keeps its id */
++        if (own) __req.u.req.request_header.req |= VMM_REQ_DEFER;
+         if (!wine_server_call_err( req ))
+         {
+             ret = reply->id;
+             if (!ret) ret = TRUE;
++            if (own) known_timer_set( hwnd, id, WM_SYSTIMER, TRUE );
+         }
+         else ret = 0;
+     }
+@@ -4732,11 +4783,15 @@
+         req->win = wine_server_user_handle( hwnd );
+         req->msg = WM_TIMER;
+         req->id  = id;
++        /* VMMate: patch 0050, a timer the server has: the kill succeeds */
++        if (hwnd && known_timer( hwnd, id, WM_TIMER ) && is_current_thread_window( hwnd ))
++            __req.u.req.request_header.req |= VMM_REQ_DEFER;
+         ret = !wine_server_call_err( req );
+     }
+     SERVER_END_REQ;
+     /* whether it existed or not, the server has no such timer now */
+     if (hwnd) timer_known_absent( hwnd, id );
++    if (hwnd) known_timer_set( hwnd, id, WM_TIMER, FALSE );
+     return ret;
+ }
+ 
+@@ -4752,9 +4807,13 @@
+         req->win = wine_server_user_handle( hwnd );
+         req->msg = WM_SYSTIMER;
+         req->id  = id;
++        /* VMMate: patch 0050, a timer the server has: the kill succeeds */
++        if (hwnd && known_timer( hwnd, id, WM_SYSTIMER ) && is_current_thread_window( hwnd ))
++            __req.u.req.request_header.req |= VMM_REQ_DEFER;
+         ret = !wine_server_call_err( req );
+     }
+     SERVER_END_REQ;
++    if (hwnd) known_timer_set( hwnd, id, WM_SYSTIMER, FALSE );
+     return ret;
+ }
+ 
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -5920,6 +5920,7 @@
+         req->style      = win->dwStyle;
+         req->ex_style   = win->dwExStyle;
+         req->is_unicode = (win->flags & WIN_ISUNICODE) != 0;
++        __req.u.req.request_header.req |= VMM_REQ_DEFER;  /* VMMate: patch 0050, nobody waits for the reply */
+         wine_server_call( req );
+     }
+     SERVER_END_REQ;
+--- a/include/wine/server_protocol.h
++++ b/include/wine/server_protocol.h
+@@ -6156,8 +6156,27 @@
+     char __pad_36[4];
+ };
+ struct d3dkmt_mutex_release_reply
++{
++    struct reply_header __header;
++};
++
++
++/* VMMate (patch 0050): several requests of one thread in one round trip. Requests whose
++ * replies their callers do not need (win32u marks them) are kept by ntdll and sent ahead of
++ * the thread's next request; the server runs them in order, then that request, whose reply
++ * it returns. */
++struct vmm_batch_request
++{
++    struct request_header __header;
++    unsigned int   count;
++    /* VARARG(data,bytes); */
++};
++struct vmm_batch_reply
+ {
+     struct reply_header __header;
++    unsigned int   done;
++    unsigned int   failed;
++    /* VARARG(reply,bytes); */
+ };
+ 
+ 
+@@ -6469,6 +6488,7 @@
+     REQ_d3dkmt_object_open_name,
+     REQ_d3dkmt_mutex_acquire,
+     REQ_d3dkmt_mutex_release,
++    REQ_vmm_batch,
+     REQ_NB_REQUESTS
+ };
+ 
+@@ -6782,6 +6802,7 @@
+     struct d3dkmt_object_open_name_request d3dkmt_object_open_name_request;
+     struct d3dkmt_mutex_acquire_request d3dkmt_mutex_acquire_request;
+     struct d3dkmt_mutex_release_request d3dkmt_mutex_release_request;
++    struct vmm_batch_request vmm_batch_request;
+ };
+ union generic_reply
+ {
+@@ -7093,6 +7114,7 @@
+     struct d3dkmt_object_open_name_reply d3dkmt_object_open_name_reply;
+     struct d3dkmt_mutex_acquire_reply d3dkmt_mutex_acquire_reply;
+     struct d3dkmt_mutex_release_reply d3dkmt_mutex_release_reply;
++    struct vmm_batch_reply vmm_batch_reply;
+ };
+ 
+ #define SERVER_PROTOCOL_VERSION 1809
+--- a/include/wine/server.h
++++ b/include/wine/server.h
+@@ -51,6 +51,12 @@
+ 
+ NTSYSAPI void CDECL wine_server_send_fd( int fd );
+ NTSYSAPI unsigned int CDECL wine_server_call( void *req_ptr );
++/* VMMate (patch 0050): a request whose reply its caller does not need may wait for the
++ * thread's next request (VMM_REQ_DEFER in the request code; dlls/ntdll/unix/server.c);
++ * vmm_server_flush sends this thread's kept requests now */
++#define VMM_REQ_DEFER 0x40000000
++NTSYSAPI void CDECL vmm_server_flush(void);
++NTSYSAPI int CDECL vmm_server_pending(void);
+ NTSYSAPI NTSTATUS CDECL wine_server_fd_to_handle( int fd, unsigned int access, unsigned int attributes, HANDLE *handle );
+ NTSYSAPI NTSTATUS CDECL wine_server_handle_to_fd( HANDLE handle, unsigned int access, int *unix_fd, unsigned int *options );
+ 
+--- a/server/protocol.def
++++ b/server/protocol.def
+@@ -4271,4 +4271,18 @@
+     unsigned __int64    fence_value;    /* semaphore fence value */
+     data_size_t         runtime_size;   /* size of client runtime data */
+     VARARG(runtime,bytes);              /* client runtime data */
++@END
++
++
++/* VMMate (patch 0050): several requests of one thread in one round trip. Requests whose
++ * replies their callers do not need (win32u marks them) are kept by ntdll and sent ahead of
++ * the thread's next request; the server runs them in order, then that request, whose reply
++ * it returns. */
++@REQ(vmm_batch)
++    unsigned int   count;          /* requests in the data */
++    VARARG(data,bytes);            /* per request: data_size_t entry size (8-aligned), union generic_request, its data */
++@REPLY
++    unsigned int   done;           /* requests run */
++    unsigned int   failed;         /* requests that failed, the last one not counted */
++    VARARG(reply,bytes);           /* the last request's union generic_reply, then its reply data */
+ @END
+--- a/server/request_handlers.h
++++ b/server/request_handlers.h
+@@ -313,6 +313,7 @@
+ DECL_HANDLER(d3dkmt_object_open_name);
+ DECL_HANDLER(d3dkmt_mutex_acquire);
+ DECL_HANDLER(d3dkmt_mutex_release);
++DECL_HANDLER(vmm_batch);
+ 
+ typedef void (*req_handler)( const void *req, void *reply );
+ static const req_handler req_handlers[REQ_NB_REQUESTS] =
+@@ -623,6 +624,7 @@
+     (req_handler)req_d3dkmt_object_open_name,
+     (req_handler)req_d3dkmt_mutex_acquire,
+     (req_handler)req_d3dkmt_mutex_release,
++    (req_handler)req_vmm_batch,
+ };
+ 
+ C_ASSERT( sizeof(abstime_t) == 8 );
+@@ -2374,3 +2376,8 @@
+ C_ASSERT( offsetof(struct d3dkmt_mutex_release_request, fence_value) == 24 );
+ C_ASSERT( offsetof(struct d3dkmt_mutex_release_request, runtime_size) == 32 );
+ C_ASSERT( sizeof(struct d3dkmt_mutex_release_request) == 40 );
++C_ASSERT( offsetof(struct vmm_batch_request, count) == 12 );
++C_ASSERT( sizeof(struct vmm_batch_request) == 16 );
++C_ASSERT( offsetof(struct vmm_batch_reply, done) == 8 );
++C_ASSERT( offsetof(struct vmm_batch_reply, failed) == 12 );
++C_ASSERT( sizeof(struct vmm_batch_reply) == 16 );
+--- a/server/request_trace.h
++++ b/server/request_trace.h
+@@ -3507,6 +3507,19 @@
+     dump_uint64( ", fence_value=", &req->fence_value );
+     fprintf( stderr, ", runtime_size=%u", req->runtime_size );
+     dump_varargs_bytes( ", runtime=", cur_size );
++}
++
++static void dump_vmm_batch_request( const struct vmm_batch_request *req )
++{
++    fprintf( stderr, " count=%08x", req->count );
++    dump_varargs_bytes( ", data=", cur_size );
++}
++
++static void dump_vmm_batch_reply( const struct vmm_batch_reply *req )
++{
++    fprintf( stderr, " done=%08x", req->done );
++    fprintf( stderr, ", failed=%08x", req->failed );
++    dump_varargs_bytes( ", reply=", cur_size );
+ }
+ 
+ typedef void (*dump_func)( const void *req );
+@@ -3819,6 +3832,7 @@
+     (dump_func)dump_d3dkmt_object_open_name_request,
+     (dump_func)dump_d3dkmt_mutex_acquire_request,
+     (dump_func)dump_d3dkmt_mutex_release_request,
++    (dump_func)dump_vmm_batch_request,
+ };
+ 
+ static const dump_func reply_dumpers[REQ_NB_REQUESTS] =
+@@ -4129,6 +4143,7 @@
+     (dump_func)dump_d3dkmt_object_open_name_reply,
+     (dump_func)dump_d3dkmt_mutex_acquire_reply,
+     NULL,
++    (dump_func)dump_vmm_batch_reply,
+ };
+ 
+ static const char * const req_names[REQ_NB_REQUESTS] =
+@@ -4439,6 +4454,7 @@
+     "d3dkmt_object_open_name",
+     "d3dkmt_mutex_acquire",
+     "d3dkmt_mutex_release",
++    "vmm_batch",
+ };
+ 
+ static const struct
+--- a/server/request.c
++++ b/server/request.c
+@@ -322,8 +322,145 @@
+         }
+     }
+     current = NULL;
++}
++
++/* VMMate: patch 0050, several requests of one thread in one round trip (protocol.def
++ * vmm_batch). ntdll keeps requests whose replies their callers do not need (win32u marks
++ * redraw_window and window timer changes of the thread's own windows) and sends them ahead
++ * of the thread's next request; they run here in order, exactly as if they had come one by
++ * one, then that last request, whose reply (and reply data) is returned. Only the request
++ * types listed below may be in a batch: none waits, passes a file descriptor or ends the
++ * thread. Rust destination: vmmate-server's ring transport (a batch is one ring message). */
++static int vmm_batchable( enum request req, int last )
++{
++    switch (req)
++    {
++    case REQ_redraw_window:
++    case REQ_set_win_timer:
++    case REQ_kill_win_timer:
++    case REQ_init_window_info:
++    case REQ_set_window_text:
++        return 1;
++    case REQ_get_message:
++    case REQ_send_message:
++    case REQ_reply_message:
++    case REQ_get_message_reply:
++    case REQ_set_caret_window:
++    case REQ_set_caret_info:
++    case REQ_get_update_region:
++    case REQ_get_visible_region:
++    case REQ_get_window_region:
++    case REQ_set_window_pos:
++    case REQ_set_window_info:
++    case REQ_get_window_info:
++    case REQ_get_window_tree:
++    case REQ_get_window_list:
++    case REQ_get_window_children_from_point:
++    case REQ_get_window_rectangles:
++    case REQ_get_windows_offset:
++    case REQ_create_window:
++    case REQ_destroy_window:
++    case REQ_set_parent:
++    case REQ_set_window_owner:
++    case REQ_get_window_text:
++    case REQ_set_window_property:
++    case REQ_remove_window_property:
++    case REQ_get_window_property:
++    case REQ_set_window_region:
++    case REQ_update_window_zorder:
++    case REQ_set_cursor:
++    case REQ_get_key_state:
++    case REQ_set_key_state:
++    case REQ_get_thread_input:
++    case REQ_set_focus_window:
++    case REQ_set_active_window:
++    case REQ_set_capture_window:
++    case REQ_set_foreground_window:
++    case REQ_set_queue_mask:
++    case REQ_get_queue_status:
++    case REQ_is_window_hung:
++    case REQ_get_clipboard_info:
++    case REQ_send_hardware_message:
++    case REQ_accept_hardware_message:
++        return last;
++    default:
++        return 0;
++    }
+ }
+ 
++DECL_HANDLER(vmm_batch)
++{
++    const char *p = get_req_data(), *end = p + get_req_data_size();
++    union generic_request saved = current->req;
++    void *saved_data = current->req_data;
++    unsigned int i, count = req->count, done = 0, failed = 0;
++    data_size_t total = 0;
++    union generic_reply sub;
++    char *buf;
++
++    for (i = 0; i < count; i++)
++    {
++        const data_size_t head = sizeof(data_size_t) + sizeof(union generic_request);
++        int last = i == count - 1;
++        data_size_t size, len;
++        enum request code;
++
++        if ((size_t)(end - p) < head) break;
++        memcpy( &size, p, sizeof(size) );
++        if (size < head || size > (size_t)(end - p)) break;
++        memcpy( &current->req, p + sizeof(size), sizeof(union generic_request) );
++        code = current->req.request_header.req;
++        len = current->req.request_header.request_size;
++        if (len > size - head || !vmm_batchable( code, last )) break;
++        current->req_data = len ? (void *)(p + head) : NULL;
++        current->reply_size = 0;
++        memset( &sub, 0, sizeof(sub) );
++        clear_error();
++        req_handlers[code]( &current->req, &sub );
++        done++;
++        if (!last)
++        {
++            if (get_error()) failed++;
++            free( current->reply_data );
++            current->reply_data = NULL;
++            current->reply_size = 0;
++        }
++        else
++        {
++            sub.reply_header.error = get_error();
++            sub.reply_header.reply_size = current->reply_size;
++            total = sizeof(sub) + current->reply_size;
++        }
++        p = ((size + 7) & ~7) <= (size_t)(end - p) ? p + ((size + 7) & ~7) : end;
++    }
++    current->req = saved;
++    current->req_data = saved_data;
++    clear_error();
++    reply->done = done;
++    reply->failed = failed;
++    if (done != count)
++    {
++        free( current->reply_data );
++        current->reply_data = NULL;
++        current->reply_size = 0;
++        set_error( STATUS_INVALID_PARAMETER );
++        return;
++    }
++    if (total > get_reply_max_size() || !(buf = malloc( total )))
++    {
++        free( current->reply_data );
++        current->reply_data = NULL;
++        current->reply_size = 0;
++        set_error( STATUS_BUFFER_OVERFLOW );
++        return;
++    }
++    memcpy( buf, &sub, sizeof(sub) );
++    if (current->reply_size) memcpy( buf + sizeof(sub), current->reply_data, current->reply_size );
++    free( current->reply_data );
++    current->reply_data = buf;
++    current->reply_size = total;
++}
++
+ /* read a request from a thread */
+ void read_request( struct thread *thread )
+ {
+--- a/server/window.c
++++ b/server/window.c
+@@ -728,7 +728,10 @@
+     if (env && !strcmp( env, "0" )) return;
+     if (!(map = get_casemap( &len ))) return;
+     if (vmm_userm_create( vmm_user_name, vmm_user_rw_name, server_start_time, map, len ))
++    {
+         atexit( vmm_user_remove );
++        vmm_userm_set_features( VMM_USER_FEAT_BATCH );  /* patch 0050: server/request.c vmm_batch */
++    }
+ }
+ 
+ /* detach a window from its owner thread but keep the window around */
+@@ -2144,6 +2147,7 @@
+             offset_rect( &child->visible_rect, new_size - old_size, 0 );
+             offset_rect( &child->surface_rect, new_size - old_size, 0 );
+             offset_rect( &child->client_rect, new_size - old_size, 0 );
++            vmm_win_changed( child );  /* VMMate: patch 0050, its visible rectangle moved */
+         }
+     }
+ 
+@@ -2942,6 +2946,9 @@
+ 
+     top = get_top_clipping_window( win );
+     if (is_visible( top ) && (top->paint_flags & PAINT_HAS_SURFACE)) reply->surface_win = top->handle;
++    /* VMMate: patch 0050, the window's next reads (its shape for the surface, the next move)
++     * are answered from the mirror */
++    vmm_publish_win( win );
+ }
+ 
+ 

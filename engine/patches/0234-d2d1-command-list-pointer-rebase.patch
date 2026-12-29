@@ -1,0 +1,107 @@
+From: vmmate
+Subject: [PATCH] d2d1: rebase command-list data pointers when the command buffer moves
+
+Lane patch 0010 (after 0009; lead renumbers). Wine's d2d1 bug, independent of vmmate: a recorded command keeps
+its variable data (DrawBitmap/FillOpacityMask rects and perspective matrix, DrawImage offset and image rect,
+glyph run arrays and description) in the command list's buffer and points at it. When a later command grows the
+buffer, realloc may move it and every such pointer then reads freed memory. Paint.NET 5.1's canvas list drew its
+first 128-px tile with garbage rects (black canvas tile), and a DrawImage of a recorded list can fault on a freed
+image rect. On a move, d2d_command_list_require_space rebases every pointer that pointed into the old block.
+Regression check: vmmate-fixture --d2d-effects (a list whose DrawBitmap is followed by 512 fills).
+Licence: LGPL-2.1-or-later (Wine's d2d1; the patch is Wine code).
+---
+--- a/dlls/d2d1/command_list.c
++++ b/dlls/d2d1/command_list.c
+@@ -832,12 +832,92 @@
+     return CONTAINING_RECORD(iface, struct d2d_command_list, ID2D1CommandList_iface);
+ }
+ 
++/* vmmate (engine patch): commands keep their variable data (bitmap and image rects, glyph arrays, the glyph run
++ * description) in the command buffer and point at it. When the buffer grows, realloc can move it: those pointers
++ * then point into freed memory (Paint.NET's canvas command list drew its first tile with garbage rects, and a
++ * DrawImage read a freed image rect). Rebase every such pointer that pointed into the old block. */
++static void *d2d_command_list_rebase_ptr(const void *p, UINT_PTR old_base, size_t old_size, char *base)
++{
++    UINT_PTR v = (UINT_PTR)p;
++
++    /* the old end is included: a trailing zero-length array (e.g. glyphCount 0 with non-NULL glyphOffsets)
++     * points exactly there */
++    if (!p || v < old_base || v - old_base > old_size)
++        return (void *)p;
++    return base + (v - old_base);
++}
++
++static void d2d_command_list_rebase(struct d2d_command_list *command_list, UINT_PTR old_base, size_t old_size)
++{
++    char *base = command_list->data, *data = base, *end = base + old_size;
++
++#define REBASE(f) (f) = d2d_command_list_rebase_ptr((f), old_base, old_size, base)
++    while (data < end)
++    {
++        struct d2d_command *command = (struct d2d_command *)data;
++
++        switch (command->op)
++        {
++            case D2D_COMMAND_DRAW_GLYPH_RUN:
++            {
++                struct d2d_command_draw_glyph_run *c = (void *)command;
++
++                REBASE(c->run.glyphIndices);
++                REBASE(c->run.glyphAdvances);
++                REBASE(c->run.glyphOffsets);
++                REBASE(c->run_desc);
++                if (c->run_desc)
++                {
++                    REBASE(c->run_desc->localeName);
++                    REBASE(c->run_desc->string);
++                    REBASE(c->run_desc->clusterMap);
++                }
++                break;
++            }
++            case D2D_COMMAND_DRAW_BITMAP:
++            {
++                struct d2d_command_draw_bitmap *c = (void *)command;
++
++                REBASE(c->dst_rect);
++                REBASE(c->src_rect);
++                REBASE(c->perspective_transform);
++                break;
++            }
++            case D2D_COMMAND_DRAW_IMAGE:
++            {
++                struct d2d_command_draw_image *c = (void *)command;
++
++                REBASE(c->target_offset);
++                REBASE(c->image_rect);
++                break;
++            }
++            case D2D_COMMAND_FILL_OPACITY_MASK:
++            {
++                struct d2d_command_fill_opacity_mask *c = (void *)command;
++
++                REBASE(c->dst_rect);
++                REBASE(c->src_rect);
++                break;
++            }
++            default:
++                break;
++        }
++        if (!command->size)
++            break;
++        data += command->size;
++    }
++#undef REBASE
++}
++
+ static void * d2d_command_list_require_space(struct d2d_command_list *command_list, size_t size)
+ {
++    UINT_PTR old_base = (UINT_PTR)command_list->data;
+     struct d2d_command *command;
+ 
+     if (!d2d_array_reserve(&command_list->data, &command_list->capacity, command_list->size + size, 1))
+         return NULL;
++    if (old_base && (UINT_PTR)command_list->data != old_base)
++        d2d_command_list_rebase(command_list, old_base, command_list->size);
+ 
+     command = (struct d2d_command *)((char *)command_list->data + command_list->size);
+     command->size = size;

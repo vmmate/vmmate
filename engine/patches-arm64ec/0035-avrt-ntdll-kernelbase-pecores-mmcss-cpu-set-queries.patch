@@ -1,0 +1,653 @@
+From: vmmate (MMCSS on Mach, CPU-set queries)
+Subject: avrt + ntdll + wow64 + kernelbase + wineserver: MMCSS tasks, GetThreadSelectedCpuSets, process default CPU sets (VMMATE_NT_ON=pecores)
+Merged at integ-1103a as patches-arm64ec/0035 (lane patch 0003 before the merge), rebased on K8 0032: process.h's
+vmm_app_role after vmm_unix_ver.
+
+docs/designs/pecores.md "MMCSS, per-change cost and CPU-set queries", crates/vmmate-nt/src/mmcss.rs and cpus.rs.
+Off (no pecores, or VMMATE_NT_OFF=peprio for MMCSS): ntdll answers STATUS_NOT_IMPLEMENTED and every caller keeps
+Wine's behaviour (avrt's stub, kernelbase's TRUE).
+(1) avrt: AvSetMm(Max)ThreadCharacteristics, AvRevertMmThreadCharacteristics, AvSetMmThreadPriority and
+AvQuerySystemResponsiveness send a struct vmm_mmcss_req (include/wine/vmm_mmcss.h, no pointers) through
+NtSetInformationThread(current, ThreadVmmMmcss); the task's registry entry (SystemProfile\Tasks) overrides the
+built-in table; unknown task = ERROR_INVALID_TASK_NAME; the handle is the tid with tag bit 0.
+(2) ntdll: ThreadVmmMmcss -> vmm_pe_mmcss with the thread's priority; ThreadSelectedCpuSets set on any live thread of
+the process (recorded per tid, another thread maps it at its next wait; another process's thread: no effect; a full
+table: STATUS_NO_MEMORY) and queried (GetThreadSelectedCpuSets);
+ProcessDefaultCpuSetsInformation set/query for the current process; the record is freed in pthread_exit_wrapper;
+vmm_prio_refresh passes the tid.
+(3) wow64: passthrough for the four classes (ULONG arrays and the pointer-free struct).
+(4) kernelbase/kernel32: GetThreadSelectedCpuSets, GetProcessDefaultCpuSets exported; SetProcessDefaultCpuSets
+goes to ntdll.
+(5) wineserver: the client task's app role is cached in struct process once seen (SetPriorityClass looped one
+task_policy_get per thread).
+
+--- a/dlls/avrt/main.c
++++ b/dlls/avrt/main.c
+@@ -19,10 +19,15 @@
+ 
+ #include <stdarg.h>
+ 
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
+ #include "windef.h"
+ #include "winbase.h"
+ #include "winnls.h"
++#include "winreg.h"
++#include "winternl.h"
+ #include "wine/debug.h"
++#include "wine/vmm_mmcss.h"
+ #include "avrt.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(avrt);
+@@ -37,6 +42,81 @@
+     return dst;
+ }
+ 
++
++/* vmmate pecores-mmcss (docs/designs/pecores.md "MMCSS"): with VMMATE_NT_ON=pecores ntdll applies the task
++ * on the calling thread (crates/vmmate-nt/src/mmcss.rs: Pro Audio / Audio -> Mach time-constraint, Medium tasks
++ * such as Games -> a USER_INTERACTIVE boost). Off, ntdll answers STATUS_NOT_IMPLEMENTED and every function below
++ * keeps Wine's stub behaviour. The handle is the thread id with tag bit 0 set (never dereferenced). */
++static const WCHAR vmm_profile[] = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile";
++
++static BOOL vmm_on(void)
++{
++    struct vmm_mmcss_req req = { VMM_MMCSS_QUERY };
++    return !NtSetInformationThread( GetCurrentThread(), ThreadVmmMmcss, &req, sizeof(req) );
++}
++
++static HANDLE vmm_handle(void)
++{
++    return (HANDLE)(ULONG_PTR)(GetCurrentThreadId() | 1);
++}
++
++/* 1: ours and the calling thread's; 0: ours, another thread's (accepted, no effect); -1: not ours */
++static int vmm_check_handle( HANDLE h )
++{
++    ULONG_PTR v = (ULONG_PTR)h;
++
++    if ((v & 3) != 1 || v > 0xffffffff) return -1;
++    return (v & ~(ULONG_PTR)3) == GetCurrentThreadId() ? 1 : 0;
++}
++
++/* the task's registry entry, or cat 0 (the built-in table); the name is copied bounded */
++static void vmm_task( const WCHAR *name, struct vmm_mmcss_req *req, int i )
++{
++    WCHAR path[ARRAY_SIZE(vmm_profile) + 8 + 256], cat[16];
++    DWORD size = sizeof(cat), prio = 8, psize = sizeof(prio);
++    size_t len = wcslen( name );
++
++    if (len < VMM_MMCSS_NAME_LEN) memcpy( req->name[i], name, len * sizeof(WCHAR) );
++    else
++    {
++        memcpy( req->name[i], name, (VMM_MMCSS_NAME_LEN - 1) * sizeof(WCHAR) );
++        req->name[i][VMM_MMCSS_NAME_LEN - 1] = 0;
++    }
++    if (!len || len > 255) return;
++    swprintf( path, ARRAY_SIZE(path), L"%s\\Tasks\\%s", vmm_profile, name );
++    if (RegGetValueW( HKEY_LOCAL_MACHINE, path, L"Scheduling Category", RRF_RT_REG_SZ, NULL, cat, &size )) return;
++    if (!wcsicmp( cat, L"High" )) req->cat[i] = 1;
++    else if (!wcsicmp( cat, L"Medium" )) req->cat[i] = 2;
++    else if (!wcsicmp( cat, L"Low" )) req->cat[i] = 3;
++    else return;
++    RegGetValueW( HKEY_LOCAL_MACHINE, path, L"Priority", RRF_RT_REG_DWORD, NULL, &prio, &psize );
++    req->prio[i] = prio;
++}
++
++static HANDLE vmm_set( const WCHAR *task1, const WCHAR *task2, DWORD *index )
++{
++    static LONG next_index;
++    struct vmm_mmcss_req req = { VMM_MMCSS_SET };
++    NTSTATUS status;
++
++    vmm_task( task1, &req, 0 );
++    if (task2) vmm_task( task2, &req, 1 );
++    status = NtSetInformationThread( GetCurrentThread(), ThreadVmmMmcss, &req, sizeof(req) );
++    if (status == STATUS_OBJECT_NAME_NOT_FOUND)
++    {
++        SetLastError( ERROR_INVALID_TASK_NAME );
++        return NULL;
++    }
++    if (status)
++    {
++        SetLastError( RtlNtStatusToDosError( status ) );
++        return NULL;
++    }
++    if (!*index) *index = InterlockedIncrement( &next_index );
++    TRACE( "(%s,%s) -> index %lu\n", debugstr_w(task1), debugstr_w(task2), *index );
++    return vmm_handle();
++}
++
+ HANDLE WINAPI AvSetMmThreadCharacteristicsA(const char *name, DWORD *index)
+ {
+     WCHAR *nameW = NULL;
+@@ -56,6 +136,8 @@
+ 
+ HANDLE WINAPI AvSetMmThreadCharacteristicsW(const WCHAR *name, DWORD *index)
+ {
++    if (name && index && vmm_on()) return vmm_set( name, NULL, index );  /* vmmate pecores-mmcss */
++
+     FIXME("(%s,%p): stub\n", debugstr_w(name), index);
+ 
+     if (!name)
+@@ -75,18 +157,64 @@
+ 
+ BOOL WINAPI AvQuerySystemResponsiveness(HANDLE AvrtHandle, ULONG *value)
+ {
++    if (vmm_on())  /* vmmate pecores-mmcss: the profile's SystemResponsiveness (Windows' default 20) */
++    {
++        DWORD v = 20, size = sizeof(v);
++
++        if (vmm_check_handle( AvrtHandle ) < 0 || !value)
++        {
++            SetLastError( vmm_check_handle( AvrtHandle ) < 0 ? ERROR_INVALID_HANDLE : ERROR_INVALID_PARAMETER );
++            return FALSE;
++        }
++        if (RegGetValueW( HKEY_LOCAL_MACHINE, vmm_profile, L"SystemResponsiveness", RRF_RT_REG_DWORD, NULL, &v,
++                          &size ) || v < 10 || v > 100)
++            v = 20;
++        *value = v;
++        return TRUE;
++    }
+     FIXME("(%p, %p): stub\n", AvrtHandle, value);
+     return FALSE;
+ }
+ 
+ BOOL WINAPI AvRevertMmThreadCharacteristics(HANDLE AvrtHandle)
+ {
++    if (vmm_on())  /* vmmate pecores-mmcss: another thread's handle: accepted, no effect */
++    {
++        struct vmm_mmcss_req req = { VMM_MMCSS_REVERT };
++        int own = vmm_check_handle( AvrtHandle );
++
++        if (own < 0)
++        {
++            SetLastError( ERROR_INVALID_HANDLE );
++            return FALSE;
++        }
++        if (own) NtSetInformationThread( GetCurrentThread(), ThreadVmmMmcss, &req, sizeof(req) );
++        return TRUE;
++    }
+     FIXME("(%p): stub\n", AvrtHandle);
+     return TRUE;
+ }
+ 
+ BOOL WINAPI AvSetMmThreadPriority(HANDLE AvrtHandle, AVRT_PRIORITY prio)
+ {
++    if (vmm_on())  /* vmmate pecores-mmcss */
++    {
++        struct vmm_mmcss_req req = { VMM_MMCSS_PRIORITY, prio };
++        int own = vmm_check_handle( AvrtHandle );
++
++        if (own < 0)
++        {
++            SetLastError( ERROR_INVALID_HANDLE );
++            return FALSE;
++        }
++        if ((int)prio < AVRT_PRIORITY_VERYLOW || (int)prio > AVRT_PRIORITY_CRITICAL)
++        {
++            SetLastError( ERROR_INVALID_PARAMETER );
++            return FALSE;
++        }
++        if (own) NtSetInformationThread( GetCurrentThread(), ThreadVmmMmcss, &req, sizeof(req) );
++        return TRUE;
++    }
+     FIXME("(%p)->(%u) stub\n", AvrtHandle, prio);
+     return TRUE;
+ }
+@@ -117,6 +245,8 @@
+ 
+ HANDLE WINAPI AvSetMmMaxThreadCharacteristicsW(const WCHAR *task1, const WCHAR *task2, DWORD *index)
+ {
++    if (task1 && index && vmm_on()) return vmm_set( task1, task2, index );  /* vmmate pecores-mmcss */
++
+     FIXME("(%s,%s,%p): stub\n", debugstr_w(task1), debugstr_w(task2), index);
+ 
+     if (!task1 || task2)
+--- a/dlls/avrt/Makefile.in
++++ b/dlls/avrt/Makefile.in
+@@ -1,6 +1,6 @@
+ MODULE    = avrt.dll
+ IMPORTLIB = avrt
+-IMPORTS   = user32
++IMPORTS   = user32 advapi32
+ 
+ EXTRADLLFLAGS = -Wb,--prefer-native
+ 
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -799,6 +799,7 @@
+ @ stdcall GetPrivateProfileStructW(wstr wstr ptr long wstr)
+ @ stdcall GetProcAddress(long str)
+ @ stdcall GetProcessAffinityMask(long ptr ptr)
++@ stdcall -import GetProcessDefaultCpuSets(ptr ptr long ptr)
+ @ stdcall GetProcessDEPPolicy(long ptr ptr)
+ @ stdcall GetProcessFlags(long)
+ @ stdcall -import GetProcessGroupAffinity(long ptr ptr)
+@@ -884,6 +885,7 @@
+ @ stdcall -import GetThreadPreferredUILanguages(long ptr ptr ptr)
+ @ stdcall -import GetThreadPriority(long)
+ @ stdcall -import GetThreadPriorityBoost(long ptr)
++@ stdcall -import GetThreadSelectedCpuSets(ptr ptr long ptr)
+ @ stdcall GetThreadSelectorEntry(long long ptr)
+ @ stdcall -import GetThreadTimes(long ptr ptr ptr ptr)
+ @ stdcall -import GetThreadUILanguage()
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -658,7 +658,7 @@
+ @ stdcall GetPrivateObjectSecurity(ptr long ptr long ptr)
+ @ stdcall GetProcAddress(long str)
+ # @ stub GetProcAddressForCaller
+-# @ stub GetProcessDefaultCpuSets
++@ stdcall GetProcessDefaultCpuSets(ptr ptr long ptr)
+ @ stdcall GetProcessGroupAffinity(long ptr ptr)
+ @ stdcall GetProcessHandleCount(long ptr)
+ @ stdcall -norelay GetProcessHeap() kernelbase_GetProcessHeap
+@@ -762,7 +762,7 @@
+ @ stdcall GetThreadPreferredUILanguages(long ptr ptr ptr)
+ @ stdcall GetThreadPriority(long)
+ @ stdcall GetThreadPriorityBoost(long ptr)
+-# @ stub GetThreadSelectedCpuSets
++@ stdcall GetThreadSelectedCpuSets(ptr ptr long ptr)
+ @ stdcall GetThreadTimes(long ptr ptr ptr ptr)
+ @ stdcall GetThreadUILanguage()
+ @ stdcall GetTickCount()
+--- a/dlls/kernelbase/memory.c
++++ b/dlls/kernelbase/memory.c
+@@ -1591,9 +1591,75 @@
+  */
+ BOOL WINAPI SetProcessDefaultCpuSets(HANDLE process, const ULONG *cpu_set_ids, ULONG count)
+ {
+-    FIXME( "process %p, cpu_set_ids %p, count %lu stub.\n", process, cpu_set_ids, count );
++    NTSTATUS status;
+ 
+-    return TRUE;
++    /* vmmate pecores-mmcss: with VMMATE_NT_ON=pecores ntdll keeps the current process's default; threads without
++     * CPU sets of their own take its P-only / E-only class at their next wait. Off: Wine's stub (TRUE). */
++    status = NtSetInformationProcess( process, ProcessDefaultCpuSetsInformation, (void *)cpu_set_ids,
++                                      count > ~0u / sizeof(*cpu_set_ids) ? ~0u : count * sizeof(*cpu_set_ids) );
++    if (status == STATUS_NOT_IMPLEMENTED || status == STATUS_INVALID_INFO_CLASS)
++    {
++        FIXME( "process %p, cpu_set_ids %p, count %lu stub.\n", process, cpu_set_ids, count );
++        return TRUE;
++    }
++    return set_ntstatus( status );
++}
++
++
++/* vmmate pecores-mmcss: GetThreadSelectedCpuSets / GetProcessDefaultCpuSets. Off (ntdll has no such class): no
++ * sets, as before the record existed (Wine had no export). */
++static BOOL get_cpu_sets( NTSTATUS status, ULONG len, ULONG count, ULONG *required )
++{
++    if (status == STATUS_NOT_IMPLEMENTED || status == STATUS_INVALID_INFO_CLASS)
++    {
++        if (required) *required = 0;
++        return TRUE;
++    }
++    if (required) *required = len / sizeof(ULONG);
++    if (status == STATUS_BUFFER_TOO_SMALL)
++    {
++        SetLastError( ERROR_INSUFFICIENT_BUFFER );
++        return FALSE;
++    }
++    return set_ntstatus( status );
++}
++
++
++/***********************************************************************
++ *           GetThreadSelectedCpuSets   (kernelbase.@)
++ */
++BOOL WINAPI GetThreadSelectedCpuSets(HANDLE thread, ULONG *cpu_set_ids, ULONG count, ULONG *required)
++{
++    ULONG len = 0;
++    NTSTATUS status;
++
++    if (!required)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    status = NtQueryInformationThread( thread, ThreadSelectedCpuSets, cpu_set_ids,
++                                       count > ~0u / sizeof(ULONG) ? ~0u & ~3u : count * sizeof(ULONG), &len );
++    return get_cpu_sets( status, len, count, required );
++}
++
++
++/***********************************************************************
++ *           GetProcessDefaultCpuSets   (kernelbase.@)
++ */
++BOOL WINAPI GetProcessDefaultCpuSets(HANDLE process, ULONG *cpu_set_ids, ULONG count, ULONG *required)
++{
++    ULONG len = 0;
++    NTSTATUS status;
++
++    if (!required)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    status = NtQueryInformationProcess( process, ProcessDefaultCpuSetsInformation, cpu_set_ids,
++                                        count > ~0u / sizeof(ULONG) ? ~0u & ~3u : count * sizeof(ULONG), &len );
++    return get_cpu_sets( status, len, count, required );
+ }
+ 
+ 
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -1810,6 +1810,8 @@
+         FIXME( "(process=%p) Unimplemented information class: " #c "\n", handle); \
+         ret = STATUS_INVALID_INFO_CLASS; \
+         break
++
++static BOOL vmm_is_current_process( HANDLE handle );  /* vmmate pecores-mmcss */
+ 
+ /**********************************************************************
+  *           NtQueryInformationProcess  (NTDLL.@)
+@@ -2356,6 +2358,20 @@
+             break;
+         }
+ 
++    case ProcessDefaultCpuSetsInformation:  /* vmmate pecores-mmcss: GetProcessDefaultCpuSets; off: the default */
++        if (vmm_pe_on())
++        {
++            ULONG needed = 0;
++
++            if (size % sizeof(ULONG)) return STATUS_INFO_LENGTH_MISMATCH;
++            if (size && !info) return STATUS_ACCESS_VIOLATION;
++            if (vmm_is_current_process( handle ))
++                ret = vmm_pe_proc_cpu_sets_query( info, size / sizeof(ULONG), &needed );
++            else ret = STATUS_SUCCESS;  /* another process: no record here */
++            len = needed * sizeof(ULONG);
++            break;
++        }
++        /* fall through */
+     default:
+         FIXME("(%p,info_class=%d,%p,0x%08x,%p) Unknown information class\n",
+               handle, class, info, size, ret_len );
+@@ -2429,7 +2445,18 @@
+ }
+ 
+ #endif
++
++/* vmmate pecores-mmcss: the process default CPU sets are kept for the current process only */
++static BOOL vmm_is_current_process( HANDLE handle )
++{
++    PROCESS_BASIC_INFORMATION pbi;
+ 
++    if (handle == GetCurrentProcess()) return TRUE;
++    return !NtQueryInformationProcess( handle, ProcessBasicInformation, &pbi, sizeof(pbi), NULL ) &&
++           pbi.UniqueProcessId == HandleToULong( NtCurrentTeb()->ClientId.UniqueProcess );
++}
++
++
+ /**********************************************************************
+  *           NtSetInformationProcess  (NTDLL.@)
+  */
+@@ -2649,6 +2676,17 @@
+     case ProcessPowerThrottlingState:
+         FIXME( "ProcessPowerThrottlingState - stub\n" );
+         return STATUS_SUCCESS;
++
++    case ProcessDefaultCpuSetsInformation:  /* vmmate pecores-mmcss: SetProcessDefaultCpuSets; off: the default */
++        if (vmm_pe_on())
++        {
++            if (size % sizeof(ULONG)) return STATUS_INFO_LENGTH_MISMATCH;
++            if (size && !info) return STATUS_ACCESS_VIOLATION;
++            if (!vmm_is_current_process( handle )) return STATUS_SUCCESS;  /* another process: accepted, no effect */
++            return vmm_pe_proc_cpu_sets_store( info, size / sizeof(ULONG) );
++        }
++        FIXME( "(%p,0x%08x,%p,0x%08x) stub\n", handle, class, info, size );
++        return STATUS_NOT_IMPLEMENTED;
+ 
+     default:
+         FIXME( "(%p,0x%08x,%p,0x%08x) stub\n", handle, class, info, size );
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -77,6 +77,7 @@
+ #include "wine/debug.h"
+ #include "unix_private.h"
+ #include "vmmate_nt.h"
++#include "wine/vmm_mmcss.h"  /* vmmate pecores-mmcss */
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(thread);
+ WINE_DECLARE_DEBUG_CHANNEL(seh);
+@@ -1186,6 +1187,7 @@
+ static DECLSPEC_NORETURN void pthread_exit_wrapper( int status )
+ {
+     vmm_batch_thread_exit();  /* VMMate: patch 0050 */
++    vmm_pe_thread_exit( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) );  /* vmmate pecores-mmcss: CPU-set record */
+     {
+         /* VMMate: patch 0072. With msync, get_inproc_alert_fd keeps the alert record's msync index here,
+          * not a descriptor: closing it closed whatever descriptor had that number, often another thread's
+@@ -1234,7 +1236,7 @@
+     if (!vmm_pe_prio_on()) return;
+     epoch = vmm_pe_prio_epoch();
+     if (NtQueryInformationThread( GetCurrentThread(), ThreadBasicInformation, &tbi, sizeof(tbi), NULL )) return;
+-    vmm_pe_thread_priority( tbi.Priority, epoch );
++    vmm_pe_thread_priority( tbi.Priority, epoch, HandleToULong( tbi.ClientId.UniqueThread ) );  /* pecores-mmcss: + tid (CPU-set records) */
+ }
+ 
+ /* After a priority change: the calling thread maps its new priority at once, another thread of the process at its
+@@ -2835,6 +2837,30 @@
+     case ThreadEnableAlignmentFaultFixup:
+         return STATUS_INVALID_INFO_CLASS;
+ 
++    case ThreadSelectedCpuSets:  /* vmmate pecores-mmcss: GetThreadSelectedCpuSets; off: the default below */
++        if (vmm_pe_on())
++        {
++            THREAD_BASIC_INFORMATION tbi;
++            ULONG needed = 0;
++            ULONG tid = HandleToULong( NtCurrentTeb()->ClientId.UniqueThread );
++
++            if (length % sizeof(ULONG)) return STATUS_INFO_LENGTH_MISMATCH;
++            if (length && !data) return STATUS_ACCESS_VIOLATION;
++            if (handle != GetCurrentThread())
++            {
++                if ((status = NtQueryInformationThread( handle, ThreadBasicInformation, &tbi, sizeof(tbi), NULL )))
++                    return status;
++                /* only this process's threads have records (mmcss2 review F1): another one's answers the empty set */
++                tid = tbi.ClientId.UniqueProcess == NtCurrentTeb()->ClientId.UniqueProcess
++                      ? HandleToULong( tbi.ClientId.UniqueThread ) : 0;
++            }
++            status = vmm_pe_cpu_sets_query( tid, data, length / sizeof(ULONG), &needed );
++            if (ret_len) *ret_len = needed * sizeof(ULONG);
++            return status;
++        }
++        FIXME( "info class %d not supported yet\n", class );
++        return STATUS_NOT_IMPLEMENTED;
++
+     case ThreadPriority:
+     case ThreadBasePriority:
+     case ThreadImpersonationToken:
+@@ -3091,9 +3117,55 @@
+         }
+         if (length % sizeof(ULONG)) return STATUS_INFO_LENGTH_MISMATCH;
+         if (length && !data) return STATUS_ACCESS_VIOLATION;
+-        if (!vmm_is_current_thread( handle )) return STATUS_SUCCESS;
+-        return vmm_pe_thread_cpu_sets( data, length / sizeof(ULONG) );
++        {
++            /* pecores-mmcss: recorded for GetThreadSelectedCpuSets; another thread maps them at its next wait */
++            THREAD_BASIC_INFORMATION tbi;
++            ULONG self = HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), tid = self;
++
++            if (handle != GetCurrentThread())
++            {
++                if ((status = NtQueryInformationThread( handle, ThreadBasicInformation, &tbi, sizeof(tbi), NULL )))
++                    return status;
++                /* mmcss2 review F1: a thread of another process (only this process's exit hooks free records) or one
++                 * that ended (tids are reused) is not recorded: success without effect, as kernelbase's stub did */
++                if (tbi.ClientId.UniqueProcess != NtCurrentTeb()->ClientId.UniqueProcess ||
++                    tbi.ExitStatus != STATUS_PENDING)
++                    return STATUS_SUCCESS;
++                tid = HandleToULong( tbi.ClientId.UniqueThread );
++            }
++            if (tid == self) return vmm_pe_cpu_sets_store( tid, data, length / sizeof(ULONG), TRUE );
++            /* a full table: STATUS_NO_MEMORY (ERROR_NOT_ENOUGH_MEMORY) */
++            if ((status = vmm_pe_cpu_sets_store( tid, data, length / sizeof(ULONG), FALSE ))) return status;
++            /* it may have ended since the query (its exit hook then ran before our record): drop the record again */
++            if (!NtQueryInformationThread( handle, ThreadBasicInformation, &tbi, sizeof(tbi), NULL ) &&
++                tbi.ExitStatus != STATUS_PENDING)
++                vmm_pe_cpu_sets_store( tid, NULL, 0, FALSE );
++            return STATUS_SUCCESS;
++        }
+ 
++    case ThreadVmmMmcss:
++    {
++        /* vmmate pecores-mmcss (avrt, docs/designs/pecores.md "MMCSS"): the calling thread's MMCSS task. Off: as
++         * the default case below, before any argument check (avrt then keeps Wine's stub). */
++        const struct vmm_mmcss_req *req = data;
++        THREAD_BASIC_INFORMATION tbi;
++        unsigned int epoch;
++
++        if (!vmm_pe_prio_on())
++        {
++            FIXME( "info class %d not supported yet\n", class );
++            return STATUS_NOT_IMPLEMENTED;
++        }
++        if (length != sizeof(*req)) return STATUS_INFO_LENGTH_MISMATCH;
++        if (!data) return STATUS_ACCESS_VIOLATION;
++        if (!vmm_is_current_thread( handle )) return STATUS_INVALID_PARAMETER;
++        if (req->op == VMM_MMCSS_QUERY) return STATUS_SUCCESS;  /* no server call: avrt asks on every entry */
++        epoch = vmm_pe_prio_epoch();
++        if (NtQueryInformationThread( GetCurrentThread(), ThreadBasicInformation, &tbi, sizeof(tbi), NULL ))
++            tbi.Priority = 0;
++        return vmm_pe_mmcss( req, tbi.Priority, epoch );
++    }
++
+     case ThreadIdealProcessor:
+     {
+         const ULONG *number = data;
+--- a/dlls/wow64/process.c
++++ b/dlls/wow64/process.c
+@@ -31,6 +31,7 @@
+ #include "wine/asm.h"
+ #include "wine/exception.h"
+ #include "wine/debug.h"
++#include "wine/vmm_mmcss.h"  /* vmmate pecores-mmcss */
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(wow);
+ 
+@@ -579,6 +580,9 @@
+ 
+     switch (class)
+     {
++    case ProcessDefaultCpuSetsInformation:  /* ULONG[]: vmmate pecores-mmcss, the same array on both sides */
++        return NtQueryInformationProcess( handle, class, ptr, len, retlen );
++
+     case ProcessBasicInformation:  /* PROCESS_BASIC_INFORMATION */
+         if (len == sizeof(PROCESS_BASIC_INFORMATION32))
+         {
+@@ -789,6 +793,7 @@
+     case ThreadSuspendCount:  /* ULONG */
+     case ThreadPriorityBoost:   /* ULONG */
+     case ThreadIdealProcessorEx: /* PROCESSOR_NUMBER */
++    case ThreadSelectedCpuSets:  /* ULONG[]: vmmate pecores-mmcss */
+         /* FIXME: check buffer alignment */
+         return NtQueryInformationThread( handle, class, ptr, len, retlen );
+ 
+@@ -980,6 +985,15 @@
+     case ProcessWineGrantAdminToken:   /* NULL */
+         return NtSetInformationProcess( handle, class, ptr, len );
+ 
++    case ProcessDefaultCpuSetsInformation:   /* ULONG[]: vmmate pecores-mmcss (off: the old answer below) */
++        status = NtSetInformationProcess( handle, class, ptr, len );
++        if (status == STATUS_NOT_IMPLEMENTED)
++        {
++            FIXME( "unsupported class %u\n", class );
++            return STATUS_INVALID_INFO_CLASS;
++        }
++        return status;
++
+     case ProcessAccessToken: /* PROCESS_ACCESS_TOKEN */
+         if (len == sizeof(PROCESS_ACCESS_TOKEN32))
+         {
+@@ -1110,6 +1124,9 @@
+         }
+         else return STATUS_INVALID_PARAMETER;
+ 
++    case ThreadVmmMmcss:   /* struct vmm_mmcss_req (no pointers): vmmate pecores-mmcss; off, avrt takes any error */
++        return NtSetInformationThread( handle, class, ptr, len );
++
+     case ThreadSelectedCpuSets:   /* ULONG[] */
+     {
+         /* vmmate pecores: the same ULONG array on both sides. Off, ntdll answers STATUS_NOT_IMPLEMENTED and this
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -981,6 +981,7 @@
+ 	wine/mfinternal.idl \
+ 	wine/mmsystem16.h \
+ 	wine/mscvpdb.h \
++	wine/vmm_mmcss.h \
+ 	wine/mssign.h \
+ 	wine/nsi.h \
+ 	wine/opengl_driver.h \
+--- a/server/process.c
++++ b/server/process.c
+@@ -855,6 +855,7 @@
+     process->desktop         = 0;
+     process->token           = NULL;
+     process->trace_data      = 0;
++    process->vmm_app_role    = 0;  /* vmmate pecores-mmcss */
+     process->rawinput_devices = NULL;
+     process->rawinput_device_count = 0;
+     process->rawinput_mouse  = NULL;
+--- a/server/process.h
++++ b/server/process.h
+@@ -83,6 +83,7 @@ struct process
+     struct dir_cache    *dir_cache;       /* map of client-side directory cache */
+     unsigned int         trace_data;      /* opaque data used by the process tracing mechanism */
+     unsigned int         vmm_unix_ver;    /* VMMate K8c: the unix process's pid version (0: not read yet) */
++    int                  vmm_app_role;    /* vmmate pecores-mmcss: 1 once the task was seen with an app role */
+     struct rawinput_device *rawinput_devices;     /* list of registered rawinput devices */
+     unsigned int         rawinput_device_count;   /* number of registered rawinput devices */
+     const struct rawinput_device *rawinput_mouse; /* rawinput mouse device, if any */
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -359,8 +359,11 @@
+     if (!process_port) return;
+     /* vmmate pecores-qos: below TIME_CRITICAL the thread maps its priority to a QoS class itself (ntdll); any legacy
+      * flavor here would take it out of QoS for good. 15 and up (fixed priority, time-constraint) stay Wine's. */
++    /* pecores-mmcss: the role is read once per process (SetPriorityClass loops over every thread; a role is never
++     * taken back, so only a positive answer is kept) */
+     if (!thread->vmm_legacy && effective_priority < LOW_REALTIME_PRIORITY - 1 && vmm_pe_prio_on() &&
+-        vmm_task_has_app_role( process_port ))
++        (thread->process->vmm_app_role ||
++         (thread->process->vmm_app_role = vmm_task_has_app_role( process_port ))))
+     {
+         /* poke only on a real change (qos3 review: set_thread_disable_boost, an unchanged class) */
+         if (current && current->process != thread->process && effective_priority != thread->vmm_prio_seen)
+--- /dev/null
++++ b/include/wine/vmm_mmcss.h
+@@ -0,0 +1,32 @@
++/*
++ * vmmate pecores-mmcss: avrt -> ntdll request for MMCSS on the calling thread
++ * (docs/designs/pecores.md "MMCSS", crates/vmmate-nt/src/mmcss.rs MmcssReq: keep both in sync).
++ * No pointers: the same layout on every PE side, so wow64 passes it through.
++ *
++ * This library is free software; you can redistribute it and/or modify it under the terms of the
++ * GNU Lesser General Public License as published by the Free Software Foundation; either version
++ * 2.1 of the License, or (at your option) any later version.
++ */
++#ifndef __WINE_WINE_VMM_MMCSS_H
++#define __WINE_WINE_VMM_MMCSS_H
++
++/* a private THREADINFOCLASS (Wine's own start at 1000: ThreadWineNativeThreadName) */
++#define ThreadVmmMmcss ((THREADINFOCLASS)0x4d56)
++
++#define VMM_MMCSS_QUERY    0  /* STATUS_SUCCESS when on, STATUS_NOT_IMPLEMENTED when off */
++#define VMM_MMCSS_SET      1
++#define VMM_MMCSS_REVERT   2
++#define VMM_MMCSS_PRIORITY 3
++
++#define VMM_MMCSS_NAME_LEN 32
++
++struct vmm_mmcss_req
++{
++    unsigned int op;
++    int          avrt_priority;                      /* VMM_MMCSS_PRIORITY: -2..2 */
++    unsigned int cat[2];                             /* 0 = not in the registry, 1 High, 2 Medium, 3 Low */
++    unsigned int prio[2];                            /* the registry Priority (1..8) */
++    unsigned short name[2][VMM_MMCSS_NAME_LEN];      /* NUL-terminated; name[1][0] == 0: none */
++};
++
++#endif

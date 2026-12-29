@@ -1,0 +1,48 @@
+From: vmmate
+Subject: ntdll: the low layout ends at the loader (vmmate-nt layout: 4 GB, or below the stage-2 loader)
+
+The low-layout probe (patches-arm64/0006) unmapped __PAGEZERO and reserved 0x10000 - 4 GB. Under the
+stage-2 loader (patches-arm64 0024, 8 GB __PAGEZERO) vmmate-nt's vmm_nt_low_end() reads the loader's
+load commands and returns the start of its lowest segment (4 GB for stage 1 or anything unexpected),
+after checking that the host region holding 4 GB is the page-zero entry itself and reaches that far,
+so the unmap can never remove the dyld shared cache. The probe unmaps and mmap_init reserves up to
+there, so an x64 program linked at 0x100000000 maps at its base (PeaZip).
+docs/designs/k7e-two-stage-loader.md.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -328,6 +328,13 @@
+  * (WoW64) and x86-64 code read directly. Probed once, before anything is mapped. */
+ static BOOL vmm_low_layout;
+ static struct _KUSER_SHARED_DATA *user_shared_data_low;
++/* VMMate (K7e, docs/designs/k7e-two-stage-loader.md): where the low layout ends. 4 GB under
++ * the stage-1 loader (4 GB __PAGEZERO); under the stage-2 loader (VMMATE_NT_ON=low_image, an
++ * 8 GB __PAGEZERO) everything below its lowest segment, so that 64-bit programs linked at
++ * 0x100000000 without relocations load at their base. From the loader's own load commands
++ * (vmmate-nt layout.rs). */
++static char *vmm_low_end = (char *)0x100000000;
++extern unsigned long long vmm_nt_low_end(void);
+ 
+ static BOOL vmm_probe_low_layout(void)
+ {
+@@ -341,8 +348,10 @@
+      * which never replaces a mapping) can use 0x10000 - 4 GB. */
+     ptr = mmap( low, host_page_size, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0 );
+     if (ptr != low) return FALSE;
+-    if (munmap( low, 0x100000000 - (size_t)low ))
++    vmm_low_end = (char *)(ULONG_PTR)vmm_nt_low_end();
++    if (munmap( low, vmm_low_end - (char *)low ))
+     {
++        vmm_low_end = (char *)0x100000000;
+         munmap( low, host_page_size );
+         return FALSE;
+     }
+@@ -938,7 +947,7 @@
+     /* all of the low 4 GB: with __PAGEZERO gone, macOS places mmap(NULL) bottom-up, so host
+      * allocations (malloc arenas, ntmem/vmmate-server shared memory, winemagic and GPU rings,
+      * the emulator's code cache) would otherwise land where 32-bit programs live */
+-    reserve_area( (void *)0x000000010000, (void *)0x000100000000 );
++    reserve_area( (void *)0x000000010000, vmm_low_end );  /* K7e: up to the stage-2 loader */
+     return;
+ #endif
+     if (preload_info) return;

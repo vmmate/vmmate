@@ -1,0 +1,35 @@
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -104,24 +104,22 @@
+ 
+ void vmm_note_image( const UNICODE_STRING *nt_name, USHORT machine )
+ {
+-    static const WCHAR msysW[] = {'m','s','y','s','-','2','.','0','.','d','l','l'};
+-    static const WCHAR cygwinW[] = {'c','y','g','w','i','n','1','.','d','l','l'};
++    /* Runtimes that read TEB fields through %gs: Cygwin/MSYS2 (Tib.StackBase at %gs:0x8)
++     * and Qt 6 (the thread id at %gs:0x48, inlined in QThread/QObject: without it every
++     * cross-thread AutoConnection runs directly, which deadlocks Qt Quick). */
++    static const char *const names[] = { "msys-2.0.dll", "cygwin1.dll", "qt6core.dll", "qt6cored.dll" };
+     const WCHAR *p, *base, *end;
+-    unsigned int i, len;
++    unsigned int i, j, len;
+ 
+     if (vmm_gs_teb || machine != IMAGE_FILE_MACHINE_AMD64 || !nt_name || !nt_name->Buffer) return;
+     base = nt_name->Buffer;
+     end = nt_name->Buffer + nt_name->Length / sizeof(WCHAR);
+     for (p = base; p < end; p++) if (*p == '\\' || *p == '/') base = p + 1;
+     len = end - base;
+-    if (len == ARRAY_SIZE(msysW))
++    for (j = 0; j < ARRAY_SIZE(names) && !vmm_gs_teb; j++)
+     {
+-        for (i = 0; i < len; i++) if (ntdll_towlower( base[i] ) != msysW[i]) break;
+-        if (i == len) vmm_gs_teb = 1;
+-    }
+-    else if (len == ARRAY_SIZE(cygwinW))
+-    {
+-        for (i = 0; i < len; i++) if (ntdll_towlower( base[i] ) != cygwinW[i]) break;
++        if (strlen( names[j] ) != len) continue;
++        for (i = 0; i < len; i++) if (ntdll_towlower( base[i] ) != (WCHAR)names[j][i]) break;
+         if (i == len) vmm_gs_teb = 1;
+     }
+     if (vmm_gs_teb) WARN( "%s needs %%gs = TEB, enabling it for this process\n", debugstr_us( nt_name ) );

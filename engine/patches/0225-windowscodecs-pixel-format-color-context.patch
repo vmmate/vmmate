@@ -1,0 +1,40 @@
+d2d3 lane patch (engine patch 0225 since integ-1103a, lane patch 0003 before the merge; independent of 0222/0224):
+IWICPixelFormatInfo::GetColorContext returns an EXIF colour context with colour space 1 (sRGB), as Windows does for
+its RGB and gray formats, instead of E_NOTIMPL. Paint.NET 5 queries the pixel format's default colour context when
+opening PNG/JPEG files, so the stub made each open fail. Fixture --wic-info, e2e wic-info.
+Licence: LGPL-2.1-or-later (Wine's windowscodecs; the patch is Wine code).
+
+--- a/dlls/windowscodecs/info.c
++++ b/dlls/windowscodecs/info.c
+@@ -1331,11 +1331,29 @@
+     return S_OK;
+ }
+ 
++/* vmmate (engine patch): the pixel format's colour context, an EXIF sRGB one (colour space 1) as Windows
++ * hands out for its RGB/gray formats; it was E_NOTIMPL, which caused Paint.NET's PNG/JPEG load path
++ * to fail when opening image files. */
+ static HRESULT WINAPI PixelFormatInfo_GetColorContext(IWICPixelFormatInfo2 *iface,
+     IWICColorContext **ppIColorContext)
+ {
+-    FIXME("(%p,%p): stub\n", iface, ppIColorContext);
+-    return E_NOTIMPL;
++    IWICColorContext *context;
++    HRESULT hr;
++
++    TRACE("(%p,%p)\n", iface, ppIColorContext);
++
++    if (!ppIColorContext)
++        return E_INVALIDARG;
++    *ppIColorContext = NULL;
++    if (FAILED(hr = ColorContext_Create(&context)))
++        return hr;
++    if (FAILED(hr = IWICColorContext_InitializeFromExifColorSpace(context, 1)))
++    {
++        IWICColorContext_Release(context);
++        return hr;
++    }
++    *ppIColorContext = context;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI PixelFormatInfo_GetBitsPerPixel(IWICPixelFormatInfo2 *iface,

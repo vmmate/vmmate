@@ -1,0 +1,50 @@
+vmmate engine patch 0119 (media2 lane patch 0001 before the merge): mfplat memory buffers of 1 MB or more come from
+VirtualAlloc (zeroed and untouched pages) instead of _aligned_malloc + memset. A source reader allocates one
+16.6 MB output buffer per decoded 4K frame; zeroing it in the PE memset plus first-touch faults cost about
+0.5 cores at 4K60. Same zeroed contents, alignment 64K (covers every MF alignment).
+
+--- a/dlls/mfplat/buffer.c
++++ b/dlls/mfplat/buffer.c
+@@ -43,6 +43,7 @@
+     LONG refcount;
+ 
+     BYTE *data;
++    BOOL virtual_data; /* data from VirtualAlloc (large buffers) */
+     DWORD max_length;
+     DWORD current_length;
+ 
+@@ -173,7 +174,8 @@
+         }
+         DeleteCriticalSection(&buffer->cs);
+         free(buffer->_2d.linear_buffer);
+-        _aligned_free(buffer->data);
++        if (buffer->virtual_data) VirtualFree(buffer->data, 0, MEM_RELEASE);
++        else _aligned_free(buffer->data);
+         free(buffer);
+     }
+ 
+@@ -1350,9 +1352,21 @@
+         alignment++;
+     }
+ 
+-    if (!(buffer->data = _aligned_malloc(max_length, alignment)))
+-        return E_OUTOFMEMORY;
+-    memset(buffer->data, 0, max_length);
++    /* vmmate: large buffers (decoded video frames) come zeroed and untouched from VirtualAlloc
++       (64K-aligned, which covers every MF alignment); zeroing them with memset made a source
++       reader touch 16 MB per 4K frame twice. */
++    if (max_length >= 0x100000)
++    {
++        if (!(buffer->data = VirtualAlloc(NULL, max_length, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)))
++            return E_OUTOFMEMORY;
++        buffer->virtual_data = TRUE;
++    }
++    else
++    {
++        if (!(buffer->data = _aligned_malloc(max_length, alignment)))
++            return E_OUTOFMEMORY;
++        memset(buffer->data, 0, max_length);
++    }
+ 
+     buffer->IMFMediaBuffer_iface.lpVtbl = vtbl;
+     buffer->refcount = 1;

@@ -1,0 +1,27 @@
+# cargo-fuzz target for vmmate-gpucmd's reserved-texture records (outside the workspace: cargo
+# fuzz needs nightly and libfuzzer-sys). Records come from the producer, an untrusted process.
+# (fuzz-tiles, not fuzz/: another fuzz crate goes there.)
+#   cd crates/vmmate-gpucmd/fuzz-tiles && cargo +nightly fuzz run --fuzz-dir . -a tile_records -- -max_total_time=600
+# (-a: debug assertions, so integer overflow panics instead of wrapping)
+[package]
+name = "vmmate-gpucmd-fuzz-tiles"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-gpucmd = { path = ".." }
+
+[workspace]
+
+[[bin]]
+name = "tile_records"
+path = "fuzz_targets/tile_records.rs"
+test = false
+doc = false
+bench = false

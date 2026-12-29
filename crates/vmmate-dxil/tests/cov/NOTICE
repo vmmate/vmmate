@@ -1,0 +1,9 @@
+G19 coverage fixtures (tests/coverage.rs). Each <name>.cso is compiled from <name>.hlsl with Microsoft
+DXC v1.9.2609 (NCSA; a build tool, not part of the output): the native macOS build from source in
+~/.vmmate/cache/tools/dxc (docs/designs/dxil.md §7; built without the release tag, its --version prints
+"libdxcompiler.dylib: 1.9(0-00000000)(1.9.0.0)"), as
+  dxc -nologo -HV 2021 -T <profile> -E main -Fo <name>.cso <name>.hlsl
+Profiles: cs_6_6 (cov_deriv2d_cs, cov_deriv1d_cs, cov_lodclamped_cs, cov_cube_cs, cov_cmpcube_cs,
+cov_lodaniso_cs), cs_6_7 (cov_quad66_cs), ms_6_6 (cov_mesh2d_ms), as_6_6 (cov_amp2d_as),
+ps_6_7 -enable-16bit-types (cov_gatherraw16_ps), ps_6_7 (cov_gatherraw64_ps), ps_6_1 (cov_bary_ps,
+cov_attrint_ps).

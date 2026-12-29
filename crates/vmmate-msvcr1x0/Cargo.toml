@@ -1,0 +1,29 @@
+[package]
+name = "vmmate-msvcr1x0"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "vmmate's msvcr100.dll, msvcr110.dll, msvcr120.dll and vcruntime140.dll faces (docs/designs/crt-complete.md §7): vmmate-crt's families on each DLL's _MSVCR_VER behind VMMATE_VCRT, every other export forwarded to Wine's copy (<module>_wine.dll)"
+publish = false
+
+[lib]
+name = "vmmate_msvcr1x0"
+# rlib for clippy/host builds; the DLL is built per module and face by scripts/build-module.py
+# (VMMATE_BUILD_MODULE=msvcr100|msvcr110|msvcr120|vcruntime140, build.rs)
+crate-type = ["rlib"]
+
+[dependencies]
+vmmate-modrt = { path = "../vmmate-modrt" }
+vmmate-crt = { path = "../vmmate-crt" }
+
+[package.metadata.vmmate-module]
+module = "msvcr120"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "wine-linked"
+evidence = "Own code (src/lib.rs, build.rs) selects vmmate_crt::vcrt::Ver per module and forwards to <module>_wine.dll; statically links vmmate-crt (Wine port); first commit 9ad869672 (2026-11-06) already LGPL."

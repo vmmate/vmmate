@@ -1,0 +1,296 @@
+vmmate patch 0034 (pro-tools gap G2): the environment's private loopback. With
+VMMATE_NETNS=1 (set by the controller for every confined environment) the wineserver creates every
+IPv4/IPv6 stream and datagram socket as an AF_UNIX socket of the same type, and bind/connect/accept
+and the implicit bind of a datagram send name it in <server dir>/lo ({t,u}{4,6}-<port>) through
+crates/vmmate-ntmem src/netns.rs: the wildcard and every loopback address name the same port, port
+0 takes an ephemeral one, connect reaches loopback destinations only (anything else is
+ENETUNREACH; a port nobody listens on is ECONNREFUSED), and the names read back as 127.0.0.1 / ::1.
+The sandbox profile keeps allowing Unix sockets in the server dir only: an app's processes reach each
+other (SMA Sunny Explorer's ODB service on 127.0.0.1:30100), other environments and the host's
+loopback services stay unreachable, and nothing runs at rest (the kernel queues the data). Also:
+accept read the peer name with the length left by getsockname (AF_UNIX names differ in length).
+Links libvmmate_ntmem.a into wineserver (server/Makefile.in) and needs server/vmmate_ntmem.h.
+Bridge; Rust destination: VMMate's socket layer.
+
+--- a/server/Makefile.in
++++ b/server/Makefile.in
+@@ -52,6 +52,6 @@
+ 	winstation.c
+ 
+ UNIX_CFLAGS = $(INOTIFY_CFLAGS)
+-UNIX_LIBS   = $(LDEXECFLAGS) $(RT_LIBS) $(INOTIFY_LIBS) $(PROCSTAT_LIBS)
++UNIX_LIBS   = server/libvmmate_ntmem.a $(LDEXECFLAGS) $(RT_LIBS) $(INOTIFY_LIBS) $(PROCSTAT_LIBS)
+ 
+ unicode_EXTRADEFS = -DBINDIR="\"${bindir}\"" -DDATADIR="\"${datadir}\""
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -50,6 +50,7 @@
+ #include <sys/types.h>
+ #include <sys/socket.h>
+ #include <sys/ioctl.h>
++#include <sys/un.h>
+ #ifdef HAVE_SYS_FILIO_H
+ # include <sys/filio.h>
+ #endif
+@@ -119,6 +120,7 @@
+ #include "thread.h"
+ #include "request.h"
+ #include "user.h"
++#include "vmmate_ntmem.h"
+ 
+ #if defined(linux) && !defined(IP_UNICAST_IF)
+ #define IP_UNICAST_IF 50
+@@ -154,6 +156,7 @@
+     struct sockaddr addr;
+     struct sockaddr_in in;
+     struct sockaddr_in6 in6;
++    struct sockaddr_un un;  /* VMMate patch 0034: the environment's loopback namespace */
+ #ifdef HAS_IPX
+     struct sockaddr_ipx ipx;
+ #endif
+@@ -296,6 +299,8 @@
+     unsigned int        aborted : 1; /* did we get a POLLERR or irregular POLLHUP? */
+     unsigned int        nonblocking : 1; /* is the socket nonblocking? */
+     unsigned int        bound : 1;   /* is the socket bound? */
++    unsigned int        vmm_lo : 1;  /* VMMate 0034: an AF_UNIX socket in the loopback namespace */
++    unsigned int        vmm_lo_bound : 1; /* VMMate 0034: it holds a namespace name (bind) */
+     unsigned int        reset : 1;   /* did we get a TCP reset? */
+     unsigned int        reuseaddr : 1; /* winsock SO_REUSEADDR option value */
+     unsigned int        exclusiveaddruse : 1; /* winsock SO_EXCLUSIVEADDRUSE option value */
+@@ -600,15 +605,69 @@
+         return sizeof(win);
+     }
+ #endif
++    case AF_UNIX:  /* VMMate 0034: crates/vmmate-ntmem/src/netns.rs */
++        return vmm_netns_from_unix( (const uint8_t *)uaddr, uaddr->un.sun_len, (uint8_t *)wsaddr, wsaddrlen );
++
+     case AF_UNSPEC:
+         return 0;
+ 
+     default:
+         return -1;
++
++    }
++}
++
++/* VMMate patch 0034 (pro-tools gap G2): with VMMATE_NETNS=1 an environment's IPv4/IPv6 stream
++ * and datagram sockets are AF_UNIX sockets named in <server dir>/lo (crates/vmmate-ntmem
++ * src/netns.rs): the app's processes reach each other on 127.0.0.1 / ::1 while the sandbox keeps
++ * denying every IP socket. */
++static int vmm_netns_on( void )
++{
++    static int on = -1;
++    if (on == -1) on = vmm_netns_init( server_dir, 1 );
++    return on;
++}
+ 
++/* bind a namespace socket for a Windows address; sets the error and returns -1 on failure */
++static int vmm_lo_bind( struct sock *sock, int unix_fd, const struct WS_sockaddr *addr, int addr_len )
++{
++    unsigned int port = 0;
++    int err = vmm_netns_bind( unix_fd, (const uint8_t *)addr, addr_len, sock->type == WS_SOCK_DGRAM, &port );
++
++    if (err)
++    {
++        if (err == EADDRINUSE && sock->reuseaddr) err = EACCES;
++        set_error( sock_get_ntstatus( err ) );
++        return -1;
+     }
++    sock->vmm_lo_bound = 1;
++    sock->bound = 1;
++    sock->addr_len = min( addr_len, (int)sizeof(sock->addr) );
++    memcpy( &sock->addr, addr, sock->addr_len );
++    if (sock->addr.addr.sa_family == WS_AF_INET) sock->addr.in.sin_port = htons( port );
++    else sock->addr.in6.sin6_port = htons( port );
++    return 0;
+ }
+ 
++/* drop the names a socket bound, keeping the current request's status */
++static void vmm_lo_unbind( struct sock *sock )
++{
++    unsigned int status = get_error();
++
++    if (sock->vmm_lo_bound && sock->fd && get_unix_fd( sock->fd ) != -1)
++        vmm_netns_unbind( get_unix_fd( sock->fd ) );
++    sock->vmm_lo_bound = 0;
++    set_error( status );
++}
++
++/* the wildcard address of the socket's family, port 0 */
++static int vmm_lo_any( struct sock *sock, union win_sockaddr *any )
++{
++    memset( any, 0, sizeof(*any) );
++    any->addr.sa_family = sock->family;
++    return sock->family == WS_AF_INET6 ? sizeof(any->in6) : sizeof(any->in);
++}
++
+ static socklen_t sockaddr_to_unix( const struct WS_sockaddr *wsaddr, int wsaddrlen, union unix_sockaddr *uaddr )
+ {
+     memset( uaddr, 0, sizeof(*uaddr) );
+@@ -1766,6 +1825,8 @@
+     if ( sock->deferred )
+         release_object( sock->deferred );
+ 
++    vmm_lo_unbind( sock );  /* VMMate 0034 */
++
+     async_wake_up( &sock->ifchange_q, STATUS_CANCELLED );
+     sock_release_ifchange( sock );
+     free_async_queue( &sock->read_q );
+@@ -1784,6 +1845,8 @@
+ 
+     if (!(sock = alloc_object( &sock_ops ))) return NULL;
+     sock->fd      = NULL;
++    sock->vmm_lo  = 0;
++    sock->vmm_lo_bound = 0;
+     sock->state   = SOCK_UNCONNECTED;
+     sock->mask    = 0;
+     sock->pending_events = 0;
+@@ -1947,7 +2010,18 @@
+         return -1;
+     }
+ 
+-    sockfd = socket( unix_family, unix_type, unix_protocol );
++    sockfd = -1;
++    sock->vmm_lo = 0;
++    if ((family == WS_AF_INET || family == WS_AF_INET6) && (unix_type == SOCK_STREAM || unix_type == SOCK_DGRAM)
++            && vmm_netns_on())
++    {
++        if ((sockfd = socket( AF_UNIX, unix_type, 0 )) != -1)
++        {
++            sock->vmm_lo = 1;
++            unix_family = AF_UNIX;
++        }
++    }
++    if (sockfd == -1) sockfd = socket( unix_family, unix_type, unix_protocol );
+ #ifdef linux
+     if (sockfd == -1 && errno == EPERM && unix_type == SOCK_RAW
+         && ((unix_family == AF_INET && unix_protocol == IPPROTO_ICMP)
+@@ -2137,10 +2211,12 @@
+             return NULL;
+         }
+         allow_fd_caching( acceptsock->fd );
++        acceptsock->vmm_lo = sock->vmm_lo;
+         unix_len = sizeof(unix_addr);
+         if (!getsockname( acceptfd, &unix_addr.addr, &unix_len ))
+         {
+             acceptsock->addr_len = sockaddr_from_unix( &unix_addr, &acceptsock->addr.addr, sizeof(acceptsock->addr) );
++            unix_len = sizeof(unix_addr);
+             if (!getpeername( acceptfd, &unix_addr.addr, &unix_len ))
+                 acceptsock->peer_addr_len = sockaddr_from_unix( &unix_addr,
+                                                                 &acceptsock->peer_addr.addr,
+@@ -2198,6 +2274,8 @@
+     acceptsock->deferred = NULL;
+     acceptsock->connect_time = current_time;
+     fd_copy_completion( acceptsock->fd, newfd );
++    vmm_lo_unbind( acceptsock );  /* VMMate 0034 */
++    acceptsock->vmm_lo = sock->vmm_lo;
+     release_object( acceptsock->fd );
+     acceptsock->fd = newfd;
+ 
+@@ -2205,6 +2283,7 @@
+     if (!getsockname( get_unix_fd( newfd ), &unix_addr.addr, &unix_len ))
+     {
+         acceptsock->addr_len = sockaddr_from_unix( &unix_addr, &acceptsock->addr.addr, sizeof(acceptsock->addr) );
++        unix_len = sizeof(unix_addr);
+         if (!getpeername( get_unix_fd( newfd ), &unix_addr.addr, &unix_len ))
+             acceptsock->peer_addr_len = sockaddr_from_unix( &unix_addr,
+                                                             &acceptsock->peer_addr.addr,
+@@ -2737,6 +2816,36 @@
+                 break;
+         }
+ 
++        if (sock->vmm_lo)
++        {
++            /* VMMate 0034: loopback destinations only; the socket gets a name first, so the
++             * peer sees 127.0.0.1:<port> as on Windows */
++            int len = vmm_netns_dest( (const uint8_t *)addr, params->addr_len, sock->type == WS_SOCK_DGRAM,
++                                      (uint8_t *)&unix_addr, sizeof(unix_addr) );
++            if (len < 0)
++            {
++                set_error( len == -EAFNOSUPPORT ? STATUS_INVALID_ADDRESS : sock_get_ntstatus( -len ) );
++                return;
++            }
++            if (!sock->bound)
++            {
++                union win_sockaddr any;
++                int any_len = vmm_lo_any( sock, &any );
++                if (vmm_lo_bind( sock, unix_fd, &any.addr, any_len )) return;
++            }
++            /* connected through loopback: the local name is the loopback address, as on
++             * Windows, not the wildcard the socket was bound to */
++            if (sock->addr.addr.sa_family == WS_AF_INET && !sock->addr.in.sin_addr.WS_s_addr)
++                sock->addr.in.sin_addr.WS_s_addr = htonl( INADDR_LOOPBACK );
++            else if (sock->addr.addr.sa_family == WS_AF_INET6 && IN6_IS_ADDR_UNSPECIFIED( (struct in6_addr *)&sock->addr.in6.sin6_addr ))
++                memcpy( &sock->addr.in6.sin6_addr, &in6addr_loopback, sizeof(in6addr_loopback) );
++            unix_len = len;
++            memcpy( &peer_addr, &unix_addr, sizeof(unix_addr) );
++            ret = connect( unix_fd, &unix_addr.addr, unix_len );
++            if (ret < 0 && errno == ENOENT) errno = ECONNREFUSED;  /* nobody listens on that port */
++        }
++        else
++        {
+         unix_len = sockaddr_to_unix( addr, params->addr_len, &unix_addr );
+         if (!unix_len)
+         {
+@@ -2748,6 +2857,7 @@
+ 
+         memcpy( &peer_addr, &unix_addr, sizeof(unix_addr) );
+         ret = connect( unix_fd, &unix_addr.addr, unix_len );
++        }
+         if (ret < 0 && errno == ECONNABORTED)
+         {
+             /* On Linux with nonblocking socket if the previous connect() failed for any reason (including
+@@ -2789,7 +2899,8 @@
+ 
+         unix_len = sizeof(unix_addr);
+         getsockname( unix_fd, &unix_addr.addr, &unix_len );
+-        sock->addr_len = sockaddr_from_unix( &unix_addr, &sock->addr.addr, sizeof(sock->addr) );
++        if (!sock->vmm_lo)  /* VMMate 0034: a namespace socket keeps the address it was bound to */
++            sock->addr_len = sockaddr_from_unix( &unix_addr, &sock->addr.addr, sizeof(sock->addr) );
+         sock->peer_addr_len = sockaddr_from_unix( &peer_addr, &sock->peer_addr.addr, sizeof(sock->peer_addr));
+ 
+         sock->bound = 1;
+@@ -3055,6 +3166,22 @@
+             return;
+         }
+ 
++        if (sock->vmm_lo)  /* VMMate 0034 */
++        {
++            int addr_len = in_size - sizeof(int);
++
++            if (!sockaddr_to_unix( &params->addr, addr_len, &unix_addr ))
++            {
++                set_error( STATUS_INVALID_ADDRESS );
++                return;
++            }
++            set_async_pending( async );
++            if (vmm_lo_bind( sock, unix_fd, &params->addr, addr_len )) return;
++            if (get_reply_max_size() >= sock->addr_len)
++                set_reply_data( &sock->addr, sock->addr_len );
++            return;
++        }
++
+         unix_len = sockaddr_to_unix( &params->addr, in_size - sizeof(int), &unix_addr );
+         if (!unix_len)
+         {
+@@ -4089,8 +4216,19 @@
+     if (!sock) return;
+     fd = sock->fd;
+ 
+-    if (sock->type == WS_SOCK_DGRAM && !sock->bound)
++    if (sock->type == WS_SOCK_DGRAM && !sock->bound && sock->vmm_lo)
+     {
++        union win_sockaddr any;
++        int any_len = vmm_lo_any( sock, &any );
++
++        if (vmm_lo_bind( sock, get_unix_fd( fd ), &any.addr, any_len ))
++        {
++            bind_errno = EADDRINUSE;
++            clear_error();
++        }
++    }
++    else if (sock->type == WS_SOCK_DGRAM && !sock->bound)
++    {
+         union unix_sockaddr unix_addr;
+         socklen_t unix_len;
+         int unix_fd = get_unix_fd( fd );

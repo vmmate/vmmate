@@ -1,0 +1,153 @@
+vmmate engine patch 0133 (wow-apc32 lane patch 0003 before the merge): a native ARM64 debugger's remote break-in into an x64 (ARM64EC) process starts
+at the x64 view of DbgUiRemoteBreakin. dlls/ntdll/process.c DbgUiIssueRemoteBreakin passed its own native
+DbgUiRemoteBreakin; an ARM64EC process cannot run native ARM64 code (the thread start treats it as x64 and the
+emulator faults), so winedbg --auto (native) got c0000005 in its break-in thread instead of the breakpoint. For a
+process whose image is AMD64 the native ntdll now finds the export in its ARM64EC export table (the value the ARM64X
+relocations put in the export data directory) and starts the thread there, as an x64 debugger's
+GetProcAddress-based break-in does; the same ntdll is at the same address in every process.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ntdll/process.c
++++ b/dlls/ntdll/process.c
+@@ -718,7 +718,113 @@
+     }
+     return STATUS_SUCCESS;
+ }
++
++#if defined(__aarch64__) && !defined(__arm64ec__)
++/* vmmate: patch 0133: the x64 view of an export of this ARM64X module (its ARM64EC export table,
++ * which the ARM64X relocations put in the export data directory of an x64 process), or NULL */
++static void *arm64x_x64_export( HMODULE module, const char *name )
++{
++    IMAGE_NT_HEADERS *nt = RtlImageNtHeader( module );
++    const IMAGE_LOAD_CONFIG_DIRECTORY *cfg;
++    const IMAGE_SECTION_HEADER *sec;
++    const IMAGE_DYNAMIC_RELOCATION_TABLE *table;
++    const IMAGE_EXPORT_DIRECTORY *exports = NULL;
++    const char *ptr, *end, *base = (const char *)module;
++    ULONG size, field, rva = 0, exp_size = 0;
++    const DWORD *names, *functions;
++    const WORD *ordinals;
++    int min, max;
++
++    if (!nt) return NULL;
++    field = (const char *)&nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT] - base;
++    if (!(cfg = RtlImageDirectoryEntryToData( module, TRUE, IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG, &size ))) return NULL;
++    size = min( size, cfg->Size );
++    if (size <= offsetof( IMAGE_LOAD_CONFIG_DIRECTORY, DynamicValueRelocTableSection )) return NULL;
++    if (!cfg->DynamicValueRelocTableSection || cfg->DynamicValueRelocTableSection > nt->FileHeader.NumberOfSections)
++        return NULL;
++    sec = IMAGE_FIRST_SECTION( nt ) + cfg->DynamicValueRelocTableSection - 1;
++    if (cfg->DynamicValueRelocTableOffset >= sec->Misc.VirtualSize) return NULL;
++    table = (const IMAGE_DYNAMIC_RELOCATION_TABLE *)(base + sec->VirtualAddress + cfg->DynamicValueRelocTableOffset);
++    ptr = (const char *)(table + 1);
++    end = ptr + table->Size;
++    while (ptr < end)
++    {
++        const IMAGE_BASE_RELOCATION *reloc, *reloc_end;
++        ULONGLONG symbol;
+ 
++        if (table->Version == 1)
++        {
++            const IMAGE_DYNAMIC_RELOCATION64 *dyn = (const IMAGE_DYNAMIC_RELOCATION64 *)ptr;
++            symbol = dyn->Symbol;
++            reloc = (const IMAGE_BASE_RELOCATION *)(dyn + 1);
++            ptr += sizeof(*dyn) + dyn->BaseRelocSize;
++        }
++        else if (table->Version == 2)
++        {
++            const IMAGE_DYNAMIC_RELOCATION64_V2 *dyn = (const IMAGE_DYNAMIC_RELOCATION64_V2 *)ptr;
++            symbol = dyn->Symbol;
++            reloc = (const IMAGE_BASE_RELOCATION *)(ptr + dyn->HeaderSize);
++            if (!dyn->HeaderSize) return NULL;
++            ptr += dyn->HeaderSize + dyn->FixupInfoSize;
++        }
++        else return NULL;
++        if (symbol != IMAGE_DYNAMIC_RELOCATION_ARM64X) continue;
++        reloc_end = (const IMAGE_BASE_RELOCATION *)ptr;
++        while (reloc < reloc_end - 1 && reloc->SizeOfBlock)
++        {
++            const USHORT *rel = (const USHORT *)(reloc + 1);
++            const USHORT *rel_end = (const USHORT *)reloc + reloc->SizeOfBlock / sizeof(USHORT);
++
++            while (rel < rel_end && *rel)
++            {
++                ULONG at = reloc->VirtualAddress + (*rel & 0xfff);
++                USHORT type = (*rel >> 12) & 3, arg = *rel >> 14;
++
++                rel++;
++                if (type == IMAGE_DVRT_ARM64X_FIXUP_TYPE_VALUE)
++                {
++                    if (at == field && arg == 2) memcpy( &rva, rel, sizeof(rva) );
++                    else if (at == field && arg == 3) { memcpy( &rva, rel, sizeof(rva) ); memcpy( &exp_size, rel + 2, sizeof(exp_size) ); }
++                    else if (at == field + 4 && arg == 2) memcpy( &exp_size, rel, sizeof(exp_size) );
++                    rel += (1 << arg) / sizeof(USHORT);
++                }
++                else if (type == IMAGE_DVRT_ARM64X_FIXUP_TYPE_DELTA) rel++;
++            }
++            reloc = (const IMAGE_BASE_RELOCATION *)rel_end;
++        }
++        break;
++    }
++    size = nt->OptionalHeader.SizeOfImage;
++    if (!rva || !exp_size || rva >= size || size - rva < sizeof(*exports)) return NULL;
++    exports = (const IMAGE_EXPORT_DIRECTORY *)(base + rva);
++    if (exports->AddressOfNames >= size || exports->NumberOfNames > (size - exports->AddressOfNames) / sizeof(DWORD) ||
++        exports->AddressOfNameOrdinals >= size || exports->NumberOfNames > (size - exports->AddressOfNameOrdinals) / sizeof(WORD) ||
++        exports->AddressOfFunctions >= size || exports->NumberOfFunctions > (size - exports->AddressOfFunctions) / sizeof(DWORD))
++        return NULL;
++    names = (const DWORD *)(base + exports->AddressOfNames);
++    ordinals = (const WORD *)(base + exports->AddressOfNameOrdinals);
++    functions = (const DWORD *)(base + exports->AddressOfFunctions);
++    min = 0;
++    max = (int)exports->NumberOfNames - 1;
++    while (min <= max)
++    {
++        int pos = (min + max) / 2, res;
++
++        if (names[pos] >= size) return NULL;
++        res = strcmp( base + names[pos], name );
++        if (!res)
++        {
++            ULONG func = ordinals[pos] < exports->NumberOfFunctions ? functions[ordinals[pos]] : 0;
++            if (!func || func >= size || (func >= rva && func - rva < exp_size)) return NULL;  /* forwarded */
++            return (void *)(base + func);
++        }
++        if (res > 0) max = pos - 1;
++        else min = pos + 1;
++    }
++    return NULL;
++}
++#endif
++
+ /***********************************************************************
+  *      DbgUiIssueRemoteBreakin (NTDLL.@)
+  */
+@@ -727,9 +833,26 @@
+     HANDLE handle;
+     NTSTATUS status;
+     OBJECT_ATTRIBUTES attr = { sizeof(attr) };
++    void *func = DbgUiRemoteBreakin;
+ 
++#if defined(__aarch64__) && !defined(__arm64ec__)
++    /* vmmate: patch 0133: an x64 process (ARM64EC) cannot run this native ARM64 code: its thread
++     * starts at the x64 view of DbgUiRemoteBreakin instead, as an x64 debugger's would (the same
++     * ntdll is at the same address in every process) */
++    {
++        SECTION_IMAGE_INFORMATION info;
++        HMODULE module;
++        void *x64;
++
++        if (!NtQueryInformationProcess( process, ProcessImageInformation, &info, sizeof(info), NULL ) &&
++            info.Machine == IMAGE_FILE_MACHINE_AMD64 &&
++            RtlPcToFileHeader( (void *)DbgUiRemoteBreakin, (void **)&module ) &&
++            (x64 = arm64x_x64_export( module, "DbgUiRemoteBreakin" )))
++            func = x64;
++    }
++#endif
+     status = NtCreateThreadEx( &handle, THREAD_ALL_ACCESS, &attr, process,
+-                               DbgUiRemoteBreakin, NULL, 0, 0, 0, 0, NULL );
++                               func, NULL, 0, 0, 0, 0, NULL );
+ #ifdef _WIN64
+     /* FIXME: hack for debugging 32-bit wow64 process without a 64-bit ntdll */
+     if (status == STATUS_INVALID_PARAMETER)

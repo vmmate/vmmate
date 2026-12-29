@@ -1,0 +1,253 @@
+vmmate engine patch 0072 (own runtime K3, increment d; docs/designs/k3-sync.md section 5):
+user APCs between threads of one process go through vmmate-nt (crates/vmmate-nt/src/sync/apc.rs)
+instead of three wineserver requests (queue_apc, the select that delivers it, the select of NtContinue that
+finds the queue empty).
+- NtQueueApcThreadEx2 without a reserve object or flags asks vmm_sync_queue_apc first: an APC for a thread
+  of this process (GetCurrentThread(), or a mirrored thread handle with THREAD_SET_CONTEXT whose thread
+  id is asked once per handle generation) goes into the target's ring, and the target's msync word is
+  woken (where K3's and msync's alertable waits sleep).
+- server_select asks vmm_sync_apc_enter for every alertable call: an APC of the ring is returned as the
+  server's would be; a zero-timeout check with nothing queued anywhere (the alert record reads 0) returns
+  STATUS_TIMEOUT without a request; a sleep in the server makes senders queue through the server; a
+  signal-and-wait in the server first moves the ring to the server queue, in order.
+- msync's alertable waits end for an APC in the ring too (vmm_sync_apc_pending), and re-check it after storing
+  "registering"; an alertable NtRemoveIoCompletionEx moves the ring's APCs to the server queue before its
+  request (the server decides APC or packet: the APC first unless the thread is already associated with the
+  port and a packet is there, and STATUS_USER_APC does not associate it), and senders queue through the
+  server until it returns.
+- server/msync.c: the pump marks a registration done (1) only from "registering" (2): a 0 stored meanwhile is
+  a wake (an APC sender, 0067's APC wake, a K3 granter) and must stay, or the waiter sleeps through it.
+- thread.c: pthread_exit_wrapper no longer closes the "alert fd" under msync, where it is the alert record's msync
+  index: closing it closed another descriptor with that number, often another thread's server pipe ("wine client
+  error: write: Bad file descriptor"); K3 asks every thread that makes an alertable call for the record.
+- thread.c registers the two host functions it needs (a thread handle's id, a queue_apc to this thread)
+  with vmm_sync_apc_init from loader.c, beside 0064's table.
+VMMATE_NT_APC=0 (or VMMATE_NT_WAIT=0) sends everything through the wineserver as before.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -2481,6 +2481,10 @@
+     hacks_init();
+     msync_init();
+     vmm_sync_host_init();  /* VMMate: patch 0064, vmmate-nt's sync objects (needs msync) */
++    {
++        extern void vmm_apc_host_init(void);
++        vmm_apc_host_init();  /* VMMate: patch 0072, same-process user APCs */
++    }
+     virtual_map_user_shared_data();
+     init_cpu_info();
+     init_files();
+--- a/dlls/ntdll/unix/msync.c
++++ b/dlls/ntdll/unix/msync.c
+@@ -367,6 +367,11 @@
+     int total_count = count + (alert_obj ? 1 : 0);
+ 
+     __atomic_store_n( addr, 2, __ATOMIC_RELEASE );
++    /* VMMate: patch 0072. A sender of a same-process APC bumps the ring's count and then stores 0 here;
++     * if that store came before ours, our 2 overwrote it: look at the ring once more after it, or the
++     * wake is lost until the timeout */
++    __atomic_thread_fence( __ATOMIC_SEQ_CST );
++    if (alert_obj && vmm_sync_apc_pending()) return STATUS_PENDING;
+     msgh_id = (tid << 8) | total_count;
+     mr = server_register_wait( msgh_id, objs, objs_shm, alert_obj, alert_obj_shm, count );
+ 
+@@ -800,12 +805,13 @@
+ 
+     if (alert_obj)
+     {
+-        if (__atomic_load_n( (int *)alert_obj_shm, __ATOMIC_SEQ_CST ))
++        /* VMMate: patch 0072, or an APC in vmmate-nt's ring (its sender woke our word) */
++        if (__atomic_load_n( (int *)alert_obj_shm, __ATOMIC_SEQ_CST ) || vmm_sync_apc_pending())
+             return STATUS_USER_APC;
+ 
+         status = msync_wait_multiple( &obj, &obj_shm, alert_obj, alert_obj_shm, 1, end, tid );
+ 
+-        if (__atomic_load_n( (int *)alert_obj_shm, __ATOMIC_SEQ_CST ))
++        if (__atomic_load_n( (int *)alert_obj_shm, __ATOMIC_SEQ_CST ) || vmm_sync_apc_pending())
+             return STATUS_USER_APC;
+     }
+     else
+@@ -864,7 +870,7 @@
+             {
+                 /* We must check this first! The server may set an event that
+                  * we're waiting on, but we need to return STATUS_USER_APC. */
+-                if (__atomic_load_n( alert_obj_shm, __ATOMIC_SEQ_CST ))
++                if (__atomic_load_n( alert_obj_shm, __ATOMIC_SEQ_CST ) || vmm_sync_apc_pending())  /* VMMate: patch 0072 */
+                     goto userapc;
+             }
+ 
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -2473,7 +2473,31 @@
+         union apc_call call;
+         struct context_data context[2];
+     } reply_data;
++    unsigned int vmm_apc = 0;
++
++    /* VMMate: patch 0072 (K3, docs/designs/k3-sync.md 5): APCs queued by this process's threads
++     * are in vmmate-nt's ring; a check with nothing queued anywhere needs no request */
++    if ((flags & SELECT_ALERTABLE) && user_apc && !context)
++    {
++        uint64_t vmm_a[4];
++        unsigned int op = !select_op ? 0 :
++                          (select_op->op == SELECT_WAIT || select_op->op == SELECT_WAIT_ALL) ? 1 : 2;
+ 
++        switch ((vmm_apc = vmm_sync_apc_enter( op, abs_timeout, vmm_a )))
++        {
++        case 1:
++            memset( user_apc, 0, sizeof(*user_apc) );
++            user_apc->type = APC_USER;
++            user_apc->func = vmm_a[0];
++            user_apc->args[0] = vmm_a[1];
++            user_apc->args[1] = vmm_a[2];
++            user_apc->args[2] = vmm_a[3];
++            return STATUS_USER_APC;
++        case 2:
++            return STATUS_TIMEOUT;
++        }
++    }
++
+     memset( &result, 0, sizeof(result) );
+ 
+     do
+@@ -2526,6 +2550,7 @@
+         context[0].flags &= ~SERVER_CTX_EXEC_SPACE;
+         context[1].flags &= ~SERVER_CTX_EXEC_SPACE;
+     }
++    if (vmm_apc == 3) vmm_sync_apc_leave();  /* VMMate: patch 0072 */
+     return ret;
+ }
+ 
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -3506,10 +3506,19 @@
+     HANDLE wait_handle = NULL;
+     unsigned int status;
+     ULONG i = 0;
++    BOOL vmm_leave = FALSE;  /* VMMate: patch 0072 */
+ 
+     TRACE( "%p %p %u %p %p %u\n", handle, info, count, written, timeout, alertable );
+ 
+     if (!count) return STATUS_INVALID_PARAMETER;
++    /* VMMate: patch 0072. The server decides between a queued APC and a packet (an APC goes first
++     * unless the thread already waits on this port and a packet is there): the APCs in vmmate-nt's
++     * ring move to the server's queue first, and other threads queue through the server until done. */
++    if (alertable)
++    {
++        uint64_t vmm_apc[4];
++        vmm_leave = vmm_sync_apc_enter( 2, 1, vmm_apc ) == 3;
++    }
+ 
+     while (i < count)
+     {
+@@ -3559,6 +3568,7 @@
+     SERVER_END_REQ;
+ 
+ done:
++    if (vmm_leave) vmm_sync_apc_leave();  /* VMMate: patch 0072 */
+     *written = i ? i : 1;
+     return status;
+ }
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -1106,7 +1106,14 @@
+ static DECLSPEC_NORETURN void pthread_exit_wrapper( int status )
+ {
+     vmm_batch_thread_exit();  /* VMMate: patch 0050 */
+-    close( ntdll_get_thread_data()->alert_fd );
++    {
++        /* VMMate: patch 0072. With msync, get_inproc_alert_fd keeps the alert record's msync index here,
++         * not a descriptor: closing it closed whatever descriptor had that number, often another thread's
++         * server pipe ("wine client error: write: Bad file descriptor"). K3 asks every thread that makes
++         * an alertable call for the record, so this happened at most thread exits. */
++        extern int do_msync(void);
++        if (!do_msync()) close( ntdll_get_thread_data()->alert_fd );
++    }
+     close( ntdll_get_thread_data()->wait_fd[0] );
+     close( ntdll_get_thread_data()->wait_fd[1] );
+     close( ntdll_get_thread_data()->reply_fd );
+@@ -1805,6 +1812,50 @@
+ }
+ 
+ 
++/* VMMate: patch 0072 (K3, docs/designs/k3-sync.md 5), what vmmate-nt's same-process APCs need from
++ * Wine: a thread handle's thread id, and a user APC for this thread through the wineserver */
++static uint32_t vmm_apc_query_tid( uint64_t h )
++{
++    THREAD_BASIC_INFORMATION info;
++
++    if (NtQueryInformationThread( (HANDLE)(ULONG_PTR)h, ThreadBasicInformation, &info, sizeof(info), NULL ))
++        return 0;
++    return HandleToULong( info.ClientId.UniqueThread );
++}
++
++static uint32_t vmm_apc_queue_srv( uint64_t func, uint64_t a1, uint64_t a2, uint64_t a3 )
++{
++    union apc_call call;
++    unsigned int ret;
++
++    SERVER_START_REQ( queue_apc )
++    {
++        req->handle = wine_server_obj_handle( GetCurrentThread() );
++        req->reserve_handle = 0;
++        memset( &call, 0, sizeof(call) );
++        call.type         = APC_USER;
++        call.user.func    = func;
++        call.user.flags   = 0;
++        call.user.args[0] = a1;
++        call.user.args[1] = a2;
++        call.user.args[2] = a3;
++        wine_server_add_data( req, &call, sizeof(call) );
++        ret = wine_server_call( req );
++    }
++    SERVER_END_REQ;
++    return ret;
++}
++
++void vmm_apc_host_init(void)
++{
++    static const struct vmm_sync_apc_host host =
++    {
++        sizeof(struct vmm_sync_apc_host), vmm_apc_query_tid, vmm_apc_queue_srv,
++    };
++    vmm_sync_apc_init( &host );
++}
++
++
+ /******************************************************************************
+  *              NtQueueApcThreadEx2  (NTDLL.@)
+  */
+@@ -1815,6 +1866,12 @@
+     union apc_call call;
+ 
+     TRACE( "%p %p %#x %p %p %p %p.\n", handle, reserve_handle, flags, func, (void *)arg1, (void *)arg2, (void *)arg3 );
++
++    /* VMMate: patch 0072 (K3, docs/designs/k3-sync.md 5): an APC for a thread of this process goes
++     * into its ring in vmmate-nt, which wakes the thread if it waits alertably */
++    if (!reserve_handle && !flags && func &&
++        (ret = vmm_sync_queue_apc( (ULONG_PTR)handle, (ULONG_PTR)func, arg1, arg2, arg3 )) != VMM_SYNC_FORWARD)
++        return ret;
+ 
+     SERVER_START_REQ( queue_apc )
+     {
+--- a/server/msync.c
++++ b/server/msync.c
+@@ -526,8 +526,15 @@
+             add_tid( receive_message.shm_idx[i], tid );
+             if (i == count - 1)
+             {
+-                /* The client can stop spinning and safely start waiting now */
+-                __atomic_store_n( shm_tid_map + tid, 1, __ATOMIC_RELEASE );
++                /* The client can stop spinning and safely start waiting now. VMMate: patch 0072, only
++                 * from "registering" (2): a 0 stored since then is a wake (a same-process APC's sender,
++                 * the wineserver's APC wake of 0067, a K3 granter) and must stay, or the client sleeps
++                 * through it; another value is not msync's own registration */
++                {
++                    int registering = 2;
++                    __atomic_compare_exchange_n( shm_tid_map + tid, &registering, 1, 0,
++                                                 __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE );
++                }
+             }
+         }
+     }

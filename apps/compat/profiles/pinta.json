@@ -1,0 +1,8 @@
+{
+  "id": "title:pinta",
+  "entry": "pinta",
+  "match": {"product": "Pinta", "exe": ["pinta.exe"]},
+  "switches": ["desktop_scale:point"],
+  "why": "Pinta (GTK 4) draws its own window frame with a transparent shadow. On a Retina screen Wine enlarges its window with StretchBlt HALFTONE, which clears the alpha channel, so the shadow came out as an opaque black frame. At one Windows pixel per point Wine enlarges nothing, the alpha arrives and macOS enlarges the window instead",
+  "evidence": "Pinta 3.1.2 in real Mac windows on engine 148: frame file 2300x1600 with alpha 0 everywhere at the pixel size, 1150x800 with GTK's shadow alpha (0 to 54, then 255) at the point size; Wine 11.0 dlls/win32u/dce.c scaled_surface_flush and dibdrv/primitives.c halftone_888"
+}

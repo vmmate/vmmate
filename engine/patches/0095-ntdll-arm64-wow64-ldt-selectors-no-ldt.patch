@@ -1,0 +1,24 @@
+vmmate engine patch 0095: a WoW64 thread's LDT selectors on an
+ARM64 host. RtlWow64GetThreadSelectorEntry answers the GDT selectors itself and passes LDT selectors to
+NtQueryInformationThread(ThreadDescriptorTableEntry), whose arm64 get_thread_ldt_entry returned
+STATUS_NOT_IMPLEMENTED for everything (ntdll:wow64 i386, 128 checks at wow64.c:1307; Rosetta/x86_64 hosts answer
+from their LDT). An ARM64 host has no LDT (NtSetLdtEntries is not implemented there either), so every LDT selector is
+STATUS_NO_LDT, as on Windows on ARM; anything else STATUS_UNSUCCESSFUL. Glue (a status answer).
+
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1405,7 +1405,13 @@
+  */
+ NTSTATUS get_thread_ldt_entry( HANDLE handle, THREAD_DESCRIPTOR_INFORMATION *info, ULONG len )
+ {
+-    return STATUS_NOT_IMPLEMENTED;
++    /* VMMate: patch 0095. A WoW64 process asks here for LDT selectors (RtlWow64GetThreadSelectorEntry
++     * answers the GDT ones itself). An ARM64 host has no LDT (NtSetLdtEntries is not implemented), so
++     * every LDT selector is empty, as on Windows on ARM; anything else is not a descriptor here. */
++    if (len != sizeof(*info)) return STATUS_INFO_LENGTH_MISMATCH;
++    if (info->Selector >> 16) return STATUS_UNSUCCESSFUL;
++    if (info->Selector & 4) return STATUS_NO_LDT;
++    return STATUS_UNSUCCESSFUL;
+ }
+ 
+ 

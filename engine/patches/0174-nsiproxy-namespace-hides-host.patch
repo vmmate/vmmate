@@ -1,0 +1,134 @@
+nsiproxy: under the loopback namespace the host's interfaces, addresses and routes stay hidden (board-fix5)
+
+Windows apps see nothing of the Mac unless granted. Under the "rust" services profile NSI is
+vmmate-svchost's namespace view; under "lean" and "wine" Wine's nsiproxy.sys answered from the host's
+getifaddrs, if_nameindex and routing sysctls, and only the sandbox's sysctl deny kept the Mac's interfaces from
+a confined app. Unconfined (test runners, a lean environment without the svchost build), GetAdaptersAddresses,
+GetAdaptersInfo, GetIpAddrTable, GetIpForwardTable, SIO_ADDRESS_LIST_QUERY and gethostbyname("") listed every
+Mac interface name, MAC, address and the LAN gateway. With VMMATE_NETNS=1 (vmm_netns_enabled) nsiproxy now
+knows only the loopback interface (lo0), its loopback addresses and routes that name no host address, whatever
+the sandbox says; a guessed host alias on lo0 is not confirmed by key either. ICMP echo requests (IcmpSendEcho*)
+to anything but loopback (127/8, ::1; multicast and broadcast included) time out without a packet: a TTL-limited
+ping named the LAN gateway in its reply, a multicast ping LAN hosts.
+The switch is the intent (VMMATE_NETNS=1, as netns.rs reads it) or a namespace that is up, so a namespace that
+failed to start does not open the host's view (review 2026-10-21).
+
+--- a/dlls/nsiproxy.sys/unix_private.h
++++ b/dlls/nsiproxy.sys/unix_private.h
+@@ -24,6 +24,39 @@
+ #define IPV4_ADDR(b1, b2, b3, b4) (((unsigned int)b4 << 24) | (b3 << 16) | (b2 << 8) | b1)
+ #endif
+ 
++/* vmmate: lane patch (board-fix5). With the loopback namespace on (VMMATE_NETNS=1, crates/
++ * vmmate-ntmem netns.rs) the host's network never reaches a Windows program: Wine's nsiproxy (services
++ * "lean"/"wine"; "rust" serves NSI from vmmate-svchost's view instead) shows only the loopback interface
++ * and loopback, multicast and broadcast addresses, whether or not the process's sandbox would deny the
++ * host's interface list (an unconfined run listed every Mac interface, MAC and address). */
++#include <string.h>
++#include <stdlib.h>
++extern int vmm_netns_enabled( void );
++
++/* on intent (VMMATE_NETNS=1, as the namespace reads it) or when the namespace is up: a namespace that failed to
++ * start (an unusable server directory) must not open the host's view (review 2026-10-21) */
++static inline int vmm_nsi_hide_host( void )
++{
++    const char *v = getenv( "VMMATE_NETNS" );
++    return (v && v[0] == '1' && !v[1]) || vmm_netns_enabled() != 0;
++}
++
++/* an IPv4 address (network order) the namespace hides: anything but 0.0.0.0, 127/8, 224/4, 255.255.255.255 */
++static inline int vmm_nsi_hidden_v4( unsigned int addr_be )
++{
++    unsigned char b0 = ((const unsigned char *)&addr_be)[0];
++    if (!vmm_nsi_hide_host() || !addr_be || addr_be == 0xffffffff) return 0;
++    return b0 != 127 && (b0 & 0xf0) != 0xe0;
++}
++
++/* an IPv6 address the namespace hides: anything but ::, ::1 and multicast (ff00::/8) */
++static inline int vmm_nsi_hidden_v6( const unsigned char *a )
++{
++    static const unsigned char any[16], loop[16] = { [15] = 1 };
++    if (!vmm_nsi_hide_host()) return 0;
++    return memcmp( a, any, 16 ) && memcmp( a, loop, 16 ) && a[0] != 0xff;
++}
++
+ NTSTATUS nsi_enumerate_all_ex( struct nsi_enumerate_all_ex *params );
+ NTSTATUS nsi_get_all_parameters_ex( struct nsi_get_all_parameters_ex *params );
+ NTSTATUS nsi_get_parameter_ex( struct nsi_get_parameter_ex *params );
+--- a/dlls/nsiproxy.sys/ndis.c
++++ b/dlls/nsiproxy.sys/ndis.c
+@@ -323,6 +323,8 @@
+ 
+     for (entry = indices; entry->if_index; entry++)
+     {
++        /* vmmate: lane patch (board-fix5): under the namespace only the loopback interface exists */
++        if (vmm_nsi_hide_host() && strcmp( entry->if_name, "lo0" )) continue;
+         if (!find_entry_from_index( entry->if_index ) && add_entry( entry->if_index, entry->if_name ))
+             ++append_count;
+     }
+--- a/dlls/nsiproxy.sys/ip.c
++++ b/dlls/nsiproxy.sys/ip.c
+@@ -1068,6 +1068,12 @@
+     for (entry = addrs; entry; entry = entry->ifa_next)
+     {
+         if (!entry->ifa_addr || entry->ifa_addr->sa_family != family) continue;
++        /* vmmate: lane patch (board-fix5): under the namespace, the loopback interface's loopback addresses only */
++        if (vmm_nsi_hide_host() &&
++            (!(entry->ifa_flags & IFF_LOOPBACK) ||
++             (family == AF_INET && vmm_nsi_hidden_v4( ((struct sockaddr_in *)entry->ifa_addr)->sin_addr.s_addr )) ||
++             (family == AF_INET6 && vmm_nsi_hidden_v6( ((struct sockaddr_in6 *)entry->ifa_addr)->sin6_addr.s6_addr ))))
++            continue;
+ 
+         if (num < *count)
+         {
+@@ -1131,6 +1137,10 @@
+             memcmp( &key4->addr, &((struct sockaddr_in *)entry->ifa_addr)->sin_addr, sizeof(key4->addr) )) continue;
+         if (family == AF_INET6 &&
+             memcmp( &key6->addr, &((struct sockaddr_in6 *)entry->ifa_addr)->sin6_addr, sizeof(key6->addr) )) continue;
++        /* vmmate: lane patch (board-fix5): a guessed host alias on lo0 is not confirmed under the namespace */
++        if ((family == AF_INET && vmm_nsi_hidden_v4( ((struct sockaddr_in *)entry->ifa_addr)->sin_addr.s_addr )) ||
++            (family == AF_INET6 && vmm_nsi_hidden_v6( ((struct sockaddr_in6 *)entry->ifa_addr)->sin6_addr.s6_addr )))
++            continue;
+ 
+         unicast_fill_entry( entry, NULL, rw_data, dynamic_data, static_data );
+         status = STATUS_SUCCESS;
+@@ -1679,6 +1689,9 @@
+                     WARN( "Unexpected address type 0x%x\n", i );
+                 }
+             }
++            /* vmmate: lane patch (board-fix5): under the namespace no route names a host address (the Mac's own
++             * addresses have host routes through lo0) */
++            if (vmm_nsi_hidden_v4( entry.prefix.s_addr ) || vmm_nsi_hidden_v4( entry.next_hop.s_addr )) continue;
+ 
+             if (num < *count)
+             {
+--- a/dlls/nsiproxy.sys/icmp_echo.c
++++ b/dlls/nsiproxy.sys/icmp_echo.c
+@@ -56,6 +56,7 @@
+ #include "wine/debug.h"
+ 
+ #include "nsiproxy_private.h"
++#include "unix_private.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(nsi);
+ 
+@@ -850,6 +851,19 @@
+     dst = (struct sockaddr *)&data->dst_storage;
+     data->src_len = SOCKADDR_INET_to_sockaddr( params->src, src, sizeof(data->src_storage) );
+     data->dst_len = SOCKADDR_INET_to_sockaddr( params->dst, dst, sizeof(data->dst_storage) );
++
++    /* vmmate: lane patch (board-fix5): under the namespace no echo request leaves the machine (a TTL-limited
++     * ping names the LAN gateway in its reply, pings map the LAN); off-machine destinations time out, as
++     * vmmate-svchost's simulated ICMP answers them. Only loopback (127/8, ::1) is pinged: multicast,
++     * broadcast and the unspecified address reach the LAN too (review 2026-10-21) */
++    if (vmm_nsi_hide_host() &&
++        !((dst->sa_family == AF_INET && ((unsigned char *)&((struct sockaddr_in *)dst)->sin_addr.s_addr)[0] == 127) ||
++          (dst->sa_family == AF_INET6 && IN6_IS_ADDR_LOOPBACK( &((struct sockaddr_in6 *)dst)->sin6_addr ))))
++    {
++        params->reply_len = data->ops->set_reply_ip_status( IP_REQ_TIMED_OUT, params->bits, params->reply );
++        icmp_data_free( data );
++        return STATUS_SUCCESS;
++    }
+ 
+     if (bind( data->socket, src, data->src_len ))
+     {

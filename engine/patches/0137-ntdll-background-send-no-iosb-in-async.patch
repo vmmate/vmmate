@@ -1,0 +1,60 @@
+vmmate engine patch 0137 (drivers-icmp3 lane patch 0001 before the merge): a non-blocking send's background
+remainder kept its IO_STATUS_BLOCK inside its own async (dlls/ntdll/unix/socket.c sock_send). async_send_proc
+releases the async when it completes, and invoke_system_apc then writes the completion to that iosb: a use after
+free. With TCP the remainder was normally sent before anything freed the block; under the loopback namespace
+(AF_UNIX stream sockets, small buffers) the remainder is still queued when the peer closes, completes with
+EPIPE, and the write lands in freed memory inside the SIGUSR1 handler (ws2_32:afd: "nested exception on signal
+stack", exit 1, x86_64 and i386). Nobody waits for the remainder (it is a system async), so it gets no iosb at all:
+set_async_iosb ignores a NULL iosb, set_async_direct_result now does too (dlls/ntdll/unix/file.c: a remainder that
+is written at once completes directly), and the server never needs one for a system async. The bug is in upstream Wine.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -6697,7 +6697,8 @@
+     /* if we got STATUS_ALERTED, we must have a valid async handle */
+     assert( *async_handle );
+ 
+-    if (!NT_ERROR(status) && status != STATUS_PENDING)
++    /* vmmate (patch 0137): a system async (a send's background remainder) has no iosb */
++    if (io && !NT_ERROR(status) && status != STATUS_PENDING)
+         set_sync_iosb( io, status, information, options );
+ 
+     SERVER_START_REQ( set_async_direct_result )
+--- a/dlls/ntdll/unix/socket.c
++++ b/dlls/ntdll/unix/socket.c
+@@ -1271,7 +1271,6 @@
+             SIZE_T data_size, async_size, addr_size;
+             struct async_send_ioctl *rem_async;
+             unsigned int i, iov_count;
+-            IO_STATUS_BLOCK *rem_io;
+             char *p;
+ 
+             TRACE( "Short write, queueing remaining data.\n" );
+@@ -1281,8 +1280,10 @@
+                 data_size += iov[i].iov_len;
+ 
+             addr_size = max( 0, async->addr_len );
+-            async_size = offsetof( struct async_send_ioctl, iov[1] ) + data_size + addr_size
+-                         + sizeof(IO_STATUS_BLOCK) + sizeof(IO_STATUS_BLOCK32);
++            /* vmmate (patch 0137): no IO_STATUS_BLOCK inside the async: async_send_proc frees the async
++             * before invoke_system_apc writes the completion to the iosb (a use after free that
++             * crashed when the remainder ended in an error: ws2_32:afd under the namespace) */
++            async_size = offsetof( struct async_send_ioctl, iov[1] ) + data_size + addr_size;
+             if (!(rem_async = (struct async_send_ioctl *)alloc_fileio( async_size, async_send_proc, handle )))
+             {
+                 status = STATUS_NO_MEMORY;
+@@ -1307,11 +1308,8 @@
+                 rem_async->addr_len = async->addr_len;
+                 rem_async->iov_cursor = 0;
+                 rem_async->sent_len = 0;
+-                rem_io = (IO_STATUS_BLOCK *)p;
+-                p += sizeof(IO_STATUS_BLOCK);
+-                rem_io->Pointer = p;
+-                p += sizeof(IO_STATUS_BLOCK32);
+-                status = sock_send( handle, NULL, NULL, NULL, rem_io, fd, rem_async,
++                /* nobody waits for the remainder (a system async): no iosb */
++                status = sock_send( handle, NULL, NULL, NULL, NULL, fd, rem_async,
+                                     SERVER_SOCKET_IO_FORCE_ASYNC | SERVER_SOCKET_IO_SYSTEM );
+                 if (status == STATUS_PENDING) status = STATUS_SUCCESS;
+                 if (!status)

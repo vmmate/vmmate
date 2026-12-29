@@ -1,0 +1,34 @@
+From: vmmate lane B (x86 emulator phase 3)
+Subject: loader: find the unix libraries when the loader runs from an app-like bundle
+
+The cross-architecture entitlement (hardware TSO, 4K pages, low 4 GB) needs a provisioning profile,
+and AMFI only reads embedded.provisionprofile from a bundle: the loader goes to
+<unixdir>/wine.app/Contents/MacOS/wine with <unixdir>/wine (and bin/wine) as symlinks to it. Exec
+through the symlink is accepted (AMFI resolves the real path); the loader's realpath then ends in
+.app/Contents/MacOS, so strip the bundle to find ntdll.so beside it (engine/arm64/xarch-dev-sign.sh).
+
+--- a/loader/main.c
++++ b/loader/main.c
+@@ -163,6 +163,22 @@
+ 
+     if (!argv0) return NULL;
+     if (!(dir = realpath_dirname( argv0 ))) return NULL;
++#ifdef __APPLE__
++    /* VMMate: the loader may live in an app-like bundle next to the unix libraries
++     * (<dir>/wine.app/Contents/MacOS/wine, <dir>/wine a symlink to it) so that it can carry the
++     * provisioning profile its entitlements need (AMFI only reads embedded.provisionprofile from
++     * a bundle); its libraries are in the directory holding the bundle. */
++    {
++        static const char tail[] = ".app/Contents/MacOS";
++        size_t n = strlen( dir ), t = sizeof(tail) - 1;
++        char *slash;
++        if (n > t && !strcmp( dir + n - t, tail ))
++        {
++            dir[n - t] = 0;
++            if ((slash = strrchr( dir, '/' ))) *slash = 0;
++        }
++    }
++#endif
+ 
+     if ((p = remove_tail( dir, "/loader" )))
+         path = build_path( p, "dlls/ntdll/ntdll.so" );

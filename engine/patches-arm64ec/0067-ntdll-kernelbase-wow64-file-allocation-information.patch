@@ -1,0 +1,82 @@
+From: VMMate
+Subject: ntdll, kernelbase, wow64: FileAllocationInformation is answered by vmmate-nt
+
+Wine answers SetFileInformationByHandle(FileAllocationInfo) with ERROR_CALL_NOT_IMPLEMENTED and
+NtSetInformationFile(FileAllocationInformation) with STATUS_NOT_IMPLEMENTED. .NET 6 and later
+preallocate every file File.WriteAllBytes/WriteAllText create and throw an IOException when that
+fails, so .NET programs cannot save (Black Myth: Wukong benchmark: UsharpCrash at its first save).
+Glue only: kernelbase routes the class to NtSetInformationFile as the other set classes; wow64 passes
+it through (FILE_ALLOCATION_INFORMATION has one layout); ntdll gets the descriptor for FILE_WRITE_DATA
+and asks vmm_nt_file_allocation (Rust, vmmate-nt file/alloc.rs), which decides: an NTSTATUS,
+VMM_ALLOC_TRUNCATE (a size below the end of file: ntdll truncates through the server's
+set_fd_eof_info, so its access and mapped-section checks apply) or VMM_ALLOC_OFF
+(VMMATE_NT_OFF=alloc_info: Wine's FIXME and STATUS_NOT_IMPLEMENTED).
+Licence: LGPL-2.1-or-later (Wine code; the Rust module is LGPL-2.1-or-later too).
+
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -3782,7 +3782,6 @@
+     switch (class)
+     {
+     case FileNameInfo:
+-    case FileAllocationInfo:
+     case FileStreamInfo:
+     case FileIdBothDirectoryInfo:
+     case FileIdBothDirectoryRestartInfo:
+@@ -3797,6 +3796,9 @@
+         SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+         return FALSE;
+ 
++    case FileAllocationInfo:  /* vmmate: answered by ntdll (vmmate-nt file/alloc.rs) */
++        status = NtSetInformationFile( file, &io, info, size, FileAllocationInformation );
++        break;
+     case FileEndOfFileInfo:
+         status = NtSetInformationFile( file, &io, info, size, FileEndOfFileInformation );
+         break;
+--- a/dlls/wow64/file.c
++++ b/dlls/wow64/file.c
+@@ -817,6 +817,7 @@
+     case FileBasicInformation:   /* FILE_BASIC_INFORMATION */
+     case FilePositionInformation:   /* FILE_POSITION_INFORMATION */
+     case FileEndOfFileInformation:   /* FILE_END_OF_FILE_INFORMATION */
++    case FileAllocationInformation:   /* FILE_ALLOCATION_INFORMATION */
+     case FilePipeInformation:   /* FILE_PIPE_INFORMATION */
+     case FileMailslotSetInformation:   /* FILE_MAILSLOT_SET_INFORMATION */
+     case FileIoCompletionNotificationInformation:   /* FILE_IO_COMPLETION_NOTIFICATION_INFORMATION */
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -6002,6 +6002,34 @@
+                 status = wine_server_call( req );
+             }
+             SERVER_END_REQ;
++        }
++        else status = STATUS_INVALID_PARAMETER_3;
++        break;
++
++    case FileAllocationInformation:  /* vmmate: vmmate-nt file/alloc.rs decides */
++        if (len >= sizeof(FILE_ALLOCATION_INFORMATION))
++        {
++            const FILE_ALLOCATION_INFORMATION *info = ptr;
++
++            if ((status = server_get_unix_fd( handle, FILE_WRITE_DATA, &fd, &needs_close, NULL, NULL )))
++                return io->Status = status;
++            status = vmm_nt_file_allocation( fd, info->AllocationSize.QuadPart );
++            if (needs_close) close( fd );
++            if (status == VMM_ALLOC_OFF)
++            {
++                FIXME("Unsupported class (%d)\n", class);
++                status = STATUS_NOT_IMPLEMENTED;
++            }
++            else if (status == VMM_ALLOC_TRUNCATE)
++            {
++                SERVER_START_REQ( set_fd_eof_info )
++                {
++                    req->handle   = wine_server_obj_handle( handle );
++                    req->eof      = info->AllocationSize.QuadPart;
++                    status = wine_server_call( req );
++                }
++                SERVER_END_REQ;
++            }
+         }
+         else status = STATUS_INVALID_PARAMETER_3;
+         break;

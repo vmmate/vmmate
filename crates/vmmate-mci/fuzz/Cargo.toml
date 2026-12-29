@@ -1,0 +1,59 @@
+# cargo-fuzz targets for vmmate-mci (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). CUE sheets, WAVE and Ogg tracks sit beside the
+# game and an app names any position or play range: vmmate_mcicda.dll is panic=abort, so a panic,
+# OOM or hang here is a crash in the user's app. GPL-3.0-or-later like the crate.
+#   cd crates/vmmate-mci/fuzz && cargo +nightly fuzz run -a cue -- -rss_limit_mb=2048 -timeout=10
+# Targets: cue (sheet -> disc -> MCI commands), msf (time formats, MCI commands on fuzzed track
+# lengths), wav (RIFF header), ogg (last page granule, checked headers, decode). Seeds: ./seeds.py.
+# The bodies are tests/fuzz_bodies/*.rs, which tests/fuzz32.rs also runs on i686 under wine32.
+[package]
+name = "vmmate-mci-fuzz"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-mci = { path = ".." }
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "cue"
+path = "fuzz_targets/cue.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "msf"
+path = "fuzz_targets/msf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ogg"
+path = "fuzz_targets/ogg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wav"
+path = "fuzz_targets/wav.rs"
+test = false
+doc = false
+bench = false
+
+# the workspace's vendored copies (Cargo.toml [patch.crates-io])
+[patch.crates-io]
+lewton = { path = "../../../third_party/lewton-0.10.2" }
+ogg = { path = "../../../third_party/ogg-0.8.0" }

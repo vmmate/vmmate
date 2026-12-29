@@ -1,0 +1,96 @@
+vmmate engine patch 0085: http.sys no longer drops a connection whose receive buffer is full.
+receive_data() always called recv() for the buffer's free space. After a request filled the buffer exactly
+(httpapi's POST of 2,141 bytes into a buffer grown to that size), a wake of the connection's shared event
+made it ask recv() for 0 bytes; its 0 looked like the peer shutting down, so the connection was closed and the
+queued request dropped, and a synchronous HttpReceiveHttpRequest waited forever (httpapi:i386 hung at
+test_v1_entity_body about half the time, on every engine). A full buffer is never handed to recv() now:
+while the application still holds the buffered request (available, or waiting for its response), further
+data stays in the socket and the response wakes the request thread to read it; otherwise the request is
+incomplete and the buffer doubles, up to MAX_REQUEST_BYTES (256 MiB), and a larger request (or a FIONREAD
+growth past it) closes the connection, so a client streaming data the application does not consume can no
+longer grow the buffer without bound or wrap its unsigned size. Upstream Wine has the same code. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/http.sys/http.c
++++ b/dlls/http.sys/http.c
+@@ -56,6 +56,7 @@
+     char *buffer;
+     unsigned int len, size;
+     bool shutdown;
++    bool held; /* data left in the socket while the buffer was full */
+ 
+     /* If there is a request fully received and waiting to be read, the
+      * "available" parameter will be TRUE. Either there is no queue matching
+@@ -605,6 +606,9 @@
+     shutdown_connection(conn);
+ }
+ 
++/* The largest request (headers and entity body) a connection buffers. */
++#define MAX_REQUEST_BYTES (256u << 20)
++
+ static void receive_data(struct connection *conn)
+ {
+     int len, ret;
+@@ -620,6 +624,36 @@
+         return;
+     }
+ 
++    /* A full buffer would make recv() ask for 0 bytes, and its 0 would look
++     * like the peer shutting down. While the application still holds the
++     * buffered request, leave further data in the socket (its FD_READ stays
++     * pending and wakes us once the response re-arms the event); otherwise
++     * the request is incomplete: make room, up to MAX_REQUEST_BYTES. */
++    if (conn->len == conn->size)
++    {
++        char *buffer;
++
++        if (conn->available || conn->req_id != HTTP_NULL_ID)
++        {
++            conn->held = true;
++            return;
++        }
++        if (conn->size > MAX_REQUEST_BYTES / 2)
++        {
++            ERR("Request larger than %u bytes; shutting down connection.\n", MAX_REQUEST_BYTES);
++            close_connection(conn);
++            return;
++        }
++        if (!(buffer = realloc(conn->buffer, conn->size * 2)))
++        {
++            ERR("Failed to allocate %u bytes of memory.\n", conn->size * 2);
++            close_connection(conn);
++            return;
++        }
++        conn->buffer = buffer;
++        conn->size *= 2;
++    }
++
+     /* We might be waiting for an IRP, but always call recv() anyway, since we
+      * might have been woken up by the socket closing. */
+     if ((len = recv(conn->socket, conn->buffer + conn->len, conn->size - conn->len, 0)) <= 0)
+@@ -646,6 +680,12 @@
+     {
+         ULONG available;
+         ioctlsocket(conn->socket, FIONREAD, &available);
++        if (available > MAX_REQUEST_BYTES - conn->len)
++        {
++            ERR("Request larger than %u bytes; shutting down connection.\n", MAX_REQUEST_BYTES);
++            close_connection(conn);
++            return;
++        }
+         if (available)
+         {
+             TRACE("%lu more bytes of data available, trying with larger buffer.\n", available);
+@@ -1019,6 +1059,13 @@
+                 conn->queue = NULL;
+                 conn->req_id = HTTP_NULL_ID;
+                 WSAEventSelect(conn->socket, request_event, FD_READ | FD_CLOSE);
++                /* receive_data() may have left data in the socket while the
++                 * buffer was full: look again. */
++                if (conn->held)
++                {
++                    conn->held = false;
++                    SetEvent(request_event);
++                }
+ 
+                 /* We might have another request already in the buffer. */
+                 if (parse_request(conn) < 0)

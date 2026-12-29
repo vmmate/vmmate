@@ -1,0 +1,155 @@
+From: vmmate
+Subject: ntdll: NtReadFileScatter / NtWriteFileGather through vmmate-nt's vectored transfer (VMMATE_NT_OFF=io_vec)
+
+Routing glue only: with an explicit offset both calls hand the transfer to vmmate-nt's vmm_io_scatter /
+vmm_io_gather (crates/vmmate-nt/src/io/vec.rs), which move up to 64 page-sized segments per preadv /
+pwritev instead of one pread / pwrite per page (about 1-2 us of system call per 4 KiB) and continue a
+short transfer where it stopped. They return VMM_IO_VEC_NOT_TAKEN with VMMATE_NT_OFF=io_vec (the File
+family's kill switch; on by default), and Wine's per-page loop below runs unchanged;
+the file-pointer path is always Wine's. Errors map as before: errno_to_status, EFAULT on a write is
+STATUS_INVALID_USER_BUFFER, a write that moves nothing STATUS_DISK_FULL.
+
+Reads go through virtual_locked_preadv, virtual_locked_pread over several buffers (the x86 emulator is told
+first, and an EFAULT on a write-watched or guarded buffer is retried under the virtual mutex with the
+watches updated per buffer); vmm_io_preadv returns its count or -errno.
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -36,6 +36,7 @@
+ #include <sys/socket.h>
+ #include <sys/stat.h>
+ #include <sys/mman.h>
++#include <sys/uio.h>  /* VMMate: preadv */
+ #include <sys/ioctl.h>
+ #ifdef HAVE_SYS_SYSINFO_H
+ # include <sys/sysinfo.h>
+@@ -6143,6 +6144,40 @@
+ 
+ 
+ /***********************************************************************
++ *           virtual_locked_preadv
++ *
++ * VMMate OPT-PLAT-SYS: virtual_locked_pread over several buffers in one system call
++ * (NtReadFileScatter's pages).
++ */
++ssize_t virtual_locked_preadv( int fd, const struct iovec *iov, int count, off_t offset )
++{
++    sigset_t sigset;
++    BOOL has_write_watch = FALSE;
++    int i, err = EFAULT;
++    ssize_t ret, left;
++
++    for (i = 0; i < count; i++) vmm_before_kernel_write( iov[i].iov_base, iov[i].iov_len );  /* VMMate emu-12b */
++    ret = preadv( fd, iov, count, offset );
++    if (ret != -1 || use_kernel_writewatch || errno != EFAULT) return ret;
++
++    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
++    for (i = 0; i < count; i++)
++        if (check_write_access( iov[i].iov_base, iov[i].iov_len, &has_write_watch )) break;
++    if (i == count)
++    {
++        ret = preadv( fd, iov, count, offset );
++        err = errno;
++        if (has_write_watch)
++            for (i = 0, left = max( 0, ret ); i < count; left -= iov[i++].iov_len)
++                update_write_watches( iov[i].iov_base, iov[i].iov_len, max( 0, min( left, (ssize_t)iov[i].iov_len )));
++    }
++    server_leave_uninterrupted_section( &virtual_mutex, &sigset );
++    errno = err;
++    return ret;
++}
++
++
++/***********************************************************************
+  *           virtual_locked_recvmsg
+  */
+ ssize_t virtual_locked_recvmsg( int fd, struct msghdr *hdr, int flags )
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -43,6 +43,7 @@
+ #endif
+ #include <poll.h>
+ #include <sys/stat.h>
++#include <sys/uio.h>  /* VMMate: struct iovec (vmm_io_preadv) */
+ #ifdef HAVE_SYS_STATVFS_H
+ # include <sys/statvfs.h>
+ #endif
+@@ -7381,6 +7382,14 @@
+ }
+ 
+ 
++/* VMMate OPT-PLAT-SYS: vmmate-nt io/vec.rs's read call (write watches, the x86 emulator) */
++static ssize_t vmm_io_preadv( int32_t fd, const struct iovec *iov, int32_t count, int64_t off )
++{
++    ssize_t r = virtual_locked_preadv( fd, iov, count, off );
++
++    return r == -1 ? -errno : r;
++}
++
+ /******************************************************************************
+  *              NtReadFileScatter   (NTDLL.@)
+  */
+@@ -7389,7 +7398,7 @@
+                                    ULONG length, LARGE_INTEGER *offset, ULONG *key )
+ {
+     int result, unix_handle, needs_close;
+-    unsigned int options, status;
++    unsigned int options, status, err;
+     UINT pos = 0, total = 0;
+     client_ptr_t iosb_ptr = iosb_client_ptr(io);
+     enum server_fd_type type;
+@@ -7412,7 +7421,15 @@
+         goto error;
+     }
+ 
+-    while (length)
++    /* VMMate OPT-PLAT-SYS: up to 64 pages per preadv (crates/vmmate-nt io/vec.rs,
++     * VMMATE_NT_OFF=io_vec restores the loop below) */
++    if (offset && offset->QuadPart != FILE_USE_FILE_POINTER_POSITION &&
++        (err = vmm_io_scatter( unix_handle, (const uint64_t *)segments, length, offset->QuadPart, page_size,
++                               vmm_io_preadv, &total )) != VMM_IO_VEC_NOT_TAKEN)
++    {
++        if (err) status = errno_to_status( err );
++    }
++    else while (length)
+     {
+         if (offset && offset->QuadPart != FILE_USE_FILE_POINTER_POSITION)
+             /* VMMate emu-12b: the locked reads tell the x86 emulator first (vmm_before_kernel_write) */
+@@ -7697,7 +7714,7 @@
+                                    ULONG length, LARGE_INTEGER *offset, ULONG *key )
+ {
+     int result, unix_handle, needs_close;
+-    unsigned int options, status;
++    unsigned int options, status, err;
+     UINT pos = 0, total = 0;
+     enum server_fd_type type;
+ 
+@@ -7718,8 +7735,17 @@
+         goto done;
+     }
+ 
+-    while (length)
++    /* VMMate OPT-PLAT-SYS: up to 64 pages per pwritev (crates/vmmate-nt io/vec.rs) */
++    if (offset && offset->QuadPart != FILE_USE_FILE_POINTER_POSITION &&
++        (err = vmm_io_gather( unix_handle, (const uint64_t *)segments, length, offset->QuadPart, page_size,
++                              &total )) != VMM_IO_VEC_NOT_TAKEN)
+     {
++        if (err == EFAULT) status = STATUS_INVALID_USER_BUFFER;
++        else if (err == VMM_IO_VEC_SHORT_WRITE) status = STATUS_DISK_FULL;
++        else if (err) status = errno_to_status( err );
++    }
++    else while (length)
++    {
+         if (offset && offset->QuadPart != FILE_USE_FILE_POINTER_POSITION)
+             result = pwrite( unix_handle, (char *)segments->Buffer + pos,
+                              page_size - pos, offset->QuadPart + total );
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -377,6 +377,8 @@
+ extern void vmm_data_release( uint64_t user );  /* VMMate k9g */
+ extern ssize_t virtual_locked_read( int fd, void *addr, size_t size );
+ extern ssize_t virtual_locked_pread( int fd, void *addr, size_t size, off_t offset );
++struct iovec;
++extern ssize_t virtual_locked_preadv( int fd, const struct iovec *iov, int count, off_t offset );  /* VMMate */
+ extern ssize_t virtual_locked_recvmsg( int fd, struct msghdr *hdr, int flags );
+ extern BOOL virtual_is_valid_code_address( const void *addr, SIZE_T size );
+ extern void *virtual_setup_exception( void *stack_ptr, size_t size, EXCEPTION_RECORD *rec );

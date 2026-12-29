@@ -1,0 +1,79 @@
+vmmate engine patch 0124 (k3-next3 lane patch 0001 "msync-map-diag" before the merge): msync names the address space when a shm page cannot be
+mapped (diagnostic only, on failure; follow-up to 0069).
+On ref1, 4 of 7 kernel32:console runs during a heavy rebuild failed `mach_vm_map(one page, VM_FLAGS_ANYWHERE)` with
+KERN_NO_SPACE ("209 regions, 477672 MB mapped, largest 393216 MB"). Those totals are the server's normal layout, not a
+fill-up: Darwin's arm64 guard below 0x7000000000 (385 GB, tag 31), the shared-region submap (~52 GB), two 12 GB
+reservations near the top and ~2 GB of real mappings; a normal server has ~27 GB of free holes (largest 19 GB at
+0x7000000000). msync_map_failed now also prints every region of 1 GB or more, the VM tags holding 1 GB or more and
+the free holes (total, largest and where, and the top of the map), so the next real failure says whether space was
+there. Engine probe msyncmap's injected-failure case (VMMATE_MSYNC_FAIL_MAP=7) checks the lines appear.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/server/msync.c
++++ b/server/msync.c
+@@ -698,7 +698,11 @@
+     mach_vm_address_t addr = 0, largest = 0;
+     mach_vm_size_t size = 0, total = 0;
+     natural_t depth = 0;
+-    unsigned int regions = 0, shared = 0;
++    unsigned int regions = 0, shared = 0, tag;
++    mach_vm_size_t by_tag[256] = {0};  /* vmmate: patch 0124 ("msync-map-diag"), bytes per VM user tag */
++    unsigned int n_tag[256] = {0};
++    mach_vm_address_t end = 0, hole_at = 0;  /* and the free holes between the regions */
++    mach_vm_size_t hole = 0, holes = 0;
+ 
+     if (told++) return;
+     for (;;)
+@@ -708,16 +712,49 @@
+ 
+         if (mach_vm_region_recurse( mach_task_self(), &addr, &size, &depth,
+                                     (vm_region_recurse_info_t)&info, &count ) != KERN_SUCCESS) break;
+-        if (info.is_submap) { depth++; continue; }
++        if (info.is_submap)
++        {
++            /* the submap's own range is taken: no hole inside it counts */
++            if (addr > end)
++            {
++                holes += addr - end;
++                if (addr - end > hole) { hole = addr - end; hole_at = end; }
++            }
++            if (addr + size > end) end = addr + size;
++            depth++;
++            continue;
++        }
++        if (addr > end)
++        {
++            holes += addr - end;
++            if (addr - end > hole) { hole = addr - end; hole_at = end; }
++        }
++        if (addr + size > end) end = addr + size;
+         regions++;
+         total += size;
++        /* vmmate: patch 0124 ("msync-map-diag"), name every region of 1 GB or more (the Darwin arm64 Guard
++         * at 0xfc0000000-0x7000000000 is always one), so a failure under load names what filled the space */
++        if (size >= (1ull << 30))
++            fprintf( stderr, "msync: region %llx-%llx %llu MB tag %u prot %x/%x share %u depth %u\n",
++                     (unsigned long long)addr, (unsigned long long)(addr + size), (unsigned long long)(size >> 20),
++                     info.user_tag, (unsigned)info.protection, (unsigned)info.max_protection,
++                     (unsigned)info.share_mode, depth );
++        by_tag[info.user_tag & 0xff] += size;
++        n_tag[info.user_tag & 0xff]++;
+         if (info.inheritance == VM_INHERIT_SHARE) shared++;
+         if (size > largest) largest = size;
+         addr += size;
+     }
++    /* and the tags holding 1 GB or more in all (many smaller regions can fill the space too) */
++    for (tag = 0; tag < 256; tag++)
++        if (by_tag[tag] >= (1ull << 30))
++            fprintf( stderr, "msync: tag %u: %u regions, %llu MB\n", tag, n_tag[tag],
++                     (unsigned long long)(by_tag[tag] >> 20) );
+     fprintf( stderr, "msync: error: mapping shm page %d (of %d) failed with %d: %s; %u regions (%u shared), "
+-             "%llu MB mapped, largest %llu MB\n", entry, shm_addrs_size, kr, mach_error_string( kr ), regions,
+-             shared, (unsigned long long)(total >> 20), (unsigned long long)(largest >> 20) );
++             "%llu MB mapped, largest %llu MB; free holes below the top %llu MB, largest %llu MB at %llx, top %llx\n", entry,
++             shm_addrs_size, kr, mach_error_string( kr ), regions, shared, (unsigned long long)(total >> 20),
++             (unsigned long long)(largest >> 20), (unsigned long long)(holes >> 20), (unsigned long long)(hole >> 20),
++             (unsigned long long)hole_at, (unsigned long long)end );
+ }
+ 
+ static void *get_shm( unsigned int idx )

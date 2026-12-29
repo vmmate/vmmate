@@ -1,0 +1,110 @@
+vmmate engine patch 0132 (wow-apc32 lane patch 0002 before the merge): an x64 debugger of an ARM64EC (x64) process gets the breakpoint of
+DbgBreakPoint / DbgUserBreakPoint at the export's x64 address. Their ARM64EC code raises it with a brk, so the debug
+event carried the brk's ARM64EC address, which no x64 debugger knows: x64 code gets the export thunk from
+GetProcAddress (kernel32:debugger x86_64, "ExceptionAddress != DbgBreakPoint" for the remote break-in breakpoint).
+dlls/ntdll/unix/loader.c resolves both exports and their ARM64EC code at ntdll load (as redirect_ntdll_functions does
+for the dispatchers); dlls/ntdll/unix/thread.c send_debug_event reports that address, first and second chance alike.
+Only the debugger's copy changes: the process's own handlers get the record as before (engine patch 0111 steps over
+the brk by its ARM64EC address). The same view engine patch 0109 gives RtlUserThreadStart. The thread context still
+shows the ARM64EC Rip (brk + 4), not ExceptionAddress + 1 as on x64. The loader's initial breakpoint is
+process_breakpoint, not DbgBreakPoint, and keeps its address (debugger.c expects it to differ from DbgBreakPoint).
+dlls/ntdll/signal_arm64ec.c process_breakpoint_handler (that initial breakpoint) stepped over the brk in the ARM64
+context's Pc slot (0x108), which in the x64 CONTEXT an ARM64EC handler gets is inside FltSave: a debugger that passed
+the initial breakpoint on (DBG_EXCEPTION_NOT_HANDLED) saw it raised again. It now uses Rip (0xf8).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -2252,9 +2252,40 @@
+         else max = pos - 1;
+     }
+     return rva;
++}
++
++
++/* vmmate: patch 0132 (x64 breakpoint view): DbgBreakPoint and DbgUserBreakPoint as x64 code knows
++ * them (their export thunks, what GetProcAddress gives it) and the ARM64EC code holding their brk */
++static ULONG_PTR arm64ec_break_x64[2], arm64ec_break_ec[2];
++
++static void init_arm64ec_breakpoints( HMODULE module, const IMAGE_ARM64EC_METADATA *metadata )
++{
++    static const char * const names[2] = { "DbgBreakPoint", "DbgUserBreakPoint" };
++    const IMAGE_EXPORT_DIRECTORY *exports = get_module_data_dir( module, IMAGE_DIRECTORY_ENTRY_EXPORT, NULL );
++    ULONG_PTR x64;
++    int i;
++
++    if (!exports) return;
++    for (i = 0; i < 2; i++)
++    {
++        if (!(x64 = find_named_export( module, exports, names[i] ))) continue;
++        arm64ec_break_ec[i] = (ULONG_PTR)get_rva( module, redirect_arm64ec_rva( module, x64 - (ULONG_PTR)module, metadata ));
++        if (arm64ec_break_ec[i] != x64) arm64ec_break_x64[i] = x64;
++    }
+ }
+ 
++/* the x64 address of a breakpoint raised by the brk in DbgBreakPoint/DbgUserBreakPoint's ARM64EC
++ * code (a remote break-in, a direct call), or NULL */
++void *arm64ec_breakpoint_x64_view( const void *addr )
++{
++    int i;
+ 
++    for (i = 0; i < 2; i++)
++        if (arm64ec_break_x64[i] && (ULONG_PTR)addr == arm64ec_break_ec[i]) return (void *)arm64ec_break_x64[i];
++    return NULL;
++}
++
+ /***********************************************************************
+  *           redirect_ntdll_functions
+  *
+@@ -2278,6 +2309,7 @@
+     REDIRECT( LdrInitializeThunk );
+     REDIRECT( RtlUserThreadStart );
+ #undef REDIRECT
++    init_arm64ec_breakpoints( module, metadata );
+ }
+ 
+ 
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -1644,6 +1644,14 @@
+         req->flags   = rec->ExceptionFlags;
+         req->record  = wine_server_client_ptr( rec->ExceptionRecord );
+         req->address = wine_server_client_ptr( rec->ExceptionAddress );
++        /* vmmate: patch 0132: an x64 debugger of an ARM64EC process sees the breakpoint of
++         * DbgBreakPoint at the DbgBreakPoint it knows (the export's x64 address), first and second
++         * chance alike; the process's own handlers get the record as is */
++        if (rec->ExceptionCode == EXCEPTION_BREAKPOINT && is_arm64ec())
++        {
++            void *x64 = arm64ec_breakpoint_x64_view( rec->ExceptionAddress );
++            if (x64) req->address = wine_server_client_ptr( x64 );
++        }
+         req->len     = i * sizeof(params[0]);
+         wine_server_add_data( req, params, req->len );
+         if (!(ret = wine_server_call( req ))) handle = reply->handle;
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -260,6 +260,7 @@
+ extern NTSTATUS load_main_exe( UNICODE_STRING *nt_name, USHORT load_machine, void **module );
+ extern NTSTATUS load_start_exe( UNICODE_STRING *nt_name, void **module );
+ extern ULONG_PTR redirect_arm64ec_rva( void *module, ULONG_PTR rva, const IMAGE_ARM64EC_METADATA *metadata );
++extern void *arm64ec_breakpoint_x64_view( const void *addr );  /* vmmate: patch 0132 */
+ extern void start_server( BOOL debug );
+ extern int vmm_detached_stderr_fd(void);  /* VMMate patch 0086 */
+ 
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -2250,9 +2250,12 @@
+                    "brk #0xf000\n\t"
+                    "ret\n"
+                    "process_breakpoint_handler:\n\t"
+-                   "ldr x4, [x2, #0x108]\n\t" /* context->Pc */
++                   /* vmmate: patch 0132: an ARM64EC handler gets an x64 CONTEXT, whose Rip is at
++                    * 0xf8 (0x108, ARM64's Pc, is in FltSave): step over the brk there, or a
++                    * breakpoint the debugger passed on ran the brk again */
++                   "ldr x4, [x2, #0xf8]\n\t"  /* context->Rip */
+                    "add x4, x4, #4\n\t"
+-                   "str x4, [x2, #0x108]\n\t"
++                   "str x4, [x2, #0xf8]\n\t"
+                    "mov w0, #0\n\t"           /* ExceptionContinueExecution */
+                    "ret" )
+ 

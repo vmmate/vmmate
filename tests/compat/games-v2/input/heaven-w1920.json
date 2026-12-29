@@ -1,0 +1,26 @@
+{
+ "title": "heaven-w1920",
+ "note": "opt-pm1080: no input, full screenshots of the flythrough at fixed segment times (GV1_PLAY_SHOTS) for image quality",
+ "steps": [
+  {
+   "at": 0,
+   "phase": "play"
+  },
+  {
+   "at": 20,
+   "save": "s20"
+  },
+  {
+   "at": 60,
+   "save": "s60"
+  },
+  {
+   "at": 100,
+   "save": "s100"
+  },
+  {
+   "at": 140,
+   "save": "s140"
+  }
+ ]
+}

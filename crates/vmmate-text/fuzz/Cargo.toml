@@ -1,0 +1,38 @@
+# cargo-fuzz targets for vmmate-text (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). Font tables are hostile input (any app can
+# select any font file) and the text DLLs are panic=abort: a panic, OOM or hang here is a crash in
+# the user's app. LGPL like the crate (it never links an own GPL crate).
+#   cd crates/vmmate-text/fuzz && cargo +nightly fuzz run ot_shape -- -rss_limit_mb=2048 -timeout=10
+# Seeds: ./seeds.sh (GSUB/GPOS/GDEF/cmap of system fonts); fuzz/farm.sh runs it.
+[package]
+name = "vmmate-text-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "LGPL-2.1-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-text = { path = ".." }
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "ot_shape"
+path = "fuzz_targets/ot_shape.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "usp"
+path = "fuzz_targets/usp.rs"
+test = false
+doc = false
+bench = false

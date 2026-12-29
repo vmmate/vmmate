@@ -1,0 +1,10 @@
+# win-oracle probe record (scripts/win-oracle-run.ps1)
+# probe caps8probe | source docs/specs/probes/ff/caps8probe.c | sha256 da48f64d296cfa22094f4491b85d06e4cbb3d95ac7a224b730eef6ad297ec237 | commit 0a07dffaab9d8485355241056166162425881b08
+# answered-by WARP: Direct3D device answers; this hosted runner has no GPU, so the device is Microsoft's software driver WARP (Basic Render Driver, d3d10warp.dll), not a GPU driver
+# runner arm64 | arch x86_64 | windows Microsoft Windows 11 Enterprise build 26200.9725 (25H2) | display adapter Microsoft Hyper-V Video
+# System32\d3d9.dll 10.0.26100.9549 (WinBuild.160101.0800) | System32\ddraw.dll 10.0.26100.1 (WinBuild.160101.0800) | System32\d3d10warp.dll 10.0.26100.9711 (WinBuild.160101.0800)
+# complete NO: INCOMPLETE RECORD (the last line is not '# caps8probe done'; exit 1)
+# end header
+# caps8probe; sizeof D3DCAPS8=212
+caps8probe no-d3d8
+exit 1 0.1

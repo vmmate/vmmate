@@ -1,0 +1,50 @@
+name: Report how a program runs
+description: It works, or works with a problem, on your Mac. This helps other people.
+labels: [compatibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please don't post passwords, license keys or private files. This page is public.
+
+        By sending this form, you give any recipe or test result in it under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), so anyone may use it. Please don't paste code fixes: we don't take outside code.
+  - type: input
+    id: app
+    attributes:
+      label: Windows program and version
+      placeholder: Notepad++ 8.7
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and memory
+      placeholder: MacBook Pro M4, 16 GB
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: macOS and VMMate versions
+      placeholder: macOS 27.2, VMMate 1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: How does it run?
+      options: ["Works", "Works with a problem", "Fails"]
+    validations:
+      required: true
+  - type: textarea
+    id: task
+    attributes:
+      label: What did you do in it?
+      description: One real task, such as "opened a PDF and printed it to a file". For a game, how far you got.
+    validations:
+      required: true
+  - type: textarea
+    id: recipe
+    attributes:
+      label: Recipe (optional)
+      description: Steps or settings that made it work, so other people can repeat them.

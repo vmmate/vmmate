@@ -1,0 +1,46 @@
+From: vmmate lane A (arm64 Wine phase 7)
+Subject: ntdll, msvcrt: word-at-a-time strlen on aarch64 and ARM64EC
+
+ntdll's and msvcrt's (also ucrtbase's) strlen were byte loops. x86-64 code under the emulator
+calls the ARM64EC halves of these ARM64X DLLs, so every strlen of an x64 app ran it (lane B
+measured 3.5 ns per call vs 2.3 for x86-64 code). Once the pointer is 8-byte aligned, test 8 bytes
+at a time for a zero byte ((v - 0x01..01) & ~v & 0x80..80); an aligned 8-byte read never crosses
+a page, so it cannot fault where the byte loop would not. i386 and x86_64 builds are unchanged.
+x64 test program on the native engine (strings at every alignment 0-15, lengths 0-200, ending at
+a no-access page, high-bit bytes): correct for all three DLLs; 40-byte strlen 12-16 ns vs 30 ns
+before (busy machine, best runs).
+
+--- a/dlls/msvcrt/string.c
++++ b/dlls/msvcrt/string.c
+@@ -1565,6 +1565,14 @@
+ size_t __cdecl strlen(const char *str)
+ {
+     const char *s = str;
++#if defined(__aarch64__) || defined(__arm64ec__)
++    /* VMMate: 8 bytes at a time once aligned, as ntdll's strlen (an aligned read never crosses
++     * a page) */
++    const unsigned __int64 *w;
++    while ((ULONG_PTR)s & 7) { if (!*s) return s - str; s++; }
++    for (w = (const unsigned __int64 *)s; !((*w - 0x0101010101010101ull) & ~*w & 0x8080808080808080ull); w++) ;
++    s = (const char *)w;
++#endif
+     while (*s) s++;
+     return s - str;
+ }
+--- a/dlls/ntdll/string.c
++++ b/dlls/ntdll/string.c
+@@ -423,6 +423,14 @@
+ size_t __cdecl strlen( const char *str )
+ {
+     const char *s = str;
++#if defined(__aarch64__) || defined(__arm64ec__)
++    /* VMMate: 8 bytes at a time once aligned (an aligned 8-byte read never crosses a page);
++     * the byte loop was 3.5 ns per call against 2.3 ns for x86-64 code under the emulator */
++    const unsigned __int64 *w;
++    while ((ULONG_PTR)s & 7) { if (!*s) return s - str; s++; }
++    for (w = (const unsigned __int64 *)s; !((*w - 0x0101010101010101ull) & ~*w & 0x8080808080808080ull); w++) ;
++    s = (const char *)w;
++#endif
+     while (*s) s++;
+     return s - str;
+ }

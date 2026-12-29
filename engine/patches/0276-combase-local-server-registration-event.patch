@@ -1,0 +1,115 @@
+vmmate patch 0276 (OPT-LAUNCH, ledger R24, MISMATCH-OS M13; lane number, the lead renumbers at merge;
+docs/designs/opt-launch-com-regevent.md; applies on top of 0208): glue only. An out-of-process COM activation that
+starts its server waits for the server's class registration instead of asking RpcSs every 10 ms; the logic is Rust,
+crates/vmmate-cosec src/comreg.rs, in vmmate_cosec.dll (the module patch 0267 already loads; the controller installs
+it into every environment).
+
+rpc_get_local_class_object hands the activation to vmmate_comreg_activate with two callbacks into combase: the
+RpcSs ask (rpcss_get_class_object, the object kept in the glue's context) and the server start (service, then
+LocalServer32, then surrogate, as before). The crate owns the rest: the class's manual-reset event in the global
+namespace, created once RpcSs did not have the class and before the start, reset before each ask; the wait on the
+server process and the event (CoWaitForMultipleHandles); a timed ask every 100 ms as the safety net; the 30 s bound
+in ticks; MAXTRIES, which event wakes do not count against (a process that keeps setting the event cannot end the
+wait early); and 0208's rule that a server process exiting within its first second ends the wait (E_NOINTERFACE).
+rpc_register_local_server calls vmmate_comreg_registered after RpcSs took a registration, which sets the class's
+event if an activator made one, whatever the server's own switch says.
+
+Switch: VMMATE_COM_REGEVENT, default on (read by the crate); VMMATE_COM_REGEVENT=0 in the activator's environment,
+or no vmmate_cosec.dll (VMMATE_COSEC=0 in the controller), runs 0208's 10 ms poll below unchanged. Same objects,
+same results; only when the client asks changes. vmmate_cosec.dll is loaded by name (LoadLibraryEx, system32), never
+linked, as 0267 does.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/combase/rpc.c
++++ b/dlls/combase/rpc.c
+@@ -630,8 +630,49 @@
+     CloseHandle(pi.hThread);
+ 
+     return S_OK;
++}
++
++/* vmmate OPT-LAUNCH (engine patch 0276; crates/vmmate-cosec src/comreg.rs, docs/designs/opt-launch-com-regevent.md):
++ * glue only. The activation's wait for its server's class registration, and the registration's wake, are
++ * vmmate_cosec.dll's (Rust); without the module, or with VMMATE_COM_REGEVENT=0, the poll below runs. */
++struct comreg_ctx
++{
++    REFCLSID clsid;
++    PMInterfacePointer objref;
++};
++
++static int (CDECL *vmm_comreg_activate)(void *, const GUID *, HRESULT (CDECL *)(void *),
++                                        HRESULT (CDECL *)(void *, HANDLE *), HRESULT *);
++static void (CDECL *vmm_comreg_registered)(const GUID *);
++static INIT_ONCE vmm_comreg_once = INIT_ONCE_STATIC_INIT;
++
++static BOOL WINAPI vmm_comreg_init(INIT_ONCE *once, void *param, void **context)
++{
++    HMODULE module = LoadLibraryExW(L"vmmate_cosec.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
++
++    if (!module) return TRUE;
++    vmm_comreg_activate = (void *)GetProcAddress(module, "vmmate_comreg_activate");
++    vmm_comreg_registered = (void *)GetProcAddress(module, "vmmate_comreg_registered");
++    return TRUE;
+ }
+ 
++static HRESULT CDECL comreg_ask(void *ctx)
++{
++    struct comreg_ctx *c = ctx;
++    return rpcss_get_class_object(c->clsid, &c->objref);
++}
++
++static HRESULT CDECL comreg_start(void *ctx, HANDLE *server)
++{
++    struct comreg_ctx *c = ctx;
++    HRESULT hr;
++
++    if ((hr = create_local_service(c->clsid)) && (hr = create_server(c->clsid, server)) &&
++        (hr = create_surrogate_server(c->clsid, server)))
++        return hr;
++    return S_OK;
++}
++
+ HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
+ {
+     PMInterfacePointer objref = NULL;
+@@ -652,6 +693,19 @@
+     static const int MAXTRIES = 30 * 1000 / 10; /* 30 seconds */
+ 
+     TRACE("clsid %s, riid %s\n", debugstr_guid(rclsid), debugstr_guid(riid));
++
++    InitOnceExecuteOnce(&vmm_comreg_once, vmm_comreg_init, NULL, NULL);
++    if (vmm_comreg_activate)
++    {
++        struct comreg_ctx ctx = { rclsid, NULL };
++
++        if (vmm_comreg_activate(&ctx, rclsid, comreg_ask, comreg_start, &hr))
++        {
++            if (FAILED(hr) || !ctx.objref) return FAILED(hr) ? hr : E_NOINTERFACE;
++            objref = ctx.objref;
++            goto got_objref;
++        }
++    }
+ 
+     while (tries++ < MAXTRIES)
+     {
+@@ -692,6 +746,7 @@
+     if (!objref || tries >= MAXTRIES)
+         return E_NOINTERFACE;
+ 
++got_objref:
+     if (SUCCEEDED(hr = CreateStreamOnHGlobal(0, TRUE, &stream)))
+         hr = IStream_Write(stream, objref->abData, objref->ulCntData, &length);
+ 
+@@ -742,6 +797,12 @@
+ 
+     free(obj);
+ 
++    if (SUCCEEDED(hr))  /* vmmate OPT-LAUNCH (0276): wake the activators waiting on this class */
++    {
++        InitOnceExecuteOnce(&vmm_comreg_once, vmm_comreg_init, NULL, NULL);
++        if (vmm_comreg_registered) vmm_comreg_registered(clsid);
++    }
++
+     return hr;
+ }
+ 

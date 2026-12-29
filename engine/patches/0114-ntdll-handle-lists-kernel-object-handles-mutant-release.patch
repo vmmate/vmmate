@@ -1,0 +1,118 @@
+vmmate engine patch 0114 (K3): NT semantics of system handle lists, kernel object handles and mutant release.
+- NtQuerySystemInformation(SystemExtendedHandleInformation) lists this process's local handles (K3's unnamed sync
+  objects, crates/vmmate-nt sync/ffi.rs vmm_local_handle_list) after the server's, with the needed length counting
+  them. SystemHandleInformation does not: its 16-bit HandleValue would truncate a local value (0x20000004 and up)
+  onto another handle of the process (review finding). An inheritable local handle now keeps its
+  protect-from-close flag locally as well (Rust side), so NtClose refuses it and the lists report it.
+- wine_server_call promotes a K3 local handle a PE caller put into get_kernel_object_ptr / set_kernel_object_ptr
+  itself (ntoskrnl's kernel_object_from_handle, where wine_server_obj_handle's promotion never ran):
+  IoCreateSynchronizationEvent's unnamed event reached the server as an unknown handle and x64 test drivers crashed
+  winedevice (ntoskrnl:ntoskrnl x86_64 on the drivers lane's engine: 142 failing checks with VMMATE_NT on, 0 off).
+- msync's NtReleaseMutant previous count is 1 - recursion, as on Windows and Wine's server and ntsync paths (it
+  returned the recursion count): ntdll:sync 428, 433.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/system.c
++++ b/dlls/ntdll/unix/system.c
+@@ -3461,6 +3461,39 @@
+     if (*len > size) ret = STATUS_INFO_LENGTH_MISMATCH;
+     free( buffer );
+     return ret;
++}
++
++/* vmmate: patch 0114 ("handles"), this process's local handles (K3's unnamed sync objects, crates/vmmate-nt
++ * sync/ffi.rs) are not in the server's list; append them to a SystemExtendedHandleInformation answer
++ * (SystemHandleInformation's 16-bit values would truncate them onto other handles of the process).
++ * `count` entries are there; returns the new count, or ~0u when the buffer of `max` entries cannot
++ * hold them (then *total says how many there are) */
++static ULONG vmm_append_local_handles( SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX *entries, ULONG count, ULONG max,
++                                       ULONG *total )
++{
++    ULONG n, i, room = max > count ? max - count : 0;
++    uint32_t *list;
++    ULONG pid = HandleToULong( NtCurrentTeb()->ClientId.UniqueProcess );
++
++    n = vmm_local_handle_list( NULL, 0 );
++    *total = count + n;
++    if (!n) return count;
++    if (n > room) return ~0u;
++    if (!(list = malloc( n * 4 * sizeof(*list) ))) return count;
++    n = min( vmm_local_handle_list( list, n ), n );
++    for (i = 0; i < n; i++)
++    {
++        SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX *e = entries + count + i;
++        memset( e, 0, sizeof(*e) );
++        e->UniqueProcessId  = pid;
++        e->HandleValue      = list[4 * i];
++        e->GrantedAccess    = list[4 * i + 1];
++        e->HandleAttributes = list[4 * i + 2];
++        e->ObjectTypeIndex  = list[4 * i + 3];
++    }
++    free( list );
++    *total = count + n;
++    return count + n;
+ }
+ 
+ /******************************************************************************
+@@ -3982,6 +4015,7 @@
+             if (!(ret = wine_server_call( req )))
+             {
+                 SYSTEM_HANDLE_INFORMATION_EX *shi = info;
++                ULONG vmm_total, vmm_count;
+                 shi->NumberOfHandles = wine_server_reply_size( req ) / sizeof(*handle_info);
+                 len = FIELD_OFFSET( SYSTEM_HANDLE_INFORMATION_EX, Handles[shi->NumberOfHandles] );
+                 for (i = 0; i < shi->NumberOfHandles; i++)
+@@ -3994,10 +4028,22 @@
+                     shi->Handles[i].ObjectTypeIndex  = handle_info[i].type;
+                     /* FIXME: Fill out Object */
+                 }
++                /* vmmate: patch 0114 ("handles"), plus this process's local handles */
++                vmm_count = vmm_append_local_handles( shi->Handles, shi->NumberOfHandles, num_handles, &vmm_total );
++                if (vmm_count == ~0u)
++                {
++                    len = FIELD_OFFSET( SYSTEM_HANDLE_INFORMATION_EX, Handles[vmm_total] );
++                    ret = STATUS_INFO_LENGTH_MISMATCH;
++                }
++                else
++                {
++                    shi->NumberOfHandles = vmm_count;
++                    len = FIELD_OFFSET( SYSTEM_HANDLE_INFORMATION_EX, Handles[shi->NumberOfHandles] );
++                }
+             }
+             else if (ret == STATUS_BUFFER_TOO_SMALL)
+             {
+-                len = FIELD_OFFSET( SYSTEM_HANDLE_INFORMATION_EX, Handles[reply->count] );
++                len = FIELD_OFFSET( SYSTEM_HANDLE_INFORMATION_EX, Handles[reply->count + vmm_local_handle_list( NULL, 0 )] );
+                 ret = STATUS_INFO_LENGTH_MISMATCH;
+             }
+         }
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -2070,6 +2070,15 @@
+         if (vmm_batch_on() && vmm_batch_defer( req )) return req->u.reply.reply_header.error;  /* predicted */
+         if (userfast_verify == 1 && userfast_state > 0 && vmm_predict_verify( req, &ret )) return ret;
+     }
++    /* vmmate: patch 0114 ("handles"), a PE caller (ntoskrnl's kernel_object_from_handle, ObReferenceObjectByHandle)
++     * fills a request's handle itself, where wine_server_obj_handle's promotion of a K3 local object
++     * never ran: IoCreateSynchronizationEvent's unnamed event reached the server as an unknown handle */
++    if (code == REQ_get_kernel_object_ptr)
++        req->u.req.get_kernel_object_ptr_request.handle =
++            vmm_obj_handle( wine_server_ptr_handle( req->u.req.get_kernel_object_ptr_request.handle ) );
++    else if (code == REQ_set_kernel_object_ptr)
++        req->u.req.set_kernel_object_ptr_request.handle =
++            vmm_obj_handle( wine_server_ptr_handle( req->u.req.set_kernel_object_ptr_request.handle ) );
+     if (regfast_state >= 0 && regfast_call( req_ptr, &ret )) return ret;
+     if (vmmsrv_state >= 0 && vmmsrv_serve( req, &ret )) return ret;  /* VMMate: patch 0046 */
+     if (userfast_state >= 0 && userfast_call( req, &ret )) return ret;  /* VMMate: patch 0049 */
+--- a/dlls/ntdll/unix/msync.c
++++ b/dlls/ntdll/unix/msync.c
+@@ -777,7 +777,8 @@
+     if (mutex->tid != GetCurrentThreadId())
+         return STATUS_MUTANT_NOT_OWNED;
+ 
+-    if (prev_count) *prev_count = mutex->count;
++    /* vmmate: patch 0114 ("handles"), the previous count is 1 - recursion (NtReleaseMutant, as the server path) */
++    if (prev_count) *prev_count = 1 - mutex->count;
+ 
+     if (!--mutex->count)
+     {

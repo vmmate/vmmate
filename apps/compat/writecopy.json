@@ -1,0 +1,9 @@
+{
+  "_doc": "Programs that run with WINE_SIMULATE_WRITECOPY=1 (vmmate controller, crates/vmmate/src/runtime.rs apply_writecopy; CodeWeavers' LGPL change, hack 22996, in the engine's ntdll): VirtualProtect then reports a written write-copy image page as PAGE_READWRITE, as Windows does, instead of PAGE_WRITECOPY. Per app, until a broader A/B shows it is safe for every program. On by default; VMMATE_WRITECOPY_COMPAT=0 (exactly 0) turns the whole list off. Games a listed program starts inherit the variable. exe is the program's file name, matched without case; the variable reaches the processes it starts (Wine passes WINE_ variables on). Add an entry with what broke and the run that showed it.",
+  "version": 1,
+  "apps": [
+    {"exe": "Battle.net-Setup.exe", "why": "Battle.net installer: starts the client, whose built-in browser checks that memory protection works as it does on Windows"},
+    {"exe": "Battle.net Launcher.exe", "why": "Battle.net client launcher (same browser check)"},
+    {"exe": "Battle.net.exe", "why": "Battle.net client and its CEF renderer processes (same browser check)"}
+  ]
+}

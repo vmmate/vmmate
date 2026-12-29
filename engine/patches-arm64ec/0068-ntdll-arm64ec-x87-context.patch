@@ -1,0 +1,69 @@
+vmmate engine patch (docs/designs/x86-x87-context.md): x64 exception handlers in
+ARM64EC processes see the emulator's x87 environment and what they write there flows back on continue, as on x86_64.
+- The emulator DLL's optional exports VmmateX87ContextLoad and VmmateX87ContextCapture (vmmate xtajit64) are looked
+  up at process init, as 0046's VmmateXStateFeatures. Without them nothing changes but the cookie clear below.
+- The fill needs no Wine change: xtajit64's ResetToConsistentState (called by prepare_exception_arm64ec after
+  context_arm_to_x64) writes CW, SW, abridged tag, FOP, FIP and FDP into FltSave+0..24 and a per-thread cookie at
+  CONTEXT 0x2d0 (FXSAVE bytes 464..471, software-available, aliasing no ARM64EC register).
+- NtContinue/NtContinueEx hand the x64 context to VmmateX87ContextLoad before syscall_NtContinue(Ex); the emulator
+  loads it only for a cookie it issued to that thread for that context address (copies and stack garbage load
+  nothing).
+- capture_context clears the cookie: RtlUnwindEx captures into the exception handler's own context (__except,
+  C++ catch, longjmp), which must keep the thread's x87 state rather than RtlCaptureContext's CW 0x27f. Then
+  VmmateX87ContextCapture writes the thread's x87 environment over the hard-coded 0x27f/0 (no cookie), as x86_64's
+  RtlCaptureContext (fxsave) does: RtlRaiseException dispatches that context to the handlers directly.
+Glue only; Rust successor in backlog.txt (the ARM64EC context conversion in Rust).
+Applies after patches-arm64ec/0046.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -54,6 +54,9 @@
+ static NTSTATUS (WINAPI *pProcessInit)(void);
+ static void     (WINAPI *pProcessTerm)(HANDLE,BOOL,NTSTATUS);
+ static void     (WINAPI *pResetToConsistentState)(EXCEPTION_RECORD*,CONTEXT*,ARM64_NT_CONTEXT*);
++/* vmmate: patch (x87-context): the emulator's optional VmmateX87ContextLoad/Capture exports */
++static void     (WINAPI *pVmmateX87ContextLoad)(const CONTEXT*);
++static void     (WINAPI *pVmmateX87ContextCapture)(CONTEXT*);
+ static NTSTATUS (WINAPI *pThreadInit)(void);
+ static void     (WINAPI *pThreadTerm)(HANDLE,LONG);
+ static void     (WINAPI *pUpdateProcessorInformation)(SYSTEM_CPU_INFORMATION*);
+@@ -480,6 +483,11 @@
+         ULONG64 (WINAPI *pVmmateXStateFeatures)(void) =
+             arm64ec_redirect_ptr( module, RtlFindExportedRoutineByName( module, "VmmateXStateFeatures" ), metadata );
+         if (pVmmateXStateFeatures) arm64ec_xstate_features = pVmmateXStateFeatures();
++        /* vmmate: patch (x87-context) */
++        pVmmateX87ContextLoad =
++            arm64ec_redirect_ptr( module, RtlFindExportedRoutineByName( module, "VmmateX87ContextLoad" ), metadata );
++        pVmmateX87ContextCapture =
++            arm64ec_redirect_ptr( module, RtlFindExportedRoutineByName( module, "VmmateX87ContextCapture" ), metadata );
+     }
+     if (!status)
+     {
+@@ -922,6 +930,7 @@
+ 
+     context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context );
+     ymm_from_context( context, NtCurrentTeb() );  /* vmmate: patch (xstate-ymm) */
++    if (pVmmateX87ContextLoad) pVmmateX87ContextLoad( context );  /* vmmate: patch (x87-context) */
+     return syscall_NtContinue( &arm_ctx, alertable );
+ }
+ 
+@@ -931,6 +940,7 @@
+ 
+     context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context );
+     ymm_from_context( context, NtCurrentTeb() );  /* vmmate: patch (xstate-ymm) */
++    if (pVmmateX87ContextLoad) pVmmateX87ContextLoad( context );  /* vmmate: patch (x87-context) */
+     return syscall_NtContinueEx( &arm_ctx, args );
+ }
+ 
+@@ -1867,6 +1877,10 @@
+     context->FltSave.ControlWord = 0x27f;
+     context->FltSave.StatusWord = 0;
+     context->FltSave.MxCsr = context->MxCsr;
++    /* vmmate: patch (x87-context): no x87 environment of the emulator's (its cookie, CONTEXT 0x2d0):
++     * RtlUnwindEx captures into an exception handler's own context */
++    *(ULONG64 *)((char *)context + 0x2d0) = 0;
++    if (pVmmateX87ContextCapture) pVmmateX87ContextCapture( context );
+ 
+     /* unwind one level to get register values from caller function */
+     unwind_context = *context;

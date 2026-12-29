@@ -1,0 +1,138 @@
+From: vmmate Rust VM lane (docs/designs/rust-vm.md, increment a)
+Subject: ntdll: the Rust virtual memory manager's address-space map answers NtQueryVirtualMemory
+
+First piece of the Rust replacement of this file (crates/vmmate-ntmem vm.rs, vmspace.rs,
+vmquery.rs; direction 2026-10-16: own the module in Rust instead of patching it).
+
+- The map (a two-level sorted array of views, no allocator, signal-safe) mirrors every view:
+  register_view / unregister_view and the three places that change a registered view's flags.
+- fill_basic_memory_info (NtQueryVirtualMemory(MemoryBasicInformation), own process) is answered
+  from the map and the page table (vmm_vm_query); SEC_RESERVE views (committed state in the
+  wineserver) fall back to Wine's code per call.
+- VMMATE_RUST_VM (read once in virtual_init): 0 = Wine's code alone (the hooks are skipped);
+  verify = both run, Wine's answer is returned, differences go to stderr with a per-process
+  summary at exit; unset = the Rust answer.
+- Any inconsistency (overlapping insert, unknown view, out of memory) disables the map for the
+  rest of the process with one stderr line; Wine answers from then on.
+
+Verify, Wine's x86_64 + i386 ntdll:virtual, kernel32:virtual, ntdll:info, kernel32:heap on the
+WoW64 entitled dev engine (16 KiB pages) and on vmm7 (Rosetta): 15,619 + 19,731 queries compared,
+0 differences, 4 SEC_RESERVE fallbacks; test results unchanged.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -95,6 +95,10 @@
+ /* VMMate: the page protection table and shared image layouts live in Rust
+  * (crates/vmmate-ntmem, the NT memory layer that replaces this file piece by piece). */
+ #include "vmmate_ntmem.h"
++/* VMMate (patch 0055, docs/designs/rust-vm.md): the Rust virtual memory manager. Its
++ * address-space map mirrors the views below and answers NtQueryVirtualMemory; VMMATE_RUST_VM=0
++ * keeps Wine's code alone, =verify runs both and reports differences. */
++static int vmm_vm_mode;
+ #endif
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(virtual);
+@@ -1743,6 +1747,9 @@
+     if (mmap_is_in_reserved_area( view->base, view->size ))
+         free_ranges_remove_view( view );
+     wine_rb_remove( &views_tree, &view->entry );
++#ifdef _WIN64
++    if (vmm_vm_mode) vmm_vm_view_remove( (size_t)view->base );
++#endif
+ }
+ 
+ 
+@@ -1771,6 +1778,9 @@
+     wine_rb_put( &views_tree, view->base, &view->entry );
+     if (mmap_is_in_reserved_area( view->base, view->size ))
+         free_ranges_insert_view( view );
++#ifdef _WIN64
++    if (vmm_vm_mode) vmm_vm_view_insert( (size_t)view->base, view->size, view->protect );
++#endif
+ }
+ 
+ 
+@@ -1998,6 +2008,9 @@
+     void *base = ROUND_ADDR( (char *)arm64ec_view->base + start, page_mask );
+ 
+     view->protect |= VPROT_ARM64EC;
++#ifdef _WIN64
++    if (vmm_vm_mode) vmm_vm_view_set_prot( (size_t)view->base, view->protect );
++#endif
+     set_vprot( arm64ec_view, base, size, VPROT_READ | VPROT_WRITE | VPROT_COMMITTED );
+ }
+ 
+@@ -2223,6 +2236,9 @@
+         TRACE( "found view %p, size %p, protect %#x.\n", view->base, (void *)view->size, view->protect );
+ 
+         view->protect = vprot | VPROT_PLACEHOLDER;
++#ifdef _WIN64
++        if (vmm_vm_mode) vmm_vm_view_set_prot( (size_t)view->base, view->protect );
++#endif
+         set_vprot( view, base, size, vprot );
+         if (vprot & VPROT_WRITEWATCH)
+         {
+@@ -2524,6 +2540,9 @@
+     }
+ 
+     view->protect = VPROT_PLACEHOLDER | VPROT_FREE_PLACEHOLDER;
++#ifdef _WIN64
++    if (vmm_vm_mode) vmm_vm_view_set_prot( (size_t)view->base, view->protect );
++#endif
+     set_page_vprot( view->base, view->size, 0 );
+     anon_mmap_fixed( view->base, ROUND_SIZE( 0, view->size, host_page_mask ), PROT_NONE, 0 );
+     return STATUS_SUCCESS;
+@@ -3763,6 +3782,10 @@
+     pthread_mutexattr_settype( &attr, PTHREAD_MUTEX_RECURSIVE );
+     pthread_mutex_init( &virtual_mutex, &attr );
+     pthread_mutexattr_destroy( &attr );
++#ifdef _WIN64
++    vmm_vm_mode = vmm_vm_init();
++    if (vmm_vm_mode == VMM_VM_VERIFY) atexit( vmm_vm_report );
++#endif
+ 
+ #ifdef __aarch64__
+     host_page_size = sysconf( _SC_PAGESIZE );
+@@ -5838,6 +5861,26 @@
+     /* Find the view containing the address */
+ 
+     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
++#ifdef _WIN64
++    if (vmm_vm_mode == VMM_VM_ON)
++    {
++        struct vmm_mbi m;
++        unsigned int st = vmm_vm_query( (size_t)base, (size_t)working_set_limit, &m );
++        if (st != VMM_VM_FALLBACK)
++        {
++            server_leave_uninterrupted_section( &virtual_mutex, &sigset );
++            if (st) return st;
++            info->BaseAddress       = (void *)(ULONG_PTR)m.base;
++            info->AllocationBase    = (void *)(ULONG_PTR)m.alloc_base;
++            info->AllocationProtect = m.alloc_prot;
++            info->RegionSize        = m.region_size;
++            info->State             = m.state;
++            info->Protect           = m.protect;
++            info->Type              = m.type;
++            return STATUS_SUCCESS;
++        }
++    }
++#endif
+     view = get_memory_region_size( base, &alloc_base, &alloc_end, &fake_reserved );
+ 
+     /* Fill the info structure */
+@@ -5876,7 +5919,15 @@
+         if (view->protect & SEC_IMAGE) info->Type = MEM_IMAGE;
+         else if (view->protect & (SEC_FILE | SEC_RESERVE | SEC_COMMIT)) info->Type = MEM_MAPPED;
+         else info->Type = MEM_PRIVATE;
++    }
++#ifdef _WIN64
++    if (vmm_vm_mode == VMM_VM_VERIFY)
++    {
++        struct vmm_mbi w = { (ULONG_PTR)info->BaseAddress, (ULONG_PTR)info->AllocationBase, info->RegionSize,
++                             info->AllocationProtect, info->State, info->Protect, info->Type };
++        vmm_vm_query_verify( (size_t)base, (size_t)working_set_limit, 0, &w );
+     }
++#endif
+     server_leave_uninterrupted_section( &virtual_mutex, &sigset );
+ 
+     return STATUS_SUCCESS;

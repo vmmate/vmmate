@@ -1,0 +1,25 @@
+vmmate patch patches-arm64ec/0070 (OPT-LAUNCH, ledger R23; lane number, the lead renumbers at merge;
+docs/designs/opt-launch-pipe-census.md; applies on top of patches-arm64ec/0051):
+glue only. Every request on Wine's pipe transport also names its request code to the boundary counters, so
+one launch with VMMATE_BOUNDARY_STATS=1 prints the pipe requests by family: "boundary-req:" lines (top 24
+codes by wait, cumulative) 5 s after the process started (at=launch, written even when the run ends with
+wineserver -k) and at exit (at=exit); scripts/boundary-stats.py names the codes from the engine's
+server_protocol.h (--protocol). The code is read before send_request, since the reply overwrites the request
+header. Off (the switch unset), begin returns 0 and nothing else runs, as before. Signal safe: two relaxed
+atomic adds in vmmate-nt's vmm_nt_srv_pipe_end_req (server_select sends from the suspend handler).
+LGPL-2.1-or-later, like the file it changes. Rust destination: vmmate-server's client transport.
+
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -311,9 +311,10 @@
+     struct __server_request_info * const req = req_ptr;
+     unsigned int ret;
+     uint64_t vmm_t0 = vmm_nt_srv_pipe_begin();  /* VMMate SC1: boundary counters srv_pipe (0: off) */
++    unsigned int vmm_code = req->u.req.request_header.req & 0xfff;  /* vmmate OPT-LAUNCH: the reply overwrites it */
+ 
+     if (!(ret = send_request( req ))) ret = wait_reply( req );
+-    if (vmm_t0) vmm_nt_srv_pipe_end( vmm_t0 );
++    if (vmm_t0) vmm_nt_srv_pipe_end_req( vmm_t0, vmm_code );
+     return ret;
+ }
+ 

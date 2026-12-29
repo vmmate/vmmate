@@ -1,0 +1,42 @@
+From: vmmate lane A (arm64 Wine phase 5)
+Subject: ntdll: no shared relocated pages for the ARM64EC view of an ARM64X image
+
+Patch 0044 shares relocated image pages between processes, keyed by the file and the load
+address. An ARM64X image mapped for an x86-64 (ARM64EC) process gets its ARM64EC view first
+(update_arm64x_mapping applies the DVRT: headers, import and export data differ), so pages cached
+from the native view are wrong for it. The visible result: imports and unwind lookups in EC
+processes went wrong, so exceptions raised in x86-64 code (C++ throws, libgcc unwinding,
+OutputDebugString) failed with EXCEPTION_INVALID_DISPOSITION or spun in call_seh_handlers
+(Luanti, SuperTux, CDDA, vkQuake, Endless Sky on wine-arm64x-dev). Relocate such a view
+privately. tests/engine/arm64ec_x64_seh.cpp (docs/designs/arm64-wine.md section 10).
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -3159,6 +3159,7 @@
+     SIZE_T align_mask = max( image_info->alignment - 1, page_mask );
+     INT_PTR delta;
+     int layout_fd = -1;
++    BOOL arm64x_ec_view = FALSE;  /* VMMate: patches-arm64ec/0009 */
+ 
+     TRACE_(module)( "mapping PE file %s at %p-%p\n", debugstr_us(nt_name), ptr, ptr + total_size );
+ 
+@@ -3319,6 +3320,7 @@
+             update_arm64x_mapping( view, nt, dir, sec );
+             /* reload changed machine from NT header */
+             image_info->machine = nt->FileHeader.Machine;
++            arm64x_ec_view = TRUE;
+         }
+         if (image_info->machine == IMAGE_FILE_MACHINE_AMD64)
+             update_arm64ec_ranges( view, nt, dir, &image_info->entry_point );
+@@ -3353,6 +3355,11 @@
+             uint32_t nruns = 0;
+             int reloc_fd = -1;
+ 
++            /* VMMate (arm64-wine.md section 10): an ARM64X image mapped for an x86-64 process has
++             * its ARM64EC view (the DVRT rewrote headers, import and export data), which the shared
++             * relocated pages (patch 0044, keyed by file and address) do not tell apart from the
++             * native view: relocate it privately */
++            if (arm64x_ec_view) reloc_dir = NULL;
+             if (reloc_dir)
+                 nforbid = reloc_forbidden( sec, nt->FileHeader.NumberOfSections,
+                                            max( (SIZE_T)(header_end - ptr), ROUND_SIZE( 0, header_map_size, align_mask )),

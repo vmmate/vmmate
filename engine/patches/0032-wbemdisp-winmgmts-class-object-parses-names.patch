@@ -1,0 +1,16 @@
+--- a/dlls/wbemdisp/main.c
++++ b/dlls/wbemdisp/main.c
+@@ -271,7 +271,13 @@
+     if (IsEqualGUID( rclsid, &CLSID_SWbemLocator ))
+         cf = &swbem_locator_cf.IClassFactory_iface;
+     else if (IsEqualGUID( rclsid, &CLSID_WinMGMTS ))
++    {
++        /* VMMate: as on Windows, the WinMGMTS class object itself parses "winmgmts:" names:
++         * ole32's moniker parser asks for IParseDisplayName first (GetObject("winmgmts:..."),
++         * MkParseDisplayName); failing it logged "class not registered" before the fallback. */
++        if (IsEqualGUID( iid, &IID_IParseDisplayName )) return WinMGMTS_create( obj );
+         cf = &winmgmts_cf.IClassFactory_iface;
++    }
+     else if (IsEqualGUID( rclsid, &CLSID_SWbemNamedValueSet ))
+         cf = &swbem_namedvalueset_cf.IClassFactory_iface;
+     else

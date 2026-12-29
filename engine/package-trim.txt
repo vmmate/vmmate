@@ -1,0 +1,29 @@
+# Engine modules scripts/package.sh leaves out of vmmate.app (VMM_PKG_TRIM; an empty value keeps
+# everything). Glob patterns matched against file names in lib/wine/aarch64-windows and
+# lib/wine/i386-windows. Census and reasoning: docs/designs/packaging.md "Size".
+# Only modules no target can reach: scripts/pe-census.py found none of these in the static or
+# delay-load import closure of the 30 compat target apps and VMMate's own Windows
+# programs, and none is started by Wine itself or by VMMate's controller. Modules apps load by
+# name at run time (msvcr*/msvcp*, d3dx9_*, d3dcompiler_*, COM servers) stay even when the static
+# census does not reach them.
+
+# 16-bit Windows: the arm64 WoW64 engine runs no 16-bit code (no vm86/LDT path on arm64).
+*.dll16
+*.drv16
+*.exe16
+*.mod16
+
+# Wine's debugger: started by AeDebug on an unhandled exception; VMMate reports the crash
+# itself (gap report), and a debugger waiting on a hidden console only delays the app's exit.
+winedbg.exe
+
+# Wine's desktop accessories and configuration UI: never started by the controller or by apps.
+winemine.exe
+wordpad.exe
+write.exe
+winhlp32.exe
+clock.exe
+oleview.exe
+view.exe
+progman.exe
+winecfg.exe

@@ -1,0 +1,27 @@
+vmmate engine patch 0158 (board-crashes lane patch 0002 before the merge; 2026-10-20): dmloader: the
+default General MIDI collection falls back to macOS's gs_instruments.dls.
+
+Windows ships C:\windows\system32\drivers\gm.dls (DirectMusic's GUID_DefaultGMCollection); Wine has no gm.dls and
+falls back to a host sound font, but only at Linux paths (/usr/share/sounds/sf2/default-GM.sf2,
+/usr/share/soundfonts/default.sf2). On macOS neither exists, so the loader had no default collection: GetObject of
+GUID_DefaultGMCollection failed with DMUS_E_LOADER_NOFILENAME and every DirectMusic program that plays MIDI through
+the default collection got no instruments. macOS has its own General MIDI DLS (the one AVMIDIPlayer and the DLS
+synth use) at /System/Library/Components/CoreAudio.component/Contents/Resources/gs_instruments.dls, a DLS file in
+the format Wine's dmusic collection parser reads. It is read in place through \??\unix (like the engine's font
+paths under /System); nothing is copied into an environment and nothing is redistributed. Board: dmloader:loader
+crashed on both arches (the test used the NULL collection after GetObject failed). LGPL-2.1-or-later, like the
+file it changes.
+
+--- a/dlls/dmloader/loader.c
++++ b/dlls/dmloader/loader.c
+@@ -24,6 +24,10 @@
+ {
+     L"/usr/share/sounds/sf2/default-GM.sf2",
+     L"/usr/share/soundfonts/default.sf2",
++    /* vmmate: macOS's own General MIDI collection (a DLS file, like Windows' gm.dls), part of
++     * every macOS install; read in place, never copied into an environment. This is PE code, so
++     * no __APPLE__: on other hosts the path just does not exist. */
++    L"/System/Library/Components/CoreAudio.component/Contents/Resources/gs_instruments.dls",
+ };
+ 
+ static HRESULT get_system_default_gm_path(WCHAR *path, UINT max_len)

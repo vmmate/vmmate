@@ -1,0 +1,37 @@
+app-v2 lane patch 0002 (merged as engine patch 0196 at integ-1029c): kernelbase creates
+HKCU\Control Panel\International\User Profile with Languages (REG_MULTI_SZ, the user locale) when it is
+missing, as Windows 10+ has it. wxWidgets 3.2 apps read it at start (Money Manager Ex showed "Can't open
+registry key 'HKCU\Control Panel\International\User Profile'" in an error box before its main window).
+Once per prefix (existing prefixes included: checked at every process start, one registry open).
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/kernelbase/locale.c
++++ b/dlls/kernelbase/locale.c
+@@ -1970,6 +1970,27 @@
+      * This simulates the action of the Windows control panel. */
+ 
+     user_locale_name = locale_strings + user_locale->sname + 1;
++
++    /* vmmate (engine patch): Windows 10+ keeps the preferred languages in
++     * HKCU\Control Panel\International\User Profile (Languages, REG_MULTI_SZ); wxWidgets 3.2
++     * apps (Money Manager Ex) read it at start and show an error box without it. Created once,
++     * with the user locale, when missing (existing prefixes included). */
++    if (RegOpenKeyExW( intl_key, L"User Profile", 0, KEY_READ, &hkey ))
++    {
++        if (!RegCreateKeyExW( intl_key, L"User Profile", 0, NULL, REG_OPTION_NON_VOLATILE,
++                              KEY_ALL_ACCESS, NULL, &hkey, NULL ))
++        {
++            WCHAR langs[LOCALE_NAME_MAX_LENGTH + 2];
++
++            count = lstrlenW( user_locale_name );
++            memcpy( langs, user_locale_name, count * sizeof(WCHAR) );
++            langs[count] = langs[count + 1] = 0;
++            RegSetValueExW( hkey, L"Languages", 0, REG_MULTI_SZ, (BYTE *)langs, (count + 2) * sizeof(WCHAR) );
++            RegCloseKey( hkey );
++        }
++    }
++    else RegCloseKey( hkey );
++
+     count = sizeof(bufferW);
+     if (!RegQueryValueExW( intl_key, L"LocaleName", NULL, NULL, (BYTE *)bufferW, &count ))
+     {

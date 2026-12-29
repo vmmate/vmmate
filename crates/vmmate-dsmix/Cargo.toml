@@ -1,0 +1,30 @@
+[package]
+name = "vmmate-dsmix"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "vmmate's DirectSound mixing kernel: secondary buffers (8/16/24/32-bit PCM, 32/64-bit float, any rate, up to 8 channels) resampled (polyphase windowed sinc), channel-mapped and volume-scaled into the device's float mix, in one leaf call without locks, allocation or system calls. Shared by vmmate-dsound (every face) and vmmate-xtajit, which binds the i386 face's `vmmate_dsound_mix` export to this code built natively (NEON)"
+publish = false
+
+# Written for vmmate from the WAVEFORMATEX/DirectSound documentation; no Wine code. Shared crate
+# (LGPL-2.1-or-later; dual-licensed 2026-10-31 to 2026-12-23): linked statically by vmmate-dsound
+# (LGPL) and by vmmate-xtajit (own, GPL-3.0-or-later: the i386 face's kernel run natively).
+
+[lib]
+name = "vmmate_dsmix"
+crate-type = ["rlib"]
+
+[lints]
+workspace = true
+
+# the job tests' guest arena: mmap with PROT_NONE guard regions (a stray access faults the test);
+# on Windows targets (the faces' tests under Wine) VirtualAlloc with PAGE_NOACCESS does the same
+[target.'cfg(unix)'.dev-dependencies]
+libc = "=0.2.177"
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "own-shared"
+other-ancestry = "src/faudio.rs ports FAudio's scalar kernels (FAudio_internal_simd.c, zlib; its notice kept in the file, marked as altered source)"
+evidence = "Kernel differs from Wine: 16-tap Blackman-Harris sinc x 256 phases computed at run time (lib.rs:7,31-32,825) vs Wine's fir.h 64x128 Remez table; no channel_map tables (the gain matrix is the caller's). fx.rs (commit ff88c140f, 'as Wine 11.18's filter_samples') uses a lookahead window, unlike Wine's get_samples+ProcessInPlace (mixer.c:561-580); dsound-fx.md cites Wine mixer.c:401-420 and buffer.c:303-305 for the input_tail_valid reset semantics in fx.rs. Linked by vmmate-dsound (engine) and vmmate-xtajit (own)."

@@ -1,0 +1,103 @@
+{
+ "title": "vkquake",
+ "note": "vkQuake + LibreQuake: Escape opens the main menu over the demo loop, Enter (Single Player), Enter (New Game) starts the start map; arrows move/turn, left click fires, space jumps, Escape menu mid-game.",
+ "validated": false,
+ "steps": [
+  {
+   "at": 0,
+   "phase": "idle"
+  },
+  {
+   "at": 2,
+   "key": "escape",
+   "phase": "menu"
+  },
+  {
+   "at": 4,
+   "key": "enter"
+  },
+  {
+   "at": 6,
+   "key": "enter"
+  },
+  {
+   "at": 10,
+   "phase": "play"
+  },
+  {
+   "at": 12,
+   "key": "up",
+   "hold_ms": 1500,
+   "probe": true
+  },
+  {
+   "at": 15,
+   "key": "left",
+   "hold_ms": 600
+  },
+  {
+   "at": 17,
+   "click": [
+    640,
+    360
+   ]
+  },
+  {
+   "at": 18,
+   "key": "space"
+  },
+  {
+   "at": 20,
+   "key": "up",
+   "hold_ms": 2000
+  },
+  {
+   "at": 23,
+   "key": "right",
+   "hold_ms": 900,
+   "probe": true
+  },
+  {
+   "at": 27,
+   "key": "up",
+   "hold_ms": 2500
+  },
+  {
+   "at": 31,
+   "key": "escape",
+   "phase": "menu"
+  },
+  {
+   "at": 35,
+   "key": "escape",
+   "phase": "play"
+  },
+  {
+   "at": 37,
+   "key": "up",
+   "hold_ms": 2000
+  },
+  {
+   "at": 41,
+   "click": [
+    640,
+    360
+   ]
+  },
+  {
+   "at": 43,
+   "key": "up",
+   "hold_ms": 3000
+  },
+  {
+   "at": 48,
+   "key": "left",
+   "hold_ms": 800
+  },
+  {
+   "at": 50,
+   "key": "up",
+   "hold_ms": 3000
+  }
+ ]
+}

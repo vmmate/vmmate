@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "vmmate": {
+      "command": "/Applications/vmmate.app/Contents/MacOS/vmmate",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

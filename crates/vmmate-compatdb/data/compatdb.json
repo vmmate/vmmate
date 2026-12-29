@@ -1,0 +1,8414 @@
+{
+ "anti_cheat_titles": [
+  {
+   "anti_cheat": [
+    "Fredaikis Anti-Cheat"
+   ],
+   "name": "12Tails",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Vanguard"
+   ],
+   "name": "2XKO",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "3on3 FreeStyle",
+   "status": "broken",
+   "steam": "624910"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "3on3 FreeStyle: Rebound",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "7 Days to Die",
+   "status": "linux_only",
+   "steam": "251570"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "9Dragons",
+   "status": "broken",
+   "steam": "390100"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "A Twisted Path to Renown",
+   "status": "broken",
+   "steam": "2304660"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "A.V.A Global",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "A.V.A. Alliance of Valiant Arms",
+   "status": "broken",
+   "steam": "102700"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Absolver",
+   "status": "broken",
+   "steam": "473690"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "ACE Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "AEW Fight Forever",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "AIKA Online Global",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "SARD"
+   ],
+   "name": "AION Classic",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "ALARA Prime",
+   "status": "broken",
+   "steam": "971700"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye",
+    "Easy Anti-Cheat"
+   ],
+   "name": "Albion Online",
+   "status": "linux_only",
+   "steam": "761890"
+  },
+  {
+   "anti_cheat": [
+    "Mail.ru Anti-Cheat"
+   ],
+   "name": "Allods Online",
+   "status": "broken",
+   "steam": "459160"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Alvo VR",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Anarchy Legends Online",
+   "status": "broken",
+   "steam": "1587100"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Anarchy: Wolf's Law",
+   "status": "broken",
+   "steam": "1133060"
+  },
+  {
+   "anti_cheat": [
+    "Crackproof",
+    "WFSDrv"
+   ],
+   "name": "ANOTHER EDEN",
+   "status": "broken",
+   "steam": "1252600"
+  },
+  {
+   "anti_cheat": [
+    "SARD"
+   ],
+   "name": "APB Reloaded",
+   "status": "broken",
+   "steam": "113400"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat",
+    "Hyperion"
+   ],
+   "name": "Apex Legends",
+   "status": "denied",
+   "steam": "1172470"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Apex Legends (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "AhnLab HackShield"
+   ],
+   "name": "Arcane Saga Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "ArcheAge",
+   "status": "broken",
+   "steam": "304030"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "ArcheAge Chronicles",
+   "status": "broken",
+   "steam": "3218230"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Archeage: Unchained",
+   "status": "broken",
+   "steam": "1147660"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Archon 24",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Archon OG",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "AhnLab HackShield"
+   ],
+   "name": "Arctic Combat",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Arena Breakout: Infinite",
+   "status": "denied",
+   "steam": "2073620"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Argentum Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Argo",
+   "status": "broken",
+   "steam": "2562000"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "ARK 2",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "ARK: Survival Ascended",
+   "status": "linux_only",
+   "steam": "2399830"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "ARK: Survival Evolved",
+   "status": "linux_only",
+   "steam": "346110"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "ARK: Survival of the Fittest",
+   "status": "linux_only",
+   "steam": "407530"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "ArmA 2",
+   "status": "broken",
+   "steam": "33900"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "ArmA 2: Operation Arrowhead",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "ArmA 3",
+   "status": "linux_only",
+   "steam": "107410"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "ArmA Reforger",
+   "status": "linux_only",
+   "steam": "1874880"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Armored Core VI: Fires of Rubicon",
+   "status": "linux_only",
+   "steam": "1888160"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Ashes of Creation",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat",
+    "MY.GAMES Anti-Cheat"
+   ],
+   "name": "Ashes of Creation Apocalypse",
+   "status": "broken",
+   "steam": "1133430"
+  },
+  {
+   "anti_cheat": [
+    "NEAC Protect",
+    "NetEase Anti-Cheat Expert"
+   ],
+   "name": "Ashfall",
+   "status": "broken",
+   "steam": "2131860"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Astellia",
+   "status": "broken",
+   "steam": "1185560"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Astellia Royal",
+   "status": "broken",
+   "steam": "1524370"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "ASTRA: Knights of Veda",
+   "status": "broken",
+   "steam": "2484250"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Atlantica Europe",
+   "status": "broken",
+   "steam": "1563940"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Atlantica Global",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Atlas",
+   "status": "broken",
+   "steam": "834910"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "ATrix",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Audition 2",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Audition 3 WIA",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Audition Next Level",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Audition Online",
+   "status": "broken",
+   "steam": "349720"
+  },
+  {
+   "anti_cheat": [
+    "Unknown (Custom)"
+   ],
+   "name": "Aura Kingdom",
+   "status": "broken",
+   "steam": "268420"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "AVA: Dog Tag",
+   "status": "broken",
+   "steam": "815940"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Babylon's Fall",
+   "status": "broken",
+   "steam": "889750"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Back 4 Blood",
+   "status": "linux_only",
+   "steam": "924970"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye",
+    "Easy Anti-Cheat"
+   ],
+   "name": "Battalion 1944",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "BATTALION: Legacy",
+   "status": "linux_only",
+   "steam": "489940"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Battle Crush",
+   "status": "broken",
+   "steam": "2287920"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Battle Teams 2",
+   "status": "broken",
+   "steam": "1969870"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "BattleCore Arena",
+   "status": "linux_only",
+   "steam": "689570"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "Battlefield 1",
+   "status": "denied",
+   "steam": "1238840"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "Battlefield 6",
+   "status": "denied",
+   "steam": "2807960"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "Battlefield REDSEC",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "Battlefield V",
+   "status": "denied",
+   "steam": "1238810"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "Battlefield™ 2042",
+   "status": "denied",
+   "steam": "1517290"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Battlefleet Gothic: Armada 2",
+   "status": "broken",
+   "steam": "573100"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Beasts of Bermuda",
+   "status": "broken",
+   "steam": "719890"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Beautiful Light",
+   "status": "broken",
+   "steam": "1313230"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Beyond the Wire",
+   "status": "broken",
+   "steam": "1058650"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Black Clover: Quartet Knights",
+   "status": "broken",
+   "steam": "714080"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye",
+    "nProtect GameGuard"
+   ],
+   "name": "Black Squad",
+   "status": "linux_only",
+   "steam": "550650"
+  },
+  {
+   "anti_cheat": [
+    "Cheat Blocker"
+   ],
+   "name": "Black Stigma",
+   "status": "broken",
+   "steam": "1277530"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Blacklight: Retribution",
+   "status": "broken",
+   "steam": "209870"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye",
+    "nProtect GameGuard"
+   ],
+   "name": "BlackShot Revolution",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye",
+    "nProtect GameGuard"
+   ],
+   "name": "BlackShot: Mercenary Warfare FPS",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "SARD",
+    "VIOLET"
+   ],
+   "name": "Blade & Soul",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Solution"
+   ],
+   "name": "Blade & Soul Heroes",
+   "status": "broken",
+   "steam": "3616890"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Solution"
+   ],
+   "name": "Blade & Soul NEO",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Blankos: Block Party",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Bleeding Edge",
+   "status": "broken",
+   "steam": "1189800"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye",
+    "XIGNCODE3"
+   ],
+   "name": "Bless Online",
+   "status": "broken",
+   "steam": "681660"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Bless Unleashed",
+   "status": "linux_only",
+   "steam": "1254120"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Blindfire",
+   "status": "linux_only",
+   "steam": "2854480"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Block N Load",
+   "status": "broken",
+   "steam": "299360"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Block N Load 2",
+   "status": "broken",
+   "steam": "1551810"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Blockade",
+   "status": "broken",
+   "steam": "2393590"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Bots",
+   "status": "broken",
+   "steam": "1184780"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Boundary",
+   "status": "broken",
+   "steam": "1364020"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Brawlhalla",
+   "status": "linux_only",
+   "steam": "291550"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Breachers",
+   "status": "denied",
+   "steam": "1922010"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Brick-Force",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap",
+    "XIGNCODE3",
+    "nProtect GameGuard"
+   ],
+   "name": "Cabal Online",
+   "status": "broken",
+   "steam": "253490"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "CabbageBall",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Caliber",
+   "status": "linux_only",
+   "steam": "307950"
+  },
+  {
+   "anti_cheat": [
+    "Treyarch Anti-Cheat"
+   ],
+   "name": "Call of Duty: Black Ops",
+   "status": "linux_only",
+   "steam": "42700"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Call of Duty: Black Ops 3 (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "RICOCHET",
+    "Treyarch Anti-Cheat"
+   ],
+   "name": "Call of Duty: Black Ops 6",
+   "status": "broken",
+   "steam": "2933620"
+  },
+  {
+   "anti_cheat": [
+    "Ricochet"
+   ],
+   "name": "Call of Duty: Black Ops 7",
+   "status": "denied",
+   "steam": "3606480"
+  },
+  {
+   "anti_cheat": [
+    "Treyarch Anti-Cheat"
+   ],
+   "name": "Call of Duty: Black Ops II",
+   "status": "linux_only",
+   "steam": "202970"
+  },
+  {
+   "anti_cheat": [
+    "Treyarch Anti-Cheat"
+   ],
+   "name": "Call of Duty: Black Ops IIII",
+   "status": "linux_only"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Call of Duty: Mobile",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "RICOCHET"
+   ],
+   "name": "Call of Duty: Modern Warfare (2019)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "RICOCHET"
+   ],
+   "name": "Call of Duty: Modern Warfare II (2022)",
+   "status": "broken",
+   "steam": "1938090"
+  },
+  {
+   "anti_cheat": [
+    "RICOCHET"
+   ],
+   "name": "Call of Duty: Modern Warfare III (2023)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Call of Duty: Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "RICOCHET"
+   ],
+   "name": "Call of Duty: Vanguard",
+   "status": "broken",
+   "steam": "1985820"
+  },
+  {
+   "anti_cheat": [
+    "RICOCHET"
+   ],
+   "name": "Call of Duty: Warzone",
+   "status": "broken",
+   "steam": "1962663"
+  },
+  {
+   "anti_cheat": [
+    "RICOCHET"
+   ],
+   "name": "Call of Duty: Warzone 2.0",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Treyarch Anti-Cheat"
+   ],
+   "name": "Call of Duty: World at War",
+   "status": "linux_only",
+   "steam": "10090"
+  },
+  {
+   "anti_cheat": [
+    "Treyarch Anti-Cheat"
+   ],
+   "name": "Call of Duty®: Black Ops III",
+   "status": "linux_only",
+   "steam": "311210"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Captain Tsubasa: Rise of New Champions",
+   "status": "broken",
+   "steam": "1163550"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Century: Age of Ashes",
+   "status": "broken",
+   "steam": "918570"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Chimeraland",
+   "status": "broken",
+   "steam": "1913730"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "CityBattle | Virtual Earth (EU)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "CityBattle | Virtual_Earth",
+   "status": "broken",
+   "steam": "876460"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Closers",
+   "status": "broken",
+   "steam": "215830"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Club Audition",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Code of Ashes",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "CODE2040",
+   "status": "broken",
+   "steam": "993870"
+  },
+  {
+   "anti_cheat": [
+    "AhnLab HackShield",
+    "Nexon Game Security"
+   ],
+   "name": "Combat Arms",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye",
+    "nProtect GameGuard"
+   ],
+   "name": "Combat Arms: Reloaded",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "COMEONBABY",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Conan Exiles",
+   "status": "broken",
+   "steam": "440900"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Concord",
+   "status": "denied",
+   "steam": "907630"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Contenders: Arena",
+   "status": "broken",
+   "steam": "2445510"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Continent of the Ninth Golden",
+   "status": "broken",
+   "steam": "2356310"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Continent of the Ninth Seal",
+   "status": "broken",
+   "steam": "212390"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Contractors Showdown",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Counter-Strike (pDxPlay)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Counter-Strike 2 (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Counter-Strike 2 (ESGPLAY)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "EMAC LAB"
+   ],
+   "name": "Counter-Strike 2 (GamersClub)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Nexon Game Security"
+   ],
+   "name": "Counter-Strike Nexon",
+   "status": "broken",
+   "steam": "273110"
+  },
+  {
+   "anti_cheat": [
+    "AhnLab HackShield"
+   ],
+   "name": "Counter-Strike Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Nexon Game Security"
+   ],
+   "name": "Counter-Strike Online 2",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Counter-Strike: Global Offensive (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Counter-Strike: Global Offensive (ESGPLAY)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "EMAC LAB"
+   ],
+   "name": "Counter-Strike: Global Offensive (GamersClub)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Crazy Arcade",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "AhnLab HackShield",
+    "X-Trap"
+   ],
+   "name": "CrimeCraft",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Cronous",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap",
+    "XIGNCODE3"
+   ],
+   "name": "CrossFire",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Crossout",
+   "status": "linux_only",
+   "steam": "386180"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Crowz",
+   "status": "broken",
+   "steam": "1692070"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "CRSED: Cuisine Royale",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "CRSED: F.O.A.D.",
+   "status": "linux_only",
+   "steam": "884660"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "CTRACER ONLINE",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Cyberless: Online",
+   "status": "linux_only"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Dance! Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Dark Blood Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Dark Eden",
+   "status": "broken",
+   "steam": "548290"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Dark Eden Origin",
+   "status": "broken",
+   "steam": "658510"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Darwin Project",
+   "status": "broken",
+   "steam": "544920"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Day of Infamy",
+   "status": "linux_only",
+   "steam": "447820"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "DayZ",
+   "status": "linux_only",
+   "steam": "221100"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Dead By Daylight",
+   "status": "linux_only",
+   "steam": "381210"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "DEAD CIDE CLUB",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye",
+    "Easy Anti-Cheat"
+   ],
+   "name": "Deadside",
+   "status": "broken",
+   "steam": "895400"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Deathgarden: Bloodharvest",
+   "status": "broken",
+   "steam": "555440"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Deceit",
+   "status": "linux_only",
+   "steam": "466240"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Decimated",
+   "status": "broken",
+   "steam": "1354980"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Decksplash",
+   "status": "broken",
+   "steam": "499470"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Dekaron",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Dekaron Online TH",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Delta Force: Hawk Ops",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Destiny 2",
+   "status": "denied",
+   "steam": "1085660"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Diabotical (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Diabotical Rogue",
+   "status": "linux_only",
+   "steam": "2805060"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "DigimonRPG",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "AhnLab HackShield"
+   ],
+   "name": "District 187",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Dizzel",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "DJMAX RESPECT V",
+   "status": "linux_only",
+   "steam": "960170"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Dominance",
+   "status": "broken",
+   "steam": "2175780"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "DotA 2 (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Dragomon Hunter",
+   "status": "broken",
+   "steam": "356330"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "DRAGON BALL FighterZ",
+   "status": "broken",
+   "steam": "678950"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "DRAGON BALL XENOVERSE 2",
+   "status": "broken",
+   "steam": "454650"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "DRAGON BALL: THE BREAKERS",
+   "status": "broken",
+   "steam": "1692200"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Dragon Saga",
+   "status": "broken",
+   "steam": "381990"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Dragon Sky",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Dragona",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Proxima Game Anti Cheat"
+   ],
+   "name": "Dragonheir: Silent Gods",
+   "status": "broken",
+   "steam": "2203070"
+  },
+  {
+   "anti_cheat": [
+    "AhnLab HackShield"
+   ],
+   "name": "Dragonica",
+   "status": "linux_only"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Dreadlands",
+   "status": "broken",
+   "steam": "1054690"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Dreadnought",
+   "status": "broken",
+   "steam": "835860"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Dual Universe",
+   "status": "broken",
+   "steam": "2000270"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "DUCKSIDE",
+   "status": "broken",
+   "steam": "2682580"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Dungeon Done",
+   "status": "broken",
+   "steam": "2939830"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Dungeonborne",
+   "status": "broken",
+   "steam": "2448970"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "DUST II | The Infinite Zero Point",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Dying Light: Bad Blood",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Dysterra",
+   "status": "broken",
+   "steam": "1562450"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "EA SPORTS FC™ 24",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "EA Sports FC™ 24 (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "EA SPORTS FC™ 25",
+   "status": "denied",
+   "steam": "2669320"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "EA Sports FC™ 25 (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "EA SPORTS FC™ 26",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "EA SPORTS™ FIFA 23",
+   "status": "denied",
+   "steam": "1811260"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "EA SPORTS™ Madden NFL 23",
+   "status": "linux_only",
+   "steam": "1760250"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "EA SPORTS™ Madden NFL 24",
+   "status": "denied",
+   "steam": "2140330"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "EA SPORTS™ Madden NFL 25",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "EA SPORTS™ Madden NFL 26",
+   "status": "denied",
+   "steam": "3230400"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "EA SPORTS™ WRC 24",
+   "status": "denied",
+   "steam": "1849250"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Eden Eternal",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Elden Ring",
+   "status": "linux_only",
+   "steam": "1245620"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Element Quest Online : 2D MMORPG",
+   "status": "linux_only"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Elsword",
+   "status": "broken",
+   "steam": "1011810"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Elsword (JPN)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Elyon",
+   "status": "broken",
+   "steam": "1695900"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Empyrion - Galactic Survival",
+   "status": "broken",
+   "steam": "383120"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Enlisted",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye",
+    "Easy Anti-Cheat"
+   ],
+   "name": "Enlisted: Reinforced",
+   "status": "linux_only",
+   "steam": "2051620"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "EOS Ragnarok",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Ernis&Fricky",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Escape from Tarkov: Arena",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Eternal Kingdom Battle Peak",
+   "status": "broken",
+   "steam": "1175210"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Eternal Magic",
+   "status": "broken",
+   "steam": "1153700"
+  },
+  {
+   "anti_cheat": [
+    "UNCHEATER",
+    "XIGNCODE3"
+   ],
+   "name": "Eternal Return",
+   "status": "linux_only",
+   "steam": "528010"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "ETERNALCITY THE ACCELERATION",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Evil Dead: The Game",
+   "status": "linux_only"
+  },
+  {
+   "anti_cheat": [
+    "AnyBrain",
+    "Easy Anti-Cheat"
+   ],
+   "name": "Exoborne",
+   "status": "denied",
+   "steam": "2705130"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Exos Heroes",
+   "status": "broken",
+   "steam": "1687760"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Extreme Soccer",
+   "status": "broken",
+   "steam": "1477730"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "EZ Fighter",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "EZ2ON REBOOT : R",
+   "status": "linux_only",
+   "steam": "1477590"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "F.E.A.R. Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "F1® 24",
+   "status": "denied",
+   "steam": "2488620"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "F1® 25",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Fangs (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Fanta-Tennis",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Far Cry 5",
+   "status": "linux_only",
+   "steam": "552520"
+  },
+  {
+   "anti_cheat": [
+    "NetEase Yidun"
+   ],
+   "name": "Farlight 84",
+   "status": "denied",
+   "steam": "1928420"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Farlight 84 (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Fate Trigger：The Novita",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Fault: Elder Orb",
+   "status": "broken",
+   "steam": "1106750"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Fear the Night",
+   "status": "broken",
+   "steam": "764920"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Fear the Wolves",
+   "status": "broken",
+   "steam": "819500"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "FinalCypher",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Unknown (Custom)"
+   ],
+   "name": "FiveM",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Flea Madness",
+   "status": "broken",
+   "steam": "1025560"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Flippin Misfits",
+   "status": "broken",
+   "steam": "1765520"
+  },
+  {
+   "anti_cheat": [
+    "AhnLab HackShield"
+   ],
+   "name": "Florensia",
+   "status": "broken",
+   "steam": "384030"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Flyff",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "For Honor",
+   "status": "linux_only",
+   "steam": "304390"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Forefront",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Fortnite",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Forts (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Fractured Lands",
+   "status": "broken",
+   "steam": "751240"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Freestyle 2: Street Basketball",
+   "status": "broken",
+   "steam": "339610"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "FreeStyleFootball",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Frozen Flame",
+   "status": "broken",
+   "steam": "715400"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Gemini: Binary Conflict",
+   "status": "linux_only",
+   "steam": "1293660"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Gersang",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Ghost in the Shell: Stand Alone Complex - First Assault Online",
+   "status": "broken",
+   "steam": "369200"
+  },
+  {
+   "anti_cheat": [
+    "PlayStation Overlay"
+   ],
+   "name": "Ghost of Tsushima Director's Cut",
+   "status": "denied",
+   "steam": "2215430"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Ghost Online TH",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Ghosts of Tabor",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Gigantic",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Golf King",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Granado Espada (EUR)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Granado Espada (KOR)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Granado Espada Japan",
+   "status": "broken",
+   "steam": "1219160"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Grand mar",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Grand Theft Auto V",
+   "status": "denied",
+   "steam": "271590"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Grand Theft Auto VI",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap",
+    "nProtect GameGuard"
+   ],
+   "name": "GrandChase",
+   "status": "linux_only",
+   "steam": "985810"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "GRASEN",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Guardian Chronicle",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Guilty Gear: Strive (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "GunBound",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Unknown (Custom)"
+   ],
+   "name": "Gunfire Reborn",
+   "status": "linux_only",
+   "steam": "1217060"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "GUNSTER",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "GunZ 2: The Second Duel",
+   "status": "broken",
+   "steam": "242720"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "GunZ: The Duel",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Arbiter",
+    "Easy Anti-Cheat"
+   ],
+   "name": "Halo Infinite",
+   "status": "linux_only",
+   "steam": "1240440"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Halo: The Master Chief Collection",
+   "status": "linux_only",
+   "steam": "976730"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Harry Potter: Quidditch Champions",
+   "status": "linux_only",
+   "steam": "2878600"
+  },
+  {
+   "anti_cheat": [
+    "MY.GAMES Anti-Cheat"
+   ],
+   "name": "HAWKED",
+   "status": "broken",
+   "steam": "1955960"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Hazard Ops",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Hearthstone (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Heat",
+   "status": "broken",
+   "steam": "656240"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "HeatProject",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Hell Let Loose",
+   "status": "linux_only",
+   "steam": "686810"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap",
+    "XIGNCODE3"
+   ],
+   "name": "Hero Plus",
+   "status": "broken",
+   "steam": "747920"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Hero Siege",
+   "status": "linux_only",
+   "steam": "269210"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Heroes & Generals",
+   "status": "broken",
+   "steam": "227940"
+  },
+  {
+   "anti_cheat": [
+    "EQU8"
+   ],
+   "name": "Hide or Die",
+   "status": "broken",
+   "steam": "731620"
+  },
+  {
+   "anti_cheat": [
+    "Saberclaw"
+   ],
+   "name": "Hired Ops",
+   "status": "linux_only",
+   "steam": "374280"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "HIS (Heroes In the Sky)",
+   "status": "broken",
+   "steam": "342570"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Honkai Impact 3rd",
+   "status": "broken",
+   "steam": "1671200"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Honkai Impact 3rd (CHN)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "miHoYo Protect"
+   ],
+   "name": "Honkai Star Rail",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Hood: Outlaws & Legends",
+   "status": "broken",
+   "steam": "927350"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Hunt: Showdown 1896",
+   "status": "linux_only",
+   "steam": "594650"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Hurtworld",
+   "status": "linux_only",
+   "steam": "393420"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Hyper Scape",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Hyper Universe",
+   "status": "broken",
+   "steam": "591530"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "HyperRelay",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "HypeSquad",
+   "status": "broken",
+   "steam": "1688720"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3",
+    "nProtect GameGuard"
+   ],
+   "name": "Icarus Online",
+   "status": "broken",
+   "steam": "921940"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "INAZUMA ELEVEN: Victory Road",
+   "status": "broken",
+   "steam": "2799860"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat",
+    "Fredaikis Anti-Cheat"
+   ],
+   "name": "Infestation World",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Fredaikis Anti-Cheat"
+   ],
+   "name": "Infestation: Battle Royale",
+   "status": "broken",
+   "steam": "1240290"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat",
+    "Fredaikis Anti-Cheat"
+   ],
+   "name": "Infestation: Survivor Stories 2020",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Fredaikis Anti-Cheat"
+   ],
+   "name": "Infestation: Survivor Stories Revival",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Fredaikis Anti-Cheat"
+   ],
+   "name": "Infestation: The New Z",
+   "status": "broken",
+   "steam": "555570"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Infinity Nikki",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Infinity Wars Classic (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Insurgency",
+   "status": "linux_only",
+   "steam": "222880"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Insurgency: Sandstorm",
+   "status": "linux_only",
+   "steam": "581320"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Intershelter",
+   "status": "broken",
+   "steam": "520530"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "iRacing",
+   "status": "broken",
+   "steam": "266410"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "iRacing (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Ironsight",
+   "status": "linux_only",
+   "steam": "1940990"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Island games",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Islands of Nyne: Battle Royale",
+   "status": "broken",
+   "steam": "728540"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "iStorm",
+   "status": "broken",
+   "steam": "610940"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "JUMP FORCE",
+   "status": "broken",
+   "steam": "816020"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Just Survive",
+   "status": "broken",
+   "steam": "2394590"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "KAL Online",
+   "status": "broken",
+   "steam": "475100"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Karos",
+   "status": "broken",
+   "steam": "337410"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Karos Classic",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "KartRider",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Nexon Game Security"
+   ],
+   "name": "KartRider: Drift",
+   "status": "linux_only",
+   "steam": "1184140"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Killer Klowns from Outer Space: The Game",
+   "status": "linux_only",
+   "steam": "1556100"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "King Arthur: Legends Rise",
+   "status": "broken",
+   "steam": "2279730"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Kingdom Under Fire 2",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Kingdom: The Blood",
+   "status": "broken",
+   "steam": "2258870"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Kingshunt",
+   "status": "broken",
+   "steam": "922620"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap",
+    "XIGNCODE3"
+   ],
+   "name": "Knight Online",
+   "status": "broken",
+   "steam": "389430"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Knockout City",
+   "status": "linux_only",
+   "steam": "1301210"
+  },
+  {
+   "anti_cheat": [
+    "Unknown (Custom)"
+   ],
+   "name": "KoGaMa",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "KOP",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Kritika Global",
+   "status": "broken",
+   "steam": "2088180"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Kritika Online SEA",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Kritika:Reboot",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "KRITIKA:Zero",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Krunker (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "KurtzPel",
+   "status": "linux_only",
+   "steam": "844870"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Last Chaos TH",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Last Flag",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Last Oasis",
+   "status": "broken",
+   "steam": "903950"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Last Year",
+   "status": "broken",
+   "steam": "1195460"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap",
+    "XIGNCODE3",
+    "nProtect GameGuard"
+   ],
+   "name": "LastChaos",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "LaTale",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Nexon Game Security"
+   ],
+   "name": "LawBreakers",
+   "status": "broken",
+   "steam": "350280"
+  },
+  {
+   "anti_cheat": [
+    "Vanguard"
+   ],
+   "name": "League of Legends",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "League of Legends (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "League of Legends (CHN)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Legacy: Steel & Sorcery",
+   "status": "linux_only",
+   "steam": "2344320"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap",
+    "nProtect GameGuard"
+   ],
+   "name": "Legend of Ares",
+   "status": "broken",
+   "steam": "536950"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Legend of Edda: Pegasus",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Legend of mir2",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Legend of mir3",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Legends of Kailrate",
+   "status": "broken",
+   "steam": "3126860"
+  },
+  {
+   "anti_cheat": [
+    "Packman"
+   ],
+   "name": "Legends of Runeterra",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Lemnis Gate",
+   "status": "broken",
+   "steam": "950180"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Level Zero: Extraction",
+   "status": "linux_only"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Life is Feudal: MMO",
+   "status": "broken",
+   "steam": "700030"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Lifeless",
+   "status": "broken",
+   "steam": "419520"
+  },
+  {
+   "anti_cheat": [
+    "GuardenAC"
+   ],
+   "name": "Lightning",
+   "status": "broken",
+   "steam": "2137090"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "LIGHT⚡️NITE",
+   "status": "linux_only"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Lineage",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "4game Guard / Frost Security",
+    "Active Anticheat",
+    "SARD",
+    "nProtect GameGuard"
+   ],
+   "name": "Lineage II",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "4game Guard / Frost Security",
+    "Active Anticheat",
+    "SARD"
+   ],
+   "name": "Lineage II Essence",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Longvinter",
+   "status": "broken",
+   "steam": "1635450"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Lords of the Fallen (2023)",
+   "status": "linux_only"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Lost Ark (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "NetEase Anti-Cheat Expert"
+   ],
+   "name": "Lost Light",
+   "status": "broken",
+   "steam": "1797880"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Lost Light (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Lost Region",
+   "status": "broken",
+   "steam": "331810"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Lost Saga",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Luna Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Lunia Z Global",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "LUNIA Z: Revival",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "M.A.R.S.",
+   "status": "broken",
+   "steam": "314430"
+  },
+  {
+   "anti_cheat": [
+    "CrackProof"
+   ],
+   "name": "Madoka Magica Magia Exedra",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "SARD"
+   ],
+   "name": "Magic to Master",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Magicka: Wizard Wars",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Nexon Game Security"
+   ],
+   "name": "MapleStory",
+   "status": "broken",
+   "steam": "216150"
+  },
+  {
+   "anti_cheat": [
+    "Nexon Game Security"
+   ],
+   "name": "MapleStory 2",
+   "status": "broken",
+   "steam": "560380"
+  },
+  {
+   "anti_cheat": [
+    "Nexon Game Security"
+   ],
+   "name": "MapleStory Worlds",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Marathon",
+   "status": "denied",
+   "steam": "3065800"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "MARVEL End Time Arena",
+   "status": "broken",
+   "steam": "790650"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "ME_iON",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert",
+    "Seasun Protect"
+   ],
+   "name": "Mecha BREAK",
+   "status": "broken",
+   "steam": "2452280"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Mechabellum (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "MEGATON MUSASHI W: WIRED",
+   "status": "linux_only",
+   "steam": "2450450"
+  },
+  {
+   "anti_cheat": [
+    "TenProtect"
+   ],
+   "name": "Metal Revolution",
+   "status": "broken",
+   "steam": "994560"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Metal Slug: Awakening",
+   "status": "broken",
+   "steam": "2963870"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Metin2 (KOR)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Metro Conflict",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Metro Conflict: The Origin",
+   "status": "broken",
+   "steam": "662320"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Microvolts",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "MicroVolts Surge",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "MicroVolts: Recharged",
+   "status": "linux_only",
+   "steam": "1426440"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Midair",
+   "status": "linux_only",
+   "steam": "439370"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Midair 2",
+   "status": "broken",
+   "steam": "1469060"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Midnight Guns",
+   "status": "broken",
+   "steam": "1877600"
+  },
+  {
+   "anti_cheat": [
+    "PlayStation Overlay"
+   ],
+   "name": "Midnight Murder Club",
+   "status": "broken",
+   "steam": "2698870"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "MilkChoco",
+   "status": "broken",
+   "steam": "871120"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Mini Royale",
+   "status": "linux_only",
+   "steam": "1657090"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "minifighter",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "MIR4",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Mirror War",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Miscreated",
+   "status": "broken",
+   "steam": "299740"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Mission花札",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Mixmaster",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Mobile Suit Gundam Battle Operation 2",
+   "status": "broken",
+   "steam": "1367080"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Monstrum 2",
+   "status": "broken",
+   "steam": "1093170"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Moonbreaker (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "MotoGP™25",
+   "status": "broken",
+   "steam": "3077390"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Mount & Blade II: Bannerlord",
+   "status": "linux_only",
+   "steam": "261550"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Mu",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "MU Legend",
+   "status": "broken",
+   "steam": "874240"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "MU Legend PH",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "MU Legend: EVO",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Mu Online PH",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Multiversus",
+   "status": "linux_only",
+   "steam": "1818750"
+  },
+  {
+   "anti_cheat": [
+    "NEAC Protect"
+   ],
+   "name": "MuMu Player",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "MY HERO ULTRA RUMBLE",
+   "status": "linux_only",
+   "steam": "1607250"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Myth of Empires",
+   "status": "broken",
+   "steam": "1371580"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "N-Age",
+   "status": "broken",
+   "steam": "1863390"
+  },
+  {
+   "anti_cheat": [
+    "NEAC Protect"
+   ],
+   "name": "NARAKA: BLADEPOINT",
+   "status": "linux_only",
+   "steam": "1203220"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Naraka: Bladepoint (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "NARUTO TO BORUTO: SHINOBI STRIKER",
+   "status": "broken",
+   "steam": "633230"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Navy Field 2 : Conqueror of the Ocean",
+   "status": "broken",
+   "steam": "338540"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "NAVYFIELD",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Need For Speed Mobile",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "NEO STEAM",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Fredaikis Anti-Cheat"
+   ],
+   "name": "Nether: The Untold Chapter",
+   "status": "broken",
+   "steam": "1010270"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "New World",
+   "status": "linux_only"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "NewBaseBall",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Next Day: Survival",
+   "status": "broken",
+   "steam": "519190"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Nine to Five",
+   "status": "broken",
+   "steam": "1504620"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap",
+    "nProtect GameGuard"
+   ],
+   "name": "NosTale",
+   "status": "linux_only",
+   "steam": "550470"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "O2Jam Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Offensive Combat: Redux!",
+   "status": "broken",
+   "steam": "622170"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Onair Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "NEAC Protect",
+    "NetEase Anti-Cheat Expert"
+   ],
+   "name": "Once Human (CHN)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "One Punch Man: A Hero Nobody Knows",
+   "status": "broken",
+   "steam": "991560"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Operation7",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Outriders",
+   "status": "linux_only"
+  },
+  {
+   "anti_cheat": [
+    "Warden"
+   ],
+   "name": "Overwatch 2",
+   "status": "linux_only",
+   "steam": "2357570"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Overwatch 2 (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "P.A.S.",
+   "status": "broken",
+   "steam": "805110"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "P53:MONARCH",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Pandemic Express - Zombie Escape",
+   "status": "broken",
+   "steam": "939510"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Pang Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "PangYa",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Panzer Arena: Coop",
+   "status": "broken",
+   "steam": "763420"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Para Pa",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Path Of Titans",
+   "status": "linux_only"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Perfect New World",
+   "status": "broken",
+   "steam": "2359600"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Perfect World M",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Phantasy Star Online 2 (JP)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Phantasy Star Online 2 (NA)",
+   "status": "linux_only",
+   "steam": "1056640"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Phantasy Star Online Blue Burst",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Phantasy Star Universe",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Phantasy Star Universe: Ambition of the Illuminus",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Phantomers",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "PixARK",
+   "status": "broken",
+   "steam": "593600"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Pixel Gun 3D: PC Edition",
+   "status": "linux_only"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "PlanetSide 2",
+   "status": "linux_only",
+   "steam": "218230"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "Plants vs Zombies: Garden Warfare 2",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "Plants vs. Zombies: Battle for Neighborville",
+   "status": "denied",
+   "steam": "1262240"
+  },
+  {
+   "anti_cheat": [
+    "SARD",
+    "X-Trap"
+   ],
+   "name": "Point Blank",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "POLYGON",
+   "status": "linux_only",
+   "steam": "1241100"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Post Scriptum",
+   "status": "denied",
+   "steam": "736220"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Predecessor",
+   "status": "linux_only",
+   "steam": "961200"
+  },
+  {
+   "anti_cheat": [
+    "CrackProof"
+   ],
+   "name": "Princess Connect! Re:Dive",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Priston Tale",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Project Cumberland",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Project ETHOS",
+   "status": "broken",
+   "steam": "2139090"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Project N",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Project Nebula",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Project Wraith",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Project Zero",
+   "status": "broken",
+   "steam": "2257910"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Propnight",
+   "status": "broken",
+   "steam": "1743770"
+  },
+  {
+   "anti_cheat": [
+    "Uncheater"
+   ],
+   "name": "PUBG Lite",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye",
+    "UNCHEATER",
+    "Zakynthos"
+   ],
+   "name": "PUBG: Battlegrounds",
+   "status": "broken",
+   "steam": "578080"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "PUBG: Battlegrounds (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Zakynthos"
+   ],
+   "name": "PUBG: Black Budget",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Qplay",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Quake 3 Arena (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Unknown (Custom)"
+   ],
+   "name": "Quake Champions",
+   "status": "linux_only",
+   "steam": "611500"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Quantum League",
+   "status": "broken",
+   "steam": "1227800"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "R2BEAT (アールツービート)",
+   "status": "broken",
+   "steam": "2340400"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "R2Beat: 音速觉醒",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Radikal Fighters",
+   "status": "broken",
+   "steam": "2073930"
+  },
+  {
+   "anti_cheat": [
+    "SARD"
+   ],
+   "name": "Ragnarok Begins",
+   "status": "broken",
+   "steam": "2176770"
+  },
+  {
+   "anti_cheat": [
+    "SARD"
+   ],
+   "name": "Ragnarok Landverse",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat",
+    "SARD"
+   ],
+   "name": "Ragnarok Online",
+   "status": "broken",
+   "steam": "215100"
+  },
+  {
+   "anti_cheat": [
+    "AhnLab HackShield"
+   ],
+   "name": "Ragnarok Online 2",
+   "status": "broken",
+   "steam": "231060"
+  },
+  {
+   "anti_cheat": [
+    "4game Guard / Frost Security",
+    "SARD"
+   ],
+   "name": "Ragnarok Online Prime",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Ragnarok RE:START",
+   "status": "broken",
+   "steam": "660330"
+  },
+  {
+   "anti_cheat": [
+    "SARD"
+   ],
+   "name": "Ragnarok V: Returns",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Ragnarok: The Lost Memories",
+   "status": "broken",
+   "steam": "1379750"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "RaiderZ",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Raise Your Tribe",
+   "status": "broken",
+   "steam": "1908530"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3",
+    "nProtect GameGuard"
+   ],
+   "name": "Rakion Chaos Force",
+   "status": "broken",
+   "steam": "1218740"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Ran Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Rappelz",
+   "status": "broken",
+   "steam": "1342630"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Realm Royale",
+   "status": "broken",
+   "steam": "813820"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Realm Royale Reforged",
+   "status": "broken",
+   "steam": "813820"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Record of Lodoss War Online",
+   "status": "broken",
+   "steam": "949690"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Red Stone Online",
+   "status": "broken",
+   "steam": "350700"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Reign Of Dwarf",
+   "status": "broken",
+   "steam": "1442910"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Reign of Kings",
+   "status": "broken",
+   "steam": "344760"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Rend",
+   "status": "broken",
+   "steam": "547860"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Return Alive",
+   "status": "broken",
+   "steam": "1759220"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Revenblade",
+   "status": "broken",
+   "steam": "2247220"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat",
+    "nProtect GameGuard"
+   ],
+   "name": "RF Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "RF ONLINE NEXT",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "RhythmNjoy",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "RIDE 5",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Riders of Icarus",
+   "status": "broken",
+   "steam": "442080"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Riders of Icarus: SEA",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Riders Republic",
+   "status": "linux_only",
+   "steam": "2290180"
+  },
+  {
+   "anti_cheat": [
+    "TenProtect"
+   ],
+   "name": "Ring of Elysium",
+   "status": "broken",
+   "steam": "755790"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Rise of Agon",
+   "status": "broken",
+   "steam": "2077110"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Risk Your Life",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Hyperion"
+   ],
+   "name": "Roblox",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Robocraft",
+   "status": "linux_only",
+   "steam": "301520"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Robocraft 2",
+   "status": "broken",
+   "steam": "1991140"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Robocraft Royale",
+   "status": "broken",
+   "steam": "804810"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Rocket Arena",
+   "status": "broken",
+   "steam": "630700"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Rocket League (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Rocket League®",
+   "status": "linux_only",
+   "steam": "252950"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "RockShot",
+   "status": "broken",
+   "steam": "653120"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Rogue Company",
+   "status": "linux_only",
+   "steam": "872200"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "ROHAN",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Nexon Game Security"
+   ],
+   "name": "Romance of the Three Kingdoms: The Legend of CaoCao",
+   "status": "broken",
+   "steam": "927130"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat",
+    "Fredaikis Anti-Cheat"
+   ],
+   "name": "Romero's Aftermath",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Royal Crown",
+   "status": "broken",
+   "steam": "1094710"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Rumble Fighter: Unleashed",
+   "status": "broken",
+   "steam": "357500"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Rumbleverse",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Run and Fire",
+   "status": "broken",
+   "steam": "360760"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Rust",
+   "status": "denied",
+   "steam": "252490"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Rusty Hearts",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "S.K.I.L.L. - Special Force 2",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye",
+    "Easy Anti-Cheat"
+   ],
+   "name": "S4 League",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Sabotaj",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Sabotaj TR",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Sangokushi Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Scavengers",
+   "status": "broken",
+   "steam": "1183940"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Scions of Fate",
+   "status": "broken",
+   "steam": "747970"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "SCUM",
+   "status": "broken",
+   "steam": "513710"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "SD Gundam Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Sea of Thieves",
+   "status": "linux_only",
+   "steam": "1172620"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Seal Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Sentry：Obelisk Of Dawn",
+   "status": "broken",
+   "steam": "1608220"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat",
+    "XIGNCODE3",
+    "nProtect GameGuard"
+   ],
+   "name": "Shadow Arena",
+   "status": "broken",
+   "steam": "1226470"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Shaiya PH",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Shatterline",
+   "status": "linux_only",
+   "steam": "2087030"
+  },
+  {
+   "anti_cheat": [
+    "AnyBrain",
+    "Easy Anti-Cheat"
+   ],
+   "name": "Shoot on Sight",
+   "status": "broken",
+   "steam": "1204040"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Shot Online",
+   "status": "broken",
+   "steam": "390090"
+  },
+  {
+   "anti_cheat": [
+    "SARD"
+   ],
+   "name": "Silkroad Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "EA anticheat"
+   ],
+   "name": "skate.",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "SkidRush",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Smelogs Playground",
+   "status": "broken",
+   "steam": "1799530"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "SMITE",
+   "status": "linux_only",
+   "steam": "386360"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "SMITE (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Smite 2",
+   "status": "linux_only",
+   "steam": "2437170"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "SMITE 2 (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Snowbreak: Containment Zone (CN)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Soldier Front 2",
+   "status": "broken",
+   "steam": "239660"
+  },
+  {
+   "anti_cheat": [
+    "SARD"
+   ],
+   "name": "Solider One",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Uncheater"
+   ],
+   "name": "Sonic Rumble",
+   "status": "broken",
+   "steam": "2951690"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "SOS",
+   "status": "broken",
+   "steam": "619080"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Soul Dossier",
+   "status": "broken",
+   "steam": "1383550"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "SoulSaverOnline",
+   "status": "broken",
+   "steam": "542590"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Space Gears",
+   "status": "broken",
+   "steam": "2302770"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Space Junkies",
+   "status": "broken",
+   "steam": "647590"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Space Nations - Battlearena",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Sparkball",
+   "status": "broken",
+   "steam": "672890"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Special Force 2 - PlayPark PH",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Spectre Divide",
+   "status": "denied",
+   "steam": "2641470"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Spellbreak",
+   "status": "broken",
+   "steam": "1399780"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Spirit Detective",
+   "status": "broken",
+   "steam": "1872760"
+  },
+  {
+   "anti_cheat": [
+    "EQU8"
+   ],
+   "name": "Splitgate",
+   "status": "linux_only",
+   "steam": "677620"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Squad",
+   "status": "linux_only",
+   "steam": "393380"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "STAR WARS™: Squadrons",
+   "status": "linux_only",
+   "steam": "1222730"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Starship Troopers: Extermination",
+   "status": "broken",
+   "steam": "1268750"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Starsiege: Deadzone",
+   "status": "linux_only",
+   "steam": "2170420"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Stay Out",
+   "status": "broken",
+   "steam": "1180380"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "StoneAge",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Stormdivers",
+   "status": "broken",
+   "steam": "883120"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "STYLIA",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Sudden Attack",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Suicide Squad: Kill the Justice League",
+   "status": "linux_only",
+   "steam": "315210"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Summoners War",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Summoners War: Chronicles",
+   "status": "broken",
+   "steam": "2167580"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Summum Aeterna",
+   "status": "broken",
+   "steam": "1815230"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Sunset World Online",
+   "status": "linux_only",
+   "steam": "1903270"
+  },
+  {
+   "anti_cheat": [
+    "Unknown (Custom)"
+   ],
+   "name": "Super Animal Royale",
+   "status": "linux_only",
+   "steam": "843380"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "SUPER PEOPLE",
+   "status": "broken",
+   "steam": "1190340"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "SUPER PEOPLE (2025)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "SUPER PEOPLE 2",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Survarium",
+   "status": "broken",
+   "steam": "355840"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Sweet Time",
+   "status": "broken",
+   "steam": "2730410"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "SWORD ART ONLINE Alicization Lycoris",
+   "status": "broken",
+   "steam": "1009290"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Sword Art Online: Fatal Bullet",
+   "status": "broken",
+   "steam": "626690"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Sword Art Online: Integral Factor",
+   "status": "broken",
+   "steam": "2371630"
+  },
+  {
+   "anti_cheat": [
+    "NEAC Protect"
+   ],
+   "name": "Sword of Justice",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert",
+    "Proxima Game Anti Cheat"
+   ],
+   "name": "SYNCED",
+   "status": "broken",
+   "steam": "1722080"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "SYNDUALITY Echo of Ada",
+   "status": "broken",
+   "steam": "1245480"
+  },
+  {
+   "anti_cheat": [
+    "AhnLab HackShield",
+    "Easy Anti-Cheat",
+    "X-Trap",
+    "nProtect GameGuard"
+   ],
+   "name": "Tales Runner",
+   "status": "broken",
+   "steam": "328060"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Talesweaver",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Tarisland",
+   "status": "broken",
+   "steam": "3126180"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Tasty Shame in Silver Soul!",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Team Fortress 2 (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Vanguard"
+   ],
+   "name": "Teamfight Tactics",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Teamfight Tactics (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "TEMPEST: Tower of Probatio",
+   "status": "broken",
+   "steam": "2552340"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "TERA",
+   "status": "broken",
+   "steam": "212740"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "The Bornless",
+   "status": "broken",
+   "steam": "2411280"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "The Crew™ 2",
+   "status": "broken",
+   "steam": "646910"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "The Crew™ Motorfest",
+   "status": "linux_only",
+   "steam": "2698940"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "The Culling",
+   "status": "linux_only",
+   "steam": "437220"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "The Culling 2",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "AnyBrain",
+    "Denuvo Anti-Cheat",
+    "Easy Anti-Cheat"
+   ],
+   "name": "THE FINALS",
+   "status": "linux_only",
+   "steam": "2073850"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "The Finals (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "The Finals (CN)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "The King of Fighters All Star",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "The Midnight Walkers",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "The Riflemen",
+   "status": "broken",
+   "steam": "2022330"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye",
+    "EMAC LAB"
+   ],
+   "name": "Tibia",
+   "status": "linux_only"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Tom Clancy's Ghost Recon Breakpoint",
+   "status": "linux_only",
+   "steam": "2231380"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Tom Clancy's Ghost Recon Wildlands",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Tom Clancy's Rainbow Six® Siege",
+   "status": "denied",
+   "steam": "359550"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye",
+    "R6 ShieldGuard"
+   ],
+   "name": "Tom Clancy's Rainbow Six® Siege X",
+   "status": "denied",
+   "steam": "359550"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Tom Clancy's The Division 2",
+   "status": "linux_only",
+   "steam": "2221490"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Total Lockdown",
+   "status": "broken",
+   "steam": "1121710"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Totally Accurate Battlegrounds",
+   "status": "linux_only",
+   "steam": "823130"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Tower Alliance Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Travia",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Tree of Life",
+   "status": "broken",
+   "steam": "361800"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Tree of Life 2",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Nexon Game Security"
+   ],
+   "name": "Tree of Savior",
+   "status": "linux_only",
+   "steam": "372000"
+  },
+  {
+   "anti_cheat": [
+    "Nexon Game Security"
+   ],
+   "name": "Tree of Savior (Korean Ver.)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Trials Rising",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Denuvo Anti-Cheat",
+    "Easy Anti-Cheat"
+   ],
+   "name": "TRIBES 3: Rivals",
+   "status": "linux_only"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Trickster",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Trinium Wars",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "TwelveSky 2",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "TwelveSky 2 Classic",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Twin Saga",
+   "status": "broken",
+   "steam": "454910"
+  },
+  {
+   "anti_cheat": [
+    "Unknown (Custom)"
+   ],
+   "name": "Umbrella Corps",
+   "status": "broken",
+   "steam": "390340"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Uncharted Waters Online: Age of Revolution",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "Undawn",
+   "status": "broken",
+   "steam": "1881700"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Undefeated Online",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "United 1944",
+   "status": "broken",
+   "steam": "2152790"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Unreal Tournament 2004 (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Unturned",
+   "status": "linux_only",
+   "steam": "304930"
+  },
+  {
+   "anti_cheat": [
+    "Vanguard"
+   ],
+   "name": "Valorant",
+   "status": "denied"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert",
+    "Easy Anti-Cheat"
+   ],
+   "name": "Vampire: The Masquerade - Bloodhunt",
+   "status": "denied",
+   "steam": "760160"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Vegas Infinite by PokerStars",
+   "status": "broken",
+   "steam": "886250"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Velev",
+   "status": "broken",
+   "steam": "2790930"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Vicious Circle",
+   "status": "broken",
+   "steam": "556440"
+  },
+  {
+   "anti_cheat": [
+    "Nexon Game Security"
+   ],
+   "name": "Vindictus: Defying Fate",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Voids Adrift",
+   "status": "broken",
+   "steam": "1123160"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "VRChat",
+   "status": "linux_only",
+   "steam": "438100"
+  },
+  {
+   "anti_cheat": [
+    "Nexon Game Security"
+   ],
+   "name": "Wakerunners",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "War of the Vikings",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "AhnLab HackShield",
+    "Easy Anti-Cheat"
+   ],
+   "name": "War Rock",
+   "status": "broken",
+   "steam": "880850"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "War Rock 2",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "War Thunder",
+   "status": "linux_only",
+   "steam": "236390"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "War Thunder (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Warcos",
+   "status": "broken",
+   "steam": "1769930"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Warcos 2",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "WarCraft III (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "WarCraft III: Reforged (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Mail.ru Anti-Cheat"
+   ],
+   "name": "Warface",
+   "status": "broken",
+   "steam": "291480"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Warface Turkey",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "MY.GAMES Anti-Cheat"
+   ],
+   "name": "Warface: Clutch",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Unknown (Custom)"
+   ],
+   "name": "Warframe",
+   "status": "linux_only",
+   "steam": "230410"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Warhammer 40,000: Eternal Crusade",
+   "status": "broken",
+   "steam": "375230"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Warhammer 40,000: Space Marine 2",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "Warhammer Age of Sigmar: Realms of Ruin (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Warlords Awakening",
+   "status": "broken",
+   "steam": "838330"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Watch Dogs®: Legion",
+   "status": "linux_only"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Wayfinder",
+   "status": "broken",
+   "steam": "1171690"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Wild Card Football",
+   "status": "broken",
+   "steam": "1206370"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat",
+    "XIGNCODE3"
+   ],
+   "name": "WolfTeam",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "WolfTeam Turkey",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "WolfTeam: Classic",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "WolfTeam: Reboot",
+   "status": "broken",
+   "steam": "2170050"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Wonderking",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "Woori Ongame",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Arkos"
+   ],
+   "name": "World of Warcraft (ChallengerMode)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Worlds Adrift",
+   "status": "broken",
+   "steam": "322780"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Worms Rumble",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "X-beat",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "XDefiant",
+   "status": "linux_only"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Yaburi",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "Yogurting",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Easy Anti-Cheat"
+   ],
+   "name": "Yulgang TH",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "X-Trap"
+   ],
+   "name": "ZMR",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Zone4",
+   "status": "broken",
+   "steam": "518660"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Zula Europe",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Zula Global",
+   "status": "broken",
+   "steam": "747610"
+  },
+  {
+   "anti_cheat": [
+    "BattlEye"
+   ],
+   "name": "Zula Türkiye",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "XIGNCODE3"
+   ],
+   "name": "Zyconix",
+   "status": "broken",
+   "steam": "1658740"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "zzanggu-springs",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "TenProtect",
+    "nProtect GameGuard"
+   ],
+   "name": "仙侠世界 (The Mythical Realm)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert",
+    "TenProtect",
+    "nProtect GameGuard"
+   ],
+   "name": "仙侠世界2 (The Mythical Realm 2)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "全民街篮 (National Street Basketball)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "大海战 Navy Field IV",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "大海战3 Navy Field III",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "新天上碑",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "Anti-Cheat Expert"
+   ],
+   "name": "江湖客栈-单人模式 (Journeyman's Inn)",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "生死狙击：战火重燃（国际版）",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "nProtect GameGuard"
+   ],
+   "name": "異世界∞異世界 ～次はどの作品を、集めよう～",
+   "status": "broken"
+  },
+  {
+   "anti_cheat": [
+    "TenProtect"
+   ],
+   "name": "轮回之沙 (Sands of Reincarnation)",
+   "status": "broken"
+  }
+ ],
+ "entries": [
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "archiver",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "7zfm.exe"
+   ],
+   "files": [
+    "7z2604-x64.exe"
+   ],
+   "id": "7zip",
+   "installer": "nsis",
+   "kind": "app",
+   "name": "7-Zip 26.04",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "d54bf805f9f3704d1e8db2fa3498ae7ef2df0312b40b558e7c71c734430a665d"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x86",
+   "category": "archiver",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "7zfm.exe"
+   ],
+   "files": [
+    "7z920.msi"
+   ],
+   "id": "7zip-920",
+   "installer": "msi",
+   "kind": "app",
+   "name": "7-Zip 9.20 (2010, 32-bit)",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "fe4807b4698ec89f82de7d85d32deaa4c772fc871537e31fb0fccf4473455cb8"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "education",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "anki.exe"
+   ],
+   "files": [
+    "anki-26.09.3-win-x64.msi"
+   ],
+   "id": "anki",
+   "installer": "msi",
+   "kind": "app",
+   "name": "Anki 26.09.3",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "8a45823d1c31017cebb7d3af4493d69b6ae3c185345fcb2390ede4af01e0a950"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "media",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "audacity4.exe"
+   ],
+   "files": [
+    "audacity-win-4.0.1-x86_64.msi"
+   ],
+   "id": "audacity",
+   "installer": "msi",
+   "kind": "app",
+   "name": "Audacity 4.0.1",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "efb652bf04168f5d4893f28b7cefaaf5ef385d9251544540ac774e3bf54793a3"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x86",
+   "category": "media",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "audacity.exe"
+   ],
+   "files": [
+    "audacity-win-3.0.2.zip"
+   ],
+   "id": "audacity-302",
+   "installer": "zip",
+   "kind": "app",
+   "name": "Audacity 3.0.2 (2021, 32-bit)",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "00b8f65fdffc6f213362bd01bb21e3c47f1b5cdf99b4fc5c8c0dd92a41e590e0"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "utility",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "autohotkey64.exe"
+   ],
+   "files": [
+    "autohotkey_2.0.30.zip"
+   ],
+   "id": "autohotkey",
+   "installer": "zip",
+   "kind": "app",
+   "name": "AutoHotkey 2.0.30",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "1e0ece7ecb2d5646e55758150472677996a57f9db5c83d2996d8b47b9e2f31a4"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "media",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "avidemux.exe"
+   ],
+   "files": [
+    "avidemux_2.8.1.vc%2b%2b.64bits.exe"
+   ],
+   "id": "avidemux",
+   "installer": "own (Qt IFW)",
+   "kind": "app",
+   "name": "Avidemux 2.8.1",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "dd962bc788d7d955b04e163e7e1a6620b573adc379bf2ea2a2c25585782b4dca"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "utility",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "bleachbit.exe"
+   ],
+   "files": [
+    "bleachbit-6.0.6-setup.exe"
+   ],
+   "id": "bleachbit",
+   "installer": "nsis",
+   "kind": "app",
+   "name": "BleachBit 6.0.6",
+   "notes": [
+    "Opens and lists what it can clean"
+   ],
+   "reasons": [],
+   "sha256": [
+    "a8d27535cdc53e89c21090eabca6026d32c4d385863f8dfc6fc8814bda7881c4"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "graphics",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "blender.exe"
+   ],
+   "files": [
+    "blender-5.2.3-windows-x64.zip"
+   ],
+   "id": "blender",
+   "installer": "zip",
+   "kind": "app",
+   "name": "Blender 5.2.3 LTS",
+   "notes": [
+    "Opens and shows its scene, but a test render wrote no picture within 3 minutes"
+   ],
+   "reasons": [
+    "gaps"
+   ],
+   "sha256": [
+    "723f08a4401502561eb763cdeacf8745b31e5f3f154d287d3830d97cf75dc2fb"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works_with_notes"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "office",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "calibre.exe"
+   ],
+   "files": [
+    "calibre-64bit-9.17.0.msi"
+   ],
+   "id": "calibre",
+   "installer": "msi",
+   "kind": "app",
+   "name": "calibre 9.17.0",
+   "notes": [
+    "Checked up to its welcome wizard"
+   ],
+   "reasons": [],
+   "sha256": [
+    "a91ea9b26af6cd057d8b193b86edb66d1535f7c5cb0a106965fa74f8168a6bd5"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": "D3D9 (SDL2 renderer)",
+   "arch": "x64",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "label": "Runs",
+    "settings": "default window, defaults"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "cataclysm-tiles.exe"
+   ],
+   "files": [
+    "cdda-windows-with-graphics-x64-2026-09-19-2324.zip"
+   ],
+   "id": "cdda",
+   "installer": "zip",
+   "kind": "app",
+   "name": "Cataclysm: Dark Days Ahead 0.I (game)",
+   "notes": [
+    "Checked up to its main menu"
+   ],
+   "reasons": [],
+   "sha256": [
+    "c0a90bfc78e5319733abea1c10ea0c0bd7e7e05a842566e9d6da90c5486e01da"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "browser",
+   "engine": "wine-arm64x-wow-r148 with patch 0281",
+   "exe": [
+    "chrome.exe"
+   ],
+   "files": [
+    "googlechromestandaloneenterprise64.msi"
+   ],
+   "id": "chrome",
+   "installer": "msi",
+   "kind": "app",
+   "name": "Google Chrome 157.0.8103.39",
+   "notes": [
+    "Starts and shows pages. In our ten-minute test one of Chrome's page processes crashed; the browser stayed open and kept working"
+   ],
+   "reasons": [],
+   "sha256": [
+    "55edacd348b4c1c9b291dab19e4665929c7a127c013d9625970be924f893273f"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "utility",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "cpuz_x64.exe"
+   ],
+   "files": [
+    "cpu-z_3.01-en.zip"
+   ],
+   "id": "cpuz",
+   "installer": "zip",
+   "kind": "app",
+   "name": "CPU-Z 3.01",
+   "notes": [
+    "Shows a driver error, then closes when you press OK"
+   ],
+   "reasons": [
+    "fails"
+   ],
+   "sha256": [
+    "8ae3b45d43d97e6ce19535c045cd1e5394c7a3a5334dc01f63edd760ace40827"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "doesnt_work_yet"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "utility",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "diskinfo64.exe"
+   ],
+   "files": [
+    "crystaldiskinfo9_9_3.zip"
+   ],
+   "id": "crystaldiskinfo",
+   "installer": "zip",
+   "kind": "app",
+   "name": "CrystalDiskInfo 9.9.3",
+   "notes": [
+    "Opens, but says \"Disk Not Found\" and shows no disk"
+   ],
+   "reasons": [
+    "gaps"
+   ],
+   "sha256": [
+    "364f40d9161175a4d8b797edc21f9e57c1671dbfb689aadf9d91449ca814015c"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works_with_notes"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "dev",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "dbeaver.exe"
+   ],
+   "files": [
+    "dbeaver-ce-26.2.3-windows-x86_64.zip"
+   ],
+   "id": "dbeaver",
+   "installer": "zip",
+   "kind": "app",
+   "name": "DBeaver Community 26.2.3",
+   "notes": [
+    "Asks at the start to use Internet Explorer because Microsoft Edge WebView2 is missing, and the AI Chat panel shows an error. The rest of the window opens"
+   ],
+   "reasons": [
+    "gaps"
+   ],
+   "sha256": [
+    "0edfc68e1efe2cc364b48466d7d94a7e029bca067c4638282bbf104cab546547"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works_with_notes"
+  },
+  {
+   "api": null,
+   "arch": "x86",
+   "category": "utility",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "dls.exe"
+   ],
+   "files": [
+    "dls8setup.8.7.3.exe"
+   ],
+   "id": "dymo",
+   "installer": "installshield",
+   "kind": "app",
+   "name": "DYMO Label 8.7.3",
+   "notes": [
+    "Asks for a DYMO label printer at the start. None was connected, so its main window wasn't checked"
+   ],
+   "reasons": [],
+   "sha256": [
+    "d7b55a5e1431d5b44241bee91d1841a5cd1990480dfcb73c9f80f57dc6b9c803"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "unknown"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "browser",
+   "engine": "wine-arm64x-wow-r148 with patch 0281",
+   "exe": [
+    "msedge.exe"
+   ],
+   "files": [
+    "microsoftedgeenterprisex64.msi"
+   ],
+   "id": "edge",
+   "installer": "msi",
+   "kind": "app",
+   "name": "Microsoft Edge 156.0.4314.50",
+   "notes": [
+    "Starts and shows pages. It stayed open for ten minutes"
+   ],
+   "reasons": [],
+   "sha256": [
+    "f7bc427c4d26aefe12bd492a24959cc6ca328aea2851614637d7133cae329071"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": "OpenGL 3",
+   "arch": "x64",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 60.0,
+    "fps_slowest_second": 60.0,
+    "label": "Runs",
+    "settings": "default window, defaults (vsync on: 60 FPS cap)"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "endless sky.exe"
+   ],
+   "files": [
+    "endlesssky-win64-v0.11.2.zip"
+   ],
+   "id": "endlesssky",
+   "installer": "zip",
+   "kind": "app",
+   "name": "Endless Sky 0.11.2 (game)",
+   "notes": [
+    "Checked up to its main menu"
+   ],
+   "reasons": [],
+   "sha256": [
+    "28c7069175923b345308b1bc74b1a853b5bdc9e125888f6d38f33fc2c500a4f7"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "utility",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "everything.exe"
+   ],
+   "files": [
+    "everything-1.4.1.1032.x64.zip"
+   ],
+   "id": "everything",
+   "installer": "zip",
+   "kind": "app",
+   "name": "Everything 1.4.1.1032 (portable)",
+   "notes": [
+    "Finds files only after you add C: under Tools > Options > Indexes > Folders. It searches the Windows drive in VMMate, not your Mac"
+   ],
+   "reasons": [
+    "gaps"
+   ],
+   "sha256": [
+    "698df475ec44e638f66f1b6a32d28fea613cec78d3b6310e6abe53431eeb940c"
+   ],
+   "tested": "2026-12-29",
+   "verdict": "works_with_notes"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "browser",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "firefox.exe"
+   ],
+   "files": [
+    "firefox%20setup%20157.0.1.exe"
+   ],
+   "id": "firefox",
+   "installer": "nsis",
+   "kind": "app",
+   "name": "Firefox 157.0.1",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "71dc620e7749bb65be6df67b99261a303805a804f9c787b76b81c095cfa7d9ca"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "media",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "foobar2000.exe"
+   ],
+   "files": [
+    "foobar2000-x64_v2.26.1.exe"
+   ],
+   "id": "foobar2000",
+   "installer": "nsis",
+   "kind": "app",
+   "name": "foobar2000 2.26.1",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "72fe15a88b085ee4e49d68114e2bb9655000c2e0fdf40dcc128bbef8bcaf3600"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "education",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "gcompris.exe"
+   ],
+   "files": [
+    "gcompris-qt-26.2-win64-gcc.exe"
+   ],
+   "id": "gcompris",
+   "installer": "nsis",
+   "kind": "app",
+   "name": "GCompris 26.2",
+   "notes": [
+    "Checked up to its welcome message"
+   ],
+   "reasons": [],
+   "sha256": [
+    "d4427f2081a46e788acc8831292a664d82d08166679cf9f64a3504d6cda8ee9d"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x86",
+   "category": "education",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "geogebra.exe"
+   ],
+   "files": [
+    "geogebra-windows-installer-6-0-933-1.msi"
+   ],
+   "id": "geogebra",
+   "installer": "msi",
+   "kind": "app",
+   "name": "GeoGebra Classic 6.0.933.1",
+   "notes": [
+    "Five keys on its on-screen keyboard are empty"
+   ],
+   "reasons": [
+    "gaps"
+   ],
+   "sha256": [
+    "acae26314038df80bb1f47f8781c4b67a5a34ac58a0490c91c1fc5b72159e8bf"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works_with_notes"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "graphics",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "gimp-3.exe"
+   ],
+   "files": [
+    "gimp-3.2.6-setup.exe"
+   ],
+   "id": "gimp",
+   "installer": "inno",
+   "kind": "app",
+   "name": "GIMP 3.2.6",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "9337cccbc01d4098ee7a3dab215b3afbe6ece99c5287c92441d6f12cf541ebca"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "dev",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "git.exe"
+   ],
+   "files": [
+    "portablegit-2.56.0.2-64-bit.7z.exe"
+   ],
+   "id": "git",
+   "installer": "7z-sfx",
+   "kind": "app",
+   "name": "Git for Windows 2.56.0.2 (portable)",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "075e158ef8e1f0ab80b347e245405d3eca735c2dc88fd8e032e137d0ca61f61b"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x86",
+   "category": "finance",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "gnucash.exe"
+   ],
+   "files": [
+    "gnucash-5.17.setup.exe"
+   ],
+   "id": "gnucash",
+   "installer": "inno",
+   "kind": "app",
+   "name": "GnuCash 5.17",
+   "notes": [
+    "Checked up to its welcome window"
+   ],
+   "reasons": [],
+   "sha256": [
+    "a3e8049755e536f647640762a483ebe1b6c79cc50cc81a746fa64a404e98d271"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "graphics",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "greenshot.exe"
+   ],
+   "files": [
+    "greenshot-installer-1.3.328-release.exe"
+   ],
+   "id": "greenshot",
+   "installer": "inno",
+   "kind": "app",
+   "name": "Greenshot 1.3.328",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "5d6ec298fb30c010351c100d85dec0fa6f2188833f2bc8edf594d785d9aa478a"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "media",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "handbrake.exe"
+   ],
+   "files": [
+    "handbrake-1.11.2-x86_64-win_gui.exe"
+   ],
+   "id": "handbrake",
+   "installer": "nsis",
+   "kind": "app",
+   "name": "HandBrake 1.11.2",
+   "notes": [
+    "Checked up to the page where you choose a video"
+   ],
+   "reasons": [],
+   "sha256": [
+    "6becb8e5a041941d5f2fd6fe83c66fc15b2b16190e2e79f5ad47eb4cd18df8cd"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "dev",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "heidisql.exe"
+   ],
+   "files": [
+    "heidisql_12.21_64_portable.zip"
+   ],
+   "id": "heidisql",
+   "installer": "zip",
+   "kind": "app",
+   "name": "HeidiSQL 12.21",
+   "notes": [
+    "Checked up to its connection window; no database was connected"
+   ],
+   "reasons": [],
+   "sha256": [
+    "fecb76a69e29a53ea05b1d57fc2f7b7aaed5b8f889556c6eca545e2a800df1ab"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "finance",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "homebank.exe"
+   ],
+   "files": [
+    "homebank-5.10.3-setup.exe"
+   ],
+   "id": "homebank",
+   "installer": "inno",
+   "kind": "app",
+   "name": "HomeBank 5.10.3",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "43c7983e04f0e862c6864a486ff7c3563c1959147ce8adf9ade74ffa8bd3d7b2"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "graphics",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "imageglass.exe"
+   ],
+   "files": [
+    "imageglass_10.0.6.906_win-x64.msi"
+   ],
+   "id": "imageglass",
+   "installer": "msi",
+   "kind": "app",
+   "name": "ImageGlass 10.0.6.906",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "c0ad65830cc75bd7bb23190c99e2fcb0d08c5ae3c5d982f1590c72539ce9e73d"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "graphics",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "inkscape.exe"
+   ],
+   "files": [
+    "inkscape-1.4.4_2026-05-05_dcaf3e7-x64.signed_xmx7djv.msi"
+   ],
+   "id": "inkscape",
+   "installer": "msi",
+   "kind": "app",
+   "name": "Inkscape 1.4.4",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "2fa033e95113ae83d6430b2479e7e63e4266d0632a5b03f99ee3db9360e3b8b8"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "utility",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "keepass.exe"
+   ],
+   "files": [
+    "keepass-2.61.1.zip"
+   ],
+   "id": "keepass",
+   "installer": "zip",
+   "kind": "app",
+   "name": "KeePass 2.61.1",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "3952354db9b117e906f7cd4f9f5591065b95186472370da47f46f3e246fea864"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "utility",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "keepassxc.exe"
+   ],
+   "files": [
+    "keepassxc-2.7.12-win64.zip"
+   ],
+   "id": "keepassxc",
+   "installer": "zip",
+   "kind": "app",
+   "name": "KeePassXC 2.7.12",
+   "notes": [
+    "A red bar warns that KeePassXC could not hide its window from screenshots; everything else shows normally"
+   ],
+   "reasons": [
+    "gaps"
+   ],
+   "sha256": [
+    "958234b0669d757b53eacf42bdd5de0fa1cc1ab7527709ddf4f7e29c06a8305f"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works_with_notes"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "graphics",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "krita.exe"
+   ],
+   "files": [
+    "krita-x64-5.3.4.1-setup.exe"
+   ],
+   "id": "krita",
+   "installer": "nsis",
+   "kind": "app",
+   "name": "Krita 5.3.4.1",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "025523cf1751ff209faf7ecfe1cff851f2cdab64acb8c555b307b349ad56ce8f"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "office",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "soffice.exe"
+   ],
+   "files": [
+    "libreoffice_26.8.1.1_win_x86-64.msi"
+   ],
+   "id": "libreoffice",
+   "installer": "msi",
+   "kind": "app",
+   "name": "LibreOffice 26.8.1",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "c6298b10cfa1748bcbedad94c62ce771e240e5021bfd6d7a967cd571b04b5312"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "media",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "lmms.exe"
+   ],
+   "files": [
+    "lmms-1.2.2-win64.exe"
+   ],
+   "id": "lmms",
+   "installer": "nsis",
+   "kind": "app",
+   "name": "LMMS 1.2.2",
+   "notes": [
+    "Checked up to its first settings window"
+   ],
+   "reasons": [],
+   "sha256": [
+    "5f20af1d782468507417d0785826b1f064fadba88ed1691e2def269922ace56b"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": "OpenGL",
+   "arch": "x64",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 60.0,
+    "fps_slowest_second": 59.86,
+    "label": "Runs",
+    "settings": "default window, defaults"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "luanti.exe"
+   ],
+   "files": [
+    "luanti-5.17.0-win64.zip"
+   ],
+   "id": "luanti",
+   "installer": "zip",
+   "kind": "app",
+   "name": "Luanti 5.17.0 (game)",
+   "notes": [
+    "Checked up to its main menu; no game was installed. Its menu is drawn too low, so most of it can't be seen"
+   ],
+   "reasons": [
+    "gaps"
+   ],
+   "sha256": [
+    "3ce20c77f5c206a988d7a6b883439e2759e3cf67428c9dbcf99ecd2936da631c"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works_with_notes"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "finance",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "mmex.exe"
+   ],
+   "files": [
+    "mmex-1.9.4-win64.exe"
+   ],
+   "id": "mmex",
+   "installer": "nsis",
+   "kind": "app",
+   "name": "Money Manager Ex 1.9.4",
+   "notes": [
+    "Checked up to its start window"
+   ],
+   "reasons": [],
+   "sha256": [
+    "95daa954201c834c6eeaff1d03aa41d50d3e7f1c5466cd79c98f28c1a5949f74"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "media",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "mpc-hc64.exe"
+   ],
+   "files": [
+    "mpc-hc.2.8.3.x64.zip"
+   ],
+   "id": "mpchc",
+   "installer": "zip",
+   "kind": "app",
+   "name": "MPC-HC 2.8.3",
+   "notes": [
+    "Says that its video renderer failed to load. After you accept the basic one it offers, the film plays"
+   ],
+   "reasons": [
+    "gaps"
+   ],
+   "sha256": [
+    "b7f63edfa2bc5a68936ae126a960fca2630abeb8797d0b95a12227aafe1470c2"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works_with_notes"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "dev",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "node.exe"
+   ],
+   "files": [
+    "node-v24.22.1-x64.msi"
+   ],
+   "id": "nodejs",
+   "installer": "msi",
+   "kind": "app",
+   "name": "Node.js 24.22.1 LTS",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "3bda4baf1ee709b33cf920dd633106ddb23951e322bff9c03ec9f64ab8981b01"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "editor",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "notepad3.exe"
+   ],
+   "files": [
+    "notepad3_7.26.602.1_x64_setup.exe"
+   ],
+   "id": "notepad3",
+   "installer": "inno",
+   "kind": "app",
+   "name": "Notepad3 7.26.602.1",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "9cf68b38bcc1aa679050b9069174ab222383ba004c37bdd47056cafc71626be9"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "editor",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "notepad++.exe"
+   ],
+   "files": [
+    "npp.8.9.8.1.portable.x64.zip"
+   ],
+   "id": "notepadpp",
+   "installer": "zip",
+   "kind": "app",
+   "name": "Notepad++ 8.9.8.1",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "beddf5548e75c97930d1575ba1c7d113e6e2b33d0a200310e734ca08e225f414"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x86",
+   "category": "editor",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "notepad++.exe"
+   ],
+   "files": [
+    "npp.7.9.5.portable.zip"
+   ],
+   "id": "npp-795-x86",
+   "installer": "zip",
+   "kind": "app",
+   "name": "Notepad++ 7.9.5 (2021, 32-bit)",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "65830c1ee6b91d91aa4f11d885261b29ee7cc8959b9df07947970220eaa8a66a"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "media",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "obs64.exe"
+   ],
+   "files": [
+    "obs-studio-32.2.2-windows-x64.zip"
+   ],
+   "id": "obs",
+   "installer": "zip",
+   "kind": "app",
+   "name": "OBS Studio 32.2.2",
+   "notes": [
+    "Its window stays white for about eight seconds at the start"
+   ],
+   "reasons": [],
+   "sha256": [
+    "4d6e40e3ab155f56b30de517380566a206d74b63cdf5ad49aa596924768f97e1"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "office",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "obsidian.exe"
+   ],
+   "files": [
+    "obsidian-1.14.5.exe"
+   ],
+   "id": "obsidian",
+   "installer": "nsis",
+   "kind": "app",
+   "name": "Obsidian 1.14.5",
+   "notes": [
+    "Checked up to its start screen, where you create or open a vault"
+   ],
+   "reasons": [],
+   "sha256": [
+    "4b95aa855062fb253439c392a32b536c3f9f22ac7fad04f1a6cbf176ecbcfa2a"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x86",
+   "category": "game",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "osu!install.exe"
+   ],
+   "files": [
+    "osu!install.exe"
+   ],
+   "id": "osu",
+   "installer": "own",
+   "kind": "app",
+   "name": "osu! (stable) installer",
+   "notes": [
+    "Only the installer was checked: it opens, but it needs the internet to download the game"
+   ],
+   "reasons": [],
+   "sha256": [
+    "3adc2d001aacced5f92ba8ae24121980d5e23f5653f37d14cf4765bca1abd9f9"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "unknown"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "graphics",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "paintdotnet.exe"
+   ],
+   "files": [
+    "paint.net.5.1.12.portable.x64.zip"
+   ],
+   "id": "paintdotnet",
+   "installer": "zip",
+   "kind": "app",
+   "name": "Paint.NET 5.1.12 (portable)",
+   "notes": [
+    "The opened picture often disappears from the canvas after a few seconds, and the colour wheel too. Minimize the window to the Dock and open it again to bring them back. Paint.NET may show a crash message when you close it"
+   ],
+   "reasons": [
+    "gaps"
+   ],
+   "sha256": [
+    "d5ae7043f2fb9d365b48dfe243a2aca1c74924de99b04b6445916c95354aefa3"
+   ],
+   "tested": "2026-12-27",
+   "verdict": "works_with_notes"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "archiver",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "peazip.exe"
+   ],
+   "files": [
+    "peazip-11.4.0.win64.exe"
+   ],
+   "id": "peazip",
+   "installer": "inno",
+   "kind": "app",
+   "name": "PeaZip 11.4.0",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "7c7e70f4bb64b0f8e6f088c33bb14d7791d9a7c1a762d062f3bfec1bbb8ac9d3"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x86",
+   "category": "communication",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "pidgin.exe"
+   ],
+   "files": [
+    "pidgin-2.14.14-offline.exe"
+   ],
+   "id": "pidgin",
+   "installer": "nsis",
+   "kind": "app",
+   "name": "Pidgin 2.14.14",
+   "notes": [
+    "Checked up to its welcome window; no account was added"
+   ],
+   "reasons": [],
+   "sha256": [
+    "7551389982bd9a85991df7436ca1776e68bdc057374c03e8018173e95162bc84"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "graphics",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "pinta.exe"
+   ],
+   "files": [
+    "pinta-x86_64.exe"
+   ],
+   "id": "pinta",
+   "installer": "inno",
+   "kind": "app",
+   "name": "Pinta 3.1.2",
+   "notes": [
+    "Opens a picture"
+   ],
+   "reasons": [],
+   "sha256": [
+    "6c5c9252716a0a6860a25b3184a171045e8d4fca7b15ff3beb635bbe48bb16f6"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "dev",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "pwsh.exe"
+   ],
+   "files": [
+    "powershell-7.6.6-win-x64.zip"
+   ],
+   "id": "powershell",
+   "installer": "zip",
+   "kind": "app",
+   "name": "PowerShell 7.6.6",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "02fe458be20493fbdf43f61ea20610b811ee6c738ab1676c61b9cfcd1a33c860"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "utility",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "procexp64.exe"
+   ],
+   "files": [
+    "processexplorer.zip"
+   ],
+   "id": "procexp",
+   "installer": "zip",
+   "kind": "app",
+   "name": "Process Explorer 17.21",
+   "notes": [
+    "Lists the running programs, but shows 0 K of memory for each of them"
+   ],
+   "reasons": [
+    "gaps"
+   ],
+   "sha256": [
+    "22551d0181dde6cb6af1bc134a190d867d883673f9c35c33039e4e8f9ac75df1"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works_with_notes"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "communication",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "putty.exe"
+   ],
+   "files": [
+    "putty.exe"
+   ],
+   "id": "putty",
+   "installer": "exe",
+   "kind": "app",
+   "name": "PuTTY 0.85",
+   "notes": [
+    "Checked up to its settings window; no connection was made"
+   ],
+   "reasons": [],
+   "sha256": [
+    "d01fdb5aae8f112526040a39b0bfb9e27d813003178645e65f8d1cfdb2a26c87"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "dev",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "python.exe"
+   ],
+   "files": [
+    "python-3.13.17-amd64.exe"
+   ],
+   "id": "python",
+   "installer": "wix-burn",
+   "kind": "app",
+   "name": "Python 3.13.17",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "5da012101ba2e17113a9a1cd901e9ce1441086f2b7ecb5de06ec94163899a190"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "communication",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "qbittorrent.exe"
+   ],
+   "files": [
+    "qbittorrent_5.2.4_x64_setup.exe"
+   ],
+   "id": "qbittorrent",
+   "installer": "nsis",
+   "kind": "app",
+   "name": "qBittorrent 5.2.4",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "ef6efe581d80efeb0a77df281d93f93021fbdcc48e4d8f7b341dc864f53c30dd"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "utility",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "rufus-4.15p.exe"
+   ],
+   "files": [
+    "rufus-4.15p.exe"
+   ],
+   "id": "rufus",
+   "installer": "exe",
+   "kind": "app",
+   "name": "Rufus 4.15",
+   "notes": [
+    "Opens normally, but no USB stick was connected, so writing one wasn't checked"
+   ],
+   "reasons": [],
+   "sha256": [
+    "84c8a437f8af89257524478489e5c85f1edf25f761d299e2bcde46ac0afbe106"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "unknown"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "graphics",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "sharex.exe"
+   ],
+   "files": [
+    "sharex-21.0.0-portable-x64.zip"
+   ],
+   "id": "sharex",
+   "installer": "zip",
+   "kind": "app",
+   "name": "ShareX 21.0.0 (portable)",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "8124938fa718d702bb08ef29292f0140052bdad03d23b3041b5015054ff1c230"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "media",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "shotcut.exe"
+   ],
+   "files": [
+    "shotcut-win64-26.9.27.zip"
+   ],
+   "id": "shotcut",
+   "installer": "zip",
+   "kind": "app",
+   "name": "Shotcut 26.9.27",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "1f8c50ce7b125a2f0dcb60777b358e86baf03b8515982612b6adae10a83d93a5"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "communication",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "signal.exe"
+   ],
+   "files": [
+    "signal-desktop-win-x64-8.32.0.exe"
+   ],
+   "id": "signal",
+   "installer": "nsis",
+   "kind": "app",
+   "name": "Signal Desktop 8.32.0",
+   "notes": [
+    "Checked up to its first screen. Without internet it could not connect"
+   ],
+   "reasons": [],
+   "sha256": [
+    "bea901eb59049f5566740f963103589215ddee4af5a85c157e679a081e644de5"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "education",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "stellarium.exe"
+   ],
+   "files": [
+    "stellarium-26.3-qt6-win64.exe"
+   ],
+   "id": "stellarium",
+   "installer": "inno",
+   "kind": "app",
+   "name": "Stellarium 26.3",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "06d0444e02bca3ad9703e08a641270576c1df581088eb3e7549870887e039cd8"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "editor",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "sublime_text.exe"
+   ],
+   "files": [
+    "sublime_text_build_4215_x64.zip"
+   ],
+   "id": "sublime",
+   "installer": "zip",
+   "kind": "app",
+   "name": "Sublime Text 4 build 4215",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "14f9d6190d5d118bd61a7067a6b00e27e6a82f5f42a94e675792ec7734e09aca"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "office",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "sumatrapdf.exe"
+   ],
+   "files": [
+    "sumatrapdf-3.6.1-64-install.exe"
+   ],
+   "id": "sumatrapdf",
+   "installer": "own",
+   "kind": "app",
+   "name": "SumatraPDF 3.6.1",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "1eee71cccd2ea6e94d5bcea54ee2f759844da3e1a0ee2f6045035b1d17b94381"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": "D3D9 (SDL2 renderer)",
+   "arch": "x64",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 66.7,
+    "fps_slowest_second": 62.83,
+    "label": "Runs",
+    "settings": "1280x720 window, defaults (the game paces itself at about 67 FPS)"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "supertux2.exe"
+   ],
+   "files": [
+    "supertux-v0.7.0-win64-portable.zip"
+   ],
+   "id": "supertux",
+   "installer": "zip",
+   "kind": "app",
+   "name": "SuperTux 0.7.0 (game)",
+   "notes": [
+    "Checked up to its title screen, which asks whether it may use the internet. Its window keeps the screen's size after fullscreen"
+   ],
+   "reasons": [],
+   "sha256": [
+    "d637f79e8a77fc4d42982cfea40f74f812d5050b9d6d53309b287dae734e1970"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "communication",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "telegram.exe"
+   ],
+   "files": [
+    "td-portable-win-x64-7.3.3.zip"
+   ],
+   "id": "telegram",
+   "installer": "zip",
+   "kind": "app",
+   "name": "Telegram Desktop 7.3.3",
+   "notes": [
+    "Checked up to its welcome page"
+   ],
+   "reasons": [],
+   "sha256": [
+    "f6135cfe7303beda0206897a6655ecd31975de48883728709aaa2441376a7944"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "dev",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "java.exe"
+   ],
+   "files": [
+    "openjdk21u-jre_x64_windows_hotspot_21.0.12.1_1.msi"
+   ],
+   "id": "temurin",
+   "installer": "msi",
+   "kind": "app",
+   "name": "Eclipse Temurin JRE 21.0.12.1",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "536eeb1dc3f743e5932a92e3549430fc75392c5d379101c1456a1c201aa6e66b"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "communication",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "thunderbird.exe"
+   ],
+   "files": [
+    "thunderbird%20setup%20158.0.1.exe"
+   ],
+   "id": "thunderbird",
+   "installer": "nsis",
+   "kind": "app",
+   "name": "Thunderbird 158.0.1",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "980331d65cb00d965f911e5f7e3e058c22b5f72a98853160a6d000c79fcb5da6"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x86",
+   "category": "game",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "tmforever.exe"
+   ],
+   "files": [
+    "tmnationsforever_setup.exe"
+   ],
+   "id": "tmnf",
+   "installer": "inno",
+   "kind": "app",
+   "name": "TrackMania Nations Forever (game)",
+   "notes": [
+    "Checked in its menus only, without internet. No race was driven"
+   ],
+   "reasons": [],
+   "sha256": [
+    "2f659138ed4409da404970841e18f03d29921beaf6a424824c8312ddb20f6355"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "utility",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "treesizefree.exe"
+   ],
+   "files": [
+    "treesizefreesetup.exe"
+   ],
+   "id": "treesize",
+   "installer": "inno",
+   "kind": "app",
+   "name": "TreeSize Free 4.8.1",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "d800f1765539194a088cd06b2b8a73c40c4a1001425f2a892f495a53db9da2de"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "education",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "tuxpaint.exe"
+   ],
+   "files": [
+    "tuxpaint-0.9.35-3-windows-x86_64-installer.exe"
+   ],
+   "id": "tuxpaint",
+   "installer": "inno",
+   "kind": "app",
+   "name": "Tux Paint 0.9.35",
+   "notes": [
+    "Its tool buttons and help line are often missing at the start. Minimize the window and open it again to make them appear"
+   ],
+   "reasons": [
+    "gaps"
+   ],
+   "sha256": [
+    "9d393d1c829ff9d74c1dff0c5726f47773a44c989bf0ce521d266f0a6fcf6c4c"
+   ],
+   "tested": "2026-12-27",
+   "verdict": "works_with_notes"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "media",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "vlc.exe"
+   ],
+   "files": [
+    "vlc-3.0.24-win64.zip"
+   ],
+   "id": "vlc",
+   "installer": "zip",
+   "kind": "app",
+   "name": "VLC 3.0.24",
+   "notes": [
+    "When a film repeats, its end time can be partly covered"
+   ],
+   "reasons": [],
+   "sha256": [
+    "fcf30850371ad10c9373cc4f0f4501e7dee49e3e9ae9f20c72fb2661a1ca6323"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x86",
+   "category": "media",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "vlc.exe"
+   ],
+   "files": [
+    "vlc-2.2.8-win32.zip"
+   ],
+   "id": "vlc-228",
+   "installer": "zip",
+   "kind": "app",
+   "name": "VLC 2.2.8 (2017, 32-bit)",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "2fe7276ae7bf8362549fb4e812c30e080d254944e0da85d67ec2a96827bfb913"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "dev",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "code.exe"
+   ],
+   "files": [
+    "vscodeusersetup-x64-1.143.1.exe"
+   ],
+   "id": "vscode",
+   "installer": "inno",
+   "kind": "app",
+   "name": "Visual Studio Code 1.143.1",
+   "notes": [
+    "Checked up to its welcome screen, which offers to sign in or to continue without signing in. Its window stays empty for about 10 seconds, longer on a busy Mac"
+   ],
+   "reasons": [
+    "gaps"
+   ],
+   "sha256": [
+    "7cb4c13a1b20c8bba749604a28198585fc45c64a01e5c819c300a42079696519"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works_with_notes"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "dev",
+   "engine": "wine-arm64x-wow-r148",
+   "exe": [
+    "vscodium.exe"
+   ],
+   "files": [
+    "vscodium-win32-x64-1.135.06055.zip"
+   ],
+   "id": "vscodium",
+   "installer": "zip",
+   "kind": "app",
+   "name": "VSCodium 1.135",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "0bec978f201238624bc9ad43966f5e201ed8afacc37d77035a822252d9c9c200"
+   ],
+   "tested": "2026-12-26",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x86",
+   "category": "media",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "winamp.exe"
+   ],
+   "files": [
+    "winamp_latest_full.exe"
+   ],
+   "id": "winamp",
+   "installer": "nsis",
+   "kind": "app",
+   "name": "Winamp 5.92",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "d064eefc27c71fc8915e5cce8d20f635030f4654d917bc1c7ac3f7ad869181c0"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "utility",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "winmergeu.exe"
+   ],
+   "files": [
+    "winmerge-2.16.58.2-x64-exe.zip"
+   ],
+   "id": "winmerge",
+   "installer": "zip",
+   "kind": "app",
+   "name": "WinMerge 2.16.58.2",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "5732474add39283f44bd20c66e57503d26f435e695feabc4140ba2f91d2e7804"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x64",
+   "category": "archiver",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "winrar.exe"
+   ],
+   "files": [
+    "winrar-x64-723.exe"
+   ],
+   "id": "winrar",
+   "installer": "own",
+   "kind": "app",
+   "name": "WinRAR 7.23 (trial)",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "8ff0daf3ed564cc743c0e23ff2e253997ffc74460f9673f0b6dd037b2db4ce7b"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": "x86",
+   "category": "communication",
+   "engine": "wine-arm64x-wow-r147",
+   "exe": [
+    "winscp.exe"
+   ],
+   "files": [
+    "winscp-6.7-setup.exe"
+   ],
+   "id": "winscp",
+   "installer": "inno",
+   "kind": "app",
+   "name": "WinSCP 6.7",
+   "notes": [
+    "The first start after installing shows no window. In VMMate, choose Cancel, then quit WinSCP and open it again"
+   ],
+   "reasons": [
+    "gaps"
+   ],
+   "sha256": [
+    "c8e603088b608b6620ca8e06846486cfed48969b76b111f05a83a386a829207c"
+   ],
+   "tested": "2026-12-29",
+   "verdict": "works_with_notes"
+  },
+  {
+   "api": "OpenGL",
+   "arch": "x64",
+   "category": "game",
+   "engine": "trial of engine 148",
+   "exe": [
+    "pyrogenesis.exe"
+   ],
+   "files": [
+    "0ad-0.28.0-win64.exe"
+   ],
+   "id": "0ad",
+   "installer": "file",
+   "kind": "game",
+   "name": "0 A.D. Release 28",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "9b5e1a16d4e0df9c84e052f56fb75da69518d5634c88d2b38db69baee63c16a1"
+   ],
+   "tested": "2026-12-25",
+   "verdict": "works"
+  },
+  {
+   "api": "D3D9 (SDL2 renderer)",
+   "arch": "x64",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 20.0,
+    "fps_slowest_second": 19.9,
+    "label": "Runs",
+    "settings": "default window, defaults"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "brogue.exe"
+   ],
+   "files": [
+    "broguece-1.15.1-windows-x86_64.zip"
+   ],
+   "id": "brogue",
+   "installer": null,
+   "kind": "game",
+   "name": "Brogue CE 1.15.1",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "29dcbae1791156a040c9125d0a28ae97d67a09b22a52266af1c65e2918bede5f"
+   ],
+   "tested": "2026-10-28",
+   "verdict": "works"
+  },
+  {
+   "api": "DirectDraw",
+   "arch": "x86",
+   "category": "game",
+   "engine": "engine 148",
+   "exe": [
+    "doukutsu.exe"
+   ],
+   "files": [
+    "dou_1006.zip"
+   ],
+   "id": "cavestory",
+   "installer": null,
+   "kind": "game",
+   "name": "Cave Story (Doukutsu Monogatari) 1.0.0.6 (32-bit)",
+   "notes": [
+    "shows no window at a normal start"
+   ],
+   "reasons": [
+    "fails"
+   ],
+   "sha256": [
+    "68d0dfab0afa2bfb0c6f750638d6a8883576cbbe33f65be8ff51d74272d0eea0"
+   ],
+   "tested": "2026-12-28",
+   "verdict": "doesnt_work_yet"
+  },
+  {
+   "api": "D3D9",
+   "arch": "x64",
+   "card": {
+    "engine_build": "4f3a37906102/199b8587c030/b7f011af79a6",
+    "label": "Runs",
+    "settings": "1280x720 window, vsync off, fps_max 0, de_dust2 with 4 bots (offline listen server)"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-lane-keep87-8f1b466b",
+   "exe": [
+    "cstrike_win64.exe"
+   ],
+   "files": [],
+   "id": "css",
+   "installer": null,
+   "kind": "game",
+   "name": "Counter-Strike: Source",
+   "notes": [],
+   "reasons": [
+    "steam"
+   ],
+   "sha256": [],
+   "tested": "2026-11-30",
+   "verdict": "works"
+  },
+  {
+   "api": "OpenGL",
+   "arch": "x64",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 1218.7,
+    "fps_slowest_second": 65.64,
+    "label": "Runs",
+    "settings": "1280x720 window, OpenGL backend, vsync off, no frame limit"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "ddnet.exe"
+   ],
+   "files": [
+    "ddnet-20.1.1-win64.zip"
+   ],
+   "id": "ddnet",
+   "installer": null,
+   "kind": "game",
+   "name": "DDNet 20.1.1",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "83854f827978b9ed8b1295d12338e4b6b08e7a00393f0a3c2cf54a1a6cb92dc4"
+   ],
+   "tested": "2026-10-28",
+   "verdict": "works"
+  },
+  {
+   "api": "D3D9",
+   "arch": "x64",
+   "card": {
+    "engine_build": "4f3a37906102/199b8587c030/b7f011af79a6",
+    "label": "Runs with gaps",
+    "settings": "1280x720 window, vsync off, fps_max 0, dod_avalanche (offline listen server, no bots)"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-lane-keep87-8f1b466b",
+   "exe": [
+    "dod_win64.exe"
+   ],
+   "files": [],
+   "id": "dods",
+   "installer": null,
+   "kind": "game",
+   "name": "Day of Defeat: Source",
+   "notes": [
+    "the team menu's preview panel stays black"
+   ],
+   "reasons": [
+    "gaps",
+    "steam"
+   ],
+   "sha256": [],
+   "tested": "2026-11-30",
+   "verdict": "works_with_notes"
+  },
+  {
+   "api": "D3D9",
+   "arch": "x86",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "label": "Runs",
+    "settings": "defaults"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "eu3demo.exe"
+   ],
+   "files": [],
+   "id": "eu3demo",
+   "installer": null,
+   "kind": "game",
+   "name": "Europa Universalis III Demo (32-bit)",
+   "notes": [],
+   "reasons": [
+    "steam"
+   ],
+   "sha256": [],
+   "tested": "2026-10-29",
+   "verdict": "works"
+  },
+  {
+   "api": "Vulkan",
+   "arch": "x64",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 227.0,
+    "fps_slowest_second": 124.64,
+    "label": "Runs",
+    "settings": "1280x720 window, Forward+ on Vulkan, vsync off (override.cfg)"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "godot_v4.7.2-stable_win64.exe"
+   ],
+   "files": [
+    "3d_platformer.zip",
+    "godot_v4.7.2-stable_win64.exe.zip"
+   ],
+   "id": "godot",
+   "installer": null,
+   "kind": "game",
+   "name": "Godot 4.7.2: Platformer 3D demo",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953",
+    "c374250b1e3494b8aabcfb81d3927fd9c1a7e790a1a51400e4bb44dfa0629442"
+   ],
+   "tested": "2026-10-29",
+   "verdict": "works"
+  },
+  {
+   "api": "D3D12",
+   "arch": "x64",
+   "card": {
+    "fps_median": 42.0,
+    "fps_slowest_second": 1.0,
+    "label": "Runs",
+    "settings": "1920x1080 window, Forward+ on D3D12, vsync off"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "godot_v4.7.2-stable_win64.exe"
+   ],
+   "files": [
+    "3d_occlusion_culling_mesh_lod.zip",
+    "3d_volumetric_fog.zip"
+   ],
+   "id": "godot-platformer",
+   "installer": null,
+   "kind": "game",
+   "name": "Godot 4.7.2 Platformer 3D (Forward+, D3D12)",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "746af94d1a3438406a6b459d58c884d898635266783eda7468798eeaa3ea461e",
+    "ccbf4cf8faf80c86ec03f6365f12ea10dbdf6f0b693f0bad0fe6f21cc4eebf60"
+   ],
+   "tested": "2026-10-30",
+   "verdict": "works"
+  },
+  {
+   "api": "D3D9",
+   "arch": "x64",
+   "category": "game",
+   "engine": null,
+   "exe": [
+    "hl2mp_win64.exe"
+   ],
+   "files": [],
+   "id": "hl2dm",
+   "installer": null,
+   "kind": "game",
+   "name": "Half-Life 2: Deathmatch",
+   "notes": [],
+   "reasons": [
+    "steam"
+   ],
+   "sha256": [],
+   "tested": "2026-10-21",
+   "verdict": "works"
+  },
+  {
+   "api": "Direct3D 8",
+   "arch": "x86",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 13.2,
+    "fps_slowest_second": 12.56,
+    "label": "Runs with gaps",
+    "settings": "defaults (the game's own window and pace)"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "iji.exe"
+   ],
+   "files": [
+    "iji.zip"
+   ],
+   "id": "iji",
+   "installer": null,
+   "kind": "game",
+   "name": "Iji 1.7 (32-bit)",
+   "notes": [
+    "runs at about half its pace. In fullscreen the desktop shows at both sides"
+   ],
+   "reasons": [
+    "gaps"
+   ],
+   "sha256": [
+    "f536a16239993543b3b73c14bb7da26cedf6046e00995835ecfc7db8313fbe8f"
+   ],
+   "tested": "2026-10-29",
+   "verdict": "works_with_notes"
+  },
+  {
+   "api": "OpenGL",
+   "arch": "x86",
+   "category": "game",
+   "engine": "engine 148",
+   "exe": [
+    "openarena.exe"
+   ],
+   "files": [
+    "openarena-0.8.8.zip"
+   ],
+   "id": "openarena",
+   "installer": null,
+   "kind": "game",
+   "name": "OpenArena 0.8.8 (32-bit)",
+   "notes": [
+    "text and many walls are drawn wrong"
+   ],
+   "reasons": [
+    "fails"
+   ],
+   "sha256": [
+    "5a8faf7f5b51f351b0a1618c06b6b98a5f1a6758f1d39818de2c87df2a0bac4a"
+   ],
+   "tested": "2026-12-28",
+   "verdict": "doesnt_work_yet"
+  },
+  {
+   "api": "OpenGL (win32 driver)",
+   "arch": "x64",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 60.0,
+    "fps_slowest_second": 59.8,
+    "label": "Runs",
+    "settings": "1280x720 window, defaults"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "openttd.exe"
+   ],
+   "files": [
+    "opengfx-8.0-all.zip",
+    "openttd-15.3-windows-win64.zip"
+   ],
+   "id": "openttd",
+   "installer": null,
+   "kind": "game",
+   "name": "OpenTTD 15.3 + OpenGFX 8.0",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "43a0c1dabf39cb865394f3a6cc36d4da5c10ecfaaf55652043104806810903be",
+    "61c0a6a43d81008c7ff4330fb56351bbf66a980cdad041f1d0e08b51f2eeb34c"
+   ],
+   "tested": "2026-10-28",
+   "verdict": "works"
+  },
+  {
+   "api": "OpenGL",
+   "arch": "x64",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 61.0,
+    "fps_slowest_second": 60.9,
+    "label": "Runs",
+    "settings": "1280x720 window, defaults"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "redeclipse.exe"
+   ],
+   "files": [
+    "redeclipse_2.0.0_win.zip"
+   ],
+   "id": "redeclipse",
+   "installer": null,
+   "kind": "game",
+   "name": "Red Eclipse 2.0.0",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "baf9477e68359e622c8fff315d93eab703169aea7ad0b31708e84caf899371dc"
+   ],
+   "tested": "2026-10-29",
+   "verdict": "works"
+  },
+  {
+   "api": "Direct3D 7 (DirectDraw)",
+   "arch": "x86",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 55.22,
+    "fps_slowest_second": 51.88,
+    "label": "Runs",
+    "settings": "1280x720 window, vsync off, no launcher, no intro (options.ini)"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "scp - containment breach.exe"
+   ],
+   "files": [
+    "scp%20-%20containment%20breach%20v1.3.11.zip"
+   ],
+   "id": "scpcb",
+   "installer": null,
+   "kind": "game",
+   "name": "SCP - Containment Breach 1.3.11 (32-bit)",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "ce0bbfa5baacf095873734377b33fa55d31ee098516e03c6371d9dc986a53000"
+   ],
+   "tested": "2026-10-29",
+   "verdict": "works"
+  },
+  {
+   "api": "D3D9",
+   "arch": "x86",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "game_failure": "no window",
+    "label": "Doesn't run yet",
+    "settings": "default window, defaults"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "steamworksexample.exe"
+   ],
+   "files": [],
+   "id": "spacewar",
+   "installer": null,
+   "kind": "game",
+   "name": "Spacewar (Steamworks example, 32-bit)",
+   "notes": [
+    "no window"
+   ],
+   "reasons": [
+    "fails",
+    "steam"
+   ],
+   "sha256": [],
+   "tested": "2026-10-29",
+   "verdict": "doesnt_work_yet"
+  },
+  {
+   "api": "Direct3D 8",
+   "arch": "x86",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 17.7,
+    "fps_slowest_second": 15.2,
+    "label": "Runs with gaps",
+    "settings": "defaults (the game's own window and pace)"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "spelunky.exe"
+   ],
+   "files": [
+    "spelunky_1_1.zip"
+   ],
+   "id": "spelunky",
+   "installer": null,
+   "kind": "game",
+   "name": "Spelunky Classic 1.1 (32-bit)",
+   "notes": [
+    "runs at about half its pace. In fullscreen the picture stays small in the upper left corner"
+   ],
+   "reasons": [
+    "gaps"
+   ],
+   "sha256": [
+    "572f0a1976e76ebbd295daae651b8b6f00c6b9cf960d3e1c2cc57128d6437727"
+   ],
+   "tested": "2026-10-29",
+   "verdict": "works_with_notes"
+  },
+  {
+   "api": "software renderer (SDL2 texture)",
+   "arch": "x86",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 223.0,
+    "fps_slowest_second": 35.0,
+    "label": "Runs",
+    "settings": "1280x720 window, software renderer, vsync off, no frame cap (gv1.cfg)"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "srb2win.exe"
+   ],
+   "files": [
+    "srb2-v2215-full.zip"
+   ],
+   "id": "srb2",
+   "installer": null,
+   "kind": "game",
+   "name": "Sonic Robo Blast 2 2.2.15 (32-bit)",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "3eda3080ab87940fca5e4dcd22b8e041dc1d9e65bfe9177bff68383e9bd58a10"
+   ],
+   "tested": "2026-10-29",
+   "verdict": "works"
+  },
+  {
+   "api": "OpenGL",
+   "arch": "x64",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 60.0,
+    "fps_slowest_second": 59.75,
+    "label": "Runs",
+    "settings": "1280x720 window, default graphics, the game's own --benchmark"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "supertuxkart.exe"
+   ],
+   "files": [
+    "supertuxkart-1.5-win.zip"
+   ],
+   "id": "stk",
+   "installer": null,
+   "kind": "game",
+   "name": "SuperTuxKart 1.5",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "9df7e2d67e8562127a3bb633030f1bd4ee77fa9e7f0ae110897473025af8acdc"
+   ],
+   "tested": "2026-10-29",
+   "verdict": "works"
+  },
+  {
+   "api": "OpenGL",
+   "arch": "x64",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 35.0,
+    "fps_slowest_second": 35.0,
+    "label": "Runs",
+    "settings": "1280x720 window, OpenGL backend, vsync off"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "uzdoom.exe"
+   ],
+   "files": [
+    "freedoom-0.13.0.zip",
+    "windows-uzdoom-release-x86_64.zip"
+   ],
+   "id": "uzdoom",
+   "installer": null,
+   "kind": "game",
+   "name": "UZDoom 5.0.3 + Freedoom: Phase 2 0.13",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "3a41131845415bc4bb5474f8de301a77736bd858e2ab489926325a2675e8263f",
+    "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59"
+   ],
+   "tested": "2026-10-28",
+   "verdict": "works"
+  },
+  {
+   "api": "Vulkan",
+   "arch": "x64",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 186.71,
+    "fps_slowest_second": 127.31,
+    "label": "Runs",
+    "settings": "1280x720 window, vsync off, defaults"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "vkquake.exe"
+   ],
+   "files": [
+    "lite.zip",
+    "vkquake-1.37.0_windows_x64.zip"
+   ],
+   "id": "vkquake",
+   "installer": null,
+   "kind": "game",
+   "name": "vkQuake 1.37.0 + LibreQuake 0.09",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "428e736b2f01d953e09a08c60bee975bdc4a0ac2219e97fa095c8af41754da83",
+    "c2f9a6c591c119681ada626aed029719871790bd8208bbae08b58185b62a7d83"
+   ],
+   "tested": "2026-10-28",
+   "verdict": "works"
+  },
+  {
+   "api": "D3D11 (SDL3 renderer)",
+   "arch": "x86",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 476.0,
+    "fps_slowest_second": 349.08,
+    "label": "Runs",
+    "settings": "default window, vsync off, uncapped (gv1-woof.cfg)"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "woof.exe"
+   ],
+   "files": [
+    "freedoom-0.13.0.zip",
+    "woof-16.0.0-win32.zip"
+   ],
+   "id": "woof",
+   "installer": null,
+   "kind": "game",
+   "name": "Woof! 16.0.0 + Freedoom: Phase 1 0.13 (32-bit)",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "23e16f63a0915f5fe8f49c2afbc13acaa4ba8e8bbaf5a3d2221c505c024c17bd",
+    "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59"
+   ],
+   "tested": "2026-10-29",
+   "verdict": "works"
+  },
+  {
+   "api": "OpenGL",
+   "arch": "x64",
+   "card": {
+    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
+    "first_run": {
+     "runs": 1
+    },
+    "fps_median": 239.5,
+    "fps_slowest_second": 154.64,
+    "label": "Runs",
+    "settings": "1280x720 window, vsync off, no frame cap, default quality"
+   },
+   "category": "game",
+   "engine": "wine-arm64x-wow-ref1",
+   "exe": [
+    "xonotic.exe"
+   ],
+   "files": [
+    "xonotic-0.8.6.zip"
+   ],
+   "id": "xonotic",
+   "installer": null,
+   "kind": "game",
+   "name": "Xonotic 0.8.6",
+   "notes": [],
+   "reasons": [],
+   "sha256": [
+    "50850f8d800e7499722f6ea61e478e96464a375494b5a24da93aa0598cbe964d"
+   ],
+   "tested": "2026-10-29",
+   "verdict": "works"
+  },
+  {
+   "api": null,
+   "arch": null,
+   "category": "launcher",
+   "engine": "wine-arm64x-wow-launchers-net",
+   "exe": [
+    "steam.exe"
+   ],
+   "files": [],
+   "id": "steam",
+   "installer": null,
+   "kind": "launcher",
+   "name": "Steam client",
+   "notes": [],
+   "reasons": [],
+   "sha256": [],
+   "tested": "2026-11-04",
+   "verdict": "works"
+  }
+ ],
+ "format": 2,
+ "generated_from": [
+  "apps/compat/d3d-ec.json",
+  "apps/compat/d3d.json",
+  "apps/compat/d3d12.json",
+  "apps/compat/dotnet-wx.json",
+  "apps/compat/profiles/blender-5-2.json",
+  "apps/compat/profiles/blender-5-3.json",
+  "apps/compat/profiles/paintdotnet.json",
+  "apps/compat/profiles/pinta.json",
+  "apps/compat/profiles/steam-client.json",
+  "apps/compat/profiles/sumatrapdf.json",
+  "apps/compat/profiles/treesize-free.json",
+  "apps/compat/profiles/vlc.json",
+  "apps/compat/upscale.json",
+  "apps/compat/writecopy.json",
+  "docs/compat/awacy/games-min.json",
+  "docs/compat/compat-v1.json",
+  "docs/compat/games-list.json",
+  "docs/compat/games-v2/20261030-v2.json",
+  "docs/compat/launcher-results.json",
+  "docs/compat/publish-apps.json",
+  "tests/compat/apps.json",
+  "tests/compat/games-top.json",
+  "tests/compat/games-v1.json",
+  "tests/compat/games-v2.json",
+  "tests/compat/launchers.json",
+  "tests/compat/suite-v1.json"
+ ],
+ "installer_kinds": {
+  "7z-sfx": {
+   "installed": 1,
+   "tested": 1
+  },
+  "exe": {
+   "installed": 2,
+   "tested": 2
+  },
+  "inno": {
+   "installed": 13,
+   "tested": 13
+  },
+  "installshield": {
+   "installed": 1,
+   "tested": 1
+  },
+  "msi": {
+   "installed": 12,
+   "tested": 12
+  },
+  "nsis": {
+   "installed": 15,
+   "tested": 15
+  },
+  "own": {
+   "installed": 3,
+   "tested": 3
+  },
+  "wix-burn": {
+   "installed": 1,
+   "tested": 1
+  },
+  "zip": {
+   "installed": 29,
+   "tested": 29
+  }
+ },
+ "newest_result": "2026-12-29",
+ "overrides": [
+  {
+   "exe": "epicgameslauncher.exe",
+   "note": "VMMate runs it with settings made for it"
+  },
+  {
+   "exe": "battle.net-setup.exe",
+   "note": "Battle.net installer: starts the client, whose built-in browser checks that memory protection works as it does on Windows"
+  },
+  {
+   "exe": "battle.net launcher.exe",
+   "note": "Battle.net client launcher (same browser check)"
+  },
+  {
+   "exe": "battle.net.exe",
+   "note": "Battle.net client and its CEF renderer processes (same browser check)"
+  }
+ ],
+ "profiles": [
+  {
+   "args": {
+    "append": [
+     "--gpu-backend",
+     "vulkan"
+    ]
+   },
+   "entry": "blender",
+   "evidence": "docs/designs/gl43-plan.md §5.1a; Blender 5.2.3 vk_backend.cc:141-222; MoltenVK 1.4.0 on Apple Silicon; blender.exe 5.2.3 FILEVERSION 5.2.3.0, FileVersion \"5.2\"",
+   "id": "title:blender-5-2",
+   "match": {
+    "exe": [
+     "blender.exe"
+    ],
+    "version": ">=5.2, <5.3"
+   },
+   "switches": [
+    "vk_features:blender"
+   ],
+   "why": "Blender 5.2 draws its viewport on its own Vulkan backend only when the device reports geometryShader, logicOp and VK_EXT_provoking_vertex, which MoltenVK lacks; the vmmate-vkdrv interposer reports them and checks every pipeline that would use one (proved, or refused with a logged and counted line)"
+  },
+  {
+   "args": {
+    "append": [
+     "--gpu-backend",
+     "vulkan"
+    ]
+   },
+   "evidence": "docs/designs/gl43-plan.md §5.1a; Blender blender-v5.3-release vk_backend.cc:161-196; blender.exe 5.3.0 FILEVERSION 5.3.0.0, FileVersion \"5.3\"",
+   "id": "title:blender-5-3",
+   "match": {
+    "exe": [
+     "blender.exe"
+    ],
+    "version": ">=5.3, <5.4"
+   },
+   "switches": [
+    "vk_features:geometry"
+   ],
+   "why": "Blender 5.3 needs only geometryShader from the device (it skips XOR logic ops and the last provoking vertex itself), which MoltenVK lacks; the vmmate-vkdrv interposer reports it and refuses any pipeline with a geometry stage or an adjacency topology with a logged and counted line"
+  },
+  {
+   "evidence": "apps/compat/d3d-ec.json",
+   "graphics": {
+    "d3d_ec": false
+   },
+   "id": "title:epicgameslauncher",
+   "match": {
+    "exe": [
+     "epicgameslauncher.exe"
+    ]
+   },
+   "why": "Epic Games Launcher 20.3.7: with the ARM64EC Direct3D backend its window never shows and one thread stays busy (3 of 3 runs, 2026-11-04); with the x86-64 build it reaches its sign-in page (1 run). Remove once the launcher shows its window with the ARM64EC build."
+  },
+  {
+   "entry": "paintdotnet",
+   "evidence": "Paint.NET 5.1.12 shows a black strip with composition reported as on and a normal title bar with it off (VMMate runs, 25 December 2026); Wine 11.0 dlls/dwmapi/dwmapi_main.c: DwmExtendFrameIntoClientArea and DwmDefWindowProc are stubs",
+   "id": "title:paintdotnet",
+   "match": {
+    "exe": [
+     "paintdotnet.exe"
+    ]
+   },
+   "switches": [
+    "dwm:off"
+   ],
+   "why": "Paint.NET extends the window frame into its client area and leaves the title and the window buttons to DWM. Wine's dwmapi reports composition as on but draws no frame, so that strip stays black; with composition reported as off Paint.NET keeps a normal title bar"
+  },
+  {
+   "entry": "pinta",
+   "evidence": "Pinta 3.1.2 in real Mac windows on engine 148: frame file 2300x1600 with alpha 0 everywhere at the pixel size, 1150x800 with GTK's shadow alpha (0 to 54, then 255) at the point size; Wine 11.0 dlls/win32u/dce.c scaled_surface_flush and dibdrv/primitives.c halftone_888",
+   "id": "title:pinta",
+   "match": {
+    "exe": [
+     "pinta.exe"
+    ],
+    "product": "Pinta"
+   },
+   "switches": [
+    "desktop_scale:point"
+   ],
+   "why": "Pinta (GTK 4) draws its own window frame with a transparent shadow. On a Retina screen Wine enlarges its window with StretchBlt HALFTONE, which clears the alpha channel, so the shadow came out as an opaque black frame. At one Windows pixel per point Wine enlarges nothing, the alpha arrives and macOS enlarges the window instead"
+  },
+  {
+   "evidence": "docs/designs/no-bottles.md §3.6 A1; block review 2026-11-03 (C1)",
+   "id": "title:steam-client",
+   "launcher": true,
+   "match": {
+    "exe": [
+     "steam.exe"
+    ]
+   },
+   "mod_loaders": false,
+   "why": "Steam is a store launcher: its children (steamwebhelper, the games) take their DLL choices from AppDefaults, and no proxy DLL dropped beside steam.exe may load native into it"
+  },
+  {
+   "entry": "sumatrapdf",
+   "evidence": "ProductName SumatraPDF in the version resource of the 3.6.1 installer (the portable program is named SumatraPDF-<version>-64.exe); SumatraPDF 3.6.1 src/Caption.cpp RelayoutCaption and CustomCaptionFrameProc (dwm::IsCompositionEnabled branches); WineHQ bug 49602; Wine 11.0 dlls/dwmapi/dwmapi_main.c: DwmExtendFrameIntoClientArea and DwmDefWindowProc are stubs",
+   "id": "title:sumatrapdf",
+   "match": {
+    "product": "SumatraPDF"
+   },
+   "switches": [
+    "dwm:off"
+   ],
+   "why": "SumatraPDF puts its tabs into the title bar and leaves the background and the window buttons to DWM. Wine's dwmapi reports composition as on but draws no frame, so the bar stays black and has no buttons; with composition reported as off SumatraPDF draws both itself"
+  },
+  {
+   "dll": [
+    {
+     "mode": "disabled",
+     "name": "uiribbon"
+    }
+   ],
+   "entry": "treesize",
+   "evidence": "TreeSizeFree.exe 4.8.1.610 x64 on Linux Wine 9.0 with uiribbon=d opened its main window and scanned C:\\windows; with uiribbon loaded it raised EOleException 'Not implemented' in UIRibbon TUIRibbon.SetApplicationModes; the Mac run raised the same in TUIRibbon.Load",
+   "id": "title:treesize-free",
+   "match": {
+    "company": "JAM Software",
+    "exe": [
+     "treesizefree.exe"
+    ]
+   },
+   "why": "TreeSize Free builds its main window on the Windows Ribbon Framework and has menus and toolbars for a Windows without it. Wine's uiribbon is a stub whose every method answers 'Not implemented', so the app raised that error at start (TUIRibbon.Load / SetApplicationModes) instead of taking its fallback; with uiribbon turned off the framework's class cannot be created and the main window opens with menus"
+  },
+  {
+   "entry": "vlc",
+   "evidence": "VLC 3.0.x modules/gui/qt/main_interface_win32.cpp computes b_isWindowTiled from GetWindowPlacement, GetWindowRect and the monitor's work area, and main_interface.hpp resizeStack does nothing for a tiled window; Wine 11.0 dlls/win32u/window.c NtUserGetWindowPlacement returns screen coordinates; VLC 3.0.24 in a real Mac window on engine 148: 1200x840 to 970x142 when the video starts, right without a Mac window (no menu bar)",
+   "id": "title:vlc",
+   "match": {
+    "exe": [
+     "vlc.exe"
+    ]
+   },
+   "switches": [
+    "placement:work"
+   ],
+   "why": "VLC 3 compares its window's placement, which Windows gives relative to the work area, with its rectangle on the screen. Wine gives both in screen coordinates, so with the Mac's menu bar above the work area VLC takes its window for a tiled one and never makes room for the video: the window shrank to its menu and buttons with the video drawn over them"
+  }
+ ],
+ "version": 2026122900
+}

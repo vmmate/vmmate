@@ -1,0 +1,40 @@
+[package]
+name = "vmmate-crypto"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "vmmate's cryptographic primitives (docs/designs/crypto-bcrypt.md): MD5, SHA-1, SHA-256/384/512, HMAC, PBKDF2, AES-128/192/256 (ECB, CBC, CFB8, CTR, GCM, RFC 3394 key wrap), RSA PKCS#1 v1.5/PSS and ECDSA P-256/P-384 verification, with ARMv8 SHA/AES/PMULL inline-asm kernels shared by the aarch64 and ARM64EC faces, portable Rust elsewhere; constant-time tag/padding checks, DIT, zeroisation"
+publish = false
+
+# Sources: FIPS 180-4, FIPS 197, NIST SP 800-38A/D, RFC 1321/2104/8018/3394 and
+# the Arm ARM; RSA/ECDSA verify from RFC 8017, FIPS 186-5, SEC 1 v2, SP 800-186 and
+# the Explicit-Formulas Database.
+
+[lib]
+name = "vmmate_crypto"
+crate-type = ["rlib"]
+
+[dependencies]
+
+# host test oracles only (never linked into a shipped build)
+[dev-dependencies]
+sha1 = { version = "=0.10.6", features = ["oid"] }
+sha2 = { version = "=0.10.9", features = ["oid"] }
+md-5 = "=0.10.6"
+aes = "=0.8.4"
+aes-gcm = "=0.10.3"
+rsa = { version = "=0.9.8", features = ["sha2"] }
+p256 = { version = "=0.13.2", features = ["ecdsa"] }
+p384 = { version = "=0.13.1", features = ["ecdsa"] }
+rand = "=0.8.5"
+serde_json = "=1.0.145"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "own-shared"
+other-ancestry = "Wycheproof test vectors (Apache-2.0, tests/wycheproof only, licenses/wycheproof); algorithms from FIPS 180-4/197/186-5, SP 800-38A/D/186, RFCs, SEC 1, Explicit-Formulas Database, Koc-Acar-Kaliski paper (no code)"
+evidence = "Sources: Cargo.toml:10-12; Wine hits are speed or behaviour comparisons (hmac.rs:6 'Wine's tomcrypt path re-keys', verify_tests.rs:163). Only LGPL user is vmmate-bcrypt (Cargo.toml:17), own users vmmate, vmmate-d3d12 (and through it vmmate-d3d-ndll), vmmate-x86, vmmate-authenticode, vmmate-compatdb; own-shared holds only while vmmate-bcrypt stays engine, otherwise own."

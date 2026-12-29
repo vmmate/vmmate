@@ -1,0 +1,130 @@
+vmmate engine patch 0159 (board-crashes lane patch 0003 before the merge; 2026-10-20): win32u: WoW64
+Vulkan buffers and images on a driver that refuses the host-allocation handle type (MoltenVK).
+
+In a WoW64 (i386) process win32u maps host-visible Vulkan memory below 4 GB through VK_EXT_external_memory_host
+(MoltenVK has no VK_EXT_map_memory_placed) and so chains a VkExternalMemory{Buffer,Image}CreateInfo with
+VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT to every vkCreateBuffer / vkCreateImage. MoltenVK
+advertises VK_EXT_external_memory_host (it imports host pointers in vkAllocateMemory) but refuses that handle type
+at create time ("vkCreateBuffer(): Only external memory handle type ..._MTLBUFFER_BIT_EXT and ..._MTLHEAP_BIT_EXT
+are supported", VK_ERROR_FEATURE_NOT_PRESENT; the same for images), so no 32-bit Vulkan program got a buffer or an
+image. wined3d's Vulkan backend then created a buffer view of the NULL buffer, MoltenVK faulted inside the unix call
+and the i386 thunk asserted (loader_thunks.c "vkCreateBufferView"): the board's d3d10_1, d3d11, d3dx11_42,
+d3dx11_43 crashes on i386 (mfreadwrite:i386 got past it too and now stops where x86_64 does, at the MPEG-4 sink
+that needs GStreamer).
+
+When MoltenVK (driverID VK_DRIVER_ID_MOLTENVK, asked only on such a failure) refuses a create info that only win32u
+extended, create it again exactly as the application asked and remember that (one flag per kind and process: one host
+driver; relaxed atomics). Binding such an object to imported host memory without declaring the handle type is outside
+the spec (VUID-vkBindBufferMemory-memory-02985, VUID-vkBindImageMemory-memory-02728); MoltenVK backs the object with
+the imported MTLBuffer, and measured on i386: d3d11 3,936 tests with the same 3 failures as x86_64 (its map/readback
+and CopyResource tests included), d3d10_1 759, d3dx11 1,642 each. Every other driver gets its error back as before,
+drivers that take the handle type are unchanged, and an application's own external memory info is never touched.
+Follow-up for upstream, not changed here: allocate_external_host_memory leaks its mapping when
+vkGetMemoryHostPointerPropertiesEXT fails and imports a size rounded up past the allocation (the tail stays inside
+the same host page). LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/win32u/vulkan.c
++++ b/dlls/win32u/vulkan.c
+@@ -1296,6 +1296,46 @@
+     };
+ 
+     win32u_vkUnmapMemory2KHR( client_device, &info );
++}
++
++/* vmmate: set once the host driver has refused a buffer / image that win32u itself chained a host-allocation
++ * VkExternalMemory*CreateInfo to (WoW64 memory mapping through VK_EXT_external_memory_host) while the same
++ * create info without it succeeded. Only MoltenVK gets this fallback (host_external_retry), and there is one
++ * host driver per process, so one flag each; they only ever go from FALSE to TRUE (relaxed atomics), and a
++ * racing first create at worst retries once more. */
++static LONG host_external_buffer_refused, host_external_image_refused;
++
++static BOOL host_external_refused( LONG *flag )
++{
++    return __atomic_load_n( flag, __ATOMIC_RELAXED );
++}
++
++static void set_host_external_refused( LONG *flag )
++{
++    __atomic_store_n( flag, TRUE, __ATOMIC_RELAXED );
++}
++
++/* Whether to create again without win32u's own host-allocation info. Neither error is a return code the
++ * spec lists for vkCreateBuffer / vkCreateImage: this is what MoltenVK actually returns for a handle type it
++ * does not take at create time (VK_ERROR_FEATURE_NOT_PRESENT). The fallback binds the object to imported host
++ * memory without declaring the handle type, which the spec does not allow (VUID-vkBindBufferMemory-memory-02985,
++ * VUID-vkBindImageMemory-memory-02728) and which MoltenVK accepts (its buffers and images use the imported
++ * MTLBuffer); so it is taken on MoltenVK only, and every other driver gets its error back. Asked only on
++ * such a failure, which happens once per kind and process. */
++static BOOL host_external_retry( struct vulkan_physical_device *physical_device, VkResult res )
++{
++    VkPhysicalDeviceDriverProperties driver = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
++    VkPhysicalDeviceProperties2 props = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &driver};
++
++    struct vulkan_instance *instance = physical_device->instance;
++    PFN_vkGetPhysicalDeviceProperties2 get_properties2;
++
++    if (res != VK_ERROR_FEATURE_NOT_PRESENT && res != VK_ERROR_INVALID_EXTERNAL_HANDLE) return FALSE;
++    /* the KHR entry point, as the external_memory_align setup uses: a Vulkan 1.0 instance has no core one */
++    if (!(get_properties2 = instance->p_vkGetPhysicalDeviceProperties2KHR) &&
++        !(get_properties2 = instance->p_vkGetPhysicalDeviceProperties2)) return FALSE;
++    get_properties2( physical_device->host.physical_device, &props );
++    return driver.driverID == VK_DRIVER_ID_MOLTENVK;
+ }
+ 
+ static VkResult win32u_vkCreateBuffer( VkDevice client_device, const VkBufferCreateInfo *create_info,
+@@ -1327,12 +1367,27 @@
+         }
+     }
+ 
+-    if (physical_device->external_memory_align && !external_info)
++    if (physical_device->external_memory_align && !external_info && !host_external_refused( &host_external_buffer_refused ))
+     {
++        VkResult res;
++
+         host_external_info.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO;
+         host_external_info.pNext = create_info->pNext;
+         host_external_info.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+         ((VkBufferCreateInfo *)create_info)->pNext = &host_external_info; /* cast away const, it has been copied in the thunks */
++
++        res = device->p_vkCreateBuffer( device->host.device, create_info, NULL, buffer );
++        if (!host_external_retry( physical_device, res )) return res;
++        /* vmmate: the driver refuses the host-allocation handle type it advertises (MoltenVK: buffers take
++         * only MTLBUFFER/MTLHEAP handle types), so the buffer was not created at all; create it as the
++         * application asked (see host_external_retry). */
++        ((VkBufferCreateInfo *)create_info)->pNext = host_external_info.pNext;
++        if (!(res = device->p_vkCreateBuffer( device->host.device, create_info, NULL, buffer )))
++        {
++            WARN( "Host driver refuses host-allocation external buffers, creating them without\n" );
++            set_host_external_refused( &host_external_buffer_refused );
++        }
++        return res;
+     }
+ 
+     return device->p_vkCreateBuffer( device->host.device, create_info, NULL, buffer );
+@@ -1439,12 +1494,25 @@
+         }
+     }
+ 
+-    if (physical_device->external_memory_align && !external_info)
++    if (physical_device->external_memory_align && !external_info && !host_external_refused( &host_external_image_refused ))
+     {
++        VkResult res;
++
+         host_external_info.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
+         host_external_info.pNext = create_info->pNext;
+         host_external_info.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+         ((VkImageCreateInfo *)create_info)->pNext = &host_external_info; /* cast away const, it has been copied in the thunks */
++
++        res = device->p_vkCreateImage( device->host.device, create_info, NULL, image );
++        if (!host_external_retry( physical_device, res )) return res;
++        /* vmmate: as in win32u_vkCreateBuffer (MoltenVK: images take only MTLTEXTURE/MTLHEAP handle types) */
++        ((VkImageCreateInfo *)create_info)->pNext = host_external_info.pNext;
++        if (!(res = device->p_vkCreateImage( device->host.device, create_info, NULL, image )))
++        {
++            WARN( "Host driver refuses host-allocation external images, creating them without\n" );
++            set_host_external_refused( &host_external_image_refused );
++        }
++        return res;
+     }
+ 
+     return device->p_vkCreateImage( device->host.device, create_info, NULL, image );

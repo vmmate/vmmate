@@ -1,0 +1,51 @@
+vmmate engine patch 0100: SystemBatteryState on macOS as
+Windows defines it. Windows' capacities are energy and EstimatedTime = 3600 * RemainingCapacity / -Rate while
+discharging at a known rate, ~0u (unknown) otherwise. Wine stored macOS's percent capacities as percent * mV beside a
+rate in mW, and left EstimatedTime 0 on AC (ntdll:info info.c:1687, every macOS engine). While discharging with a
+time to empty, the remaining energy now comes from that time (as Wine's FreeBSD code does), the maximum and the alert
+levels keep their ratios, and EstimatedTime follows; without one (on AC, "still calculating") EstimatedTime is ~0u and
+the rate is reported unknown (0). 64-bit arithmetic, clamped to 32 bits. Glue.
+
+--- a/dlls/ntdll/unix/system.c
++++ b/dlls/ntdll/unix/system.c
+@@ -4673,15 +4673,32 @@
+ 
+     bs->Rate = value * voltage / 1000;
+ 
+-    prop = CFDictionaryGetValue( source, CFSTR(kIOPSTimeToEmptyKey) );
+-    if (prop)
+-    {
+-        CFNumberGetValue( prop, kCFNumberIntType, &value );
+-        if (value > 0)
+-            /*  A value of -1 indicates "Still Calculating the Time",
+-             * otherwise estimated minutes left on the battery. */
+-            bs->EstimatedTime = value * 60;
++    /* VMMate: patch 0100. Windows' capacities are energy and its estimate follows from them:
++     * EstimatedTime = 3600 * RemainingCapacity / -Rate while discharging at a known rate, ~0u
++     * (unknown) otherwise; it was 0 on AC. macOS publishes capacities in percent (stored above as
++     * percent * mV), so the remaining energy comes from macOS's own time to empty (as the FreeBSD
++     * code does), the maximum and the alert levels keep their ratios to it. Without a time to empty
++     * (on AC, "still calculating") the rate is reported unknown (0) rather than beside capacities
++     * it cannot be compared with. 64-bit, clamped. */
++    bs->EstimatedTime = ~0u;
++    value = -1;
++    if (bs->Discharging && (LONG)bs->Rate < 0 &&
++        (prop = CFDictionaryGetValue( source, CFSTR(kIOPSTimeToEmptyKey) )))
++        CFNumberGetValue( prop, kCFNumberIntType, &value );  /* -1: "Still Calculating the Time" */
++    if (value > 0)
++    {
++        ULONGLONG secs = (ULONGLONG)value * 60, rem, full;
++
++        rem = min( secs * -(LONG)bs->Rate / 3600, 0xffffffff );
++        full = bs->RemainingCapacity ? rem * bs->MaxCapacity / bs->RemainingCapacity : rem;
++        full = min( max( full, rem ), 0xffffffff );
++        bs->RemainingCapacity = rem;
++        bs->MaxCapacity = full;
++        bs->DefaultAlert1 = bs->MaxCapacity / 20;
++        bs->DefaultAlert2 = bs->MaxCapacity / 3;
++        bs->EstimatedTime = 3600 * rem / -(LONG)bs->Rate;
+     }
++    else if ((LONG)bs->Rate < 0) bs->Rate = 0;
+ 
+     CFRelease( sources );
+     return STATUS_SUCCESS;

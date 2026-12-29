@@ -1,0 +1,63 @@
+[package]
+name = "vmmate-display"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "winemagic: VMMate's headless display driver core (frames for agents), in Rust"
+publish = false
+
+[lib]
+# rlib: VMMate reads frames, and the GPU host binary. The engine's copy is a dynamic library of
+# its own, libvmmate_display.dylib, which winemagic.so (LGPL glue) loads at run time and never links
+# (engine/winemagic/vmmate_display.h): engine/winemagic/build.sh builds it with
+# `cargo rustc --crate-type cdylib` (one crate type per build keeps fat LTO).
+crate-type = ["rlib"]
+
+[dependencies]
+# product names and environment switches
+vmmate-brand = { path = "../vmmate-brand" }
+# single runtime switch registry (docs/designs/switch-registry.md)
+vmmate-switches = { path = "../vmmate-switches" }
+libc = "=0.2.177"
+# boundary counters (VMMATE_BOUNDARY_STATS=1): kicks and unix calls into the executor bridge
+vmmate-bstats = { path = "../vmmate-bstats" }
+# in-process present (PR1, VMMATE_PRESENT_INPROC): the offer/ack protocol and the link's state machine
+vmmate-presentlink = { path = "../vmmate-presentlink" }
+
+# The D3D11 executor bridge (src/gpu.rs): pulls in Metal via vmmate-gpu. Off by default so
+# host tests and VMMate itself stay light; engine/winemagic/build.sh turns it on.
+vmmate-gpu = { path = "../vmmate-gpu", optional = true }
+# Also outside `gpu`: the vblank snapshot type the pacer snaps to (pace.rs, VS1).
+vmmate-gpucmd = { path = "../vmmate-gpucmd" }
+# the performance mode's record word and HUD tag (docs/designs/perfmode.md)
+vmmate-upscale = { path = "../vmmate-upscale" }
+vmmate-metal = { path = "../vmmate-metal", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Game Mode: winemac's glue reaches it through src/gamemode.rs
+vmmate-gamemode = { path = "../vmmate-gamemode" }
+objc2 = "=0.6.5"
+
+[features]
+gpu = ["dep:vmmate-gpu", "dep:vmmate-metal"]
+test-support = []
+
+# The native GPU process (VMMATE_GPU_PROCESS=1): built for aarch64-apple-darwin and
+# installed next to winemagic.so and libvmmate_display.dylib by engine/winemagic/build.sh.
+[[bin]]
+name = "vmmate-gpu-host"
+path = "src/bin/gpu_host.rs"
+required-features = ["gpu"]
+
+[dev-dependencies]
+vmmate-gpulock = { path = "../vmmate-gpulock" }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "Mesa rounding behaviour and Apple's legacy GL described as observed facts only (src/gl.rs:1592, src/glcompat.rs)"
+evidence = "Separate libvmmate_display.dylib loaded by the LGPL winemagic.so through its own C ABI (src/lib.rs:3, engine/winemagic/vmmate_display.h; split commit c20ec3a05); 122 Wine mentions describe the driver interface and Wine behaviour. Links vmmate-upscale and vmmate-gpu: own once upscale and dxbc are cleaned."

@@ -1,0 +1,42 @@
+[package]
+name = "vmmate-present"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "VMMate's on-screen presenter: an environment's winemagic frames as real Mac windows, the person's mouse and keyboard back into the environment"
+publish = false
+
+# Native arm64, outside the sandbox (engine/README design rule 1). The mapping rules are plain
+# Rust (tested on any host); only src/app.rs needs AppKit.
+[features]
+# VMMATE_PRESENT_ACTIONS / VMMATE_PRESENT_SELFTEST (tests only; off in shipped builds)
+test-hooks = []
+
+[dependencies]
+vmmate-display = { path = "../vmmate-display" }
+# The Dock icon on vmmate's tile, the same renderer as the controller's program bundles.
+vmmate-dockicon = { path = "../vmmate-dockicon" }
+# In-process present (PR1): the offer/ack protocol and the host's state machine.
+vmmate-presentlink = { path = "../vmmate-presentlink" }
+# The presenter's own boundary counters (CEN1: frame bytes read, input records; VMMATE_BOUNDARY_STATS=1).
+vmmate-bstats = { path = "../vmmate-bstats" }
+# Single runtime switch registry (docs/designs/switch-registry.md).
+vmmate-switches = { path = "../vmmate-switches" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "=0.2.177"
+objc2 = "=0.6.5"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSArray", "NSGeometry", "NSNotification", "NSObject", "NSObjCRuntime", "NSString"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSAlert", "NSApplication", "NSButton", "NSCell", "NSColor", "NSControl", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+vmmate-gpulock = { path = "../vmmate-gpulock" }
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "Native macOS presenter (no Wine linkage); src/map.rs:74-108 kind() reproduces winemac.drv window.c get_window_features_for_style/get_cocoa_window_state decisions (caption and not layered -> title bar, SYSMENU/MINIMIZEBOX buttons, owned or TOOLWINDOW or NOACTIVATE -> popup), as its comment says ('as winemac decides it'); about 15 lines, own structure."

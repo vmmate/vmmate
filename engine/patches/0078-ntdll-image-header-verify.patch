@@ -1,0 +1,33 @@
+vmmate: K5.4a, image headers read in the process, verify only (own runtime K5, docs/designs/k5-sections.md
+§6). On top of patches 0071 and 0077.
+
+With VMMATE_NT_VERIFY=image_parse (or =SECTION), NtCreateSection(SEC_IMAGE) reads the image's headers
+itself (crates/vmmate-nt section/image.rs: DOS header, COFF and PE32/PE32+ optional headers, data
+directories, the CLR header's flags, the 64-bit load configuration's CHPE pointer) and compares every
+pe_image_info field but the map address with the server's answer kept by K5.2, counting and logging
+differences. Nothing else changes: the server's answer is the one used. The first step of creating
+image sections in the process (K5.4).
+
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -3680,7 +3680,20 @@
+         req->__header.req &= ~(VMM_REQ_SECINFO | VMM_REQ_SECINFO_ASLR);
+         *handle = wine_server_ptr_handle( reply->handle );
+         if (!ret && wine_server_reply_size( reply ))
++        {
+             vmm_sec_info_put( reply->handle, vmm_info, wine_server_reply_size( reply ));
++            /* VMMate: patch 0078 (K5.4a), the process's own reading of the image header against
++             * the server's (VMMATE_NT_VERIFY=image_parse; nothing else changes) */
++            if ((sec_flags & SEC_IMAGE) && (vmm_sec_features() & VMM_SEC_IMAGE_VERIFY))
++            {
++                int fd, needs_close;
++                if (!server_get_unix_fd( file, 0, &fd, &needs_close, NULL, NULL ))
++                {
++                    vmm_sec_image_verify( fd, vmm_info, wine_server_reply_size( reply ));
++                    if (needs_close) close( fd );
++                }
++            }
++        }
+     }
+     SERVER_END_REQ;
+ 

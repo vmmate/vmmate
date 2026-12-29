@@ -1,0 +1,77 @@
+# Spec probes the real-Windows oracle builds and runs as the "probes" set (scripts/win-oracle-build.sh,
+# scripts/win-oracle-run.ps1; .github/workflows/win-oracle.yml with sets=probes). One line per probe:
+#   <path under docs/specs/probes>  <answered-by>  <time limit in seconds>  <done line>  <link libraries>
+# Among the libraries, only=x86_64 or only=i686 builds and runs the probe for that architecture alone (the other
+# gets a "not run" record, and its limit counts once).
+# runner=x64 or runner=arm64 runs it on that runner alone (the other runner writes a "not run" record).
+# answered-by goes into every record's header, one label per probe (never per line; the spec author decides
+# per rule what a label is enough for):
+#   WIN       Windows' own runtime answers (d3d9.dll's validation, ddraw.dll); no call goes to a device
+#   WARP      a Direct3D device answers, and the hosted runner has no GPU, so that is Microsoft's software
+#             driver (Basic Render Driver, d3d10warp.dll)
+#   WIN+WARP  runtime and ddraw.dll answers, and device calls (CheckDeviceFormat, CreateDevice, ...) answered
+#             by WARP
+# done line: "yes" when the probe's last line is "# <name> done" (a record without it is marked incomplete in its
+# header), "no" when it prints no such line (then only the exit code tells).
+# For each runner, the limits of the probes it runs, once per architecture, must fit its budget (x64 1380 s since 13 Nov 2026, 1080 s before,
+# Arm64 2280 s; the build checks it). The Arm64 runner emulates x86-64 and x86 and took up to 14 times as long as x64
+# in run 43214490985.
+# Each probe runs as x86-64 and as x86 on both runners. Adding a probe = adding a line here; the probe takes no
+# arguments and prints its record on stdout. Measured on Arm64 (run 43214490985, unbuffered probes): ffprobe 279 s,
+# sbprobe 29 s, resprobe about 45 s and ttprobe about 315 s (both cut at their old limits); x64 needs 2-24 s each.
+# Complete in run 43218687753 (run 8, probes at 31a8fcd4): ffprobe 3, resprobe 2, sbprobe, ttprobe. They stay out
+# of the next run; put a line back to rerun one (the four limits were 480, 120, 90 and 450 s).
+# ff/ffprobe.c      WARP      480  yes  d3d9 ddraw dxguid
+# ff/resprobe.c     WIN+WARP  120  yes  d3d9 ddraw dxguid
+# sbtt/sbprobe.c    WARP       90  yes  d3d9
+# sbtt/ttprobe.c    WARP      450  yes  d3d9
+# Run 9 (43265482832): ffprobe 4, resprobe 3, d7probe, capsprobe and
+# caps8probe. They stay out of the next run; put a line back to rerun one.
+# ff/ffprobe4.c     WARP      240  yes  d3d9
+# ff/resprobe3.c    WIN+WARP  120  yes  d3d9 ddraw dxguid
+# ff/d7probe.c      WIN+WARP  120  yes  ddraw dxguid
+# ff/capsprobe.c    WARP       30  yes  d3d9
+# ff/caps8probe.c   WARP       30  yes
+# Run 10: oprobe and nprobe (sections O and N), both
+# WIN+WARP; limits 180 and 600 s. Out of this run; put the lines back to rerun them.
+# no/oprobe.c       WIN+WARP  180  yes  d3d9 dxguid gdi32 user32 version
+# no/nprobe.c       WIN+WARP  600  yes  d3d9 gdi32 user32 version
+# Run 11 (43286699204): ffprobe 4 and caps8probe on x86. Out of this run.
+# ff/ffprobe4.c     WARP      360  yes  d3d9
+# ff/caps8probe.c   WARP       30  yes  only=i686
+# Run 12a (as in run 10): oprobe on the Arm64 runner only, limit 900 s.
+# no/oprobe.c       WIN+WARP  900  yes  d3d9 dxguid gdi32 user32 version runner=arm64
+# Run 12b: ffprobe 4 on both runners, limit 360 s. Out of this run.
+# ff/ffprobe4.c     WARP      360  yes  d3d9
+# Run 13 (13 Nov 2026: oprobe step L8 and three more C5 formats, nprobe
+# step 10 case (c) and step 12) runs nprobe and oprobe on both runners in two dispatches, so each runner's own
+# budget holds: 13a (this manifest) is oprobe on x64 at its 180 s limit and nprobe on Arm64 at its 600 s limit;
+# 13b is oprobe on Arm64 at 900 s and nprobe on x64 at 540 s (1080 s, the x64 budget). Measured in run 10: nprobe
+# 58-66 s on x64 and 308-316 s on Arm64, oprobe 50-52 s on x64; run 12a: oprobe 564-660 s on Arm64.
+# Run 13a: x64 360 s of 1080 s, Arm64 1200 s of 2280 s.
+# no/oprobe.c       WIN+WARP  180  yes  d3d9 dxguid gdi32 user32 version runner=x64
+# no/nprobe.c       WIN+WARP  600  yes  d3d9 gdi32 user32 version runner=arm64
+# Run 13b: x64 1080 s of 1080 s, Arm64 1800 s of 2280 s.
+# no/oprobe.c       WIN+WARP  900  yes  d3d9 dxguid gdi32 user32 version runner=arm64
+# no/nprobe.c       WIN+WARP  540  yes  d3d9 gdi32 user32 version runner=x64
+# Run 14 (13 Nov 2026; windows-probes.md items 2c and 3): ffprobe 4 (set (10)
+# with indexing off, vs11_d1rgb2, vs20_fogif2, vs20_d1if; Arm64 limit kept at 360 s, as 2 set (11) cases hung there
+# in run 11), declprobe (WP-29 (4), 8 new codes), and WP-25 on x86 only (a 64-bit process gets no Direct3D 8 or 7):
+# zbprobe8 (Direct3D 8 z-bias bisection) and the extended d7probe. zbprobe8 and the extended d7probe have never run;
+# d7probe took up to 4.7 s in run 9. Each runner: 720 + 60 + 180 + 120 = 1080 s of its budget (x64 1080 s,
+# Arm64 2280 s).
+# ff/ffprobe4.c     WARP      360  yes  d3d9
+# ff/declprobe.c    WARP       30  yes  d3d9
+# ff/zbprobe8.c     WARP      180  yes  user32 gdi32 only=i686
+# ff/d7probe.c      WIN+WARP  120  yes  ddraw dxguid only=i686
+# Run 15 (13 Nov 2026; windows-probes.md item 2c): ffprobe 4 (vs11_d1two,
+# vs20_d1mif, vs2x_d1pred0, vs2x_d1pred1, the ps20_v1 reads; Arm64 limit unchanged at 360 s) and declprobe (the
+# state-block SetFVF(0) case, tex_sets9, normal_method_crossuv, the two stream 0xFF elements, the five
+# order-of-refusal cases). No oprobe or nprobe here. Each runner: 720 + 120 = 840 s of its budget.
+# ff/ffprobe4.c     WARP      360  yes  d3d9
+# ff/declprobe.c    WARP       60  yes  d3d9
+# Run 16 (13 Nov 2026): ffprobe 4 alone (set (12) step 7's matrix cases
+# vs11_d1m33, vs11_m33only, vs11_m32only, vs11_m43only; the whole probe, so the records compare). Its Arm64 time
+# grew from 147 s (run 11) to 354 s (run 15), so its limit is 600 s from this run (decided 13 Nov 2026): 1200 s
+# on each runner, within x64's 1380 s and Arm64's 2280 s.
+ff/ffprobe4.c     WARP      600  yes  d3d9

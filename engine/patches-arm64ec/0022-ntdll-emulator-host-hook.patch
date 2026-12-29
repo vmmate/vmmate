@@ -1,0 +1,309 @@
+Engine patch arm64ec/0022 (emu-12/emu-12b lanes): ntdll lets the x86 emulator filter every
+host protection Wine applies to this process's memory, and tells it about contents changes and kernel writes into
+it. Applies after the whole native series (arm64ec/0021 included).
+
+The x86 emulators keep host pages read-only while they hold translations of code in them (self-modifying-code
+tracking) and rely on the next write faulting. Wine re-applies protections to host pages in many places that no
+PE-side notification reports: a MEM_COMMIT of already committed pages runs set_protection -> mprotect_range on every
+host page (V8's commit of a pooled code page lifted the write protection without a fault and VSCodium/Node ran stale
+translations: emu-11), and so do write-watch and guard-page resolution, image and stack setup, Wine's
+unix-side callers, and system APCs run for other processes (native arm64 ones included). A reset (MADV_DONTNEED),
+decommit or unmap may change the contents. And a kernel write into a write-protected page (read, recvmsg, a server
+reply, a cross-process read) fails with EFAULT instead of faulting (macOS takes the data off a socket first).
+- virtual.c: __wine_set_emulator_host_hook2( ULONG (*)(void *addr, SIZE_T size, ULONG what, ULONG prot) ).
+  mprotect_range asks it first (VMM_HOST_BEGIN; nonzero: the emulator holds its page table until the closing call),
+  then per host page with the protection about to be applied (VMM_HOST_PAGE, bit 0 of BEGIN's answer; the answer is
+  applied instead: a tracked code page never gets write access on the host, Wine's protection bytes keep the guest's
+  view), and closes with VMM_HOST_WRITABLE when any run got PROT_WRITE, VMM_HOST_FILTERED when BEGIN said yes (emu-12
+  re-protected only after the mprotect: a write from another thread in between took no fault and the old translation
+  kept running). delete_view (after unmap_area), decommit_pages, the placeholder free and MEM_RESET
+  call it with VMM_HOST_CONTENTS. NtProtectVirtualMemory marks the calls made for patch arm64/0019's write retry
+  (VMM_PROT_RETRY) with VMM_HOST_RETRY and no filter: that page must stay writable until the wineserver's write
+  lands. These run with the virtual mutex held, possibly inside a signal handler (APCs, fault resolution): the hook
+  is async-signal-safe, never waits and never calls back into Wine. VMM_HOST_KERNEL_WRITE (vmm_before_kernel_write,
+  no virtual mutex held): virtual_locked_read / _pread / _recvmsg (NtReadFile of files, pipes and devices, socket
+  receives incl. AFD ioctls and async ones), virtual_locked_server_call (server replies: irp completions, ioctls)
+  and NtReadVirtualMemory of another process (mach / server read into the buffer) announce the buffer first.
+  Without a hook registered each call is one atomic load. aarch64 only.
+- file.c: NtReadFileScatter reads through virtual_locked_pread / virtual_locked_read (announced like the others).
+- The emulator (crates/vmmate-xtajit host_hook; vmmate_x86::jit::smc host_filter_begin / host_filter_page /
+  host_filter_end, host_writable, before_kernel_write): filtered pages stay write-protected with their translations
+  valid (the next write from any thread faults as before); a tracked page that got write access without the filter
+  (a busy table, a translation that added it meanwhile) is write-protected again and its translations dropped the
+  deferred way, as are contents changes, retries and alias pages; kernel writes give tracked pages their protection
+  back and drop their translations first, as a write fault would.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -196,6 +196,75 @@
+ #else
+ static const UINT_PTR host_page_size = 0x1000;
+ static const UINT_PTR host_page_mask = 0xfff;
++#endif
++
++/* VMMate: lane patch emu-12. The x86 emulators keep host pages read-only while they hold
++ * translations of code in them (self-modifying-code tracking) and rely on the first write
++ * faulting. Every protection Wine applies to host pages again (mprotect_range: commits of pages
++ * that were committed already, protection changes, write-watch and guard-page resolution, image
++ * and stack setup) could give such a page its write access back without a fault, and a reset,
++ * decommit or unmap can change its contents. The emulator sees these here, in this process,
++ * whichever caller made the change: this process's own threads (x64, ARM64EC or native code,
++ * Wine's unix side), system APCs run for another process (VirtualAllocEx / VirtualProtectEx /
++ * frees from any process, native arm64 ones included) and fault handling.
++ *
++ * mprotect_range asks the emulator before it applies anything (emu-12b): VMM_HOST_BEGIN for the
++ * range (nonzero: the emulator holds its page table's writer lock until the closing call, so no
++ * page joins or leaves its tracking meanwhile, and wants each page), then VMM_HOST_PAGE per host
++ * page with the protection about to be applied (the return value is applied instead: write
++ * access cleared on a page it tracks, so the page never becomes writable on the host and the
++ * next write from any thread faults into its tracking; Wine's own protection bytes keep the
++ * guest-visible protection). The closing call is VMM_HOST_WRITABLE (some page got write access)
++ * or 0, with VMM_HOST_FILTERED when BEGIN returned nonzero: always made after BEGIN returned
++ * nonzero. Without the filter (no lock: the table was busy, or nothing tracked when the emulator
++ * looked) the closing call re-protects tracked pages that became writable and drops their
++ * translations the deferred way (a write may have landed in between). VMM_HOST_CONTENTS: the
++ * contents may have changed (reset, decommit, unmap). VMM_HOST_RETRY (with the others): patch
++ * arm64/0019's remote write retry, whose page must stay writable until the wineserver's write
++ * lands (never filtered). These calls run with the virtual mutex held, possibly inside a signal
++ * handler: async-signal-safe, never calling back into Wine, never waiting.
++ *
++ * VMM_HOST_KERNEL_WRITE (vmm_before_kernel_write): the kernel is about to write [addr, addr+size)
++ * of this process (read/pread/recvmsg into a guest buffer, a server reply, a cross-process read
++ * into it): a write-protected tracked page would make it fail with EFAULT (and macOS takes the
++ * data off a socket first), so the emulator gives such pages their protection back and drops
++ * their translations, as a write fault would. Called without the virtual mutex (the emulator
++ * takes its translators' locks), possibly inside a signal handler (a system APC's async I/O).
++ * Only on aarch64 hosts (the emulators' only home). */
++#define VMM_HOST_WRITABLE     1
++#define VMM_HOST_CONTENTS     2
++#define VMM_HOST_RETRY        4
++#define VMM_HOST_BEGIN        8
++#define VMM_HOST_PAGE         16
++#define VMM_HOST_FILTERED     32
++#define VMM_HOST_KERNEL_WRITE 64
++#ifdef __aarch64__
++typedef ULONG (*wine_emulator_host_hook)( void *addr, SIZE_T size, ULONG what, ULONG prot );
++static wine_emulator_host_hook emulator_host_hook;
++/* NtProtectVirtualMemory with arm64/0019's VMM_PROT_RETRY marker is running (virtual mutex held) */
++static int vmm_host_retry;
++
++DECLSPEC_EXPORT wine_emulator_host_hook __wine_set_emulator_host_hook2( wine_emulator_host_hook fn )
++{
++    return __atomic_exchange_n( &emulator_host_hook, fn, __ATOMIC_SEQ_CST );
++}
++
++static inline void vmm_host_changed( void *addr, size_t size, ULONG what )
++{
++    wine_emulator_host_hook hook = __atomic_load_n( &emulator_host_hook, __ATOMIC_ACQUIRE );
++    if (hook && what && size) hook( addr, size, vmm_host_retry ? what | VMM_HOST_RETRY : what, 0 );
++}
++#define VMM_HOST_CHANGED(a, s, w) vmm_host_changed( (a), (s), (w) )
++
++/* the kernel is about to write [addr, addr+size) (VMM_HOST_KERNEL_WRITE above; no virtual mutex held) */
++static inline void vmm_before_kernel_write( const void *addr, size_t size )
++{
++    wine_emulator_host_hook hook = __atomic_load_n( &emulator_host_hook, __ATOMIC_ACQUIRE );
++    if (hook && addr && size) hook( (void *)addr, size, VMM_HOST_KERNEL_WRITE, 0 );
++}
++#else
++#define VMM_HOST_CHANGED(a, s, w) do { (void)(a); (void)(s); (void)(w); } while (0)
++static inline void vmm_before_kernel_write( const void *addr, size_t size ) { }
+ #endif
+ 
+ /* VMMate (patch 0056): write watches, guard pages and buffer checks per 4 KiB page on larger host
+@@ -1946,7 +2015,11 @@
+  */
+ static void delete_view( struct file_view *view ) /* [in] View */
+ {
+-    if (!(view->protect & VPROT_SYSTEM)) unmap_area( view->base, view->size );
++    if (!(view->protect & VPROT_SYSTEM))
++    {
++        unmap_area( view->base, view->size );
++        VMM_HOST_CHANGED( view->base, view->size, VMM_HOST_CONTENTS );  /* VMMate emu-12 */
++    }
+ #ifdef _WIN64
+     if (vmm_4k_rust()) vmm_vm_ww_release( (size_t)view->base, view->size, 0 );
+ #endif
+@@ -2133,6 +2206,22 @@
+     return unix_prot;
+ }
+ 
++/* VMMate emu-12b: vmm_host_prot, then the x86 emulator's filter (`hook` set: VMM_HOST_PAGE, see
++ * VMM_HOST_BEGIN) for a protection that grants write access. The emulator sees the protection
++ * the host page really gets (vmm_mprotect_host: a guest view's bits as they are, W^X keeps
++ * write and drops execute); a filtered one is applied as it is (tagged VMM_PROT_GUEST). */
++static int vmm_host_prot_filtered( char *page, int unix_prot, struct file_view **view, wine_emulator_host_hook hook )
++{
++    int prot = vmm_host_prot( page, unix_prot, view ), host, got;
++
++    if (!hook || !(prot & PROT_WRITE)) return prot;
++    host = prot & ~VMM_PROT_GUEST;
++    if (!(prot & VMM_PROT_GUEST) && (host & (PROT_WRITE | PROT_EXEC)) == (PROT_WRITE | PROT_EXEC)) host &= ~PROT_EXEC;
++    got = hook( page, host_page_size, VMM_HOST_PAGE, host );
++    if (got == host) return prot;
++    return (got & (PROT_READ | PROT_WRITE | PROT_EXEC)) | VMM_PROT_GUEST;
++}
++
+ static inline int vmm_mprotect_host( void *base, size_t size, int prot )
+ {
+     if (prot & VMM_PROT_GUEST) return mprotect( base, size, prot & ~VMM_PROT_GUEST );
+@@ -2144,11 +2233,15 @@
+ {
+     size_t i, count;
+     char *addr = ROUND_ADDR( base, host_page_mask );
+-    int prot, next;
++    char *start = addr;  /* VMMate emu-12: for VMM_HOST_CHANGED */
++    int prot, next, ret, granted = 0;
++    ULONG filtered = 0, begun = 0;
+     BYTE vprot;
+ #if defined(__APPLE__) && defined(__aarch64__)
+     struct file_view *view = NULL;
+-#define VMM_HOST_PROT(page, p) vmm_host_prot( (page), (p), &view )
++    /* VMMate emu-12b: the x86 emulator filters the protections (VMM_HOST_BEGIN) */
++    wine_emulator_host_hook hook = __atomic_load_n( &emulator_host_hook, __ATOMIC_ACQUIRE );
++#define VMM_HOST_PROT(page, p) vmm_host_prot_filtered( (page), (p), &view, (begun & 1) ? hook : NULL )
+ #define VMM_MPROTECT(a, s, p) vmm_mprotect_host( (a), (s), (p) )
+ #else
+ #define VMM_HOST_PROT(page, p) (p)
+@@ -2159,6 +2252,9 @@
+     if (vmm_4k_rust() && !(clear & VPROT_WRITEWATCH)) vmm_vm_ww_settle( (size_t)base, size, host_page_size );
+ #endif
+     size = ROUND_SIZE( base, size, host_page_mask );
++#if defined(__APPLE__) && defined(__aarch64__)
++    if (hook && !vmm_host_retry && (begun = hook( start, size, VMM_HOST_BEGIN, 0 ))) filtered = VMM_HOST_FILTERED;
++#endif
+ 
+     vprot = get_host_page_vprot( addr );
+     prot = VMM_HOST_PROT( addr, get_unix_prot( (vprot & ~clear) | set ) );
+@@ -2167,12 +2263,21 @@
+         vprot = get_host_page_vprot( addr + count * host_page_size );
+         next = VMM_HOST_PROT( addr + count * host_page_size, get_unix_prot( (vprot & ~clear) | set ) );
+         if (next == prot) continue;
+-        if (VMM_MPROTECT( addr, count * host_page_size, prot )) return -1;
++        granted |= prot;
++        if (VMM_MPROTECT( addr, count * host_page_size, prot ))
++        {
++            VMM_HOST_CHANGED( start, size, ((granted & PROT_WRITE) ? VMM_HOST_WRITABLE : 0) | filtered );
++            return -1;
++        }
+         addr += count * host_page_size;
+         prot = next;
+         count = 0;
+     }
+-    return VMM_MPROTECT( addr, count * host_page_size, prot );
++    granted |= prot;
++    ret = VMM_MPROTECT( addr, count * host_page_size, prot );
++    /* VMMate emu-12: pages the x86 emulator write-protected may be writable again */
++    VMM_HOST_CHANGED( start, size, ((granted & PROT_WRITE) ? VMM_HOST_WRITABLE : 0) | filtered );
++    return ret;
+ #undef VMM_HOST_PROT
+ #undef VMM_MPROTECT
+ }
+@@ -2893,6 +2998,7 @@
+     if (vmm_4k_rust()) vmm_vm_ww_settle( (size_t)base, size, host_page_size );
+ #endif
+     if (host_start < host_end) anon_mmap_fixed( host_start, host_end - host_start, PROT_NONE, 0 );
++    if (host_start < host_end) VMM_HOST_CHANGED( host_start, host_end - host_start, VMM_HOST_CONTENTS );  /* VMMate emu-12 */
+     set_page_vprot_bits( base, size, 0, VPROT_COMMITTED );
+     if (host_start < host_end) kernel_writewatch_register_range( view, host_start, host_end - host_start );
+     return STATUS_SUCCESS;
+@@ -2983,6 +3089,7 @@
+ #endif
+     set_page_vprot( view->base, view->size, 0 );
+     anon_mmap_fixed( view->base, ROUND_SIZE( 0, view->size, host_page_mask ), PROT_NONE, 0 );
++    VMM_HOST_CHANGED( view->base, view->size, VMM_HOST_CONTENTS );  /* VMMate emu-12 */
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -5788,6 +5895,7 @@
+ 
+     if (!size) return wine_server_call( req_ptr );
+ 
++    vmm_before_kernel_write( addr, size );  /* VMMate emu-12b: the reply is read() into it */
+     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+     if (!(ret = check_write_access( addr, size, &has_write_watch )))
+     {
+@@ -5870,6 +5978,7 @@
+     int err = EFAULT;
+     ssize_t ret;
+ 
++    vmm_before_kernel_write( addr, size );  /* VMMate emu-12b */
+     if (vmm_lift_first( fd, addr, size ))  /* VMMate: lift the watch first */
+         return vmm_locked_io( fd, addr, size, NULL, 0 );
+ 
+@@ -5897,8 +6006,10 @@
+     sigset_t sigset;
+     BOOL has_write_watch = FALSE;
+     int err = EFAULT;
++    ssize_t ret;
+ 
+-    ssize_t ret = pread( fd, addr, size, offset );
++    vmm_before_kernel_write( addr, size );  /* VMMate emu-12b */
++    ret = pread( fd, addr, size, offset );
+     if (ret != -1 || use_kernel_writewatch || errno != EFAULT) return ret;
+ 
+     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+@@ -5925,6 +6036,10 @@
+     int err = EFAULT;
+     ssize_t ret;
+ 
++    for (i = 0; i < hdr->msg_iovlen; i++)  /* VMMate emu-12b */
++        vmm_before_kernel_write( hdr->msg_iov[i].iov_base, hdr->msg_iov[i].iov_len );
++    if (hdr->msg_control) vmm_before_kernel_write( hdr->msg_control, hdr->msg_controllen );
++    if (hdr->msg_name) vmm_before_kernel_write( hdr->msg_name, hdr->msg_namelen );
+     for (i = 0; i < hdr->msg_iovlen && !watched; i++)  /* VMMate: lift a watch first */
+         watched = vmm_lift_first( fd, hdr->msg_iov[i].iov_base, hdr->msg_iov[i].iov_len );
+     if (watched) return vmm_locked_io( fd, NULL, 0, hdr, flags );
+@@ -6378,7 +6493,11 @@
+     else if (type & MEM_RESET)
+     {
+         if (!(view = find_view( base, size ))) status = STATUS_NOT_MAPPED_VIEW;
+-        else madvise( base, size, MADV_DONTNEED );
++        else
++        {
++            madvise( base, size, MADV_DONTNEED );
++            VMM_HOST_CHANGED( base, size, VMM_HOST_CONTENTS );  /* VMMate emu-12 */
++        }
+     }
+     else  /* commit the pages */
+     {
+@@ -6839,7 +6958,13 @@
+         if (get_committed_size( view, base, size, &vprot, VPROT_COMMITTED ) >= size && (vprot & VPROT_COMMITTED))
+         {
+             old = get_win32_prot( vprot, view->protect );
++#ifdef __aarch64__
++            vmm_host_retry = !!(new_prot & PAGE_ENCLAVE_THREAD_CONTROL);  /* VMMate emu-12 (VMM_PROT_RETRY) */
++#endif
+             status = set_protection( view, base, size, new_prot );
++#ifdef __aarch64__
++            vmm_host_retry = 0;
++#endif
+ 
+             if (simulate_writecopy && status == STATUS_SUCCESS
+                 && ((old == PAGE_WRITECOPY || old == PAGE_EXECUTE_WRITECOPY)))
+@@ -8298,6 +8423,7 @@
+         }
+         __ENDTRY
+     }
++    else if ((vmm_before_kernel_write( buffer, size ), 0)) {}  /* VMMate emu-12b: the kernel writes it below */
+     else if (!vmm_xp_verify() && (xp = vmm_xp_read_local( process, addr, buffer, size )) != -1)
+     {
+         /* VMMate K5.7: read in the process, or failed there as the server's read would */
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -7146,10 +7146,11 @@
+     while (length)
+     {
+         if (offset && offset->QuadPart != FILE_USE_FILE_POINTER_POSITION)
+-            result = pread( unix_handle, (char *)segments->Buffer + pos,
+-                            min( length - pos, page_size - pos ), offset->QuadPart + total );
++            /* VMMate emu-12b: the locked reads tell the x86 emulator first (vmm_before_kernel_write) */
++            result = virtual_locked_pread( unix_handle, (char *)segments->Buffer + pos,
++                                           min( length - pos, page_size - pos ), offset->QuadPart + total );
+         else
+-            result = read( unix_handle, (char *)segments->Buffer + pos, min( length - pos, page_size - pos ) );
++            result = virtual_locked_read( unix_handle, (char *)segments->Buffer + pos, min( length - pos, page_size - pos ) );
+ 
+         if (result == -1)
+         {

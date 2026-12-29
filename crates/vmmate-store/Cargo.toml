@@ -1,0 +1,22 @@
+[package]
+name = "vmmate-store"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's store recipes (block LS1, docs/designs/store-steam1.md): what \"Add Steam\" installs and how, the measured first-run settings, the first-run window classifier and the add flow over the controller's tools. Host side, plain Rust, tested on any host. Behind VMMATE_STORE_STEAM1=1 (default off)."
+publish = false
+
+[dependencies]
+libc = "=0.2.177"
+serde_json = "=1.0.145"
+# VMMATE_ switch helper.
+vmmate-brand = { path = "../vmmate-brand" }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "Store recipes and flow; no ancestry."

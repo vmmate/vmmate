@@ -1,0 +1,87 @@
+vmmate engine patch 0127 (wow-apc32 lane patch 0002 before the merge; arm64x-identity6): QueueUserAPC2's QUEUE_USER_APC_CALLBACK_DATA_CONTEXT on arm64 and
+ARM64EC. Only the x86_64 unix side built the APC_CALLBACK_DATA (parameter + context record) that such an APC receives as
+its second argument; on arm64 the raw parameter was passed and an x64 APC that read d->ContextRecord crashed
+(ntdll:exception x86_64, apc_func at exception.c:201). dlls/ntdll/unix/signal_arm64.c call_user_apc_dispatcher places
+the APC_CALLBACK_DATA above the dispatcher's stack layout, passes it as the second argument and marks it in the
+layout's unused `align` word; dlls/ntdll/signal_arm64ec.c dispatch_apc points its context record at the x64 context
+it builds (native ARM64 APCs get the ARM64 context, as on Windows on ARM).
+dlls/wow64/process.c wow64_NtQueueApcThreadEx2 refuses QUEUE_USER_APC_CALLBACK_DATA_CONTEXT and
+QUEUE_USER_APC_FLAGS_SPECIAL_USER_APC from 32-bit callers with STATUS_NOT_SUPPORTED: Windows does so for special APCs
+(ntdll:thread; kernel32:sync expects ERROR_NOT_SUPPORTED with 4-byte pointers), and the callback data is 64-bit, which Wow64ApcRoutine would pass as a truncated pointer (whether Windows
+emulates it for WoW64 is not known; refusing lets QueueUserAPC2 fail cleanly instead of a crash in the APC).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -759,10 +759,20 @@
+     struct syscall_frame *frame = get_syscall_frame();
+     ULONG64 sp = context ? context->Sp : frame->sp;
+     struct apc_stack_layout *stack;
++    APC_CALLBACK_DATA *data = NULL;
+ 
+-    if (flags) FIXME( "flags %#x are not supported.\n", flags );
++    if (flags & ~SERVER_USER_APC_CALLBACK_DATA_CONTEXT) FIXME( "flags %#x are not supported.\n", flags );
+ 
+     sp &= ~15;
++    /* vmmate: patch 0127 (APC callback data): QueueUserAPC2's QUEUE_USER_APC_CALLBACK_DATA_CONTEXT, as
++     * the x86_64 code does: the APC gets an APC_CALLBACK_DATA (parameter and context record) as its
++     * second argument, placed above the dispatcher's frame; `align` marks it for the ARM64EC
++     * dispatcher, which points the record at the x64 context it builds */
++    if (flags & SERVER_USER_APC_CALLBACK_DATA_CONTEXT)
++    {
++        sp -= (sizeof(*data) + 15) & ~15;
++        data = (APC_CALLBACK_DATA *)sp;
++    }
+     stack = (struct apc_stack_layout *)sp - 1;
+     if (context)
+     {
+@@ -780,6 +790,16 @@
+     stack->args[1]   = arg2;
+     stack->args[2]   = arg3;
+     stack->alertable = TRUE;
++    stack->align     = 0;
++    if (data)
++    {
++        data->Parameter     = arg2;
++        data->ContextRecord = &stack->context;
++        data->Reserved0     = 0;
++        data->Reserved1     = 0;
++        stack->args[1]      = (ULONG_PTR)data;
++        stack->align        = 1;
++    }
+ 
+     frame->sp = (ULONG64)stack;
+     frame->pc = (ULONG64)pKiUserApcDispatcher;
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -1378,6 +1378,11 @@
+     ARM64EC_NT_CONTEXT context;
+ 
+     context_arm_to_x64( &context, arm_ctx );
++    /* vmmate: patch 0127 (APC callback data): the unix side marks an APC_CALLBACK_DATA second argument
++     * in the stack layout's `align` word (just below the context); its record is the x64 context */
++    if (((const ULONG64 *)arm_ctx)[-1] == 1 &&
++        ((APC_CALLBACK_DATA *)arg2)->ContextRecord == (CONTEXT *)arm_ctx)
++        ((APC_CALLBACK_DATA *)arg2)->ContextRecord = &context.AMD64_Context;
+     func( arg1, arg2, arg3, &context.AMD64_Context );
+     NtContinue( &context.AMD64_Context, alertable );
+ }
+--- a/dlls/wow64/process.c
++++ b/dlls/wow64/process.c
+@@ -905,6 +905,16 @@
+     ULONG arg2 = get_ulong( &args );
+     ULONG arg3 = get_ulong( &args );
+ 
++    /* vmmate: neither works for a 32-bit caller. Windows refuses a special APC under WoW64
++     * (ntdll:thread test_NtQueueApcThreadEx); callback data (APC_CALLBACK_DATA with a CONTEXT
++     * pointer) is built 64-bit and Wow64ApcRoutine would hand the 32-bit routine a truncated
++     * pointer, so it is refused the same way and QueueUserAPC2 fails cleanly. */
++    if (flags & (QUEUE_USER_APC_FLAGS_SPECIAL_USER_APC | QUEUE_USER_APC_CALLBACK_DATA_CONTEXT))
++    {
++        if (flags & QUEUE_USER_APC_CALLBACK_DATA_CONTEXT) FIXME( "callback data for a 32-bit APC, flags %#x.\n", flags );
++        else WARN( "special APC from a 32-bit caller, flags %#x.\n", flags );
++        return STATUS_NOT_SUPPORTED;
++    }
+     return NtQueueApcThreadEx2( handle, reserve_handle, flags, apc_32to64( func ),
+                                 (ULONG_PTR)apc_param_32to64( func, arg1 ), arg2, arg3 );
+ }

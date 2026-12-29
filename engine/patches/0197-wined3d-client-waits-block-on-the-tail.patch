@@ -1,0 +1,157 @@
+Engine patch 0197 (perf-v1 lane patch 0001 before the merge): wined3d's client threads block on the command
+stream's tail instead of polling it in 50 us sleeps. Patch 0026 replaced Wine's Sleep(0) loop (100 % of a core in
+yields) with NtDelayExecution(50 us) after 200 spins; every map, blit, GetDC and finish that waited for the CS
+thread then lost up to a sleep plus the host timer's slack per poll, and front-buffer games (ddraw, d3d8: Blitz3D,
+Game Maker) wait several times a frame. Now a waiting client counts itself in its queue's waiter count, re-checks
+the tail behind a full barrier and blocks in RtlWaitOnAddress(&queue->tail) (1 ms bound); the CS thread stores the
+tail, puts a full barrier before reading that queue's waiter count (store -> load on both sides) and wakes
+the tail's address when someone waits. A blocked waiter is woken at every packet's end on purpose: perf-v1b
+measured the targeted rule (wake only when the tail reaches the waiter's published target) at SCP:CB 50-66 FPS
+against 104-105, same CPU, because each wake-up under the emulator then follows the last packet instead of
+overlapping the remaining ones (comment at wined3d_cs_client_wait). Waits end with an acquire fence (ARM64: the
+tail load is not an acquire and the client then reads what the CS thread wrote), and the "waiting for free space"
+loop blocks the same way instead of spinning. No waiter costs the CS thread one barrier and one load per packet.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/wined3d/wined3d_private.h
++++ b/dlls/wined3d/wined3d_private.h
+@@ -3670,6 +3670,10 @@
+ struct wined3d_cs_queue
+ {
+     ULONG head, tail;
++    /* vmmate (engine patch 0197, perf-v1): client threads blocked on this queue's tail in
++     * wined3d_cs_client_wait() */
++    LONG waiters;
++    LONG pad; /* keeps data 8-byte aligned (packet headers and pointers on 64-bit) */
+     BYTE data[WINED3D_CS_QUEUE_SIZE];
+ };
+ 
+@@ -3865,6 +3869,48 @@
+         NtDelayExecution(FALSE, &timeout);
+ }
+ 
++/* vmmate (engine patch 0197, perf-v1): a client thread waiting for the CS thread to move a queue's
++ * tail past "seen_tail" spins briefly, then blocks on the tail's address until the CS thread stores
++ * a new tail and wakes it (wined3d_cs_execute_next()), instead of polling in 50 us sleeps (patch
++ * 0026): each poll added up to a sleep's length (and the host timer's slack) to every map, blit and
++ * finish that waited, and front-buffer games (ddraw, d3d8) wait several times a frame. The waiter
++ * count and the tail form a store -> load handshake on both sides, so both sides put a full barrier
++ * between their store and their load; RtlWaitOnAddress compares the tail again
++ * under its own lock. The 1 ms timeout only bounds a lost wake; it is not relied on.
++ *
++ * The CS thread wakes a blocked waiter at every packet's end, not only when the tail reaches what
++ * the waiter waits for (perf-v1b measured that rule, with the waiter publishing its target: SCP:CB
++ * 50-66 FPS against 104-105 here, the same CPU; with a 10-200 us spin added 50-90 FPS at 140-150 %
++ * CPU). SCP:CB blocks ~28,000 times a second, mostly for a few packets; a wake-up under the x86
++ * emulator costs tens of microseconds, and woken at each packet the waiter's wake-up overlaps the
++ * remaining packets instead of following the last one. A waiter only counts while it blocks, so
++ * nobody waiting costs the CS thread one barrier and one load per packet. */
++static inline void wined3d_cs_client_wait(const struct wined3d_cs_queue *queue, ULONG seen_tail,
++        unsigned int *spin_count)
++{
++    static const LARGE_INTEGER timeout = {.QuadPart = -10000};
++    LONG *waiters = (LONG *)&queue->waiters;
++
++    if (++*spin_count < WINED3D_PAUSE_SPIN_COUNT)
++    {
++        YieldProcessor();
++        return;
++    }
++    InterlockedIncrement(waiters);
++    MemoryBarrier();
++    if (*(volatile const ULONG *)&queue->tail == seen_tail)
++        RtlWaitOnAddress((const void *)&queue->tail, &seen_tail, sizeof(seen_tail), &timeout);
++    InterlockedDecrement(waiters);
++}
++
++/* vmmate (engine patch 0197, perf-v1): a client thread leaving a wait reads what the CS thread wrote
++ * before it moved the tail (map pointers, query and resource data); on ARM64 the tail load is not
++ * an acquire, so later loads could be satisfied before it. */
++static inline void wined3d_cs_client_wait_done(void)
++{
++    __atomic_thread_fence(__ATOMIC_ACQUIRE);
++}
++
+ static inline BOOL wined3d_ge_wrap(ULONG x, ULONG y)
+ {
+     return (x - y) < UINT_MAX / 2;
+@@ -3914,8 +3960,9 @@
+         if (!wined3d_ge_wrap(access_time, tail) && access_time != tail)
+             break;
+ 
+-        wined3d_pause(&spin_count);
++        wined3d_cs_client_wait(&cs->queue[WINED3D_CS_QUEUE_DEFAULT], tail, &spin_count);
+     }
++    wined3d_cs_client_wait_done();
+ }
+ 
+ struct wined3d_buffer
+--- a/dlls/wined3d/cs.c
++++ b/dlls/wined3d/cs.c
+@@ -3340,6 +3340,7 @@
+     size_t header_size, packet_size, remaining;
+     struct wined3d_cs_packet *packet;
+     ULONG head = queue->head & WINED3D_CS_QUEUE_MASK;
++    unsigned int spin_count = 0;
+ 
+     header_size = FIELD_OFFSET(struct wined3d_cs_packet, data[0]);
+     packet_size = FIELD_OFFSET(struct wined3d_cs_packet, data[size]);
+@@ -3370,7 +3371,8 @@
+ 
+     for (;;)
+     {
+-        ULONG tail = (*(volatile ULONG *)&queue->tail) & WINED3D_CS_QUEUE_MASK;
++        ULONG full_tail = *(volatile ULONG *)&queue->tail;
++        ULONG tail = full_tail & WINED3D_CS_QUEUE_MASK;
+         ULONG new_pos;
+ 
+         /* Empty. */
+@@ -3388,6 +3390,8 @@
+ 
+         TRACE_(d3d_perf)("Waiting for free space. Head %lu, tail %lu, packet size %Iu.\n",
+                 head, tail, packet_size);
++        /* vmmate (engine patch 0197, perf-v1): block like the other client waits instead of spinning */
++        wined3d_cs_client_wait(queue, full_tail, &spin_count);
+     }
+ 
+     packet = (struct wined3d_cs_packet *)&queue->data[head];
+@@ -3415,8 +3419,15 @@
+         return wined3d_cs_st_finish(context, queue_id);
+ 
+     TRACE_(d3d_perf)("Waiting for queue %u to be empty.\n", queue_id);
+-    while (cs->queue[queue_id].head != *(volatile ULONG *)&cs->queue[queue_id].tail)
+-        wined3d_pause(&spin_count);
++    for (;;)
++    {
++        ULONG tail = *(volatile ULONG *)&cs->queue[queue_id].tail;
++
++        if (cs->queue[queue_id].head == tail)
++            break;
++        wined3d_cs_client_wait(&cs->queue[queue_id], tail, &spin_count);
++    }
++    wined3d_cs_client_wait_done();
+     TRACE_(d3d_perf)("Queue is now empty.\n");
+ }
+ 
+@@ -3524,6 +3535,11 @@
+     }
+ 
+     InterlockedExchange((LONG *)&queue->tail, tail);
++    /* vmmate (engine patch 0197, perf-v1): wake client threads blocked on the tail
++     * (wined3d_cs_client_wait()); the barrier orders the tail store before the waiter load */
++    MemoryBarrier();
++    if (*(volatile const LONG *)&queue->waiters)
++        RtlWakeAddressAll((const void *)&queue->tail);
+     return true;
+ }
+ 
+@@ -3608,6 +3624,9 @@
+ 
+     cs->queue[WINED3D_CS_QUEUE_MAP].tail = cs->queue[WINED3D_CS_QUEUE_MAP].head;
+     cs->queue[WINED3D_CS_QUEUE_DEFAULT].tail = cs->queue[WINED3D_CS_QUEUE_DEFAULT].head;
++    MemoryBarrier();
++    RtlWakeAddressAll((const void *)&cs->queue[WINED3D_CS_QUEUE_MAP].tail);
++    RtlWakeAddressAll((const void *)&cs->queue[WINED3D_CS_QUEUE_DEFAULT].tail);
+     TRACE("Stopped.\n");
+     FreeLibraryAndExitThread(wined3d_module, 0);
+ }

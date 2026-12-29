@@ -1,0 +1,11 @@
+The shaders in this directory are DXIL compiled from this repository's own HLSL
+(crates/vmmate-dxil/tests/probes/*.hlsl, one SM 6.x feature each) by tests/probes/build.sh with
+Microsoft DXC v1.9.2609, Linux release linux_dxc_2026_09_28.x86_x64.tar.gz (sha256
+96faadc7f5c282d2ffda49804beb4c3ee38127bc252b723234e3c5cdf7aa39a1;
+https://github.com/microsoft/DirectXShaderCompiler, University of Illinois/NCSA licence; the
+compiler is a build tool here and is not part of the output).
+
+The pinned tarball also contains libdxil.so and dxv (the DXIL validator), which are under
+Microsoft's licence (LICENSE-MS: "solely for use on Windows"). build.sh extracts only bin/dxc and
+lib/libdxcompiler.so (NCSA, LICENSE-LLVM.txt). The committed .cso are byte-identical with or
+without libdxil.so present (checked in review), so they come from the NCSA compiler only.

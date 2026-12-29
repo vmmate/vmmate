@@ -1,0 +1,59 @@
+vmmate engine patch 0122 (emu-next3 lane patch 0001 before the merge; docs/designs/x86-emulator.md 10.18): NtGetContextThread of a running x64 thread in an ARM64EC
+process reports the x87 control and status words the emulator holds.
+
+The ARM64EC context has no register for them, so the conversion leaves them 0 (engine patch 0112 reports Windows'
+0x27f only for a thread that has not started). vmmate's xtajit64 publishes a pointer to the thread's x87 control
+word | status word << 16 in its CPU area's EmulatorData[1] at thread init and clears it before the thread's emulator
+state goes; this reads it for a thread of this process (another process's thread keeps the defaults). Applies after
+engine patch 0112 (the same function).
+
+Security: the pointers are read from the target thread's TEB in this process only (no other process is read),
+under __TRY: a pointer the guest corrupted, or a CPU area freed by a thread exiting meanwhile, leaves the conversion's
+values.
+
+LGPL-2.1-or-later, like the file it changes.
+
+---
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -753,6 +753,40 @@
+         context->EFlags &= ~0x2;
+         if ((context->ContextFlags & CONTEXT_AMD64_FLOATING_POINT) == CONTEXT_AMD64_FLOATING_POINT)
+             context->FltSave.ControlWord = 0x27f;
++    }
++    /* vmmate: patch 0122. A running thread's x87 control and status words are the emulator's
++     * (no ARM64 register holds them): its CPU area's EmulatorData[1] points at them (control
++     * word in the low 16 bits, status word in the high 16; vmmate's xtajit64 sets it at thread
++     * init and clears it before the thread's emulator state goes). This process's threads only;
++     * another process's keep the conversion's defaults. */
++    if (!status && (context->ContextFlags & CONTEXT_AMD64_FLOATING_POINT) == CONTEXT_AMD64_FLOATING_POINT)
++    {
++        THREAD_BASIC_INFORMATION tbi;
++        TEB *teb = NULL;
++
++        if (handle == GetCurrentThread()) teb = NtCurrentTeb();
++        else if (!NtQueryInformationThread( handle, ThreadBasicInformation, &tbi, sizeof(tbi), NULL ) &&
++                 tbi.ClientId.UniqueProcess == NtCurrentTeb()->ClientId.UniqueProcess)
++            teb = tbi.TebBaseAddress;
++        /* (the pointers are the guest's to corrupt, and a thread exiting meanwhile frees its
++         * CPU area: a read that faults leaves the conversion's values) */
++        __TRY
++        {
++            if (teb && teb->ChpeV2CpuAreaInfo)
++            {
++                const volatile UINT *x87 = teb->ChpeV2CpuAreaInfo->EmulatorData[1];
++                if (x87)
++                {
++                    UINT v = *x87;
++                    context->FltSave.ControlWord = v & 0xffff;
++                    context->FltSave.StatusWord = v >> 16;
++                }
++            }
++        }
++        __EXCEPT_PAGE_FAULT
++        {
++        }
++        __ENDTRY
+     }
+     return status;
+ }

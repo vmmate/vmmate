@@ -1,0 +1,231 @@
+# sbprobe 2
+swvp MaxVertexBlendMatrixIndex=0 MaxVertexBlendMatrices=0
+swvp settransform-world255=00000000
+swvp s1-create-apply ALL VIEW A
+swvp s2-capture-apply ALL VIEW C
+swvp s1-create-apply PIXEL VIEW B
+swvp s2-capture-apply PIXEL VIEW B
+swvp s1-create-apply VERTEX VIEW B
+swvp s2-capture-apply VERTEX VIEW B
+swvp r0-get-while-recording VIEW C
+swvp r0-get-after-end VIEW C
+swvp r1-record-apply VIEW A
+swvp r2-capture-apply VIEW C
+swvp r3-other-state VIEW B
+swvp r4-first-of-two VIEW B
+swvp r4-second-of-two VIEW A
+swvp m1-multiply-while-recording VIEW _11=2
+swvp m1-after-end VIEW _11=2
+swvp m1-after-apply VIEW _11=1
+swvp s1-create-apply ALL PROJECTION A
+swvp s2-capture-apply ALL PROJECTION C
+swvp s1-create-apply PIXEL PROJECTION B
+swvp s2-capture-apply PIXEL PROJECTION B
+swvp s1-create-apply VERTEX PROJECTION B
+swvp s2-capture-apply VERTEX PROJECTION B
+swvp r0-get-while-recording PROJECTION C
+swvp r0-get-after-end PROJECTION C
+swvp r1-record-apply PROJECTION A
+swvp r2-capture-apply PROJECTION C
+swvp r3-other-state PROJECTION B
+swvp r4-first-of-two PROJECTION B
+swvp r4-second-of-two PROJECTION A
+swvp m1-multiply-while-recording PROJECTION _11=2
+swvp m1-after-end PROJECTION _11=2
+swvp m1-after-apply PROJECTION _11=1
+swvp s1-create-apply ALL TEXTURE0 A
+swvp s2-capture-apply ALL TEXTURE0 C
+swvp s1-create-apply PIXEL TEXTURE0 B
+swvp s2-capture-apply PIXEL TEXTURE0 B
+swvp s1-create-apply VERTEX TEXTURE0 B
+swvp s2-capture-apply VERTEX TEXTURE0 B
+swvp r0-get-while-recording TEXTURE0 C
+swvp r0-get-after-end TEXTURE0 C
+swvp r1-record-apply TEXTURE0 A
+swvp r2-capture-apply TEXTURE0 C
+swvp r3-other-state TEXTURE0 B
+swvp r4-first-of-two TEXTURE0 B
+swvp r4-second-of-two TEXTURE0 A
+swvp m1-multiply-while-recording TEXTURE0 _11=2
+swvp m1-after-end TEXTURE0 _11=2
+swvp m1-after-apply TEXTURE0 _11=1
+swvp s1-create-apply ALL TEXTURE7 A
+swvp s2-capture-apply ALL TEXTURE7 C
+swvp s1-create-apply PIXEL TEXTURE7 B
+swvp s2-capture-apply PIXEL TEXTURE7 B
+swvp s1-create-apply VERTEX TEXTURE7 B
+swvp s2-capture-apply VERTEX TEXTURE7 B
+swvp r0-get-while-recording TEXTURE7 C
+swvp r0-get-after-end TEXTURE7 C
+swvp r1-record-apply TEXTURE7 A
+swvp r2-capture-apply TEXTURE7 C
+swvp r3-other-state TEXTURE7 B
+swvp r4-first-of-two TEXTURE7 B
+swvp r4-second-of-two TEXTURE7 A
+swvp m1-multiply-while-recording TEXTURE7 _11=2
+swvp m1-after-end TEXTURE7 _11=2
+swvp m1-after-apply TEXTURE7 _11=1
+swvp s1-create-apply ALL WORLD0 A
+swvp s2-capture-apply ALL WORLD0 C
+swvp s1-create-apply PIXEL WORLD0 B
+swvp s2-capture-apply PIXEL WORLD0 B
+swvp s1-create-apply VERTEX WORLD0 B
+swvp s2-capture-apply VERTEX WORLD0 B
+swvp r0-get-while-recording WORLD0 C
+swvp r0-get-after-end WORLD0 C
+swvp r1-record-apply WORLD0 A
+swvp r2-capture-apply WORLD0 C
+swvp r3-other-state WORLD0 B
+swvp r4-first-of-two WORLD0 B
+swvp r4-second-of-two WORLD0 A
+swvp m1-multiply-while-recording WORLD0 _11=2
+swvp m1-after-end WORLD0 _11=2
+swvp m1-after-apply WORLD0 _11=1
+swvp s1-create-apply ALL WORLD1 A
+swvp s2-capture-apply ALL WORLD1 C
+swvp s1-create-apply PIXEL WORLD1 B
+swvp s2-capture-apply PIXEL WORLD1 B
+swvp s1-create-apply VERTEX WORLD1 B
+swvp s2-capture-apply VERTEX WORLD1 B
+swvp r0-get-while-recording WORLD1 C
+swvp r0-get-after-end WORLD1 C
+swvp r1-record-apply WORLD1 A
+swvp r2-capture-apply WORLD1 C
+swvp r3-other-state WORLD1 B
+swvp r4-first-of-two WORLD1 B
+swvp r4-second-of-two WORLD1 A
+swvp m1-multiply-while-recording WORLD1 _11=2
+swvp m1-after-end WORLD1 _11=2
+swvp m1-after-apply WORLD1 _11=1
+swvp s1-create-apply ALL WORLD255 A
+swvp s2-capture-apply ALL WORLD255 C
+swvp s1-create-apply PIXEL WORLD255 B
+swvp s2-capture-apply PIXEL WORLD255 B
+swvp s1-create-apply VERTEX WORLD255 B
+swvp s2-capture-apply VERTEX WORLD255 B
+swvp r0-get-while-recording WORLD255 C
+swvp r0-get-after-end WORLD255 C
+swvp r1-record-apply WORLD255 A
+swvp r2-capture-apply WORLD255 C
+swvp r3-other-state WORLD255 B
+swvp r4-first-of-two WORLD255 B
+swvp r4-second-of-two WORLD255 A
+swvp m1-multiply-while-recording WORLD255 _11=2
+swvp m1-after-end WORLD255 _11=2
+swvp m1-after-apply WORLD255 _11=1
+swvp w0-world-is-worldmatrix0 A
+hwvp MaxVertexBlendMatrixIndex=0 MaxVertexBlendMatrices=0
+hwvp settransform-world255=00000000
+hwvp s1-create-apply ALL VIEW A
+hwvp s2-capture-apply ALL VIEW C
+hwvp s1-create-apply PIXEL VIEW B
+hwvp s2-capture-apply PIXEL VIEW B
+hwvp s1-create-apply VERTEX VIEW B
+hwvp s2-capture-apply VERTEX VIEW B
+hwvp r0-get-while-recording VIEW C
+hwvp r0-get-after-end VIEW C
+hwvp r1-record-apply VIEW A
+hwvp r2-capture-apply VIEW C
+hwvp r3-other-state VIEW B
+hwvp r4-first-of-two VIEW B
+hwvp r4-second-of-two VIEW A
+hwvp m1-multiply-while-recording VIEW _11=2
+hwvp m1-after-end VIEW _11=2
+hwvp m1-after-apply VIEW _11=1
+hwvp s1-create-apply ALL PROJECTION A
+hwvp s2-capture-apply ALL PROJECTION C
+hwvp s1-create-apply PIXEL PROJECTION B
+hwvp s2-capture-apply PIXEL PROJECTION B
+hwvp s1-create-apply VERTEX PROJECTION B
+hwvp s2-capture-apply VERTEX PROJECTION B
+hwvp r0-get-while-recording PROJECTION C
+hwvp r0-get-after-end PROJECTION C
+hwvp r1-record-apply PROJECTION A
+hwvp r2-capture-apply PROJECTION C
+hwvp r3-other-state PROJECTION B
+hwvp r4-first-of-two PROJECTION B
+hwvp r4-second-of-two PROJECTION A
+hwvp m1-multiply-while-recording PROJECTION _11=2
+hwvp m1-after-end PROJECTION _11=2
+hwvp m1-after-apply PROJECTION _11=1
+hwvp s1-create-apply ALL TEXTURE0 A
+hwvp s2-capture-apply ALL TEXTURE0 C
+hwvp s1-create-apply PIXEL TEXTURE0 B
+hwvp s2-capture-apply PIXEL TEXTURE0 B
+hwvp s1-create-apply VERTEX TEXTURE0 B
+hwvp s2-capture-apply VERTEX TEXTURE0 B
+hwvp r0-get-while-recording TEXTURE0 C
+hwvp r0-get-after-end TEXTURE0 C
+hwvp r1-record-apply TEXTURE0 A
+hwvp r2-capture-apply TEXTURE0 C
+hwvp r3-other-state TEXTURE0 B
+hwvp r4-first-of-two TEXTURE0 B
+hwvp r4-second-of-two TEXTURE0 A
+hwvp m1-multiply-while-recording TEXTURE0 _11=2
+hwvp m1-after-end TEXTURE0 _11=2
+hwvp m1-after-apply TEXTURE0 _11=1
+hwvp s1-create-apply ALL TEXTURE7 A
+hwvp s2-capture-apply ALL TEXTURE7 C
+hwvp s1-create-apply PIXEL TEXTURE7 B
+hwvp s2-capture-apply PIXEL TEXTURE7 B
+hwvp s1-create-apply VERTEX TEXTURE7 B
+hwvp s2-capture-apply VERTEX TEXTURE7 B
+hwvp r0-get-while-recording TEXTURE7 C
+hwvp r0-get-after-end TEXTURE7 C
+hwvp r1-record-apply TEXTURE7 A
+hwvp r2-capture-apply TEXTURE7 C
+hwvp r3-other-state TEXTURE7 B
+hwvp r4-first-of-two TEXTURE7 B
+hwvp r4-second-of-two TEXTURE7 A
+hwvp m1-multiply-while-recording TEXTURE7 _11=2
+hwvp m1-after-end TEXTURE7 _11=2
+hwvp m1-after-apply TEXTURE7 _11=1
+hwvp s1-create-apply ALL WORLD0 A
+hwvp s2-capture-apply ALL WORLD0 C
+hwvp s1-create-apply PIXEL WORLD0 B
+hwvp s2-capture-apply PIXEL WORLD0 B
+hwvp s1-create-apply VERTEX WORLD0 B
+hwvp s2-capture-apply VERTEX WORLD0 B
+hwvp r0-get-while-recording WORLD0 C
+hwvp r0-get-after-end WORLD0 C
+hwvp r1-record-apply WORLD0 A
+hwvp r2-capture-apply WORLD0 C
+hwvp r3-other-state WORLD0 B
+hwvp r4-first-of-two WORLD0 B
+hwvp r4-second-of-two WORLD0 A
+hwvp m1-multiply-while-recording WORLD0 _11=2
+hwvp m1-after-end WORLD0 _11=2
+hwvp m1-after-apply WORLD0 _11=1
+hwvp s1-create-apply ALL WORLD1 A
+hwvp s2-capture-apply ALL WORLD1 C
+hwvp s1-create-apply PIXEL WORLD1 B
+hwvp s2-capture-apply PIXEL WORLD1 B
+hwvp s1-create-apply VERTEX WORLD1 B
+hwvp s2-capture-apply VERTEX WORLD1 B
+hwvp r0-get-while-recording WORLD1 C
+hwvp r0-get-after-end WORLD1 C
+hwvp r1-record-apply WORLD1 A
+hwvp r2-capture-apply WORLD1 C
+hwvp r3-other-state WORLD1 B
+hwvp r4-first-of-two WORLD1 B
+hwvp r4-second-of-two WORLD1 A
+hwvp m1-multiply-while-recording WORLD1 _11=2
+hwvp m1-after-end WORLD1 _11=2
+hwvp m1-after-apply WORLD1 _11=1
+hwvp s1-create-apply ALL WORLD255 A
+hwvp s2-capture-apply ALL WORLD255 C
+hwvp s1-create-apply PIXEL WORLD255 B
+hwvp s2-capture-apply PIXEL WORLD255 B
+hwvp s1-create-apply VERTEX WORLD255 B
+hwvp s2-capture-apply VERTEX WORLD255 B
+hwvp r0-get-while-recording WORLD255 C
+hwvp r0-get-after-end WORLD255 C
+hwvp r1-record-apply WORLD255 A
+hwvp r2-capture-apply WORLD255 C
+hwvp r3-other-state WORLD255 B
+hwvp r4-first-of-two WORLD255 B
+hwvp r4-second-of-two WORLD255 A
+hwvp m1-multiply-while-recording WORLD255 _11=2
+hwvp m1-after-end WORLD255 _11=2
+hwvp m1-after-apply WORLD255 _11=1
+hwvp w0-world-is-worldmatrix0 A

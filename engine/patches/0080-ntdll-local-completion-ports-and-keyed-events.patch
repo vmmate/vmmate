@@ -1,0 +1,163 @@
+vmmate engine patch 0080 (own runtime K3; docs/designs/k3-sync.md section 5): the C side of
+vmmate-nt's in-process I/O completion ports and keyed events (crates/vmmate-nt/src/sync/iocp.rs, keyed.rs).
+- NtSetIoCompletion, NtRemoveIoCompletion, NtRemoveIoCompletionEx and NtQueryIoCompletion serve a local port
+  in vmmate-nt (vmm_sync_*_io_completion) or go on with the promoted server port; NtWaitForKeyedEvent and
+  NtReleaseKeyedEvent serve a local keyed event and the process's own one (handle 0) in vmmate-nt
+  (vmm_sync_keyed) while K3 serves NtCreateKeyedEvent. The creates are vmmate-nt's served entries (the PE
+  side's unnamed private ports and keyed events); Wine's own C callers keep server objects.
+- A port the server must know (a file bound to it, a job's port, a duplicate into another process) is promoted
+  on that first use through wine_server_obj_handle (patch 0064): a server port is made, the queued packets
+  move to it in order (vmm_sync_port_init's table: create, post, the default keyed event).
+Switches: VMMATE_NT_OFF=NtCreateIoCompletion / NtCreateKeyedEvent, VMMATE_NT_SYNC=0, VMMATE_NT=0.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -2499,6 +2499,10 @@
+     {
+         extern void vmm_apc_host_init(void);
+         vmm_apc_host_init();  /* VMMate: patch 0072, same-process user APCs */
++    }
++    {
++        extern void vmm_port_host_init(void);
++        vmm_port_host_init();  /* VMMate: patch 0080, local completion ports and keyed events */
+     }
+     virtual_map_user_shared_data();
+     init_cpu_info();
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -3332,6 +3332,13 @@
+ 
+     TRACE( "handle %p, key %p, alertable %u, timeout %s\n", handle, key, alertable, debugstr_timeout(timeout) );
+ 
++    if (!handle || vmm_sync_is_local( handle ))  /* VMMate: patch 0080, local keyed events */
++    {
++        uint64_t vmm_fwd;
++        unsigned int ret = vmm_sync_keyed( (ULONG_PTR)handle, (ULONG_PTR)key, 0, alertable, (const int64_t *)timeout, &vmm_fwd );
++        if (ret != VMM_SYNC_FORWARD) return ret;
++        handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++    }
+     if (!handle) handle = keyed_event;
+     if ((ULONG_PTR)key & 1) return STATUS_INVALID_PARAMETER_1;
+     if (alertable) flags |= SELECT_ALERTABLE;
+@@ -3353,6 +3360,13 @@
+ 
+     TRACE( "handle %p, key %p, alertable %u, timeout %s\n", handle, key, alertable, debugstr_timeout(timeout) );
+ 
++    if (!handle || vmm_sync_is_local( handle ))  /* VMMate: patch 0080, local keyed events */
++    {
++        uint64_t vmm_fwd;
++        unsigned int ret = vmm_sync_keyed( (ULONG_PTR)handle, (ULONG_PTR)key, 1, alertable, (const int64_t *)timeout, &vmm_fwd );
++        if (ret != VMM_SYNC_FORWARD) return ret;
++        handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++    }
+     if (!handle) handle = keyed_event;
+     if ((ULONG_PTR)key & 1) return STATUS_INVALID_PARAMETER_1;
+     if (alertable) flags |= SELECT_ALERTABLE;
+@@ -3360,8 +3374,41 @@
+     select_op.keyed_event.handle = wine_server_obj_handle( handle );
+     select_op.keyed_event.key    = wine_server_client_ptr( key );
+     return server_wait( &select_op, sizeof(select_op.keyed_event), flags, timeout );
++}
++
++
++/* VMMate: patch 0080 (K3, docs/designs/k3-sync.md): what vmmate-nt's local completion ports and
++ * keyed events need from Wine: the server object one is promoted to, a packet posted to a promoted
++ * port, and the process's default keyed event. */
++static uint32_t vmm_port_create( uint32_t kind, uint32_t access, uint64_t *out )
++{
++    HANDLE handle = 0;
++    unsigned int ret = STATUS_INVALID_PARAMETER;
++
++    if (kind == 7) ret = NtCreateIoCompletion( &handle, access, NULL, 0 );
++    else if (kind == 8) ret = NtCreateKeyedEvent( &handle, access, NULL, 0 );
++    *out = (ULONG_PTR)handle;
++    return ret;
+ }
+ 
++static uint32_t vmm_port_post( uint64_t h, uint64_t key, uint64_t value, uint32_t status, uint64_t info )
++{
++    return NtSetIoCompletion( (HANDLE)(ULONG_PTR)h, key, value, status, info );
++}
++
++static uint64_t vmm_port_default_keyed(void)
++{
++    return (ULONG_PTR)keyed_event;
++}
++
++void vmm_port_host_init(void)
++{
++    static const struct vmm_sync_port_host host =
++    {
++        sizeof(struct vmm_sync_port_host), vmm_port_create, vmm_port_post, vmm_port_default_keyed,
++    };
++    vmm_sync_port_init( &host );
++}
+ 
+ /***********************************************************************
+  *             NtCreateIoCompletion (NTDLL.@)
+@@ -3427,6 +3474,13 @@
+     unsigned int ret;
+ 
+     TRACE( "(%p, %lx, %lx, %x, %lx)\n", handle, key, value, status, count );
++    if (vmm_sync_is_local( handle ))  /* VMMate: patch 0080, local completion ports */
++    {
++        uint64_t vmm_fwd;
++        if ((ret = vmm_sync_set_io_completion( (ULONG_PTR)handle, key, value, status, count, &vmm_fwd )) != VMM_SYNC_FORWARD)
++            return ret;
++        handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++    }
+ 
+     SERVER_START_REQ( add_completion )
+     {
+@@ -3481,6 +3535,21 @@
+     unsigned int status;
+ 
+     TRACE( "(%p, %p, %p, %p, %p)\n", handle, key, value, io, timeout );
++    if (vmm_sync_is_local( handle ))  /* VMMate: patch 0080, local completion ports */
++    {
++        uint64_t vmm_key, vmm_value, vmm_fwd;
++        if ((status = vmm_sync_remove_io_completion( (ULONG_PTR)handle, &vmm_key, &vmm_value, io,
++                                                     (const int64_t *)timeout, &vmm_fwd )) != VMM_SYNC_FORWARD)
++        {
++            if (!status)
++            {
++                *key = vmm_key;
++                *value = vmm_value;
++            }
++            return status;
++        }
++        handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++    }
+ 
+     SERVER_START_REQ( remove_completion )
+     {
+@@ -3531,6 +3600,14 @@
+     TRACE( "%p %p %u %p %p %u\n", handle, info, count, written, timeout, alertable );
+ 
+     if (!count) return STATUS_INVALID_PARAMETER;
++    if (vmm_sync_is_local( handle ))  /* VMMate: patch 0080, local completion ports */
++    {
++        uint64_t vmm_fwd;
++        if ((status = vmm_sync_remove_io_completion_ex( (ULONG_PTR)handle, info, count, (uint32_t *)written,
++                                                        (const int64_t *)timeout, alertable, &vmm_fwd )) != VMM_SYNC_FORWARD)
++            return status;
++        handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++    }
+     /* VMMate: patch 0072. The server decides between a queued APC and a packet (an APC goes first
+      * unless the thread already waits on this port and a packet is there): the APCs in vmmate-nt's
+      * ring move to the server's queue first, and other threads queue through the server until done. */
+@@ -3612,6 +3689,13 @@
+     {
+         ULONG *info = buffer;
+         if (ret_len) *ret_len = sizeof(*info);
++        if (len == sizeof(*info) && vmm_sync_is_local( handle ))  /* VMMate: patch 0080 */
++        {
++            uint64_t vmm_fwd;
++            if ((status = vmm_sync_query_io_completion( (ULONG_PTR)handle, (uint32_t *)info, &vmm_fwd )) != VMM_SYNC_FORWARD)
++                return status;
++            handle = (HANDLE)(ULONG_PTR)vmm_fwd;
++        }
+         if (len == sizeof(*info))
+         {
+             SERVER_START_REQ( query_completion )

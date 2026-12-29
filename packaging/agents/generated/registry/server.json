@@ -1,0 +1,19 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.vmmate/vmmate",
+  "title": "VMMate",
+  "description": "VMMate runs Windows apps on this Mac inside a deny-by-default sandbox",
+  "version": "0.1.0",
+  "websiteUrl": "https://vmmate.invalid/download",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/vmmate/vmmate-mcp/releases/download/v0.1.0/vmmate-mcp-0.1.0.mcpb",
+      "version": "0.1.0",
+      "fileSha256": "462c01e987cc35ccd983ca224234ec5a5643c9c1e1380a35d08ae173f0493da9",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

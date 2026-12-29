@@ -1,0 +1,636 @@
+vmmate: sections in the process (own runtime K5, docs/designs/k5-sections.md).
+
+K5.1, committed pages of pagefile-backed SEC_RESERVE sections:
+- create_mapping of such a section makes its backing temp file longer and places a bitmap after the
+  data (at the size rounded up to 64 KiB: header, "any"/"full" summaries per 4,096 pages, one bit
+  per 4 KiB page; crates/vmmate-nt section/commit.rs). The server maps and formats it (magic
+  last) and answers add_mapping_committed_range / get_mapping_committed_range from it, Wine's
+  argument checks unchanged.
+- ntdll maps the bitmap of each SEC_RESERVE view it maps (virtual_map_section, when the file is long
+  enough and the header matches) and registers the view; NtAllocateVirtualMemory(MEM_COMMIT)
+  through the view sets the bits and get_committed_size reads the run of equal bits, with no
+  request. delete_view unmaps it. Mixed processes agree: the server reads and writes the same bits.
+K5.2, what a section is:
+- create_mapping / open_mapping carry VMM_REQ_SECINFO and a reply buffer; the server appends what
+  get_mapping_info would answer (struct vmm_sec_info + pe_image_info + NT name + export name).
+- ntdll keeps it per handle (section/info.rs: handle index + K2 generation, dropped by NtClose; a
+  server get_mapping_info answer with map rights and no shared file is kept too) and serves
+  NtQuerySection, the get_mapping_info of NtMapViewOfSection and NtCreateUserProcess's image facts
+  from it after checking the handle's type, generation and granted access in the K2 mirror. Images
+  with shared sections are always asked. get_image_map_address's answer updates the record.
+K5.3a, Wine builtins from the program's own section:
+- load_builtin (virtual_map_section / virtual_map_module) remembers the image section being mapped;
+  open_builtin_pe_file answers a candidate path stat finds missing with STATUS_DLL_NOT_FOUND (Wine's
+  open could only end so) and, when the candidate's contents are byte-identical to that section's
+  file (compared once per environment, remembered in <prefix>/.vmmate-sections/same-builtins by
+  both files' device, inode, size and mtime), maps that section as the builtin instead of opening
+  the engine's copy and making a second section.
+Switches: VMMATE_NT_SECTION=0 (also read by the wineserver: no bitmaps),
+VMMATE_NT_OFF=commit_local|commit_bitmap|section_info|builtin_same, VMMATE_NT_VERIFY=SECTION (every local
+answer also asked of the server and compared). K5.2 needs K2's mirror.
+Bridge; Rust destination: K5's section objects and image mapper in vmmate-nt.
+
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -1726,9 +1726,36 @@
+ {
+     NTSTATUS status;
+     HANDLE mapping;
++    int vmm_missing;
+ 
+     *module = NULL;
++    /* VMMate: patch 0071 (K5.3a). A candidate that does not exist can only end in "not found";
++     * one byte-identical to the file of the section being mapped is mapped from that section,
++     * with no open and no second section (section/same.rs) */
++    vmm_missing = vmm_sec_builtin_missing( name );
++    if (vmm_missing && !(vmm_sec_features() & VMM_SEC_VERIFY)) return STATUS_DLL_NOT_FOUND;
++    if (!vmm_missing && vmm_builtin_orig &&
++        (vmm_sec_features() & (VMM_SEC_BUILTIN_SAME | VMM_SEC_VERIFY)) == VMM_SEC_BUILTIN_SAME)
++    {
++        HANDLE orig = vmm_builtin_orig;
++        int fd, needs_close, same = 0;
++
++        if (!server_get_unix_fd( orig, 0, &fd, &needs_close, NULL, NULL ))
++        {
++            same = vmm_sec_same_file( fd, name, config_dir );
++            if (needs_close) close( fd );
++        }
++        if (same)
++        {
++            vmm_builtin_orig = 0;
++            status = virtual_map_builtin_module( orig, module, size, image_info,
++                                                 limit_low, limit_high, machine, prefer_native, offset );
++            vmm_builtin_orig = orig;
++            return status;
++        }
++    }
+     status = open_dll_file( name, attr, &mapping );
++    if (vmm_missing) vmm_sec_count( VMM_SEC_CTR_VERIFY, status == STATUS_DLL_NOT_FOUND );
+     if (!status)
+     {
+         status = virtual_map_builtin_module( mapping, module, size, image_info,
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -728,6 +728,15 @@
+                                     SECTION_MAP_READ | SECTION_MAP_EXECUTE,
+                                     NULL, NULL, PAGE_EXECUTE_READ, SEC_IMAGE, *handle )))
+     {
++        /* VMMate: patch 0071 (K5.2), the image's facts came with the section */
++        unsigned char blob[VMM_SECINFO_MAX];
++        unsigned int len = (vmm_sec_features() & (VMM_SEC_INFO_CACHE | VMM_SEC_VERIFY)) == VMM_SEC_INFO_CACHE ?
++            vmm_sec_info_get( HandleToULong( mapping ), SECTION_QUERY, blob, sizeof(blob) ) : 0;
++
++        if (len >= sizeof(struct vmm_sec_info) + sizeof(*info))
++            memcpy( info, blob + sizeof(struct vmm_sec_info), sizeof(*info) );
++        else
++        {
+         SERVER_START_REQ( get_mapping_info )
+         {
+             req->handle = wine_server_obj_handle( mapping );
+@@ -736,6 +745,7 @@
+             status = wine_server_call( req );
+         }
+         SERVER_END_REQ;
++        }
+         NtClose( mapping );
+         if (info->image_charact & IMAGE_FILE_DLL) return STATUS_INVALID_IMAGE_FORMAT;
+     }
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -2016,7 +2016,7 @@
+     unsigned int ret;
+ 
+     struct __server_request_info *req = req_ptr;
+-    unsigned int code = req->u.req.request_header.req & ~(VMM_REQ_PUSH_FD | VMM_REQ_NOWAIT);  /* patches 0065, 0070: for the server */
++    unsigned int code = req->u.req.request_header.req & ~(VMM_REQ_PUSH_FD | VMM_REQ_NOWAIT | VMM_REQ_SECINFO);  /* patches 0065, 0070, 0071: for the server */
+     unsigned int np_flags = 0, np_child;
+     obj_handle_t np_parent = 0;
+     data_size_t np_handles = 0;
+@@ -3035,7 +3035,7 @@
+ unsigned int vmm_obj_push_call( void *req_ptr )
+ {
+     struct __server_request_info *req = req_ptr;
+-    unsigned int code = req->u.req.request_header.req;
++    unsigned int code = req->u.req.request_header.req & ~VMM_REQ_SECINFO;  /* patch 0071 */
+     obj_handle_t handle;
+     sigset_t sigset;
+     unsigned int ret;
+@@ -3976,6 +3976,7 @@
+         server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
+         if (fd != -1) close( fd );
+         vmm_dir_forget( handle );  /* VMMate: patch 0070 */
++        vmm_sec_info_forget( HandleToULong( handle ));  /* VMMate: patch 0071 */
+         return STATUS_SUCCESS;
+     }
+     predicted = (vmm_obj & VMM_OBJ_VERIFY) && vmm_nt_close_predict( wine_server_obj_handle( handle ));
+@@ -3996,6 +3997,7 @@
+ 
+     if (fd != -1) close( fd );
+     if (!ret) vmm_dir_forget( handle );  /* VMMate: patch 0070 */
++    if (!ret) vmm_sec_info_forget( HandleToULong( handle ));  /* VMMate: patch 0071 */
+     if (predicted) vmm_nt_obj_verified( 6, ret == STATUS_SUCCESS, STATUS_SUCCESS, ret );
+ 
+     if (ret != STATUS_INVALID_HANDLE || !handle) return ret;
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -3640,14 +3640,25 @@
+ 
+     SERVER_START_REQ( create_mapping )
+     {
++        unsigned char vmm_info[VMM_SECINFO_MAX];
++
+         req->access      = access;
+         req->flags       = sec_flags;
+         req->file_handle = wine_server_obj_handle( file );
+         req->file_access = file_access;
+         req->size        = size ? size->QuadPart : 0;
+         wine_server_add_data( req, objattr, len );
++        /* VMMate: patch 0071 (K5.2), get_mapping_info's answer comes along and is kept */
++        if (vmm_sec_features() & VMM_SEC_INFO_CACHE)
++        {
++            wine_server_set_reply( req, vmm_info, sizeof(vmm_info) );
++            req->__header.req |= VMM_REQ_SECINFO;
++        }
+         ret = vmm_obj_push_call( req );  /* VMMate: patch 0065, the section's descriptor comes along */
++        req->__header.req &= ~VMM_REQ_SECINFO;
+         *handle = wine_server_ptr_handle( reply->handle );
++        if (!ret && wine_server_reply_size( reply ))
++            vmm_sec_info_put( reply->handle, vmm_info, wine_server_reply_size( reply ));
+     }
+     SERVER_END_REQ;
+ 
+@@ -3680,13 +3691,24 @@
+ 
+     SERVER_START_REQ( open_mapping )
+     {
++        unsigned char vmm_info[VMM_SECINFO_MAX];
++
+         req->access     = access;
+         req->attributes = attr->Attributes;
+         req->rootdir    = wine_server_obj_handle( attr->RootDirectory );
+         if (attr->ObjectName)
+             wine_server_add_data( req, attr->ObjectName->Buffer, attr->ObjectName->Length );
++        /* VMMate: patch 0071 (K5.2), get_mapping_info's answer comes along and is kept */
++        if (vmm_sec_features() & VMM_SEC_INFO_CACHE)
++        {
++            wine_server_set_reply( req, vmm_info, sizeof(vmm_info) );
++            req->__header.req |= VMM_REQ_SECINFO;
++        }
+         ret = vmm_obj_push_call( req );  /* VMMate: patch 0065, the section's descriptor comes along */
++        req->__header.req &= ~VMM_REQ_SECINFO;
+         *handle = wine_server_ptr_handle( reply->handle );
++        if (!ret && wine_server_reply_size( reply ))
++            vmm_sec_info_put( reply->handle, vmm_info, wine_server_reply_size( reply ));
+     }
+     SERVER_END_REQ;
+     return ret;
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -272,6 +272,7 @@
+ extern unsigned int server_queue_process_apc( HANDLE process, const union apc_call *call,
+                                               union apc_result *result );
+ extern unsigned int vmm_obj_push_call( void *req_ptr );
++extern __thread HANDLE vmm_builtin_orig;  /* VMMate: patch 0071 (virtual.c), the image section load_builtin replaces */
+ extern void vmm_dir_forget( HANDLE handle );  /* VMMate: patch 0070 (file.c) */
+ extern void vmm_dir_dup( HANDLE source, HANDLE dest );  /* VMMate: patch 0070 (file.c) */  /* VMMate: patch 0065 (server.c) */
+ extern int server_get_unix_fd( HANDLE handle, unsigned int wanted_access, int *unix_fd,
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -1935,6 +1935,7 @@
+ #endif
+     set_page_vprot( view->base, view->size, 0 );
+     if (view->protect & VPROT_ARM64EC) clear_arm64ec_range( view->base, view->size );
++    if (view->protect & SEC_RESERVE) vmm_sec_view_gone( (ULONG_PTR)view->base );  /* VMMate K5.1 */
+     unregister_view( view );
+     free_view( view );
+ }
+@@ -2630,15 +2631,38 @@
+ 
+     if (view->protect & SEC_RESERVE)
+     {
++        int vmm_committed = 0, vmm = -1;
++        unsigned int vmm_status;
++        uint64_t vmm_run = 0;
++
+         size = 0;
+ 
+         *vprot = get_page_vprot( base );
+ 
++        /* VMMate K5.1 (patch 0071): the section's committed bitmap, mapped by this process */
++        if (vmm_sec_features() & VMM_SEC_COMMIT_LOCAL)
++            vmm = vmm_sec_commit_query( (ULONG_PTR)view->base, offset, &vmm_committed, &vmm_run );
++        if (vmm >= 0 && !(vmm_sec_features() & VMM_SEC_VERIFY))
++        {
++            if (vmm)
++            {
++                size = min( vmm_run, max_size );
++                if (vmm_committed)
++                {
++                    *vprot |= VPROT_COMMITTED;
++                    set_page_vprot_bits( base, size, VPROT_COMMITTED, 0 );
++                }
++            }
++        }
++        else
++        {
++        if (vmm < 0) vmm_sec_count( VMM_SEC_CTR_QUERY_SERVER, 1 );
+         SERVER_START_REQ( get_mapping_committed_range )
+         {
+             req->base   = wine_server_client_ptr( view->base );
+             req->offset = offset;
+-            if (!wine_server_call( req ))
++            vmm_status = wine_server_call( req );
++            if (!vmm_status)
+             {
+                 size = min( reply->size, max_size );
+                 if (reply->committed)
+@@ -2647,8 +2671,13 @@
+                     set_page_vprot_bits( base, size, VPROT_COMMITTED, 0 );
+                 }
+             }
++            if (vmm >= 0)  /* VMMATE_NT_VERIFY=SECTION: the local answer must be the server's */
++                vmm_sec_count( VMM_SEC_CTR_VERIFY,
++                               vmm ? (!vmm_status && vmm_run == reply->size && !vmm_committed == !reply->committed)
++                                   : vmm_status != 0 );
+         }
+         SERVER_END_REQ;
++        }
+ 
+         if (!size || !(vprot_mask & ~VPROT_COMMITTED)) return size;
+     }
+@@ -3643,6 +3672,39 @@
+ /***********************************************************************
+  *             get_mapping_info
+  */
++/* VMMate: patch 0071 (K5.3a), the image section load_builtin may replace with the engine's builtin:
++ * open_builtin_pe_file maps it instead when the files are identical (section/same.rs) */
++__thread HANDLE vmm_builtin_orig;
++
++/* VMMate: patch 0071 (K5.2), get_mapping_info's answer kept with the handle (section/info.rs) */
++static void vmm_sec_info_unpack( const unsigned char *blob, unsigned int *sec_flags, mem_size_t *full_size,
++                                 SIZE_T *namelen, SIZE_T *total, void *image )
++{
++    const struct vmm_sec_info *hdr = (const struct vmm_sec_info *)blob;
++    *sec_flags = hdr->flags;
++    *full_size = hdr->size;
++    *namelen   = hdr->name_len;
++    *total     = hdr->total;
++    if (image && hdr->total) memcpy( image, hdr + 1, hdr->total );
++}
++
++static void vmm_sec_info_remember( HANDLE handle, unsigned int sec_flags, mem_size_t full_size,
++                                   SIZE_T namelen, SIZE_T total, const void *image )
++{
++    unsigned char blob[VMM_SECINFO_MAX];
++    struct vmm_sec_info *hdr = (struct vmm_sec_info *)blob;
++
++    if (sizeof(*hdr) + total > sizeof(blob)) return;
++    memset( hdr, 0, sizeof(*hdr) );
++    hdr->magic = VMM_SECINFO_MAGIC;
++    hdr->flags = sec_flags;
++    hdr->size = full_size;
++    hdr->name_len = namelen;
++    hdr->total = total;
++    if (total) memcpy( hdr + 1, image, total );
++    vmm_sec_info_put( HandleToULong( handle ), blob, sizeof(*hdr) + total );
++}
++
+ static unsigned int get_mapping_info( HANDLE handle, ACCESS_MASK access, unsigned int *sec_flags,
+                                       mem_size_t *full_size, HANDLE *shared_file,
+                                       struct pe_image_info **info, UNICODE_STRING *nt_name,
+@@ -3651,7 +3713,29 @@
+     struct pe_image_info *image_info;
+     SIZE_T namelen, total, size = 1024;
+     unsigned int status;
++    unsigned char vmm_blob[VMM_SECINFO_MAX];
++    unsigned int vmm_len = 0;
+ 
++    if (vmm_sec_features() & VMM_SEC_INFO_CACHE)
++        vmm_len = vmm_sec_info_get( HandleToULong( handle ), access, vmm_blob, sizeof(vmm_blob) );
++    if (vmm_len && !(vmm_sec_features() & VMM_SEC_VERIFY))
++    {
++        vmm_sec_info_unpack( vmm_blob, sec_flags, full_size, &namelen, &total, NULL );
++        *shared_file = 0;
++        if (total)
++        {
++            if (!(image_info = malloc( total ))) return STATUS_NO_MEMORY;
++            memcpy( image_info, vmm_blob + sizeof(struct vmm_sec_info), total );
++            total -= sizeof(*image_info);
++            nt_name->Buffer = (WCHAR *)(image_info + 1);
++            nt_name->Length = nt_name->MaximumLength = namelen;
++            exp_name->Buffer = (char *)nt_name->Buffer + namelen;
++            exp_name->Length = exp_name->MaximumLength = total - namelen;
++            *info = image_info;
++        }
++        return STATUS_SUCCESS;
++    }
++
+     for (;;)
+     {
+         if (!(image_info = malloc( size ))) return STATUS_NO_MEMORY;
+@@ -3676,6 +3760,22 @@
+         size = total;
+     }
+ 
++    /* VMMate: patch 0071 (K5.2), verify a kept answer; keep this one (map rights: shared_file
++     * says whether the image has shared sections) */
++    if (vmm_len)
++    {
++        unsigned int f;
++        mem_size_t sz;
++        SIZE_T nl, tt;
++        vmm_sec_info_unpack( vmm_blob, &f, &sz, &nl, &tt, NULL );
++        vmm_sec_count( VMM_SEC_CTR_VERIFY, !status && f == *sec_flags && sz == *full_size && !*shared_file &&
++                       tt == total && (!total || (nl == namelen &&
++                       !memcmp( vmm_blob + sizeof(struct vmm_sec_info), image_info, total ))));
++    }
++    else if (!*shared_file && (access & (SECTION_MAP_READ | SECTION_MAP_WRITE)) &&
++             (vmm_sec_features() & VMM_SEC_INFO_CACHE))
++        vmm_sec_info_remember( handle, *sec_flags, *full_size, namelen, total, image_info );
++
+     if (total)
+     {
+         assert( total >= sizeof(*image_info) );
+@@ -3790,7 +3890,11 @@
+         SERVER_START_REQ( get_image_map_address )
+         {
+             req->handle = wine_server_obj_handle( mapping );
+-            if (!wine_server_call( req )) image_info->map_addr = reply->addr;
++            if (!wine_server_call( req ))
++            {
++                image_info->map_addr = reply->addr;
++                vmm_sec_info_set_map_addr( HandleToULong( mapping ), reply->addr );  /* VMMate: patch 0071 */
++            }
+         }
+         SERVER_END_REQ;
+     }
+@@ -3906,8 +4010,10 @@
+             NtCurrentTeb64()->Tib.ArbitraryUserPointer = PtrToUlong(NtCurrentTeb()->Tib.ArbitraryUserPointer);
+         }
+         /* check if we can replace that mapping with the builtin */
++        vmm_builtin_orig = handle;  /* VMMate: patch 0071 */
+         res = load_builtin( image_info, &nt_name, &exp_name, machine, &info,
+                             addr_ptr, size_ptr, limit_low, limit_high, offset.QuadPart );
++        vmm_builtin_orig = 0;
+         if (res == STATUS_IMAGE_ALREADY_LOADED)
+             res = virtual_map_image( handle, addr_ptr, size_ptr, shared_file, limit_low, limit_high,
+                                      alloc_type, machine, image_info, &nt_name, FALSE, offset.QuadPart );
+@@ -3964,6 +4070,9 @@
+             res = wine_server_call( req );
+         }
+         SERVER_END_REQ;
++        /* VMMate K5.1: map the section's committed bitmap for this view */
++        if (NT_SUCCESS(res) && (sec_flags & SEC_RESERVE) && (vmm_sec_features() & VMM_SEC_COMMIT_LOCAL))
++            vmm_sec_view_add( (ULONG_PTR)view->base, size, unix_handle, full_size, offset.QuadPart );
+     }
+     else ERR( "mapping %p %lx %s failed\n", view->base, size, wine_dbgstr_longlong(offset.QuadPart) );
+ 
+@@ -4235,8 +4344,10 @@
+     *size = 0;
+ 
+     /* check if we can replace that mapping with the builtin */
++    vmm_builtin_orig = mapping;  /* VMMate: patch 0071 */
+     status = load_builtin( image_info, &nt_name, &exp_name, machine, info,
+                            module, size, limit_low, limit_high, 0 );
++    vmm_builtin_orig = 0;
+     if (status == STATUS_IMAGE_ALREADY_LOADED)
+     {
+         status = virtual_map_image( mapping, module, size, shared_file, limit_low, limit_high, 0,
+@@ -5767,8 +5878,13 @@
+         if (!(view = find_view( base, size ))) status = STATUS_NOT_MAPPED_VIEW;
+         else if (view->protect & SEC_FILE) status = STATUS_ALREADY_COMMITTED;
+         else if (view->protect & VPROT_FREE_PLACEHOLDER) status = STATUS_CONFLICTING_ADDRESSES;
+-        else if (!(status = set_protection( view, base, size, protect )) && (view->protect & SEC_RESERVE))
++        else if (!(status = set_protection( view, base, size, protect )) && (view->protect & SEC_RESERVE) &&
++                 /* VMMate K5.1: committed in the section's bitmap (verify: the server too) */
++                 (!(vmm_sec_features() & VMM_SEC_COMMIT_LOCAL) ||
++                  vmm_sec_commit_note( (ULONG_PTR)view->base, (char *)base - (char *)view->base, size ) < 0 ||
++                  (vmm_sec_features() & VMM_SEC_VERIFY)))
+         {
++            vmm_sec_count( VMM_SEC_CTR_COMMIT_SERVER, 1 );
+             SERVER_START_REQ( add_mapping_committed_range )
+             {
+                 req->base   = wine_server_client_ptr( view->base );
+@@ -7211,6 +7327,45 @@
+     }
+     if (!ptr) return STATUS_ACCESS_VIOLATION;
+ 
++    /* VMMate: patch 0071 (K5.2), the answer kept with the handle */
++    if (vmm_sec_features() & VMM_SEC_INFO_CACHE)
++    {
++        unsigned char blob[VMM_SECINFO_MAX];
++        const struct vmm_sec_info *hdr = (const struct vmm_sec_info *)blob;
++        unsigned int len = vmm_sec_info_get( HandleToULong( handle ), SECTION_QUERY, blob, sizeof(blob) );
++
++        if (len && !(vmm_sec_features() & VMM_SEC_VERIFY))
++        {
++            if (class == SectionBasicInformation)
++            {
++                SECTION_BASIC_INFORMATION *info = ptr;
++                info->Attributes    = hdr->flags;
++                info->BaseAddress   = NULL;
++                info->Size.QuadPart = hdr->size;
++                if (ret_size) *ret_size = sizeof(*info);
++                return STATUS_SUCCESS;
++            }
++            if (!(hdr->flags & SEC_IMAGE)) return STATUS_SECTION_NOT_IMAGE;
++            memcpy( &image_info, hdr + 1, sizeof(image_info) );
++            virtual_fill_image_information( &image_info, ptr );
++            if (ret_size) *ret_size = sizeof(SECTION_IMAGE_INFORMATION);
++            return STATUS_SUCCESS;
++        }
++        if (len)  /* verify */
++        {
++            SERVER_START_REQ( get_mapping_info )
++            {
++                req->handle = wine_server_obj_handle( handle );
++                req->access = SECTION_QUERY;
++                wine_server_set_reply( req, &image_info, sizeof(image_info) );
++                status = wine_server_call( req );
++                vmm_sec_count( VMM_SEC_CTR_VERIFY, !status && reply->flags == hdr->flags && reply->size == hdr->size &&
++                               (!(hdr->flags & SEC_IMAGE) || !memcmp( &image_info, hdr + 1, sizeof(image_info) )));
++            }
++            SERVER_END_REQ;
++        }
++    }
++
+     SERVER_START_REQ( get_mapping_info )
+     {
+         req->handle = wine_server_obj_handle( handle );
+--- a/server/mapping.c
++++ b/server/mapping.c
+@@ -55,6 +55,10 @@
+         file_pos_t  start;
+         file_pos_t  end;
+     } *ranges;
++    /* VMMate K5.1 (patch 0071): the committed pages as a bitmap after the data in the backing
++     * file, shared with every client that maps a view (crates/vmmate-nt section/commit.rs) */
++    void           *vmm_bits;        /* the server's mapping of the bitmap, or NULL: Wine's ranges */
++    mem_size_t      vmm_size;        /* the mapping's size the bitmap was made for */
+ };
+ 
+ static void ranges_dump( struct object *obj, int verbose );
+@@ -290,6 +294,7 @@
+ {
+     struct ranges *ranges = (struct ranges *)obj;
+     free( ranges->ranges );
++    if (ranges->vmm_bits) vmm_sec_commit_server_unmap( ranges->vmm_bits, ranges->vmm_size );
+ }
+ 
+ static void shared_map_dump( struct object *obj, int verbose )
+@@ -557,6 +562,13 @@
+     }
+ 
+     if (!committed) return;  /* everything committed already */
++
++    if (committed->vmm_bits)  /* VMMate K5.1 */
++    {
++        vmm_sec_commit_server_add( committed->vmm_bits, committed->vmm_size, view->start, view->size,
++                                   start, end - start );
++        return;
++    }
+ 
+     start += view->start;
+     end += view->start;
+@@ -615,6 +627,20 @@
+     {
+         *size = view->size - start;
+         return 1;
++    }
++    if (committed->vmm_bits)  /* VMMate K5.1 */
++    {
++        int ret = 0;
++        uint64_t run = 0;
++
++        if (!vmm_sec_commit_server_find( committed->vmm_bits, committed->vmm_size, view->start, view->size,
++                                         start, &ret, &run ))
++        {
++            set_error( STATUS_INVALID_PARAMETER );
++            return 0;
++        }
++        *size = run;
++        return ret;
+     }
+     for (i = 0, ranges = committed->ranges; i < committed->count; i++)
+     {
+@@ -1027,6 +1053,8 @@
+     if (!ranges) return NULL;
+     ranges->count = 0;
+     ranges->max   = 8;
++    ranges->vmm_bits = NULL;
++    ranges->vmm_size = 0;
+     if (!(ranges->ranges = mem_alloc( ranges->max * sizeof(*ranges->ranges) )))
+     {
+         release_object( ranges );
+@@ -1137,6 +1165,8 @@
+     }
+     else  /* Anonymous mapping (no associated file) */
+     {
++        file_pos_t file_size;
++
+         if (!mapping->size)
+         {
+             set_error( STATUS_INVALID_PARAMETER );
+@@ -1144,7 +1174,11 @@
+         }
+         if ((flags & SEC_RESERVE) && !(mapping->committed = create_ranges())) goto error;
+         mapping->size = round_size( mapping->size, page_mask );
+-        if ((unix_fd = create_temp_file( mapping->size, mapping->tmp_name )) == -1) goto error;
++        /* VMMate K5.1: a SEC_RESERVE section's file carries its committed bitmap after the data */
++        file_size = mapping->committed ? vmm_sec_commit_file_size( mapping->size ) : 0;
++        if ((unix_fd = create_temp_file( file_size ? file_size : mapping->size, mapping->tmp_name )) == -1) goto error;
++        if (file_size && (mapping->committed->vmm_bits = vmm_sec_commit_server_map( unix_fd, mapping->size )))
++            mapping->committed->vmm_size = mapping->size;
+         if (!(mapping->fd = create_anonymous_fd( &mapping_fd_ops, unix_fd, &mapping->obj,
+                                                  FILE_SYNCHRONOUS_IO_NONALERT ))) goto error;
+         allow_fd_caching( mapping->fd );
+@@ -1542,6 +1576,39 @@
+     ptr = mmap( NULL, mapping->size, PROT_WRITE, MAP_SHARED, get_unix_fd( mapping->fd ), 0 );
+     if (ptr != MAP_FAILED) user_shared_data = ptr;
+     return &mapping->obj;
++}
++
++/* VMMate K5.2 (patch 0071): a create_mapping / open_mapping that carried VMM_REQ_SECINFO gets
++ * what get_mapping_info would answer for its handle (struct vmm_sec_info + the image data), so the
++ * client keeps it with the handle and asks no more (crates/vmmate-nt section/info.rs) */
++extern int vmm_req_secinfo;  /* request.c */
++static void vmm_put_section_info( struct mapping *mapping )
++{
++    struct unicode_str name = { NULL, 0 };
++    struct vmm_sec_info hdr;
++    data_size_t total = 0;
++    void *data;
++
++    if (!vmm_req_secinfo || get_reply_max_size() < sizeof(hdr)) return;
++    if (mapping->flags & SEC_IMAGE)
++    {
++        if (mapping->fd) get_nt_name( mapping->fd, &name );
++        total = sizeof(struct pe_image_info) + name.len + mapping->exp_len;
++    }
++    if (sizeof(hdr) + total > get_reply_max_size()) return;
++    memset( &hdr, 0, sizeof(hdr) );
++    hdr.magic    = VMM_SECINFO_MAGIC;
++    hdr.flags    = mapping->flags;
++    hdr.size     = mapping->size;
++    hdr.name_len = total ? name.len : 0;
++    hdr.total    = total;
++    hdr.shared   = mapping->shared != NULL;
++    if (!(data = set_reply_data_size( sizeof(hdr) + total ))) return;
++    data = mem_append( data, &hdr, sizeof(hdr) );
++    if (!total) return;
++    data = mem_append( data, &mapping->image, sizeof(mapping->image) );
++    data = mem_append( data, name.str, name.len );
++    mem_append( data, mapping->exp_name, mapping->exp_len );
+ }
+ 
+ /* create a file mapping */
+@@ -1563,6 +1630,7 @@
+         else
+             reply->handle = alloc_handle_no_access_check( current->process, &mapping->obj,
+                                                           req->access, objattr->attributes );
++        if (reply->handle) vmm_put_section_info( mapping );  /* VMMate K5.2 */
+         release_object( mapping );
+     }
+ 
+@@ -1576,6 +1644,16 @@
+ 
+     reply->handle = open_object( current->process, req->rootdir, req->access,
+                                  &mapping_ops, &name, req->attributes );
++    if (reply->handle && vmm_req_secinfo)  /* VMMate K5.2 */
++    {
++        struct mapping *mapping = (struct mapping *)get_handle_obj( current->process, reply->handle, 0,
++                                                                    &mapping_ops );
++        if (mapping)
++        {
++            vmm_put_section_info( mapping );
++            release_object( mapping );
++        }
++    }
+ }
+ 
+ /* get a mapping information */
+--- a/server/request.c
++++ b/server/request.c
+@@ -376,6 +376,7 @@
+ extern void vmm_userm_set_thread( unsigned int tid );  /* VMMate: patch 0061, vmmate_server.h */
+ 
+ int vmm_req_nowait;  /* VMMate: patch 0070, the current request carries VMM_REQ_NOWAIT */
++int vmm_req_secinfo;  /* VMMate: patch 0071, the current request carries VMM_REQ_SECINFO */
+ 
+ static void call_req_handler( struct thread *thread )
+ {
+@@ -385,6 +386,14 @@
+ 
+     vmm_ht_apply_closes();  /* VMMate: patch 0065, closes queued in process come first */
+     vmm_req_nowait = 0;
++    vmm_req_secinfo = 0;
++    if (req & VMM_REQ_SECINFO)  /* VMMate: patch 0071, a section open wants get_mapping_info's answer */
++    {
++        req &= ~VMM_REQ_SECINFO;
++        thread->req.request_header.req = req;
++        vmm_req_secinfo = (req & ~(VMM_REQ_PUSH_FD | VMM_REQ_NOWAIT)) == REQ_create_mapping ||
++                          (req & ~(VMM_REQ_PUSH_FD | VMM_REQ_NOWAIT)) == REQ_open_mapping;
++    }
+     if (req & VMM_REQ_NOWAIT)  /* VMMate: patch 0070, a console write may complete at once */
+     {
+         req &= ~VMM_REQ_NOWAIT;

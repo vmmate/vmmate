@@ -1,0 +1,32 @@
+[package]
+name = "vmmate-appx"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's appxdeploymentclient.dll: the Windows.Management.Deployment.PackageManager runtime class with every interface of its contract that callers require (IPackageManager, 2, 3, 5, 6, 8, 9, 10), each method an honest E_NOTIMPL (there is no AppX deployment service); other classes and exports forwarded to Wine's appxdeploymentclient (appxdeploymentclient_wine.dll)"
+publish = false
+
+# Sources: Microsoft's Windows.Management.Deployment documentation and the
+# IIDs of the Windows SDK metadata. Wine's appxdeploymentclient (LGPL) is the fallback DLL
+# and checks the behaviour. Don't copy code from it into this crate.
+
+[lib]
+name = "vmmate_appx"
+# rlib for the host tests; the DLL is built per face by scripts/build-module.py appxdeploymentclient
+crate-type = ["rlib"]
+
+[dependencies]
+vmmate-modrt = { path = "../vmmate-modrt" }
+
+[package.metadata.vmmate-module]
+module = "appxdeploymentclient"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "Windows SDK metadata IIDs"
+evidence = "Sources (Cargo.toml:10-13): Microsoft's Windows.Management.Deployment docs and SDK IIDs; Wine's appxdeploymentclient is the fallback and checks the behaviour; src hits are WINEDEBUG and fallback notes."

@@ -1,0 +1,165 @@
+From: vmmate (own runtime, zero wineserver round trips)
+Subject: server + ntdll: find_atom answered from the user mirror; queue_apc pushes its APC handle's msync record (K9b)
+
+K9b (docs/designs/k9-server-trips.md §6), both opt-in in the wineserver's environment:
+- VMMATE_NT_ON=atoms: the server announces VMM_USER_FEAT_ATOMS; ntdll's userfast path answers find_atom
+  (NtFindAtom, GlobalFindAtomW) from patch 0049's atoms record (crates/vmmate-server user_reader.rs
+  OP_FIND_ATOM); add_atom/delete_atom drop the record inside their request, and the find_atom handler
+  republishes it. An empty or over-long name and a dropped record take the request path.
+- VMMATE_NT_ON=apcsync: queue_apc's reply carries the APC handle's msync record (index, type, access) and
+  server_queue_process_apc primes the handle's cache entry (as K8a's new_thread), so the wait on a
+  cross-process virtual-memory APC asks no get_inproc_sync_fd.
+Also vmm_nt_on( name ) (object.c), VMMATE_NT_ON's switch list. Applies on top of patches-arm64ec/0036 (lane patch 0004).
+Bridge; Rust destination: vmmate-server (atoms), vmmate-nt (APC objects).
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -1400,6 +1400,9 @@
+         break;
+     case REQ_get_window_properties:
+         req->u.reply.get_window_properties_reply.total = c->r_total;
++        break;
++    case REQ_find_atom:  /* VMMate K9b */
++        req->u.reply.find_atom_reply.atom = c->r_data;
+         break;
+     case REQ_get_hook_info:
+         req->u.reply.get_hook_info_reply.handle  = c->r_handle;
+@@ -1574,11 +1577,14 @@
+     case REQ_get_window_list:
+     case REQ_get_window_region:
+     case REQ_get_visible_region:  /* patch 0053 */
++    case REQ_find_atom:  /* VMMate K9b: with the server's FEAT_ATOMS */
+         break;
+     default:
+         return 0;
+     }
+     if (userfast_state <= 0 && (userfast_state < 0 || userfast_init() < 0)) return 0;
++    if (code == REQ_find_atom && (req->data_count != 1 || !(vmm_userfast_features() & VMM_USER_FEAT_ATOMS)))
++        return 0;
+     if (code == REQ_finish_hook_chain) return userfast_finish( req, ret );
+     /* patch 0050: a window record read after a kept window change (init_window_info) goes to the
+      * server and carries it (paints, timers and text are not in the records) */
+@@ -1603,6 +1609,14 @@
+             c.name = req->data[0].ptr;
+             c.namelen = req->data[0].size;
+         }
++        break;
++    case REQ_find_atom:  /* VMMate K9b (docs/designs/k9-server-trips.md §6) */
++        /* the name is the caller's buffer, read in this process: an unreadable one takes the request path
++         * (the server's status) instead of faulting in the reader */
++        if (!virtual_check_buffer_for_read( req->data[0].ptr, req->data[0].size )) return 0;
++        c.op = VMM_USER_FIND_ATOM;
++        c.name = req->data[0].ptr;
++        c.namelen = req->data[0].size;
+         break;
+     case REQ_get_window_properties:
+         if (req->data_count) return 0;
+@@ -3022,15 +3036,19 @@
+         unsigned int ret;
+         HANDLE handle = 0;
+         BOOL self = FALSE;
++        unsigned int push[3];  /* VMMate K9b: the APC handle's msync record (VMMATE_NT_ON=apcsync) */
+ 
+         SERVER_START_REQ( queue_apc )
+         {
+             req->handle = wine_server_obj_handle( process );
+             wine_server_add_data( req, call, sizeof(*call) );
++            wine_server_set_reply( req, push, sizeof(push) );
+             if (!(ret = wine_server_call( req )))
+             {
+                 handle = wine_server_ptr_handle( reply->handle );
+                 self = reply->self;
++                if (handle && wine_server_reply_size( reply ) == sizeof(push))
++                    vmm_inproc_sync_prime( handle, push[0], (int)push[1], push[2] );
+             }
+         }
+         SERVER_END_REQ;
+--- a/server/atom.c
++++ b/server/atom.c
+@@ -426,8 +426,14 @@
+ /* find a global atom */
+ DECL_HANDLER(find_atom)
+ {
++    static int vmm_atoms = -1;  /* VMMate K9b: VMMATE_NT_ON=atoms */
+     struct unicode_str name = get_req_unicode_str();
+     reply->atom = find_atom( global_table, &name );
++    /* VMMate K9b (docs/designs/k9-server-trips.md §6): a find the client could not answer (the atoms record
++     * was dropped by an add or delete): publish it again, so the next finds are answered there. Leaves the
++     * error as it is (vmm_publish_global_atoms sets none) */
++    if (vmm_atoms < 0) vmm_atoms = vmm_nt_on( "atoms" );
++    if (vmm_atoms) vmm_publish_global_atoms();
+ }
+ 
+ /* get global atom name */
+--- a/server/object.c
++++ b/server/object.c
+@@ -632,7 +632,24 @@
+     *total = at;
+     return n;
+ }
++
++/* VMMate K9b: is `name` among VMMATE_NT_ON's switches in the wineserver's environment (names split by commas or
++ * spaces)? Read at each call: the callers cache it */
++int vmm_nt_on( const char *name )
++{
++    const char *v = getenv( "VMMATE_NT_ON" );
++    size_t len = strlen( name );
+ 
++    while (v && *v)
++    {
++        size_t n = strcspn( v, ", " );
++        if (n == len && !strncmp( v, name, n )) return 1;
++        v += n;
++        v += strspn( v, ", " );
++    }
++    return 0;
++}
++
+ /* VMMate K9b: the number of names without a published hash (empty, odd length, a code unit outside ASCII) */
+ unsigned int vmm_namespace_unhashed( const struct namespace *namespace )
+ {
+--- a/server/object.h
++++ b/server/object.h
+@@ -175,6 +175,7 @@
+ extern void vmm_kdir_changed( struct object *parent );
+ extern void vmm_kdir_name( struct object *parent, const WCHAR *name, data_size_t len, int add );  /* VMMate K9a */
+ extern unsigned int vmm_namespace_unhashed( const struct namespace *namespace );  /* VMMate K9b */
++extern int vmm_nt_on( const char *name );  /* VMMate K9b: VMMATE_NT_ON holds name */
+ extern int no_add_queue( struct object *obj, struct wait_queue_entry *entry );
+ extern void no_satisfied( struct object *obj, struct wait_queue_entry *entry );
+ extern int no_signal( struct object *obj, unsigned int access, int signal );
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -2614,8 +2614,22 @@
+             {
+                 if (queue_apc( process, NULL, apc ))
+                 {
++                    static int vmm_apcsync = -1;  /* VMMate K9b: VMMATE_NT_ON=apcsync */
+                     apc->caller = (struct thread *)grab_object( current );
+                     reply->handle = handle;
++                    /* VMMate K9b (docs/designs/k9-server-trips.md §6): the APC handle's msync record (index,
++                     * type, access) as get_inproc_sync_fd would answer it, so the caller's wait asks nothing */
++                    if (vmm_apcsync < 0) vmm_apcsync = vmm_nt_on( "apcsync" );
++                    if (vmm_apcsync && get_reply_max_size() >= 3 * sizeof(unsigned int))
++                    {
++                        unsigned int push[3];
++                        int type;
++                        if (!vmm_handle_inproc_sync( current->process, handle, &push[0], &type, &push[2] ))
++                        {
++                            push[1] = type;
++                            set_reply_data( push, sizeof(push) );
++                        }
++                    }
+                 }
+                 else
+                 {
+--- a/server/window.c
++++ b/server/window.c
+@@ -895,6 +895,8 @@
+     {
+         atexit( vmm_user_remove );
+         vmm_userm_set_features( VMM_USER_FEAT_BATCH );  /* patch 0050: server/request.c vmm_batch */
++        /* VMMate K9b (docs/designs/k9-server-trips.md §6): clients answer find_atom from the atoms record */
++        if (vmm_nt_on( "atoms" )) vmm_userm_add_features( VMM_USER_FEAT_ATOMS );
+     }
+ }
+ 

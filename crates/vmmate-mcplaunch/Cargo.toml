@@ -1,0 +1,31 @@
+[package]
+name = "vmmate-mcplaunch"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's MCP launcher for agent catalogs (block AC1, docs/agents/catalogs.md): finds the installed vmmate.app, checks its bundle id and execs its CLI's MCP server on the same stdio; with no usable app it answers each JSON-RPC request with an error that says how to install. Built into the MCPB bundle the catalogs list."
+publish = false
+
+[dependencies]
+# Reads the request ids of the no-app path; the workspace's pinned version.
+serde_json = "=1.0.145"
+# The server never inherits the agent host's secrets (CAPY_API_KEY, *_TOKEN, ...). No dependencies.
+vmmate-envscrub = { path = "../vmmate-envscrub" }
+
+[features]
+# VMMATE_APP and no signature check, for tests/exec.rs only (cargo test --features test-hooks). Never in
+# a shipped build: scripts/agent-catalogs.py --launcher refuses a binary built with it.
+test-hooks = []
+
+[[test]]
+name = "exec"
+required-features = ["test-hooks"]
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "MCP launcher (JSON-RPC errors); no ancestry."

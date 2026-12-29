@@ -1,0 +1,39 @@
+vmmate engine patch 0094 (winemagic display modes): GetClipCursor stays inside the virtual screen.
+winemagic reports the screen as its only host mode, so win32u emulates display modes and scales between the mode
+and the screen (raw) with one ratio, centring the mode. With a mode of another aspect ratio than the screen
+(640x480 on a 1920x1080 screen) the raw clip rect, which is the whole screen when nothing clips (the server's
+reset after a mode change or a foreground change), maps back to (-107,0)-(747,480). Windows keeps the clip inside
+the virtual screen, which is what Wine's ddraw, d3d8 and d3d9 tests check after a mode change: NtUserGetClipCursor
+clamps each edge of the mapped rect into the virtual screen rect in the caller's DPI (an empty clip, such as a
+point, stays empty). Upstream Wine's emulated modes have the same mapping (winewayland, EmulateModeset), so the
+bug is in upstream Wine too.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -2794,7 +2794,24 @@
+  */
+ BOOL WINAPI NtUserGetClipCursor( RECT *rect )
+ {
+-    return get_clip_cursor( rect, get_thread_dpi(), MDT_DEFAULT );
++    UINT dpi = get_thread_dpi();
++    RECT virtual_rect;
++
++    if (!get_clip_cursor( rect, dpi, MDT_DEFAULT )) return FALSE;
++    /* VMMate: with an emulated display mode of another aspect ratio than the screen, the raw
++       clip (the whole screen when nothing clips) maps to a rect wider or taller than the mode;
++       Windows keeps the clip inside the virtual screen. */
++    virtual_rect = get_virtual_screen_rect( dpi, MDT_DEFAULT );
++    /* each edge is clamped (not intersect_rect: an empty clip such as a point stays as set, a
++       clip wholly inside a letterbox bar becomes a degenerate rect at the screen's edge) */
++    if (!IsRectEmpty( &virtual_rect ))
++    {
++        rect->left   = min( max( rect->left,   virtual_rect.left ), virtual_rect.right );
++        rect->right  = min( max( rect->right,  virtual_rect.left ), virtual_rect.right );
++        rect->top    = min( max( rect->top,    virtual_rect.top ),  virtual_rect.bottom );
++        rect->bottom = min( max( rect->bottom, virtual_rect.top ),  virtual_rect.bottom );
++    }
++    return TRUE;
+ }
+ 
+ /***********************************************************************

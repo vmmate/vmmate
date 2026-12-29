@@ -1,0 +1,144 @@
+vmmate glue for patches-arm64ec (after 0045/0049/0061; the Rosetta series has no msgq, so it is not a patches-lane file) (docs/designs/inproc-msgqueue-afd.md §5e; crates/vmmate-nt src/msgq/hit.rs):
+window_from_point's hit test served in the process while no window changed. M-SRV9 (11-07): Unity Spaceship spent 8-14 %
+of its busy samples in one chain, NtUserDispatchMessage(WM_SYSTIMER) > update_mouse_tracking_info > get_mouse_window >
+window_from_point > get_window_children_from_point, a round trip at every tick of TrackMouseEvent's tracking timer.
+
+Glue only: the cache and the stamp are crates/vmmate-nt src/msgq/hit.rs and srv.rs.
+server (window.c): the user mirror's change hooks (patch 0049 vmm_win_changed, vmm_children_changed; patch 0061
+vmm_update_tree_changed for a monitor DPI change) also call vmm_msgq_srv_wtree, which bumps the window-tree stamp in
+every process's msgq header before the reply of the request that made the change. Those hooks already run at every
+change of what a hit test reads (tree position and Z-order, rectangles, styles, region, DPI context, monitor DPI).
+win32u (window.c): list_children_from_point asks the msgq ops' hit_get first (an answer kept under the current stamp)
+and, after a successful request whose whole list fit, gives it to hit_put with the stamp read before the request.
+ntdll (sync.c), include/wine/vmm_msgq.h: the two ops appended to the msgq table. hit_get gets patch 0050's
+vmm_server_pending() as kept: a thread that keeps requests (0050's batch, 0054's overlay: its own SetWindowPos,
+ShowWindow, SetWindowLong not sent yet) asks the server, whose request carries them (no flush first; hit.kept).
+
+Switches: VMMATE_NT_ON=msgq,hitcache (wineserver; default off: the stamp stays 0 and every call asks the server),
+VMMATE_NT_OFF=hitcache (process), VMMATE_NT_VERIFY=hitcache (always asks, compares with the cache, logs a difference;
+VMMATE_NT_MSGQ_STATS=1 or the stats file show hit.* counters). Applies on top of patches-arm64ec/0045 (msgq) and 0049
+/0061 (user mirror). LGPL-2.1-or-later, like the files it changes. Bridge; Rust destination: vmmate-server's window
+tree (the full hit test in Rust once the user mirror carries every window's rectangles).
+
+--- a/server/window.c
++++ b/server/window.c
+@@ -41,6 +41,7 @@
+ #include "user.h"
+ #include "unicode.h"
+ #include "vmmate_server.h"
++#include "vmmate_nt.h"  /* VMMate hitcache */
+ 
+ /* a window property */
+ struct property
+@@ -251,6 +252,7 @@
+ 
+ static inline void vmm_win_changed( const struct window *win )
+ {
++    vmm_msgq_srv_wtree();  /* VMMate hitcache: what a hit test reads may change */
+     if (!win || !win->handle) return;
+     if (vmm_userm_has_win( win->handle, 0 )) vmm_dirty_add( win->handle, VMM_DIRTY_WIN );  /* patch 0061 */
+     vmm_userm_win_changed( win->handle, 0 );
+@@ -267,6 +269,7 @@
+ 
+ static inline void vmm_children_changed( const struct window *parent )
+ {
++    vmm_msgq_srv_wtree();  /* VMMate hitcache: a list a hit test walks changes */
+     if (!parent || !parent->handle) return;
+     if (vmm_userm_has_win( parent->handle, 1 )) vmm_dirty_add( parent->handle, VMM_DIRTY_CHILDREN );  /* patch 0061 */
+     vmm_userm_win_changed( parent->handle, 1 );
+@@ -870,6 +873,7 @@
+     struct window *child;
+ 
+     if (depth > 32) return;
++    if (!depth) vmm_msgq_srv_wtree();  /* VMMate hitcache: the monitor DPI a hit test scales by */
+     vmm_update_changed( win );
+     LIST_FOR_EACH_ENTRY( child, &win->children, struct window, entry ) vmm_update_tree_changed( child, depth + 1 );
+ }
+--- a/include/wine/vmm_msgq.h
++++ b/include/wine/vmm_msgq.h
+@@ -67,6 +67,12 @@
+     unsigned int (*detach)( struct vmm_msgq_msg *out, unsigned int max, struct vmm_msgq_timer *tout, unsigned int tmax,
+                             unsigned int *tcount, unsigned int *changed );
+     void (*verified)( int same );
++    /* hitcache: window_from_point's children list kept under the server's window-tree stamp; get answers the count
++     * (the list in out) or -1 to ask the server, put keeps a successful answer that fit, with the stamp get wrote */
++    int (*hit_get)( unsigned int parent, int x, int y, unsigned int dpi, unsigned int *out, unsigned int max,
++                    unsigned long long *stamp );
++    void (*hit_put)( unsigned long long stamp, unsigned int parent, int x, int y, unsigned int dpi,
++                     const unsigned int *list, unsigned int count );
+ };
+ 
+ /* NULL with the switch off (VMMATE_NT_OFF=msgq, VMMATE_NT=0) */
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -3146,6 +3146,13 @@
+     }
+ }
+ 
++/* VMMate hitcache: a thread that keeps requests (patch 0050 vmm_server_pending) asks the server, which they reach first */
++static int msgq_hit_get( unsigned int parent, int x, int y, unsigned int dpi, unsigned int *out, unsigned int max,
++                         unsigned long long *stamp )
++{
++    return vmm_nt_msgq_hit_get( parent, x, y, dpi, (uint32_t *)out, max, (uint64_t *)stamp, vmm_server_pending() );
++}
++
+ const struct vmm_msgq_ops * CDECL vmm_msgq_ops(void)
+ {
+     static const struct vmm_msgq_ops ops =
+@@ -3153,7 +3160,7 @@
+         vmm_nt_msgq_mode, vmm_nt_msgq_state, msgq_attach, vmm_nt_msgq_can_post, vmm_nt_msgq_post,
+         vmm_nt_msgq_peek_begin, vmm_nt_msgq_peek, vmm_nt_msgq_commit, vmm_nt_msgq_note_server_first, vmm_nt_msgq_timer,
+         vmm_nt_msgq_set_timer, vmm_nt_msgq_kill_timer, vmm_nt_msgq_update_timer, vmm_nt_msgq_bits, vmm_nt_msgq_signaled,
+-        msgq_wait, vmm_nt_msgq_detach, vmm_nt_msgq_verified,
++        msgq_wait, vmm_nt_msgq_detach, vmm_nt_msgq_verified, msgq_hit_get, vmm_nt_msgq_hit_put,
+     };
+     return vmm_nt_msgq_mode() ? &ops : NULL;
+ }
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -32,6 +32,7 @@
+ #include "wine/opengl_driver.h"
+ #include "wine/server.h"
+ #include "wine/debug.h"
++#include "wine/vmm_msgq.h"  /* VMMate hitcache */
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(win);
+ 
+@@ -2846,6 +2847,8 @@
+  */
+ static HWND *list_children_from_point( HWND hwnd, POINT pt, UINT dpi )
+ {
++    const struct vmm_msgq_ops *vmm_ops = vmm_msgq_ops();  /* VMMate hitcache (crates/vmmate-nt src/msgq/hit.rs) */
++    unsigned long long vmm_stamp = 0;
+     int i, size = 128;
+     HWND *list;
+ 
+@@ -2855,6 +2858,10 @@
+ 
+         if (!(list = malloc( size * sizeof(HWND) ))) break;
+ 
++        if (!vmm_ops || size != 128 || (count = vmm_ops->hit_get( wine_server_user_handle( hwnd ), pt.x, pt.y, dpi,
++                                                                    (unsigned int *)list, size - 1, &vmm_stamp )) < 0)
++        {
++        count = 0;
+         SERVER_START_REQ( get_window_children_from_point )
+         {
+             req->parent = wine_server_user_handle( hwnd );
+@@ -2862,9 +2869,16 @@
+             req->y = pt.y;
+             req->dpi = dpi;
+             wine_server_set_reply( req, list, (size-1) * sizeof(user_handle_t) );
+-            if (!wine_server_call( req )) count = reply->count;
++            if (!wine_server_call( req ))
++            {
++                count = reply->count;
++                if (vmm_stamp && count < size)  /* VMMate hitcache: the whole list, asked under vmm_stamp */
++                    vmm_ops->hit_put( vmm_stamp, wine_server_user_handle( hwnd ), pt.x, pt.y, dpi,
++                                      (const unsigned int *)list, count );
++            }
+         }
+         SERVER_END_REQ;
++        }
+         if (count && count < size)
+         {
+             /* start from the end since HWND is potentially larger than user_handle_t */

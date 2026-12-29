@@ -1,0 +1,139 @@
+RT-SMALL C2 lane patch (docs/designs/rt-small-plan.md; glue only, the logic is in
+crates/vmmate-server shmobj/batch.rs): request vmm_shared_fds hands every descriptor in one message when the
+client asks (mask bit 31, which an older server ignores), and its reply carries the process machine in its
+padding word (0 from an older server: zeroed replies), so vmmsrv_init sends get_process_info only when the
+reply had none. No request number and no SERVER_PROTOCOL_VERSION change. Kill switch: VMMATE_NT_OFF=srv_shm_batch.
+
+diff -urN a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -640,16 +640,20 @@
+     unsigned int flags = 0;
+     struct stat st;
+     char *path;
++    USHORT machine = vmm_shared_machine();  /* VMMate C2: from the vmm_shared_fds reply (0: ask) */
+ 
+     /* the wineserver's is_wow64_process: the machine the process was created for (the loader
+      * reads the registry before this process's own WoW64 state is set up) */
+-    SERVER_START_REQ( get_process_info )
++    if (!machine)
+     {
+-        req->handle = wine_server_obj_handle( GetCurrentProcess() );
+-        if (!wine_server_call( req ) && is_machine_64bit( native_machine ) && !is_machine_64bit( reply->machine ))
+-            flags |= VMM_CF_WOW64;
++        SERVER_START_REQ( get_process_info )
++        {
++            req->handle = wine_server_obj_handle( GetCurrentProcess() );
++            if (!wine_server_call( req )) machine = reply->machine;
++        }
++        SERVER_END_REQ;
+     }
+-    SERVER_END_REQ;
++    if (machine && is_machine_64bit( native_machine ) && !is_machine_64bit( machine )) flags |= VMM_CF_WOW64;
+ 
+     if (!dir && config_dir && !stat( config_dir, &st )) dir = init_server_dir( st.st_dev, st.st_ino );
+     if (!dir || asprintf( &path, "%s/vmmate-ring", dir ) == -1) return vmmsrv_state = -1;
+@@ -3617,16 +3621,26 @@
+     obj_handle_t tag;
+     sigset_t sigset;
+     unsigned int i, sent = 0;
+-    int fd;
++    unsigned short machine = 0;
++    int fd, ret;
+ 
+     server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
+     SERVER_START_REQ( vmm_shared_fds )
+     {
+         req->mask = mask;
+-        if (!wine_server_call( req )) sent = reply->sent;
++        if (!wine_server_call( req ))
++        {
++            sent = reply->sent;
++            machine = reply->machine;
++        }
+     }
+     SERVER_END_REQ;
+-    for (i = 0; i < 32; i++)
++    /* VMMate C2: a one-message reply is received and checked in Rust; a push message read
++     * first is stashed, as wine_server_receive_fd does (2: an older server, one message per object) */
++    while (!(ret = vmm_shared_fds_recv( fd_socket, sent, machine, &fd ))) vmm_push_stash( VMM_PUSH_TAG, fd );
++    if (ret == -1) server_protocol_error( "vmm_shared_fds: bad descriptor message\n" );
++    if (ret == -2) abort_thread( 0 );
++    for (i = 0; ret == 2 && i < 32; i++)
+     {
+         if (!(sent & (1u << i))) continue;
+         fd = wine_server_receive_fd( &tag );
+diff -urN a/server/request.c b/server/request.c
+--- a/server/request.c
++++ b/server/request.c
+@@ -1334,9 +1334,22 @@
+  * the reply; nothing may fail after a descriptor went (the client takes exactly what sent names) */
+ DECL_HANDLER(vmm_shared_fds)
+ {
+-    unsigned int n;
+-    int fd;
++    unsigned int n, sent = 0;
++    int fd, err;
+ 
++    reply->machine = current->process->machine;  /* VMMate C2: vmmsrv_init's WoW64 bit */
++    /* VMMate C2: every descriptor in one message when the client asks (crates/vmmate-server batch.rs) */
++    if ((err = vmm_shared_fds_send( get_unix_fd( current->process->msg_fd ), req->mask, &sent )) != -1)
++    {
++        if (!err) reply->sent = sent;
++        else
++        {
++            if (err != EPIPE)
++                fprintf( stderr, "Protocol error: process %04x: vmm_shared_fds: %s\n", current->process->id, strerror( err ) );
++            kill_process( current->process, err != EPIPE );
++        }
++        return;
++    }
+     reply->sent = 0;
+     for (n = 1; n <= 32; n++)
+     {
+diff -urN a/server/protocol.def b/server/protocol.def
+--- a/server/protocol.def
++++ b/server/protocol.def
+@@ -4295,6 +4295,7 @@
+     unsigned int   mask;           /* objects wanted (bit n - 1: object n) */
+ @REPLY
+     unsigned int   sent;           /* objects sent (bit n - 1: object n), in increasing n */
++    unsigned short machine;        /* VMMate C2: the process machine (0 from an older server) */
+ @END
+ 
+ 
+diff -urN a/include/wine/server_protocol.h b/include/wine/server_protocol.h
+--- a/include/wine/server_protocol.h
++++ b/include/wine/server_protocol.h
+@@ -6187,7 +6187,8 @@
+ {
+     struct reply_header __header;
+     unsigned int   sent;
+-    char __pad_12[4];
++    unsigned short machine;
++    char __pad_14[2];
+ };
+ 
+ 
+diff -urN a/server/request_handlers.h b/server/request_handlers.h
+--- a/server/request_handlers.h
++++ b/server/request_handlers.h
+@@ -2411,6 +2411,7 @@
+ C_ASSERT( offsetof(struct vmm_shared_fds_request, mask) == 12 );
+ C_ASSERT( sizeof(struct vmm_shared_fds_request) == 16 );
+ C_ASSERT( offsetof(struct vmm_shared_fds_reply, sent) == 8 );
++C_ASSERT( offsetof(struct vmm_shared_fds_reply, machine) == 12 );
+ C_ASSERT( sizeof(struct vmm_shared_fds_reply) == 16 );
+ C_ASSERT( offsetof(struct vmm_batch_request, count) == 12 );
+ C_ASSERT( sizeof(struct vmm_batch_request) == 16 );
+diff -urN a/server/request_trace.h b/server/request_trace.h
+--- a/server/request_trace.h
++++ b/server/request_trace.h
+@@ -3529,6 +3529,7 @@
+ static void dump_vmm_shared_fds_reply( const struct vmm_shared_fds_reply *req )
+ {
+     fprintf( stderr, " sent=%08x", req->sent );
++    fprintf( stderr, ", machine=%04x", req->machine );
+ }
+ 
+ static void dump_vmm_batch_request( const struct vmm_batch_request *req )

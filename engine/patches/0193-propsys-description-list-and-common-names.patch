@@ -1,0 +1,196 @@
+Engine patch 0193 (inst-v1b): two propsys gaps that stop TreeSize Free 4.8 at start, each
+shown in a modal crash dialog (compat-v1's install run hung 900 s behind the installer's post-install launch):
+1. IPropertySystem::EnumeratePropertyDescriptions returned E_NOTIMPL ("Not implemented.
+   EnumeratePropertyDescriptions failed"). Wine registers no property schema to enumerate: the call now returns an
+   empty IPropertyDescriptionList (GetCount 0, GetAt E_INVALIDARG) for every filter.
+2. PSGetPropertyKeyFromName("System.Image.Compression") failed (TYPE_E_ELEMENTNOTFOUND) and TreeSize dereferenced
+   the missing key (EAccessViolation in TShellColumnId.FromString). Wine's name table knew only device
+   properties: it now also has the shell's common item properties (Explorer's details columns, file, photo and
+   video properties; keys from propkey.h, types as in Windows' schema where known).
+Glue. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/propsys/propsys_main.c
++++ b/dlls/propsys/propsys_main.c
+@@ -204,12 +204,63 @@
+ {
+     return PSGetPropertyDescriptionListFromString(proplist, riid, ppv);
+ }
++
++/* vmmate engine patch 0193: an empty property description list. Wine registers no property
++ * schema, so the system knows no description to enumerate; E_NOTIMPL stopped programs that list
++ * them at start (TreeSize Free: "EnumeratePropertyDescriptions failed" in an error dialog). A
++ * static object: AddRef/Release do not count. */
++static HRESULT WINAPI empty_desclist_QueryInterface(IPropertyDescriptionList *iface, REFIID riid, void **ppv)
++{
++    if (IsEqualGUID(riid, &IID_IUnknown) || IsEqualGUID(riid, &IID_IPropertyDescriptionList))
++    {
++        *ppv = iface;
++        return S_OK;
++    }
++    *ppv = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI empty_desclist_AddRef(IPropertyDescriptionList *iface)
++{
++    return 2;
++}
++
++static ULONG WINAPI empty_desclist_Release(IPropertyDescriptionList *iface)
++{
++    return 1;
++}
++
++static HRESULT WINAPI empty_desclist_GetCount(IPropertyDescriptionList *iface, UINT *count)
++{
++    if (!count) return E_POINTER;
++    *count = 0;
++    return S_OK;
++}
++
++static HRESULT WINAPI empty_desclist_GetAt(IPropertyDescriptionList *iface, UINT index, REFIID riid, void **ppv)
++{
++    if (ppv) *ppv = NULL;
++    return E_INVALIDARG;
++}
++
++static const IPropertyDescriptionListVtbl empty_desclist_vtbl =
++{
++    empty_desclist_QueryInterface,
++    empty_desclist_AddRef,
++    empty_desclist_Release,
++    empty_desclist_GetCount,
++    empty_desclist_GetAt,
++};
+ 
++static IPropertyDescriptionList empty_desclist = { &empty_desclist_vtbl };
++
+ static HRESULT WINAPI propsys_EnumeratePropertyDescriptions(IPropertySystem *iface,
+     PROPDESC_ENUMFILTER filter, REFIID riid, void **ppv)
+ {
+-    FIXME("%d %s %p: stub\n", filter, debugstr_guid(riid), ppv);
+-    return E_NOTIMPL;
++    TRACE("%d %s %p\n", filter, debugstr_guid(riid), ppv);
++    if (!ppv) return E_POINTER;
++    /* vmmate engine patch 0193: no registered schema, so no description (any filter) */
++    return IPropertyDescriptionList_QueryInterface(&empty_desclist, riid, ppv);
+ }
+ 
+ static HRESULT WINAPI propsys_FormatForDisplay(IPropertySystem *iface,
+@@ -855,6 +906,116 @@
+     {L"System.Devices.Aep.DeviceAddress", &PKEY_Devices_Aep_DeviceAddress, VT_LPWSTR},
+     {L"System.Devices.AepContainer.IsPaired", &PKEY_Devices_AepContainer_IsPaired, VT_BOOL},
+     {L"System.Devices.AepService.ProtocolId", &PKEY_Devices_AepService_ProtocolId, VT_CLSID},
++    /* vmmate engine patch 0193: the shell's common item properties (Explorer's details columns and
++     * the file, photo and video ones), so PSGetPropertyKeyFromName knows their canonical names as on
++     * Windows (TreeSize Free asks for "System.Image.Compression" at start and crashes without it) */
++    {L"System.ApplicationName", &PKEY_ApplicationName, VT_LPWSTR},
++    {L"System.Category", &PKEY_Category, VT_VECTOR | VT_LPWSTR},
++    {L"System.Company", &PKEY_Company, VT_LPWSTR},
++    {L"System.ComputerName", &PKEY_ComputerName, VT_LPWSTR},
++    {L"System.ContentStatus", &PKEY_ContentStatus, VT_LPWSTR},
++    {L"System.ContentType", &PKEY_ContentType, VT_LPWSTR},
++    {L"System.CreatorAppId", &PKEY_CreatorAppId, VT_LPWSTR},
++    {L"System.DateAcquired", &PKEY_DateAcquired, VT_FILETIME},
++    {L"System.DateArchived", &PKEY_DateArchived, VT_FILETIME},
++    {L"System.DateCompleted", &PKEY_DateCompleted, VT_FILETIME},
++    {L"System.DateImported", &PKEY_DateImported, VT_FILETIME},
++    {L"System.DueDate", &PKEY_DueDate, VT_FILETIME},
++    {L"System.EndDate", &PKEY_EndDate, VT_FILETIME},
++    {L"System.FileCount", &PKEY_FileCount, VT_UI4},
++    {L"System.FileDescription", &PKEY_FileDescription, VT_LPWSTR},
++    {L"System.FileFRN", &PKEY_FileFRN, VT_UI8},
++    {L"System.FileName", &PKEY_FileName, VT_LPWSTR},
++    {L"System.FileOfflineAvailabilityStatus", &PKEY_FileOfflineAvailabilityStatus, VT_UI4},
++    {L"System.FileOwner", &PKEY_FileOwner, VT_LPWSTR},
++    {L"System.FilePlaceholderStatus", &PKEY_FilePlaceholderStatus, VT_UI4},
++    {L"System.FlagColor", &PKEY_FlagColor, VT_UI2},
++    {L"System.FlagStatus", &PKEY_FlagStatus, VT_I4},
++    {L"System.FolderKind", &PKEY_FolderKind, VT_VECTOR | VT_LPWSTR},
++    {L"System.HighKeywords", &PKEY_HighKeywords, VT_VECTOR | VT_LPWSTR},
++    {L"System.Home.Grouping", &PKEY_Home_Grouping, VT_UI4},
++    {L"System.Image.Compression", &PKEY_Image_Compression, VT_UI2},
++    {L"System.Importance", &PKEY_Importance, VT_I4},
++    {L"System.ImportanceText", &PKEY_ImportanceText, VT_LPWSTR},
++    {L"System.IsAttachment", &PKEY_IsAttachment, VT_BOOL},
++    {L"System.IsDeleted", &PKEY_IsDeleted, VT_BOOL},
++    {L"System.IsEncrypted", &PKEY_IsEncrypted, VT_BOOL},
++    {L"System.IsFlagged", &PKEY_IsFlagged, VT_BOOL},
++    {L"System.IsFlaggedComplete", &PKEY_IsFlaggedComplete, VT_BOOL},
++    {L"System.IsIncomplete", &PKEY_IsIncomplete, VT_BOOL},
++    {L"System.IsPinnedToNameSpaceTree", &PKEY_IsPinnedToNameSpaceTree, VT_BOOL},
++    {L"System.IsRead", &PKEY_IsRead, VT_BOOL},
++    {L"System.IsShared", &PKEY_IsShared, VT_BOOL},
++    {L"System.ItemAuthors", &PKEY_ItemAuthors, VT_VECTOR | VT_LPWSTR},
++    {L"System.ItemFolderNameDisplay", &PKEY_ItemFolderNameDisplay, VT_LPWSTR},
++    {L"System.ItemFolderPathDisplay", &PKEY_ItemFolderPathDisplay, VT_LPWSTR},
++    {L"System.ItemFolderPathDisplayNarrow", &PKEY_ItemFolderPathDisplayNarrow, VT_LPWSTR},
++    {L"System.ItemNameDisplayWithoutExtension", &PKEY_ItemNameDisplayWithoutExtension, VT_LPWSTR},
++    {L"System.ItemNamePrefix", &PKEY_ItemNamePrefix, VT_LPWSTR},
++    {L"System.ItemParticipants", &PKEY_ItemParticipants, VT_VECTOR | VT_LPWSTR},
++    {L"System.ItemPathDisplay", &PKEY_ItemPathDisplay, VT_LPWSTR},
++    {L"System.ItemType", &PKEY_ItemType, VT_LPWSTR},
++    {L"System.ItemTypeText", &PKEY_ItemTypeText, VT_LPWSTR},
++    {L"System.Keywords", &PKEY_Keywords, VT_VECTOR | VT_LPWSTR},
++    {L"System.Kind", &PKEY_Kind, VT_VECTOR | VT_LPWSTR},
++    {L"System.Language", &PKEY_Language, VT_LPWSTR},
++    {L"System.MileageInformation", &PKEY_MileageInformation, VT_LPWSTR},
++    {L"System.OfflineAvailability", &PKEY_OfflineAvailability, VT_UI4},
++    {L"System.OfflineStatus", &PKEY_OfflineStatus, VT_UI4},
++    {L"System.ParentalRating", &PKEY_ParentalRating, VT_LPWSTR},
++    {L"System.ParentalRatingReason", &PKEY_ParentalRatingReason, VT_LPWSTR},
++    {L"System.ParsingName", &PKEY_ParsingName, VT_LPWSTR},
++    {L"System.ParsingPath", &PKEY_ParsingPath, VT_LPWSTR},
++    {L"System.PerceivedType", &PKEY_PerceivedType, VT_I4},
++    {L"System.PercentFull", &PKEY_PercentFull, VT_UI4},
++    {L"System.Photo.CameraManufacturer", &PKEY_Photo_CameraManufacturer, VT_LPWSTR},
++    {L"System.Photo.CameraModel", &PKEY_Photo_CameraModel, VT_LPWSTR},
++    {L"System.Photo.CameraSerialNumber", &PKEY_Photo_CameraSerialNumber, VT_LPWSTR},
++    {L"System.Photo.ExposureBias", &PKEY_Photo_ExposureBias, VT_R8},
++    {L"System.Photo.ExposureTime", &PKEY_Photo_ExposureTime, VT_R8},
++    {L"System.Photo.FNumber", &PKEY_Photo_FNumber, VT_R8},
++    {L"System.Photo.Flash", &PKEY_Photo_Flash, VT_UI1},
++    {L"System.Photo.FlashEnergy", &PKEY_Photo_FlashEnergy, VT_R8},
++    {L"System.Photo.FocalLength", &PKEY_Photo_FocalLength, VT_R8},
++    {L"System.Photo.FocalLengthInFilm", &PKEY_Photo_FocalLengthInFilm, VT_UI2},
++    {L"System.Photo.ISOSpeed", &PKEY_Photo_ISOSpeed, VT_UI2},
++    {L"System.Photo.LensManufacturer", &PKEY_Photo_LensManufacturer, VT_LPWSTR},
++    {L"System.Photo.LensModel", &PKEY_Photo_LensModel, VT_LPWSTR},
++    {L"System.Photo.MaxAperture", &PKEY_Photo_MaxAperture, VT_R8},
++    {L"System.Photo.MeteringMode", &PKEY_Photo_MeteringMode, VT_UI2},
++    {L"System.Photo.SubjectDistance", &PKEY_Photo_SubjectDistance, VT_R8},
++    {L"System.Priority", &PKEY_Priority, VT_UI2},
++    {L"System.PriorityText", &PKEY_PriorityText, VT_LPWSTR},
++    {L"System.Project", &PKEY_Project, VT_LPWSTR},
++    {L"System.Rating", &PKEY_Rating, VT_UI4},
++    {L"System.RatingText", &PKEY_RatingText, VT_LPWSTR},
++    {L"System.Sensitivity", &PKEY_Sensitivity, VT_UI2},
++    {L"System.SensitivityText", &PKEY_SensitivityText, VT_LPWSTR},
++    {L"System.SharedWith", &PKEY_SharedWith, VT_VECTOR | VT_LPWSTR},
++    {L"System.SharingStatus", &PKEY_SharingStatus, VT_UI4},
++    {L"System.SourceItem", &PKEY_SourceItem, VT_UNKNOWN},
++    {L"System.StartDate", &PKEY_StartDate, VT_FILETIME},
++    {L"System.Status", &PKEY_Status, VT_LPWSTR},
++    {L"System.StorageProviderSharingStatus", &PKEY_StorageProviderSharingStatus, VT_UI4},
++    {L"System.StorageProviderState", &PKEY_StorageProviderState, VT_UI4},
++    {L"System.Subject", &PKEY_Subject, VT_LPWSTR},
++    {L"System.Title", &PKEY_Title, VT_LPWSTR},
++    {L"System.TitleSortOverride", &PKEY_TitleSortOverride, VT_LPWSTR},
++    {L"System.TotalFileSize", &PKEY_TotalFileSize, VT_UI8},
++    {L"System.Trademarks", &PKEY_Trademarks, VT_LPWSTR},
++    {L"System.Video.EncodingBitrate", &PKEY_Video_EncodingBitrate, VT_UI4},
++    {L"System.Video.FrameRate", &PKEY_Video_FrameRate, VT_UI4},
++    {L"System.Video.TotalBitrate", &PKEY_Video_TotalBitrate, VT_UI4},
++    {L"System.Size", &PKEY_Size, VT_UI8},
++    {L"System.DateModified", &PKEY_DateModified, VT_FILETIME},
++    {L"System.DateCreated", &PKEY_DateCreated, VT_FILETIME},
++    {L"System.DateAccessed", &PKEY_DateAccessed, VT_FILETIME},
++    {L"System.FileAttributes", &PKEY_FileAttributes, VT_UI4},
++    {L"System.FileExtension", &PKEY_FileExtension, VT_LPWSTR},
++    {L"System.ItemDate", &PKEY_ItemDate, VT_FILETIME},
++    {L"System.Author", &PKEY_Author, VT_VECTOR | VT_LPWSTR},
++    {L"System.Comment", &PKEY_Comment, VT_LPWSTR},
++    {L"System.Copyright", &PKEY_Copyright, VT_LPWSTR},
+ };
+ 
+ static HRESULT propdesc_from_system_property( const struct system_property_description *desc, IPropertyDescription **out )

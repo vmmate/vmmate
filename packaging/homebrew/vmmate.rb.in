@@ -1,0 +1,38 @@
+# Homebrew cask template for vmmate (RC1+ release-kit). A template only: scripts/cask-gen.py fills the
+# @...@ fields from package.sh's output (the zip and its appcast.json). Nothing here is submitted to
+# Homebrew or any tap; publishing requires release approval.
+cask "vmmate" do
+  version "@VERSION@"
+  sha256 "@SHA256@"
+
+  url "@URL@"
+  name "VMMate"
+  desc "@DESC@"
+  homepage "@HOMEPAGE@"
+
+  livecheck do
+    url "@FEED_URL@"
+    strategy :json do |json|
+      JSON.parse(json["payload"]).dig("release", "version")
+    end
+  end
+
+  auto_updates true
+  depends_on arch: :arm64
+  depends_on macos: ">= :@MACOS@"
+
+  app "vmmate.app"
+  binary "#{appdir}/vmmate.app/Contents/MacOS/vmmate"
+
+  uninstall quit: "@BUNDLE_ID@"
+
+  zap trash: [
+    "~/.vmmate",
+    "~/Applications/VMMate",
+    "~/Applications/vmmate",
+    "~/Library/Caches/@BUNDLE_ID@",
+    "~/Library/HTTPStorages/@BUNDLE_ID@",
+    "~/Library/Preferences/@BUNDLE_ID@.plist",
+    "~/Library/Saved Application State/@BUNDLE_ID@.savedState",
+  ]
+end

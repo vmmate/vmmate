@@ -1,0 +1,68 @@
+{
+ "title": "godot-gi",
+ "note": "Godot GI demo: WASD fly camera, E/Q up/down (project.godot). Space (cycle GI mode), R and F change the workload and are not pressed. With the demo camera (--vmmate-democam, scene rev democam-1) the idle phase moves; the first key (w at 6 s, no probe) hands the camera back, and the later probes compare against a still camera.",
+ "validated": true,
+ "steps": [
+  {
+   "at": 0,
+   "phase": "idle"
+  },
+  {
+   "at": 1,
+   "motion": true
+  },
+  {
+   "at": 5,
+   "phase": "play"
+  },
+  {
+   "at": 6,
+   "key": "w",
+   "hold_ms": 2000
+  },
+  {
+   "at": 10,
+   "key": "a",
+   "hold_ms": 1500,
+   "probe": true
+  },
+  {
+   "at": 13,
+   "key": "s",
+   "hold_ms": 2000,
+   "probe": true
+  },
+  {
+   "at": 17,
+   "key": "d",
+   "hold_ms": 1500,
+   "probe": true
+  },
+  {
+   "at": 20,
+   "key": "w",
+   "hold_ms": 3000
+  },
+  {
+   "at": 25,
+   "key": "e",
+   "hold_ms": 1500
+  },
+  {
+   "at": 28,
+   "key": "q",
+   "hold_ms": 1500
+  },
+  {
+   "at": 33,
+   "key": "s",
+   "hold_ms": 2500
+  },
+  {
+   "at": 38,
+   "key": "d",
+   "hold_ms": 2000
+  }
+ ],
+ "validated_by": "gplay1 2026-11-02 functional play runs: input_reaches_game true on vmmate (controller) and CrossOver (vmmate-playinput)"
+}

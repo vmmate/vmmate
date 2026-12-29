@@ -1,0 +1,32 @@
+--- a/dlls/windows.storage.applicationdata/applicationdata.c
++++ b/dlls/windows.storage.applicationdata/applicationdata.c
+@@ -18,6 +18,8 @@
+  */
+ 
+ #include "private.h"
++/* kernel32/kernelbase; not in Wine's public headers */
++LONG WINAPI GetCurrentPackageId( UINT32 *len, BYTE *buffer );
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(data);
+@@ -294,10 +296,20 @@
+ static HRESULT WINAPI application_data_statics_get_Current( IApplicationDataStatics *iface, IApplicationData **value )
+ {
+     struct application_data *impl;
++    UINT32 len = 0;
+ 
+     TRACE( "iface %p, value %p\n", iface, value );
+ 
+     if (!value) return E_INVALIDARG;
++    /* VMMate: an unpackaged process has no ApplicationData. Windows fails here with
++     * APPMODEL_ERROR_NO_PACKAGE (0x80073D54, InvalidOperationException in .NET), which
++     * Microsoft.Data.Sqlite and other .NET 8/9 code catch and fall back from; a stub object
++     * whose LocalFolder is E_NOTIMPL made them crash instead (ShareX 21). */
++    if (GetCurrentPackageId( &len, NULL ) == APPMODEL_ERROR_NO_PACKAGE)
++    {
++        *value = NULL;
++        return HRESULT_FROM_WIN32( APPMODEL_ERROR_NO_PACKAGE );
++    }
+     if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
+ 
+     impl->IApplicationData_iface.lpVtbl = &application_data_vtbl;

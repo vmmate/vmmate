@@ -1,0 +1,205 @@
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -862,7 +862,7 @@
+     const WCHAR *ptr;
+     const char **set;
+     char **argv, *image_path_name_a = NULL;
+-    int count = 0, n = 0, first_owned, i, len, pid = 0, ret;
++    int count = 0, n = 0, first_owned, i, len, pid = 0, ret, spare = 0;
+ 
+     if (direct && !strcmp( direct, "0" )) return -1;
+ 
+@@ -924,14 +924,17 @@
+     }
+ 
+     ret = spawn_wineloader( argv, set, n, socketfd, pe_info,
+-                            image_path_name_a ? image_path_name_a : argv[2], &req, &pid );
++                            image_path_name_a ? image_path_name_a : argv[2], &req, &pid, &spare );
+     if (TRACE_ON(process))
+     {
+-        uint64_t started, reaped;
++        uint64_t started, reaped, claimed, spares, failed;
+         vmm_spawn_counts( &started, &reaped );
+-        TRACE( "vmmate spawn: %s pid %d (%s session), %s started, %s reaped\n", ret ? strerror( ret ) : "ok",
+-               pid, req.flags & VMM_SPAWN_NEW_SESSION ? "new" : "same",
+-               wine_dbgstr_longlong( started ), wine_dbgstr_longlong( reaped ) );
++        vmm_spare_counts( &claimed, &spares, &failed );
++        TRACE( "vmmate spawn: %s pid %d (%s session, %s), %s started, %s reaped; spares %s started, "
++               "%s claimed, %s failed\n", ret ? strerror( ret ) : "ok", pid,
++               req.flags & VMM_SPAWN_NEW_SESSION ? "new" : "same", spare ? "spare" : "spawned",
++               wine_dbgstr_longlong( started ), wine_dbgstr_longlong( reaped ), wine_dbgstr_longlong( spares ),
++               wine_dbgstr_longlong( claimed ), wine_dbgstr_longlong( failed ) );
+     }
+ 
+     for (i = first_owned; i < n; i++) free( (char *)set[i] );
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -796,12 +796,15 @@
+  * (room for 4 more entries and the terminator) and handed with the caller's descriptors,
+  * directory and session in `req` to vmm_spawn_loader() (crates/vmmate-ntmem spawn.rs: one
+  * posix_spawn, the child reaped by a kqueue thread). argv[0] and argv[1] are reserved as for
+- * exec_wineloader(). 0 and the pid, or an errno value: nothing was started.
++ * exec_wineloader(). When the creation would start the default loader, it is first handed to
++ * this process's spare, a loader started ahead of demand and waiting after loading ntdll.so
++ * (spare.rs; *spare set when it took it), and the next spare is asked for.
++ * 0 and the pid, or an errno value: nothing was started.
+  * Rust destination: VMMate's process creation (spawner with pre-initialised loaders).
+  */
+ int spawn_wineloader( char **argv, const char **set, int count, int socketfd,
+                       const struct pe_image_info *pe_info, const char *image_path,
+-                      struct vmm_spawn *req, int *pid )
++                      struct vmm_spawn *req, int *pid, int *spare )
+ {
+     WORD machine = pe_info->machine;
+     ULONGLONG res_start = pe_info->base;
+@@ -809,8 +812,10 @@
+     char preloader_reserve[64], socket_env[64], *app_name = NULL, *app_env = NULL;
+     char *paths[3] = { NULL, NULL, NULL };
+     const char *arch;
+-    int i, n = 0, ret;
++    int i, n = 0, ret, use_spare;
+ 
++    *spare = 0;
++
+     if (pe_info->wine_fakedll) res_start = res_end = 0;
+     if (pe_info->image_flags & IMAGE_FLAGS_ComPlusNativeReady) machine = native_machine;
+ 
+@@ -843,12 +848,91 @@
+     req->argv = (const char **)argv + 1;
+     req->envp = (const char * const *)*_NSGetEnviron();
+     req->env_set = set;
+-    ret = n ? vmm_spawn_loader( req, pid ) : ENOMEM;
++    ret = ENOENT;
++
++    /* a pre-started loader (spare.rs) runs the default loader with no link: only
++     * where that is the loader this creation would start */
++    use_spare = n && !app_name && (n == 1 || access( paths[0], X_OK ));
++    if (use_spare)
++    {
++        sigset_t mask;
++        uint32_t bits = 0;
++        int dot = -1;
++
++        pthread_sigmask( SIG_BLOCK, NULL, &mask );
++        memcpy( &bits, &mask, min( sizeof(bits), sizeof(mask) ));
++        argv[1] = paths[n - 1];
++        /* a spawned loader keeps this process's current directory: a spare is given it */
++        if (req->cwd_fd == -1) req->cwd_fd = dot = open( ".", O_RDONLY | O_CLOEXEC );
++        ret = vmm_spare_claim( req, socketfd, 2, bits, pid );
++        if (dot != -1)
++        {
++            req->cwd_fd = -1;
++            close( dot );
++        }
++        *spare = !ret;
++    }
++    if (ret) ret = n ? vmm_spawn_loader( req, pid ) : ENOMEM;
++    if (!ret && use_spare) vmm_spare_want( paths[n - 1] );
+ 
+     for (i = 0; i < n; i++) free( paths[i] );
+     free( app_name );
+     free( app_env );
+     return ret;
++}
++
++/***********************************************************************
++ *           __vmmate_spare_wait
++ *
++ * VMMate: called by the loader's main() (VMMATE_SPARE set) right after loading ntdll.so: wait
++ * for the program this spare becomes and set up what the intermediate child used to (session,
++ * standard descriptors as set_stdio_fd() sets them, directory, environment, arguments, signal
++ * mask), acknowledge, return to start it. Exits when not claimed in time or when the creator
++ * is gone; a malformed VMMATE_SPARE is ignored (a normal start).
++ */
++DECLSPEC_EXPORT void __vmmate_spare_wait( int *argc, char ***argv )
++{
++    struct vmm_spare_req req;
++    int fd = vmm_spare_fd( getenv( "VMMATE_SPARE" ) ), in, out, null = -1, i;
++    sigset_t mask;
++    char ack = 'k';
++
++    if (fd == -1)
++    {
++        unsetenv( "VMMATE_SPARE" );
++        return;
++    }
++    /* descriptors received must not land on 0-2 */
++    for (i = 0; i < 3; i++) if (fcntl( i, F_GETFD ) == -1) open( "/dev/null", O_RDWR );
++    if (vmm_spare_wait( fd, &req )) _exit( 0 );
++
++    if (req.flags & VMM_SPARE_SETSID) setsid();
++    in = req.fds[1];
++    out = req.fds[2];
++    if (in == -1 || out == -1) null = open( "/dev/null", O_RDWR );
++    if (in == -1) in = null;
++    if (out == -1) out = null;
++    if (in != 0) dup2( in, 0 );
++    if (out != 1) dup2( out, 1 );
++    if (req.fds[3] != -1 && req.fds[3] != 2) dup2( req.fds[3], 2 );
++    for (i = 1; i <= 3; i++) if (req.fds[i] > 2) close( req.fds[i] );
++    if (null > 2) close( null );
++    if (req.fds[4] != -1)
++    {
++        fchdir( req.fds[4] );
++        close( req.fds[4] );
++    }
++
++    /* the arguments go where an exec'd loader has them (what ps shows; rebuild_argv() later
++     * rewrites them in place), else stay in the request's own memory */
++    if (!vmm_spare_place_args( *argv, *argc, req.argv, req.argc )) *argv = req.argv;
++    *argc = req.argc;
++    *_NSGetEnviron() = req.envp;
++    sigemptyset( &mask );
++    memcpy( &mask, &req.sigmask, min( sizeof(mask), sizeof(req.sigmask) ));
++    pthread_sigmask( SIG_SETMASK, &mask, NULL );
++    write( fd, &ack, 1 );
++    close( fd );
+ }
+ #endif
+ 
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -218,7 +218,7 @@
+ extern void spawn_wineloader_mode( BOOL new_session );
+ struct vmm_spawn;
+ extern int spawn_wineloader( char **argv, const char **set, int count, int socketfd, const struct pe_image_info *pe_info,
+-                             const char *image_path, struct vmm_spawn *req, int *pid );
++                             const char *image_path, struct vmm_spawn *req, int *pid, int *spare );
+ extern NTSTATUS load_builtin( const struct pe_image_info *image_info, UNICODE_STRING *nt_name,
+                               ANSI_STRING *exp_name, USHORT machine, SECTION_IMAGE_INFORMATION *info,
+                               void **module, SIZE_T *size, ULONG_PTR limit_low, ULONG_PTR limit_high, off_t offset );
+--- a/loader/main.c
++++ b/loader/main.c
+@@ -274,17 +274,31 @@
+ int main( int argc, char *argv[] )
+ {
+     void *handle;
++#ifdef __APPLE__
++    /* VMMate: a pre-started loader ("spare") loads ntdll.so, then waits in
++     * __vmmate_spare_wait for the program it becomes (arguments, environment, descriptors). */
++    int spare = getenv( "VMMATE_SPARE" ) != NULL;
++#endif
+ 
+     init_reserved_areas();
+ 
+ #ifdef __APPLE__ /* CrossOver Hack 13438 */
+-    apple_override_bundle_name(argc, argv);
++    if (!spare) apple_override_bundle_name(argc, argv);
+ #endif
+ 
+     if ((handle = try_dlopen( get_self_exe() )) ||
+         (handle = try_dlopen( argv[0] )))
+     {
+         void (*init_func)(int, char **) = dlsym( handle, "__wine_main" );
++#ifdef __APPLE__
++        if (spare)
++        {
++            void (*wait_func)(int *, char ***) = dlsym( handle, "__vmmate_spare_wait" );
++            if (!wait_func) exit(0);
++            wait_func( &argc, &argv );
++            apple_override_bundle_name( argc, argv );
++        }
++#endif
+         if (init_func) init_func( argc, argv );
+         fprintf( stderr, "wine: __wine_main function not found in ntdll.so\n" );
+         exit(1);

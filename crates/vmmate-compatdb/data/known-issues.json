@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "issues": [
+    {
+      "id": "KI-0001",
+      "match": {"kind": "windows", "exception": "illegal_instruction", "module": "libcef", "rva": ["0x30f2b4b", "0x30f2b4b"], "program": "uplaywebcore.exe"},
+      "note": "Ubisoft Connect's web view (UplayWebCore.exe) stops on an illegal instruction in libcef. Not triaged.",
+      "evidence": "launcher pass 2026-11-03, ref1",
+      "internal": true
+    },
+    {
+      "id": "KI-0002",
+      "match": {"kind": "windows", "exception": "access_violation", "detail": "read:null", "program": "rufus*"},
+      "note": "Rufus reads a field of a null pointer (page fault reading 0x2). Not triaged.",
+      "evidence": "compat-v1 pass of 28 Oct",
+      "internal": true
+    },
+    {
+      "id": "KI-0003",
+      "match": {"kind": "windows", "exception": "delphi", "program": "treesize*"},
+      "note": "TreeSize raises a Delphi exception (EInvalidPointer, reported through madExcept). Not triaged.",
+      "evidence": "compat triage (TreeSize madExcept crash)",
+      "internal": true
+    },
+    {
+      "id": "KI-0004",
+      "match": {"kind": "delphi", "exception": "EInvalidPointer", "module": "treesizefree"},
+      "note": "TreeSize's madExcept report: EInvalidPointer (invalid pointer operation). Not triaged.",
+      "evidence": "compat triage (TreeSize madExcept crash)",
+      "internal": true
+    },
+    {
+      "id": "KI-0005",
+      "match": {"kind": "windows", "exception": "clr", "program": "handbrake.exe"},
+      "note": "HandBrake (a .NET bundle) ends on an unhandled .NET exception. Not triaged.",
+      "evidence": "compat-v1 pass of 28 Oct",
+      "internal": true
+    },
+    {
+      "id": "KI-0006",
+      "match": {"kind": "java", "exception": "access_violation", "module": "jvm"},
+      "note": "A Java VM (Temurin) writes an hs_err file after an access violation in jvm.dll. Not triaged.",
+      "evidence": "compat-v1 pass of 28 Oct",
+      "internal": true
+    },
+    {
+      "id": "KI-0007",
+      "match": {"kind": "windows", "exception": "access_violation", "detail": "read:null", "program": "ffxv_s.exe"},
+      "note": "FINAL FANTASY XV reads 0x8 (a field of a null pointer). Not triaged.",
+      "evidence": "cloud-blocks map (FFXV, GI1)",
+      "internal": true
+    }
+  ]
+}

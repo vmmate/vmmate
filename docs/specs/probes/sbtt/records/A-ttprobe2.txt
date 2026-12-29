@@ -1,0 +1,1441 @@
+# ttprobe 2; rt=A32B32G32R32F VertexShaderVersion=fffe0300 PixelShaderVersion=ffff0300
+n=1 ff ff flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 ff ff flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 ff ff flags=0x002 hr=00000000 texel 128.0 255.0
+n=1 ff ff flags=0x003 hr=00000000 texel 128.0 255.0
+n=1 ff ff flags=0x004 hr=00000000 texel 128.0 255.0
+n=1 ff ff flags=0x100 hr=00000000 texel 255.0 0.0
+n=1 ff ff flags=0x101 hr=00000000 texel 255.0 0.0
+n=1 ff ff flags=0x102 hr=00000000 texel 128.0 255.0
+n=1 ff ff flags=0x103 hr=00000000 texel 255.0 255.0
+n=1 ff ff flags=0x104 hr=00000000 texel 255.0 255.0
+n=1 ff ps_1_1 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 ff ps_1_1 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 ff ps_1_1 flags=0x002 hr=00000000 texel 128.0 255.0
+n=1 ff ps_1_1 flags=0x003 hr=00000000 texel 128.0 255.0
+n=1 ff ps_1_1 flags=0x004 hr=00000000 texel 128.0 255.0
+n=1 ff ps_1_1 flags=0x100 hr=00000000 texel 255.0 0.0
+n=1 ff ps_1_1 flags=0x101 hr=00000000 texel 255.0 0.0
+n=1 ff ps_1_1 flags=0x102 hr=00000000 texel 128.0 255.0
+n=1 ff ps_1_1 flags=0x103 hr=00000000 texel 255.0 255.0
+n=1 ff ps_1_1 flags=0x104 hr=00000000 texel 255.0 255.0
+n=1 ff ps_1_3 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 ff ps_1_3 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 ff ps_1_3 flags=0x002 hr=00000000 texel 128.0 255.0
+n=1 ff ps_1_3 flags=0x003 hr=00000000 texel 128.0 255.0
+n=1 ff ps_1_3 flags=0x004 hr=00000000 texel 128.0 255.0
+n=1 ff ps_1_3 flags=0x100 hr=00000000 texel 255.0 0.0
+n=1 ff ps_1_3 flags=0x101 hr=00000000 texel 255.0 0.0
+n=1 ff ps_1_3 flags=0x102 hr=00000000 texel 128.0 255.0
+n=1 ff ps_1_3 flags=0x103 hr=00000000 texel 255.0 255.0
+n=1 ff ps_1_3 flags=0x104 hr=00000000 texel 255.0 255.0
+n=1 ff ps_1_4 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 ff ps_1_4 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 ff ps_1_4 flags=0x002 hr=00000000 texel 128.0 255.0
+n=1 ff ps_1_4 flags=0x003 hr=00000000 texel 128.0 255.0
+n=1 ff ps_1_4 flags=0x004 hr=00000000 texel 128.0 255.0
+n=1 ff ps_1_4 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 ff ps_1_4 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 ff ps_1_4 flags=0x102 hr=00000000 texel 128.0 255.0
+n=1 ff ps_1_4 flags=0x103 hr=00000000 texel 128.0 255.0
+n=1 ff ps_1_4 flags=0x104 hr=00000000 texel 128.0 255.0
+n=1 ff ps_2_0 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 ff ps_2_0 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 ff ps_2_0 flags=0x002 hr=00000000 texel 128.0 255.0
+n=1 ff ps_2_0 flags=0x003 hr=00000000 texel 128.0 255.0
+n=1 ff ps_2_0 flags=0x004 hr=00000000 texel 128.0 255.0
+n=1 ff ps_2_0 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 ff ps_2_0 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 ff ps_2_0 flags=0x102 hr=00000000 texel 128.0 255.0
+n=1 ff ps_2_0 flags=0x103 hr=00000000 texel 128.0 255.0
+n=1 ff ps_2_0 flags=0x104 hr=00000000 texel 128.0 255.0
+n=1 ff ps_3_0 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 ff ps_3_0 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 ff ps_3_0 flags=0x002 hr=00000000 texel 128.0 255.0
+n=1 ff ps_3_0 flags=0x003 hr=00000000 texel 128.0 255.0
+n=1 ff ps_3_0 flags=0x004 hr=00000000 texel 128.0 255.0
+n=1 ff ps_3_0 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 ff ps_3_0 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 ff ps_3_0 flags=0x102 hr=00000000 texel 128.0 255.0
+n=1 ff ps_3_0 flags=0x103 hr=00000000 texel 128.0 255.0
+n=1 ff ps_3_0 flags=0x104 hr=00000000 texel 128.0 255.0
+n=1 ff raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.0000 0.0000 0.0000
+n=1 ff raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.0000 0.0000 0.0000
+n=1 ff raw_2_0 flags=0x002 hr=00000000 raw 0.5000 1.0000 0.0000 0.0000
+n=1 ff raw_2_0 flags=0x003 hr=00000000 raw 0.5000 1.0000 0.0000 0.0000
+n=1 ff raw_2_0 flags=0x004 hr=00000000 raw 0.5000 1.0000 0.0000 0.0000
+n=1 ff raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.0000 0.0000 0.5000
+n=1 ff raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.0000 0.0000 0.5000
+n=1 ff raw_2_0 flags=0x102 hr=00000000 raw 0.5000 1.0000 0.0000 1.0000
+n=1 ff raw_2_0 flags=0x103 hr=00000000 raw 0.5000 1.0000 0.0000 0.0000
+n=1 ff raw_2_0 flags=0x104 hr=00000000 raw 0.5000 1.0000 0.0000 0.0000
+n=1 ff raw_3_0 flags=0x000 hr=00000000 raw 0.5000 0.0000 0.0000 0.0000
+n=1 ff raw_3_0 flags=0x001 hr=00000000 raw 0.5000 0.0000 0.0000 0.0000
+n=1 ff raw_3_0 flags=0x002 hr=00000000 raw 0.5000 1.0000 0.0000 0.0000
+n=1 ff raw_3_0 flags=0x003 hr=00000000 raw 0.5000 1.0000 0.0000 0.0000
+n=1 ff raw_3_0 flags=0x004 hr=00000000 raw 0.5000 1.0000 0.0000 0.0000
+n=1 ff raw_3_0 flags=0x100 hr=00000000 raw 0.5000 0.0000 0.0000 0.5000
+n=1 ff raw_3_0 flags=0x101 hr=00000000 raw 0.5000 0.0000 0.0000 0.5000
+n=1 ff raw_3_0 flags=0x102 hr=00000000 raw 0.5000 1.0000 0.0000 1.0000
+n=1 ff raw_3_0 flags=0x103 hr=00000000 raw 0.5000 1.0000 0.0000 0.0000
+n=1 ff raw_3_0 flags=0x104 hr=00000000 raw 0.5000 1.0000 0.0000 0.0000
+n=1 vs_1_1 ff flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ff flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ff flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ff flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ff flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ff flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ff flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ff flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ff flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ff flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_1 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_1 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_1 flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_1 flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_1 flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_1 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_1 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_1 flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_1 flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_1 flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_3 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_3 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_3 flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_3 flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_3 flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_3 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_3 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_3 flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_3 flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_3 flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_4 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_4 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_4 flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_4 flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_4 flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_4 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_4 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_4 flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_4 flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_1_4 flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_2_0 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_2_0 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_2_0 flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_2_0 flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_2_0 flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_2_0 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_2_0 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_2_0 flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_2_0 flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_2_0 flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_3_0 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_3_0 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_3_0 flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_3_0 flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_3_0 flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_3_0 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_3_0 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_3_0 flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_3_0 flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 ps_3_0 flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_1_1 raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_2_0 flags=0x002 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_2_0 flags=0x003 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_2_0 flags=0x004 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_2_0 flags=0x102 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_2_0 flags=0x103 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_2_0 flags=0x104 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_3_0 flags=0x000 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_3_0 flags=0x001 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_3_0 flags=0x002 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_3_0 flags=0x003 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_3_0 flags=0x004 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_3_0 flags=0x100 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_3_0 flags=0x101 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_3_0 flags=0x102 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_3_0 flags=0x103 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_1_1 raw_3_0 flags=0x104 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 ff flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ff flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ff flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ff flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ff flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ff flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ff flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ff flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ff flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ff flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_1 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_1 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_1 flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_1 flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_1 flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_1 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_1 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_1 flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_1 flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_1 flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_3 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_3 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_3 flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_3 flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_3 flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_3 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_3 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_3 flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_3 flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_3 flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_4 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_4 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_4 flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_4 flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_4 flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_4 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_4 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_4 flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_4 flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_1_4 flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_2_0 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_2_0 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_2_0 flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_2_0 flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_2_0 flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_2_0 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_2_0 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_2_0 flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_2_0 flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_2_0 flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_3_0 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_3_0 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_3_0 flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_3_0 flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_3_0 flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_3_0 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_3_0 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_3_0 flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_3_0 flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 ps_3_0 flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_2_0 raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_2_0 flags=0x002 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_2_0 flags=0x003 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_2_0 flags=0x004 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_2_0 flags=0x102 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_2_0 flags=0x103 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_2_0 flags=0x104 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_3_0 flags=0x000 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_3_0 flags=0x001 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_3_0 flags=0x002 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_3_0 flags=0x003 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_3_0 flags=0x004 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_3_0 flags=0x100 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_3_0 flags=0x101 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_3_0 flags=0x102 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_3_0 flags=0x103 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_2_0 raw_3_0 flags=0x104 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 ff flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ff flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ff flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ff flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ff flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ff flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ff flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ff flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ff flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ff flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_1 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_1 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_1 flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_1 flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_1 flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_1 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_1 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_1 flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_1 flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_1 flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_3 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_3 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_3 flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_3 flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_3 flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_3 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_3 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_3 flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_3 flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_3 flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_4 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_4 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_4 flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_4 flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_4 flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_4 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_4 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_4 flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_4 flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_1_4 flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_2_0 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_2_0 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_2_0 flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_2_0 flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_2_0 flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_2_0 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_2_0 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_2_0 flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_2_0 flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_2_0 flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_3_0 flags=0x000 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_3_0 flags=0x001 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_3_0 flags=0x002 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_3_0 flags=0x003 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_3_0 flags=0x004 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_3_0 flags=0x100 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_3_0 flags=0x101 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_3_0 flags=0x102 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_3_0 flags=0x103 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 ps_3_0 flags=0x104 hr=00000000 texel 128.0 0.0
+n=1 vs_3_0 raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_2_0 flags=0x002 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_2_0 flags=0x003 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_2_0 flags=0x004 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_2_0 flags=0x102 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_2_0 flags=0x103 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_2_0 flags=0x104 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_3_0 flags=0x000 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_3_0 flags=0x001 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_3_0 flags=0x002 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_3_0 flags=0x003 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_3_0 flags=0x004 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_3_0 flags=0x100 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_3_0 flags=0x101 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_3_0 flags=0x102 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_3_0 flags=0x103 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=1 vs_3_0 raw_3_0 flags=0x104 hr=00000000 raw 0.5000 0.0000 0.0000 1.0000
+n=2 ff ff flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 ff ff flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 ff ff flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 ff ff flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 ff ff flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 ff ff flags=0x100 hr=00000000 texel 255.0 255.0
+n=2 ff ff flags=0x101 hr=00000000 texel 255.0 255.0
+n=2 ff ff flags=0x102 hr=00000000 texel 255.0 255.0
+n=2 ff ff flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 ff ff flags=0x104 hr=00000000 texel 255.0 255.0
+n=2 ff ps_1_1 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_1 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_1 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_1 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_1 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_1 flags=0x100 hr=00000000 texel 255.0 255.0
+n=2 ff ps_1_1 flags=0x101 hr=00000000 texel 255.0 255.0
+n=2 ff ps_1_1 flags=0x102 hr=00000000 texel 255.0 255.0
+n=2 ff ps_1_1 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_1 flags=0x104 hr=00000000 texel 255.0 255.0
+n=2 ff ps_1_3 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_3 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_3 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_3 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_3 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_3 flags=0x100 hr=00000000 texel 255.0 255.0
+n=2 ff ps_1_3 flags=0x101 hr=00000000 texel 255.0 255.0
+n=2 ff ps_1_3 flags=0x102 hr=00000000 texel 255.0 255.0
+n=2 ff ps_1_3 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_3 flags=0x104 hr=00000000 texel 255.0 255.0
+n=2 ff ps_1_4 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_4 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_4 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_4 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_4 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_4 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_4 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_4 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_4 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 ff ps_1_4 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 ff ps_2_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 ff ps_2_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 ff ps_2_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 ff ps_2_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 ff ps_2_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 ff ps_2_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 ff ps_2_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 ff ps_2_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 ff ps_2_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 ff ps_2_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 ff ps_3_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 ff ps_3_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 ff ps_3_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 ff ps_3_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 ff ps_3_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 ff ps_3_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 ff ps_3_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 ff ps_3_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 ff ps_3_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 ff ps_3_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 ff raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 0.0000 0.0000
+n=2 ff raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 0.0000 0.0000
+n=2 ff raw_2_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 0.0000 0.0000
+n=2 ff raw_2_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 1.0000 0.0000
+n=2 ff raw_2_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 1.0000 0.0000
+n=2 ff raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 0.0000 0.2500
+n=2 ff raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 0.0000 0.2500
+n=2 ff raw_2_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 0.0000 0.2500
+n=2 ff raw_2_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 1.0000 1.0000
+n=2 ff raw_2_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 1.0000 0.0000
+n=2 ff raw_3_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 0.0000 0.0000
+n=2 ff raw_3_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 0.0000 0.0000
+n=2 ff raw_3_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 0.0000 0.0000
+n=2 ff raw_3_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 1.0000 0.0000
+n=2 ff raw_3_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 1.0000 0.0000
+n=2 ff raw_3_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 0.0000 0.2500
+n=2 ff raw_3_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 0.0000 0.2500
+n=2 ff raw_3_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 0.0000 0.2500
+n=2 ff raw_3_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 1.0000 1.0000
+n=2 ff raw_3_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 1.0000 0.0000
+n=2 vs_1_1 ff flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ff flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ff flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ff flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ff flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ff flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ff flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ff flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ff flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ff flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_1 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_1 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_1 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_1 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_1 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_1 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_1 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_1 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_1 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_1 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_3 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_3 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_3 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_3 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_3 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_3 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_3 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_3 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_3 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_3 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_4 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_4 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_4 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_4 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_4 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_4 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_4 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_4 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_4 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_1_4 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_2_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_2_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_2_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_2_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_2_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_2_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_2_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_2_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_2_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_2_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_3_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_3_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_3_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_3_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_3_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_3_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_3_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_3_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_3_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 ps_3_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_1_1 raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_2_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_2_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_2_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_2_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_2_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_2_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_3_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_3_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_3_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_3_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_3_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_3_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_3_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_3_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_3_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_1_1 raw_3_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 ff flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ff flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ff flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ff flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ff flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ff flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ff flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ff flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ff flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ff flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_1 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_1 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_1 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_1 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_1 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_1 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_1 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_1 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_1 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_1 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_3 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_3 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_3 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_3 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_3 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_3 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_3 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_3 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_3 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_3 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_4 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_4 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_4 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_4 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_4 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_4 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_4 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_4 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_4 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_1_4 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_2_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_2_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_2_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_2_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_2_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_2_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_2_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_2_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_2_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_2_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_3_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_3_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_3_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_3_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_3_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_3_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_3_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_3_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_3_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 ps_3_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_2_0 raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_2_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_2_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_2_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_2_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_2_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_2_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_3_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_3_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_3_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_3_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_3_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_3_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_3_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_3_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_3_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_2_0 raw_3_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 ff flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ff flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ff flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ff flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ff flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ff flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ff flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ff flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ff flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ff flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_1 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_1 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_1 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_1 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_1 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_1 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_1 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_1 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_1 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_1 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_3 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_3 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_3 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_3 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_3 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_3 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_3 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_3 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_3 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_3 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_4 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_4 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_4 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_4 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_4 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_4 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_4 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_4 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_4 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_1_4 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_2_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_2_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_2_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_2_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_2_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_2_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_2_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_2_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_2_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_2_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_3_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_3_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_3_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_3_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_3_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_3_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_3_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_3_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_3_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 ps_3_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=2 vs_3_0 raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_2_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_2_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_2_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_2_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_2_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_2_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_3_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_3_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_3_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_3_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_3_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_3_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_3_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_3_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_3_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=2 vs_3_0 raw_3_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 0.0000 1.0000
+n=3 ff ff flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 ff ff flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 ff ff flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 ff ff flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 ff ff flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 ff ff flags=0x100 hr=00000000 texel 64.0 32.0
+n=3 ff ff flags=0x101 hr=00000000 texel 64.0 32.0
+n=3 ff ff flags=0x102 hr=00000000 texel 255.0 255.0
+n=3 ff ff flags=0x103 hr=00000000 texel 64.0 32.0
+n=3 ff ff flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_1 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_1 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_1 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_1 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_1 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_1 flags=0x100 hr=00000000 texel 64.0 32.0
+n=3 ff ps_1_1 flags=0x101 hr=00000000 texel 64.0 32.0
+n=3 ff ps_1_1 flags=0x102 hr=00000000 texel 255.0 255.0
+n=3 ff ps_1_1 flags=0x103 hr=00000000 texel 64.0 32.0
+n=3 ff ps_1_1 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_3 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_3 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_3 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_3 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_3 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_3 flags=0x100 hr=00000000 texel 64.0 32.0
+n=3 ff ps_1_3 flags=0x101 hr=00000000 texel 64.0 32.0
+n=3 ff ps_1_3 flags=0x102 hr=00000000 texel 255.0 255.0
+n=3 ff ps_1_3 flags=0x103 hr=00000000 texel 64.0 32.0
+n=3 ff ps_1_3 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_4 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_4 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_4 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_4 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_4 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_4 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_4 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_4 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_4 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 ff ps_1_4 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 ff ps_2_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 ff ps_2_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 ff ps_2_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 ff ps_2_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 ff ps_2_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 ff ps_2_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 ff ps_2_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 ff ps_2_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 ff ps_2_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 ff ps_2_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 ff ps_3_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 ff ps_3_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 ff ps_3_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 ff ps_3_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 ff ps_3_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 ff ps_3_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 ff ps_3_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 ff ps_3_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 ff ps_3_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 ff ps_3_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 ff raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 0.0000
+n=3 ff raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 0.0000
+n=3 ff raw_2_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 0.0000 0.0000
+n=3 ff raw_2_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 2.0000 0.0000
+n=3 ff raw_2_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 ff raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 2.0000
+n=3 ff raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 2.0000
+n=3 ff raw_2_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 0.0000 0.2500
+n=3 ff raw_2_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 2.0000 2.0000
+n=3 ff raw_2_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 ff raw_3_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 0.0000
+n=3 ff raw_3_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 0.0000
+n=3 ff raw_3_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 0.0000 0.0000
+n=3 ff raw_3_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 2.0000 0.0000
+n=3 ff raw_3_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 ff raw_3_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 2.0000
+n=3 ff raw_3_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 2.0000
+n=3 ff raw_3_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 0.0000 0.2500
+n=3 ff raw_3_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 2.0000 2.0000
+n=3 ff raw_3_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 ff flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ff flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ff flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ff flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ff flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ff flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ff flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ff flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ff flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ff flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_1 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_1 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_1 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_1 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_1 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_1 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_1 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_1 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_1 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_1 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_3 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_3 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_3 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_3 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_3 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_3 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_3 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_3 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_3 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_3 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_4 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_4 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_4 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_4 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_4 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_4 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_4 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_4 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_4 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_1_4 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_2_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_2_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_2_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_2_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_2_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_2_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_2_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_2_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_2_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_2_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_3_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_3_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_3_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_3_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_3_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_3_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_3_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_3_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_3_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 ps_3_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_1_1 raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_2_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_2_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_2_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_2_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_2_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_2_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_3_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_3_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_3_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_3_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_3_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_3_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_3_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_3_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_3_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_1_1 raw_3_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 ff flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ff flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ff flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ff flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ff flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ff flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ff flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ff flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ff flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ff flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_1 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_1 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_1 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_1 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_1 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_1 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_1 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_1 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_1 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_1 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_3 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_3 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_3 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_3 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_3 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_3 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_3 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_3 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_3 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_3 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_4 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_4 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_4 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_4 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_4 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_4 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_4 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_4 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_4 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_1_4 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_2_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_2_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_2_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_2_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_2_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_2_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_2_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_2_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_2_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_2_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_3_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_3_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_3_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_3_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_3_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_3_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_3_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_3_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_3_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 ps_3_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_2_0 raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_2_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_2_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_2_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_2_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_2_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_2_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_3_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_3_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_3_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_3_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_3_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_3_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_3_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_3_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_3_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_2_0 raw_3_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 ff flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ff flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ff flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ff flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ff flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ff flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ff flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ff flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ff flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ff flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_1 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_1 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_1 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_1 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_1 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_1 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_1 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_1 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_1 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_1 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_3 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_3 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_3 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_3 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_3 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_3 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_3 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_3 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_3 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_3 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_4 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_4 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_4 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_4 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_4 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_4 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_4 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_4 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_4 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_1_4 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_2_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_2_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_2_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_2_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_2_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_2_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_2_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_2_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_2_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_2_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_3_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_3_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_3_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_3_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_3_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_3_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_3_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_3_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_3_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 ps_3_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=3 vs_3_0 raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_2_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_2_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_2_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_2_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_2_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_2_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_3_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_3_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_3_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_3_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_3_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_3_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_3_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_3_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_3_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=3 vs_3_0 raw_3_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 2.0000 1.0000
+n=4 ff ff flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 ff ff flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 ff ff flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 ff ff flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 ff ff flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 ff ff flags=0x100 hr=00000000 texel 32.0 16.0
+n=4 ff ff flags=0x101 hr=00000000 texel 32.0 16.0
+n=4 ff ff flags=0x102 hr=00000000 texel 255.0 255.0
+n=4 ff ff flags=0x103 hr=00000000 texel 64.0 32.0
+n=4 ff ff flags=0x104 hr=00000000 texel 32.0 16.0
+n=4 ff ps_1_1 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_1 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_1 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_1 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_1 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_1 flags=0x100 hr=00000000 texel 32.0 16.0
+n=4 ff ps_1_1 flags=0x101 hr=00000000 texel 32.0 16.0
+n=4 ff ps_1_1 flags=0x102 hr=00000000 texel 255.0 255.0
+n=4 ff ps_1_1 flags=0x103 hr=00000000 texel 64.0 32.0
+n=4 ff ps_1_1 flags=0x104 hr=00000000 texel 32.0 16.0
+n=4 ff ps_1_3 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_3 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_3 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_3 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_3 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_3 flags=0x100 hr=00000000 texel 32.0 16.0
+n=4 ff ps_1_3 flags=0x101 hr=00000000 texel 32.0 16.0
+n=4 ff ps_1_3 flags=0x102 hr=00000000 texel 255.0 255.0
+n=4 ff ps_1_3 flags=0x103 hr=00000000 texel 64.0 32.0
+n=4 ff ps_1_3 flags=0x104 hr=00000000 texel 32.0 16.0
+n=4 ff ps_1_4 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_4 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_4 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_4 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_4 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_4 flags=0x100 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_4 flags=0x101 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_4 flags=0x102 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_4 flags=0x103 hr=00000000 texel 128.0 64.0
+n=4 ff ps_1_4 flags=0x104 hr=00000000 texel 128.0 64.0
+n=4 ff ps_2_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 ff ps_2_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 ff ps_2_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 ff ps_2_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 ff ps_2_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 ff ps_2_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=4 ff ps_2_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=4 ff ps_2_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=4 ff ps_2_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=4 ff ps_2_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=4 ff ps_3_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 ff ps_3_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 ff ps_3_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 ff ps_3_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 ff ps_3_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 ff ps_3_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=4 ff ps_3_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=4 ff ps_3_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=4 ff ps_3_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=4 ff ps_3_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=4 ff raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 ff raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 ff raw_2_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 0.0000 0.0000
+n=4 ff raw_2_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 2.0000 0.0000
+n=4 ff raw_2_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 ff raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 ff raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 ff raw_2_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 0.0000 0.2500
+n=4 ff raw_2_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 2.0000 2.0000
+n=4 ff raw_2_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 ff raw_3_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 ff raw_3_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 ff raw_3_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 0.0000 0.0000
+n=4 ff raw_3_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 2.0000 0.0000
+n=4 ff raw_3_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 ff raw_3_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 ff raw_3_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 ff raw_3_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 0.0000 0.2500
+n=4 ff raw_3_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 2.0000 2.0000
+n=4 ff raw_3_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 ff flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ff flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ff flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ff flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ff flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ff flags=0x100 hr=00000000 texel 32.0 16.0
+n=4 vs_1_1 ff flags=0x101 hr=00000000 texel 32.0 16.0
+n=4 vs_1_1 ff flags=0x102 hr=00000000 texel 32.0 16.0
+n=4 vs_1_1 ff flags=0x103 hr=00000000 texel 32.0 16.0
+n=4 vs_1_1 ff flags=0x104 hr=00000000 texel 32.0 16.0
+n=4 vs_1_1 ps_1_1 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_1 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_1 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_1 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_1 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_1 flags=0x100 hr=00000000 texel 32.0 16.0
+n=4 vs_1_1 ps_1_1 flags=0x101 hr=00000000 texel 32.0 16.0
+n=4 vs_1_1 ps_1_1 flags=0x102 hr=00000000 texel 32.0 16.0
+n=4 vs_1_1 ps_1_1 flags=0x103 hr=00000000 texel 32.0 16.0
+n=4 vs_1_1 ps_1_1 flags=0x104 hr=00000000 texel 32.0 16.0
+n=4 vs_1_1 ps_1_3 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_3 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_3 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_3 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_3 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_3 flags=0x100 hr=00000000 texel 32.0 16.0
+n=4 vs_1_1 ps_1_3 flags=0x101 hr=00000000 texel 32.0 16.0
+n=4 vs_1_1 ps_1_3 flags=0x102 hr=00000000 texel 32.0 16.0
+n=4 vs_1_1 ps_1_3 flags=0x103 hr=00000000 texel 32.0 16.0
+n=4 vs_1_1 ps_1_3 flags=0x104 hr=00000000 texel 32.0 16.0
+n=4 vs_1_1 ps_1_4 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_4 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_4 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_4 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_4 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_4 flags=0x100 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_4 flags=0x101 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_4 flags=0x102 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_4 flags=0x103 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_1_4 flags=0x104 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_2_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_2_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_2_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_2_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_2_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_2_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_2_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_2_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_2_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_2_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_3_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_3_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_3_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_3_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_3_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_3_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_3_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_3_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_3_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 ps_3_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=4 vs_1_1 raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_2_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_2_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_2_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_2_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_2_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_2_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_3_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_3_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_3_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_3_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_3_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_3_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_3_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_3_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_3_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_1_1 raw_3_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 ff flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ff flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ff flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ff flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ff flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ff flags=0x100 hr=00000000 texel 32.0 16.0
+n=4 vs_2_0 ff flags=0x101 hr=00000000 texel 32.0 16.0
+n=4 vs_2_0 ff flags=0x102 hr=00000000 texel 32.0 16.0
+n=4 vs_2_0 ff flags=0x103 hr=00000000 texel 32.0 16.0
+n=4 vs_2_0 ff flags=0x104 hr=00000000 texel 32.0 16.0
+n=4 vs_2_0 ps_1_1 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_1 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_1 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_1 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_1 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_1 flags=0x100 hr=00000000 texel 32.0 16.0
+n=4 vs_2_0 ps_1_1 flags=0x101 hr=00000000 texel 32.0 16.0
+n=4 vs_2_0 ps_1_1 flags=0x102 hr=00000000 texel 32.0 16.0
+n=4 vs_2_0 ps_1_1 flags=0x103 hr=00000000 texel 32.0 16.0
+n=4 vs_2_0 ps_1_1 flags=0x104 hr=00000000 texel 32.0 16.0
+n=4 vs_2_0 ps_1_3 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_3 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_3 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_3 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_3 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_3 flags=0x100 hr=00000000 texel 32.0 16.0
+n=4 vs_2_0 ps_1_3 flags=0x101 hr=00000000 texel 32.0 16.0
+n=4 vs_2_0 ps_1_3 flags=0x102 hr=00000000 texel 32.0 16.0
+n=4 vs_2_0 ps_1_3 flags=0x103 hr=00000000 texel 32.0 16.0
+n=4 vs_2_0 ps_1_3 flags=0x104 hr=00000000 texel 32.0 16.0
+n=4 vs_2_0 ps_1_4 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_4 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_4 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_4 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_4 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_4 flags=0x100 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_4 flags=0x101 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_4 flags=0x102 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_4 flags=0x103 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_1_4 flags=0x104 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_2_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_2_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_2_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_2_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_2_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_2_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_2_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_2_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_2_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_2_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_3_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_3_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_3_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_3_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_3_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_3_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_3_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_3_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_3_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 ps_3_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=4 vs_2_0 raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_2_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_2_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_2_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_2_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_2_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_2_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_3_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_3_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_3_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_3_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_3_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_3_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_3_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_3_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_3_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_2_0 raw_3_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 ff flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ff flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ff flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ff flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ff flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ff flags=0x100 hr=00000000 texel 32.0 16.0
+n=4 vs_3_0 ff flags=0x101 hr=00000000 texel 32.0 16.0
+n=4 vs_3_0 ff flags=0x102 hr=00000000 texel 32.0 16.0
+n=4 vs_3_0 ff flags=0x103 hr=00000000 texel 32.0 16.0
+n=4 vs_3_0 ff flags=0x104 hr=00000000 texel 32.0 16.0
+n=4 vs_3_0 ps_1_1 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_1 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_1 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_1 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_1 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_1 flags=0x100 hr=00000000 texel 32.0 16.0
+n=4 vs_3_0 ps_1_1 flags=0x101 hr=00000000 texel 32.0 16.0
+n=4 vs_3_0 ps_1_1 flags=0x102 hr=00000000 texel 32.0 16.0
+n=4 vs_3_0 ps_1_1 flags=0x103 hr=00000000 texel 32.0 16.0
+n=4 vs_3_0 ps_1_1 flags=0x104 hr=00000000 texel 32.0 16.0
+n=4 vs_3_0 ps_1_3 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_3 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_3 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_3 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_3 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_3 flags=0x100 hr=00000000 texel 32.0 16.0
+n=4 vs_3_0 ps_1_3 flags=0x101 hr=00000000 texel 32.0 16.0
+n=4 vs_3_0 ps_1_3 flags=0x102 hr=00000000 texel 32.0 16.0
+n=4 vs_3_0 ps_1_3 flags=0x103 hr=00000000 texel 32.0 16.0
+n=4 vs_3_0 ps_1_3 flags=0x104 hr=00000000 texel 32.0 16.0
+n=4 vs_3_0 ps_1_4 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_4 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_4 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_4 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_4 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_4 flags=0x100 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_4 flags=0x101 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_4 flags=0x102 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_4 flags=0x103 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_1_4 flags=0x104 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_2_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_2_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_2_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_2_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_2_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_2_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_2_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_2_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_2_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_2_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_3_0 flags=0x000 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_3_0 flags=0x001 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_3_0 flags=0x002 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_3_0 flags=0x003 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_3_0 flags=0x004 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_3_0 flags=0x100 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_3_0 flags=0x101 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_3_0 flags=0x102 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_3_0 flags=0x103 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 ps_3_0 flags=0x104 hr=00000000 texel 128.0 64.0
+n=4 vs_3_0 raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_2_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_2_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_2_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_2_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_2_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_2_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_3_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_3_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_3_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_3_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_3_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_3_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_3_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_3_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_3_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+n=4 vs_3_0 raw_3_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+m=T n=1 ff raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.0000 0.0000 0.0000
+m=T n=1 ff raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.0000 0.0000 0.0000
+m=T n=1 ff raw_2_0 flags=0x002 hr=00000000 raw 0.5000 1.0000 0.0000 0.0000
+m=T n=1 ff raw_2_0 flags=0x003 hr=00000000 raw 0.5000 1.0000 0.0000 0.0000
+m=T n=1 ff raw_2_0 flags=0x004 hr=00000000 raw 0.5000 1.0000 0.0000 0.0000
+m=T n=1 ff raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.0000 0.0000 0.5000
+m=T n=1 ff raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.0000 0.0000 0.5000
+m=T n=1 ff raw_2_0 flags=0x102 hr=00000000 raw 0.5000 1.0000 0.0000 1.0000
+m=T n=1 ff raw_2_0 flags=0x103 hr=00000000 raw 0.5000 1.0000 0.0000 0.0000
+m=T n=1 ff raw_2_0 flags=0x104 hr=00000000 raw 0.5000 1.0000 0.0000 0.0000
+m=T n=1 ff ff flags=0x000 hr=00000000 texel 128.0 0.0
+m=T n=1 ff ff flags=0x001 hr=00000000 texel 128.0 0.0
+m=T n=1 ff ff flags=0x002 hr=00000000 texel 128.0 255.0
+m=T n=1 ff ff flags=0x003 hr=00000000 texel 128.0 255.0
+m=T n=1 ff ff flags=0x004 hr=00000000 texel 128.0 255.0
+m=T n=1 ff ff flags=0x100 hr=00000000 texel 255.0 0.0
+m=T n=1 ff ff flags=0x101 hr=00000000 texel 255.0 0.0
+m=T n=1 ff ff flags=0x102 hr=00000000 texel 128.0 255.0
+m=T n=1 ff ff flags=0x103 hr=00000000 texel 255.0 255.0
+m=T n=1 ff ff flags=0x104 hr=00000000 texel 255.0 255.0
+m=T n=2 ff raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 0.0000 0.0000
+m=T n=2 ff raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 0.0000 0.0000
+m=T n=2 ff raw_2_0 flags=0x002 hr=00000000 raw 0.5000 0.2500 0.0000 0.0000
+m=T n=2 ff raw_2_0 flags=0x003 hr=00000000 raw 0.5000 0.2500 1.0000 0.0000
+m=T n=2 ff raw_2_0 flags=0x004 hr=00000000 raw 0.5000 0.2500 1.0000 0.0000
+m=T n=2 ff raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 0.0000 0.2500
+m=T n=2 ff raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 0.0000 0.2500
+m=T n=2 ff raw_2_0 flags=0x102 hr=00000000 raw 0.5000 0.2500 0.0000 0.2500
+m=T n=2 ff raw_2_0 flags=0x103 hr=00000000 raw 0.5000 0.2500 1.0000 1.0000
+m=T n=2 ff raw_2_0 flags=0x104 hr=00000000 raw 0.5000 0.2500 1.0000 0.0000
+m=T n=2 ff ff flags=0x000 hr=00000000 texel 128.0 64.0
+m=T n=2 ff ff flags=0x001 hr=00000000 texel 128.0 64.0
+m=T n=2 ff ff flags=0x002 hr=00000000 texel 128.0 64.0
+m=T n=2 ff ff flags=0x003 hr=00000000 texel 128.0 64.0
+m=T n=2 ff ff flags=0x004 hr=00000000 texel 128.0 64.0
+m=T n=2 ff ff flags=0x100 hr=00000000 texel 255.0 255.0
+m=T n=2 ff ff flags=0x101 hr=00000000 texel 255.0 255.0
+m=T n=2 ff ff flags=0x102 hr=00000000 texel 255.0 255.0
+m=T n=2 ff ff flags=0x103 hr=00000000 texel 128.0 64.0
+m=T n=2 ff ff flags=0x104 hr=00000000 texel 255.0 255.0
+m=T n=3 ff raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 0.0000
+m=T n=3 ff raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 0.0000
+m=T n=3 ff raw_2_0 flags=0x002 hr=00000000 raw 0.6000 0.4500 0.0000 0.0000
+m=T n=3 ff raw_2_0 flags=0x003 hr=00000000 raw 0.6000 0.4500 2.3000 0.0000
+m=T n=3 ff raw_2_0 flags=0x004 hr=00000000 raw 0.6000 0.4500 2.3000 1.4000
+m=T n=3 ff raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 2.0000
+m=T n=3 ff raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 2.0000
+m=T n=3 ff raw_2_0 flags=0x102 hr=00000000 raw 0.6000 0.4500 0.0000 0.4500
+m=T n=3 ff raw_2_0 flags=0x103 hr=00000000 raw 0.6000 0.4500 2.3000 2.3000
+m=T n=3 ff raw_2_0 flags=0x104 hr=00000000 raw 0.6000 0.4500 2.3000 1.4000
+m=T n=3 ff ff flags=0x000 hr=00000000 texel 128.0 64.0
+m=T n=3 ff ff flags=0x001 hr=00000000 texel 128.0 64.0
+m=T n=3 ff ff flags=0x002 hr=00000000 texel 153.0 115.0
+m=T n=3 ff ff flags=0x003 hr=00000000 texel 153.0 115.0
+m=T n=3 ff ff flags=0x004 hr=00000000 texel 153.0 115.0
+m=T n=3 ff ff flags=0x100 hr=00000000 texel 64.0 32.0
+m=T n=3 ff ff flags=0x101 hr=00000000 texel 64.0 32.0
+m=T n=3 ff ff flags=0x102 hr=00000000 texel 255.0 255.0
+m=T n=3 ff ff flags=0x103 hr=00000000 texel 66.0 50.0
+m=T n=3 ff ff flags=0x104 hr=00000000 texel 109.0 82.0
+m=T n=4 ff raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+m=T n=4 ff raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+m=T n=4 ff raw_2_0 flags=0x002 hr=00000000 raw 0.9000 1.0500 0.0000 0.0000
+m=T n=4 ff raw_2_0 flags=0x003 hr=00000000 raw 0.9000 1.0500 3.2000 0.0000
+m=T n=4 ff raw_2_0 flags=0x004 hr=00000000 raw 0.9000 1.0500 3.2000 5.6000
+m=T n=4 ff raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+m=T n=4 ff raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+m=T n=4 ff raw_2_0 flags=0x102 hr=00000000 raw 0.9000 1.0500 0.0000 1.0500
+m=T n=4 ff raw_2_0 flags=0x103 hr=00000000 raw 0.9000 1.0500 3.2000 3.2000
+m=T n=4 ff raw_2_0 flags=0x104 hr=00000000 raw 0.9000 1.0500 3.2000 5.6000
+m=T n=4 ff ff flags=0x000 hr=00000000 texel 128.0 64.0
+m=T n=4 ff ff flags=0x001 hr=00000000 texel 128.0 64.0
+m=T n=4 ff ff flags=0x002 hr=00000000 texel 230.0 255.0
+m=T n=4 ff ff flags=0x003 hr=00000000 texel 230.0 255.0
+m=T n=4 ff ff flags=0x004 hr=00000000 texel 230.0 255.0
+m=T n=4 ff ff flags=0x100 hr=00000000 texel 32.0 16.0
+m=T n=4 ff ff flags=0x101 hr=00000000 texel 32.0 16.0
+m=T n=4 ff ff flags=0x102 hr=00000000 texel 219.0 255.0
+m=T n=4 ff ff flags=0x103 hr=00000000 texel 72.0 84.0
+m=T n=4 ff ff flags=0x104 hr=00000000 texel 41.0 47.0
+m=S n=1 ff raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.0000 0.0000 0.0000
+m=S n=1 ff raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.0000 0.0000 0.0000
+m=S n=1 ff raw_2_0 flags=0x002 hr=00000000 raw 1.0000 3.0000 0.0000 0.0000
+m=S n=1 ff raw_2_0 flags=0x003 hr=00000000 raw 1.0000 3.0000 0.0000 0.0000
+m=S n=1 ff raw_2_0 flags=0x004 hr=00000000 raw 1.0000 3.0000 0.0000 0.0000
+m=S n=1 ff raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.0000 0.0000 0.5000
+m=S n=1 ff raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.0000 0.0000 0.5000
+m=S n=1 ff raw_2_0 flags=0x102 hr=00000000 raw 1.0000 3.0000 0.0000 3.0000
+m=S n=1 ff raw_2_0 flags=0x103 hr=00000000 raw 1.0000 3.0000 0.0000 0.0000
+m=S n=1 ff raw_2_0 flags=0x104 hr=00000000 raw 1.0000 3.0000 0.0000 0.0000
+m=S n=1 ff ff flags=0x000 hr=00000000 texel 128.0 0.0
+m=S n=1 ff ff flags=0x001 hr=00000000 texel 128.0 0.0
+m=S n=1 ff ff flags=0x002 hr=00000000 texel 255.0 255.0
+m=S n=1 ff ff flags=0x003 hr=00000000 texel 255.0 255.0
+m=S n=1 ff ff flags=0x004 hr=00000000 texel 255.0 255.0
+m=S n=1 ff ff flags=0x100 hr=00000000 texel 255.0 0.0
+m=S n=1 ff ff flags=0x101 hr=00000000 texel 255.0 0.0
+m=S n=1 ff ff flags=0x102 hr=00000000 texel 85.0 255.0
+m=S n=1 ff ff flags=0x103 hr=00000000 texel 255.0 255.0
+m=S n=1 ff ff flags=0x104 hr=00000000 texel 255.0 255.0
+m=S n=2 ff raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 0.0000 0.0000
+m=S n=2 ff raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 0.0000 0.0000
+m=S n=2 ff raw_2_0 flags=0x002 hr=00000000 raw 1.0000 0.7500 0.0000 0.0000
+m=S n=2 ff raw_2_0 flags=0x003 hr=00000000 raw 1.0000 0.7500 4.0000 0.0000
+m=S n=2 ff raw_2_0 flags=0x004 hr=00000000 raw 1.0000 0.7500 4.0000 0.0000
+m=S n=2 ff raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 0.0000 0.2500
+m=S n=2 ff raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 0.0000 0.2500
+m=S n=2 ff raw_2_0 flags=0x102 hr=00000000 raw 1.0000 0.7500 0.0000 0.7500
+m=S n=2 ff raw_2_0 flags=0x103 hr=00000000 raw 1.0000 0.7500 4.0000 4.0000
+m=S n=2 ff raw_2_0 flags=0x104 hr=00000000 raw 1.0000 0.7500 4.0000 0.0000
+m=S n=2 ff ff flags=0x000 hr=00000000 texel 128.0 64.0
+m=S n=2 ff ff flags=0x001 hr=00000000 texel 128.0 64.0
+m=S n=2 ff ff flags=0x002 hr=00000000 texel 255.0 192.0
+m=S n=2 ff ff flags=0x003 hr=00000000 texel 255.0 192.0
+m=S n=2 ff ff flags=0x004 hr=00000000 texel 255.0 192.0
+m=S n=2 ff ff flags=0x100 hr=00000000 texel 255.0 255.0
+m=S n=2 ff ff flags=0x101 hr=00000000 texel 255.0 255.0
+m=S n=2 ff ff flags=0x102 hr=00000000 texel 255.0 255.0
+m=S n=2 ff ff flags=0x103 hr=00000000 texel 64.0 48.0
+m=S n=2 ff ff flags=0x104 hr=00000000 texel 255.0 255.0
+m=S n=3 ff raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 0.0000
+m=S n=3 ff raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 0.0000
+m=S n=3 ff raw_2_0 flags=0x002 hr=00000000 raw 1.0000 0.7500 0.0000 0.0000
+m=S n=3 ff raw_2_0 flags=0x003 hr=00000000 raw 1.0000 0.7500 8.0000 0.0000
+m=S n=3 ff raw_2_0 flags=0x004 hr=00000000 raw 1.0000 0.7500 8.0000 5.0000
+m=S n=3 ff raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 2.0000
+m=S n=3 ff raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 2.0000
+m=S n=3 ff raw_2_0 flags=0x102 hr=00000000 raw 1.0000 0.7500 0.0000 0.7500
+m=S n=3 ff raw_2_0 flags=0x103 hr=00000000 raw 1.0000 0.7500 8.0000 8.0000
+m=S n=3 ff raw_2_0 flags=0x104 hr=00000000 raw 1.0000 0.7500 8.0000 5.0000
+m=S n=3 ff ff flags=0x000 hr=00000000 texel 128.0 64.0
+m=S n=3 ff ff flags=0x001 hr=00000000 texel 128.0 64.0
+m=S n=3 ff ff flags=0x002 hr=00000000 texel 255.0 192.0
+m=S n=3 ff ff flags=0x003 hr=00000000 texel 255.0 192.0
+m=S n=3 ff ff flags=0x004 hr=00000000 texel 255.0 192.0
+m=S n=3 ff ff flags=0x100 hr=00000000 texel 64.0 32.0
+m=S n=3 ff ff flags=0x101 hr=00000000 texel 64.0 32.0
+m=S n=3 ff ff flags=0x102 hr=00000000 texel 255.0 255.0
+m=S n=3 ff ff flags=0x103 hr=00000000 texel 32.0 24.0
+m=S n=3 ff ff flags=0x104 hr=00000000 texel 51.0 38.0
+m=S n=4 ff raw_2_0 flags=0x000 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+m=S n=4 ff raw_2_0 flags=0x001 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+m=S n=4 ff raw_2_0 flags=0x002 hr=00000000 raw 1.0000 0.7500 0.0000 0.0000
+m=S n=4 ff raw_2_0 flags=0x003 hr=00000000 raw 1.0000 0.7500 8.0000 0.0000
+m=S n=4 ff raw_2_0 flags=0x004 hr=00000000 raw 1.0000 0.7500 8.0000 20.0000
+m=S n=4 ff raw_2_0 flags=0x100 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+m=S n=4 ff raw_2_0 flags=0x101 hr=00000000 raw 0.5000 0.2500 2.0000 4.0000
+m=S n=4 ff raw_2_0 flags=0x102 hr=00000000 raw 1.0000 0.7500 0.0000 0.7500
+m=S n=4 ff raw_2_0 flags=0x103 hr=00000000 raw 1.0000 0.7500 8.0000 8.0000
+m=S n=4 ff raw_2_0 flags=0x104 hr=00000000 raw 1.0000 0.7500 8.0000 20.0000
+m=S n=4 ff ff flags=0x000 hr=00000000 texel 128.0 64.0
+m=S n=4 ff ff flags=0x001 hr=00000000 texel 128.0 64.0
+m=S n=4 ff ff flags=0x002 hr=00000000 texel 255.0 192.0
+m=S n=4 ff ff flags=0x003 hr=00000000 texel 255.0 192.0
+m=S n=4 ff ff flags=0x004 hr=00000000 texel 255.0 192.0
+m=S n=4 ff ff flags=0x100 hr=00000000 texel 32.0 16.0
+m=S n=4 ff ff flags=0x101 hr=00000000 texel 32.0 16.0
+m=S n=4 ff ff flags=0x102 hr=00000000 texel 255.0 255.0
+m=S n=4 ff ff flags=0x103 hr=00000000 texel 32.0 24.0
+m=S n=4 ff ff flags=0x104 hr=00000000 texel 12.0 9.0

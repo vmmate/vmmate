@@ -1,0 +1,103 @@
+# win-oracle probe record (scripts/win-oracle-run.ps1)
+# probe declprobe | source docs/specs/probes/ff/declprobe.c | sha256 b4c97b4dd4784a6ab5aaa6632dbcf13b599ff2df5770bd4a8d12c4d7be8e1e41 | commit d8ec1405c94d0aa8a539016cbf81edee4bf607de
+# answered-by WARP: Direct3D device answers; this hosted runner has no GPU, so the device is Microsoft's software driver WARP (Basic Render Driver, d3d10warp.dll), not a GPU driver
+# runner arm64 | arch x86_64 | windows Microsoft Windows 11 Enterprise build 26200.9725 (25H2) | display adapter Microsoft Hyper-V Video
+# System32\d3d9.dll 10.0.26100.9549 (WinBuild.160101.0800) | System32\ddraw.dll 10.0.26100.1 (WinBuild.160101.0800) | System32\d3d10warp.dll 10.0.26100.9711 (WinBuild.160101.0800)
+# complete yes: the last line is '# declprobe done', exit 0
+# end header
+# declprobe
+DEVICE create=00000000
+NEWDEV getfvf=00000000,00000000 decl=00000000,null n=0
+FVF 00004000 set=00000000 getfvf=00004000 decl=00000000,000001d031f3a2e0 get=00000000 n=1 255,0,17,0,0,0
+FVF 00004040 set=00000000 getfvf=00004040 decl=00000000,000001d031f3a4e0 get=00000000 n=2 0,0,4,0,10,0 255,0,17,0,0,0
+FVF 00000040 set=00000000 getfvf=00000040 decl=00000000,000001d031f3a6e0 get=00000000 n=2 0,0,4,0,10,0 255,0,17,0,0,0
+FVF 00000110 set=00000000 getfvf=00000110 decl=00000000,000001d031f3a8e0 get=00000000 n=3 0,0,2,0,3,0 0,12,1,0,5,0 255,0,17,0,0,0
+FVF 00004004 set=00000000 getfvf=00004004 decl=00000000,000001d031f3aae0 get=00000000 n=1 255,0,17,0,0,0
+FVF 0000400e set=00000000 getfvf=0000400e decl=00000000,000001d031f3ace0 get=00000000 n=1 255,0,17,0,0,0
+FVF 00000003 set=00000000 getfvf=00000003 decl=00000000,000001d031f3aee0 get=00000000 n=2 0,0,2,0,0,0 255,0,17,0,0,0
+FVF 00002002 set=00000000 getfvf=00002002 decl=00000000,000001d031f3b0e0 get=00000000 n=3 0,0,2,0,0,0 0,12,0,0,11,0 255,0,17,0,0,0
+FVF 00000902 set=00000000 getfvf=00000902 decl=00000000,000001d031f3b2e0 get=00000000 n=11 0,0,2,0,0,0 0,12,1,0,5,0 0,20,1,0,5,1 0,28,1,0,5,2 0,36,1,0,5,3 0,44,1,0,5,4 0,52,1,0,5,5 0,60,1,0,5,6 0,68,1,0,5,7 0,76,1,0,5,8 255,0,17,0,0,0
+FVF 00040102 set=00000000 getfvf=00040102 decl=00000000,000001d031f3c340 get=00000000 n=3 0,0,2,0,0,0 0,12,1,0,5,0 255,0,17,0,0,0
+FVF 00005002 set=00000000 getfvf=00005002 decl=00000000,000001d031f3c540 get=00000000 n=2 0,0,3,0,0,0 255,0,17,0,0,0
+FVF 00008008 set=00000000 getfvf=00008008 decl=00000000,000001d031f3c740 get=00000000 n=4 0,0,2,0,0,0 0,12,4,0,1,0 0,16,5,0,2,0 255,0,17,0,0,0
+FVF 00009006 set=00000000 getfvf=00009006 decl=00000000,000001d031f3c940 get=00000000 n=3 0,0,2,0,0,0 0,12,5,0,2,0 255,0,17,0,0,0
+FVF 00009008 set=00000000 getfvf=00009008 decl=00000000,000001d031f3cb40 get=00000000 n=4 0,0,2,0,0,0 0,12,0,0,1,0 0,16,5,0,2,0 255,0,17,0,0,0
+FVF 0000900c set=00000000 getfvf=0000900c decl=00000000,000001d031f3cd40 get=00000000 n=4 0,0,2,0,0,0 0,12,2,0,1,0 0,24,5,0,2,0 255,0,17,0,0,0
+FVF 0000900e set=00000000 getfvf=0000900e decl=00000000,000001d031f3cf40 get=00000000 n=4 0,0,2,0,0,0 0,12,3,0,1,0 0,28,5,0,2,0 255,0,17,0,0,0
+FVF 00000032 set=00000000 getfvf=00000032 decl=00000000,000001d031f3e580 get=00000000 n=4 0,0,2,0,0,0 0,12,2,0,3,0 0,24,0,0,4,0 255,0,17,0,0,0
+FVF 0000900a set=00000000 getfvf=0000900a decl=00000000,000001d031f3d580 get=00000000 n=4 0,0,2,0,0,0 0,12,1,0,1,0 0,20,5,0,2,0 255,0,17,0,0,0
+FVF 00004014 set=00000000 getfvf=00004014 decl=00000000,000001d031f3df80 get=00000000 n=2 0,0,2,0,3,0 255,0,17,0,0,0
+FVF 0000410e set=00000000 getfvf=0000410e decl=00000000,000001d031f3ed80 get=00000000 n=2 0,0,1,0,5,0 255,0,17,0,0,0
+FVF 00002008 set=00000000 getfvf=00002008 decl=00000000,000001d031f3d780 get=00000000 n=4 0,0,2,0,0,0 0,12,1,0,1,0 0,20,0,0,11,0 255,0,17,0,0,0
+FVF 000021f2 set=00000000 getfvf=000021f2 decl=00000000,000001d031f3d980 get=00000000 n=8 0,0,2,0,0,0 0,12,2,0,3,0 0,24,0,0,4,0 0,28,4,0,10,0 0,32,4,0,10,1 0,36,0,0,11,0 0,40,1,0,5,0 255,0,17,0,0,0
+FVF 00006002 set=00000000 getfvf=00006002 decl=00000000,000001d031f3e780 get=00000000 n=3 0,0,3,0,0,0 0,16,0,0,11,0 255,0,17,0,0,0
+FVF0 after 00000042: set=00000000 getfvf=00000000 decl=000001d031f3dd80 n=1
+DECLNULL after 00000002: setdecl=00000000 getfvf=00000000 decl=null n=0
+DECL xyz_normal create=00000000 setdecl=00000000 getfvf=00000012 n=3
+DECL xyz_psize_diffuse_specular create=00000000 setdecl=00000000 getfvf=000000e2 n=5
+DECL xyz_tex2 create=00000000 setdecl=00000000 getfvf=00000202 n=4
+DECL xyz_tex_sizes create=00000000 setdecl=00000000 getfvf=000b0202 n=4
+DECL rhw_normal create=00000000 setdecl=00000000 getfvf=00000014 n=3
+DECL xyzw create=00000000 setdecl=00000000 getfvf=00000000 n=2
+DECL blend_weight2 create=00000000 setdecl=00000000 getfvf=00000008 n=3
+DECL blend_weight1_ubyte4 create=00000000 setdecl=00000000 getfvf=00001008 n=4
+DECL blend_weight1_d3dcolor create=00000000 setdecl=00000000 getfvf=00008008 n=4
+DECL blend_ubyte4_only create=00000000 setdecl=00000000 getfvf=00001006 n=3
+DECL normal_only create=00000000 setdecl=00000000 getfvf=00000000 n=2
+DECL diffuse_only create=00000000 setdecl=00000000 getfvf=00000000 n=2
+DECL diffuse_before_normal create=00000000 setdecl=00000000 getfvf=00000052 n=4
+DECL offsets_not_sorted create=00000000 setdecl=00000000 getfvf=00000000 n=4
+DECL offset_gap create=00000000 setdecl=00000000 getfvf=00000000 n=3
+DECL tex_gap create=00000000 setdecl=00000000 getfvf=00000002 n=3
+DECL stream1 create=00000000 setdecl=00000000 getfvf=00000000 n=2
+DECL position1 create=00000000 setdecl=00000000 getfvf=00000002 n=3
+DECL normal1 create=00000000 setdecl=00000000 getfvf=00000002 n=3
+DECL pair_twice create=80004005 setdecl=00000000 getfvf=00000000 n=0
+DECL usage_index16 create=80004005 setdecl=00000000 getfvf=00000000 n=0
+DECL type18 create=80004005 setdecl=00000000 getfvf=00000000 n=0
+DECL type_unused create=80004005 setdecl=00000000 getfvf=00000000 n=0
+DECL stream15 create=00000000 setdecl=00000000 getfvf=00000000 n=2
+DECL stream16 create=80004005 setdecl=00000000 getfvf=00000000 n=0
+DECL offset2 create=80004005 setdecl=00000000 getfvf=00000000 n=0
+DECL method7 create=80004005 setdecl=00000000 getfvf=00000000 n=0
+DECL usage14 create=80004005 setdecl=00000000 getfvf=00000000 n=0
+DECL tex_sets9 create=00000000 setdecl=00000000 getfvf=00000000 n=11
+DECL normal_method_crossuv create=80004005 setdecl=00000000 getfvf=00000000 n=0
+DECL stream_ff_float3 create=80004005 setdecl=00000000 getfvf=00000000 n=0
+DECL stream_ff_offset4 create=80004005 setdecl=00000000 getfvf=00000000 n=0
+DECL stream16_offset2 create=80004005 setdecl=00000000 getfvf=00000000 n=0
+DECL stream16_unused create=80004005 setdecl=00000000 getfvf=00000000 n=0
+DECL type18_then_offset2 create=80004005 setdecl=00000000 getfvf=00000000 n=0
+DECL offset2_then_type18 create=80004005 setdecl=00000000 getfvf=00000000 n=0
+DECL2 position1 prior=00000004 create=00000000 setdecl=00000000 getfvf=00000002 get=00000000 n=3 0,0,2,0,0,0 0,12,2,0,0,1 255,0,17,0,0,0
+DECL2 normal1 prior=00000004 create=00000000 setdecl=00000000 getfvf=00000002 get=00000000 n=3 0,0,2,0,0,0 0,12,2,0,3,1 255,0,17,0,0,0
+DECL2 tex_gap prior=00000004 create=00000000 setdecl=00000000 getfvf=00000002 get=00000000 n=3 0,0,2,0,0,0 0,12,1,0,5,1 255,0,17,0,0,0
+DECL2 blend_weight1 prior=00000002 create=00000000 setdecl=00000000 getfvf=00000006 get=00000000 n=3 0,0,2,0,0,0 0,12,0,0,1,0 255,0,17,0,0,0
+DECL2 blend_weight3 prior=00000002 create=00000000 setdecl=00000000 getfvf=0000000a get=00000000 n=3 0,0,2,0,0,0 0,12,2,0,1,0 255,0,17,0,0,0
+DECL2 blend_weight4 prior=00000002 create=00000000 setdecl=00000000 getfvf=0000000c get=00000000 n=3 0,0,2,0,0,0 0,12,3,0,1,0 255,0,17,0,0,0
+DECL2 blend_weight4_ubyte4 prior=00000002 create=00000000 setdecl=00000000 getfvf=0000100e get=00000000 n=4 0,0,2,0,0,0 0,12,3,0,1,0 0,28,5,0,2,0 255,0,17,0,0,0
+DECL2 blend_d3dcolor_weight_ubyte4 prior=00000002 create=00000000 setdecl=00000000 getfvf=00000000 get=00000000 n=4 0,0,2,0,0,0 0,12,4,0,1,0 0,16,5,0,2,0 255,0,17,0,0,0
+DECL2 position_second prior=00000002 create=00000000 setdecl=00000000 getfvf=00000012 get=00000000 n=3 0,0,2,0,3,0 0,12,2,0,0,0 255,0,17,0,0,0
+DECL2 tex_reversed prior=00000002 create=00000000 setdecl=00000000 getfvf=00000202 get=00000000 n=4 0,0,2,0,0,0 0,12,1,0,5,1 0,20,1,0,5,0 255,0,17,0,0,0
+DECL2 normal_stream1 prior=00000002 create=00000000 setdecl=00000000 getfvf=00000000 get=00000000 n=3 0,0,2,0,0,0 1,0,2,0,3,0 255,0,17,0,0,0
+DECL2 color2 prior=00000002 create=00000000 setdecl=00000000 getfvf=00030102 get=00000000 n=3 0,0,2,0,0,0 0,12,4,0,10,2 255,0,17,0,0,0
+DECL2 tangent0 prior=00000002 create=00000000 setdecl=00000000 getfvf=00010102 get=00000000 n=3 0,0,2,0,0,0 0,12,2,0,6,0 255,0,17,0,0,0
+DECL2 fog0 prior=00000002 create=00000000 setdecl=00000000 getfvf=00030102 get=00000000 n=3 0,0,2,0,0,0 0,12,0,0,11,0 255,0,17,0,0,0
+DECL2 sample_default prior=00000002 create=80004005 setdecl=00000000 getfvf=00000000 get=00000000 n=0
+DECL2 method_uv prior=00000002 create=80004005 setdecl=00000000 getfvf=00000000 get=00000000 n=0
+DECL2 method_partialu prior=00000002 create=80004005 setdecl=00000000 getfvf=00000000 get=00000000 n=0
+DECL2 method_lookup prior=00000002 create=80004005 setdecl=00000000 getfvf=00000000 get=00000000 n=0
+DECL2 method_lookuppresampled prior=00000002 create=80004005 setdecl=00000000 getfvf=00000000 get=00000000 n=0
+DECL2 method_crossuv_unused prior=00000002 create=80004005 setdecl=00000000 getfvf=00000000 get=00000000 n=0
+DECL2 stream_ff_method1 prior=00000002 create=80004005 setdecl=00000000 getfvf=00000000 get=00000000 n=0
+DECL2 stream_ff_usage1 prior=00000002 create=80004005 setdecl=00000000 getfvf=00000000 get=00000000 n=0
+DECL2 stream_ff_index1 prior=00000002 create=80004005 setdecl=00000000 getfvf=00000000 get=00000000 n=0
+DECL elements64 create=00000000 setdecl=00000000 getfvf=00000000 n=65
+DECL elements65 create=80004005 setdecl=00000000 getfvf=00000000 n=0
+DECL offset2_then_no_end_within_65 create=80004005 setdecl=00000000 getfvf=00000000 n=0
+FVF0 recording after 00000042: begin=00000000 set=00000000 end=00000000 apply=00000000 getfvf=00000002 (set 00000002 before apply)
+FVF0 recording decl=declaration n=2
+CHILD null_array exit=c0000005
+CHILD null_out exit=c0000005
+# declprobe done
+exit 0 32.8

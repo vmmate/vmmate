@@ -1,0 +1,50 @@
+; modf and frexp write through their pointer operand (review M2); an unknown extended set is per-vertex.
+; Assembled by build.sh with spirv-as (SPIRV-Tools v2025.1).
+               OpCapability Shader
+               OpExtension "SPV_AMD_shader_trinary_minmax"
+       %glsl = OpExtInstImport "GLSL.std.450"
+        %amd = OpExtInstImport "SPV_AMD_shader_trinary_minmax"
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Vertex %main "main" %pos %o_whole %o_frac %o_exp %o_amd
+               OpDecorate %pos Location 0
+               OpDecorate %o_whole Location 1
+               OpDecorate %o_whole Flat
+               OpDecorate %o_frac Location 2
+               OpDecorate %o_frac Flat
+               OpDecorate %o_exp Location 3
+               OpDecorate %o_exp Flat
+               OpDecorate %o_amd Location 4
+               OpDecorate %o_amd Flat
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+      %float = OpTypeFloat 32
+        %int = OpTypeInt 32 1
+   %in_float = OpTypePointer Input %float
+  %out_float = OpTypePointer Output %float
+    %out_int = OpTypePointer Output %int
+ %func_float = OpTypePointer Function %float
+   %func_int = OpTypePointer Function %int
+        %one = OpConstant %float 1
+        %two = OpConstant %float 2
+      %three = OpConstant %float 3
+        %pos = OpVariable %in_float Input
+    %o_whole = OpVariable %out_float Output
+     %o_frac = OpVariable %out_float Output
+      %o_exp = OpVariable %out_int Output
+      %o_amd = OpVariable %out_float Output
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+      %whole = OpVariable %func_float Function
+        %exp = OpVariable %func_int Function
+          %x = OpLoad %float %pos
+       %frac = OpExtInst %float %glsl Modf %x %whole
+         %wv = OpLoad %float %whole
+               OpStore %o_whole %wv
+               OpStore %o_frac %frac
+        %mant = OpExtInst %float %glsl Frexp %x %exp
+         %ev = OpLoad %int %exp
+               OpStore %o_exp %ev
+        %min = OpExtInst %float %amd FMin3AMD %one %two %three
+               OpStore %o_amd %min
+               OpReturn
+               OpFunctionEnd

@@ -1,0 +1,246 @@
+From: vmmate Rust VM lane (docs/designs/rust-vm.md, increment c)
+Subject: ntdll: write watches, guard pages and buffer checks per 4 KiB page on 16 KiB hosts, in Rust
+
+On arm64 macOS a host page is 16 KiB; Wine resolved write-watch and guard faults per host page,
+so one written 4 KiB page reported four, a stack's guard region was 16 KiB, and a NOACCESS 4 KiB
+page inside an accessible host page could be read through ReadProcessMemory and the buffer
+checks. Active only with the Rust VM on (VMMATE_RUST_VM unset) and host_page_size > 4 KiB:
+Rosetta's 4 KiB pages take Wine's paths unchanged.
+
+- Write watches (vmww.rs): a write fault clears only its 4 KiB page; the other armed pages of the
+  host page get a 64-bit fingerprint of their contents, then the host page is writable. Written =
+  watch cleared, or fingerprint changed. mprotect_range and decommit judge fingerprints before the
+  protection or the contents change (so they only live while their host page is writable);
+  GetWriteWatch / reset / free go through Rust. Deviation: a store of identical bytes into a
+  fingerprinted page is not reported (kernel32 1919-2068, memset(0) over zero pages).
+- Guard pages (vmguard.rs): thread stacks get one 4 KiB guard page and grow 4 KiB at a time until
+  the faulting host page holds no guard page; another guard page loses only its own guard (one
+  exception), a non-guard neighbour's access clears the host page's remaining guards silently.
+- Buffer checks / NtReadVirtualMemory (own process) consult each 4 KiB page's protection first.
+
+Wine's x86_64 tests on the WoW64 entitled dev engine: ntdll:virtual 39 -> 11 failures (the rest:
+4 KiB partial frees, increment d), kernel32:virtual 230 -> 186 (x86_64), 125 -> 81 (i386);
+vmm7: unchanged.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -189,6 +189,25 @@
+ #else
+ static const UINT_PTR host_page_size = 0x1000;
+ static const UINT_PTR host_page_mask = 0xfff;
++#endif
++
++/* VMMate (patch 0056): write watches, guard pages and buffer checks per 4 KiB page on larger host
++ * pages, in Rust (vmww.rs, vmguard.rs, vmquery.rs; docs/designs/rust-vm.md section 4) */
++#ifdef _WIN64
++#define vmm_4k_rust() (vmm_vm_mode == VMM_VM_ON && host_page_size > page_size)
++
++/* a NOACCESS 4 KiB page inside an accessible host page is readable by the hardware: buffer checks
++ * and copies consult each page's own protection first (the probes then do the rest) */
++static BOOL vmm_4k_check( const void *ptr, SIZE_T size, int write )
++{
++    BOOL ret;
++    mutex_lock( &virtual_mutex );
++    ret = vmm_vm_check_access( (size_t)ptr, size, write );
++    mutex_unlock( &virtual_mutex );
++    return ret;
++}
++#else
++#define vmm_4k_rust() 0
+ #endif
+ 
+ /* Note: these are Windows limits, you cannot change them. */
+@@ -1761,6 +1780,9 @@
+ static void delete_view( struct file_view *view ) /* [in] View */
+ {
+     if (!(view->protect & VPROT_SYSTEM)) unmap_area( view->base, view->size );
++#ifdef _WIN64
++    if (vmm_4k_rust()) vmm_vm_ww_release( (size_t)view->base, view->size, 0 );
++#endif
+     set_page_vprot( view->base, view->size, 0 );
+     if (view->protect & VPROT_ARM64EC) clear_arm64ec_range( view->base, view->size );
+     unregister_view( view );
+@@ -1928,6 +1950,9 @@
+     int prot, next;
+     BYTE vprot;
+ 
++#ifdef _WIN64
++    if (vmm_4k_rust() && !(clear & VPROT_WRITEWATCH)) vmm_vm_ww_settle( (size_t)base, size, host_page_size );
++#endif
+     size = ROUND_SIZE( base, size, host_page_mask );
+ 
+     vprot = get_host_page_vprot( addr );
+@@ -2041,7 +2066,13 @@
+         if (!enable_write_exceptions) return;
+         if (!set_page_vprot_exec_write_protect( base, size )) return;
+     }
+-    else set_page_vprot_bits( base, size, VPROT_WRITEWATCH, 0 );
++    else
++    {
++#ifdef _WIN64
++        if (vmm_4k_rust()) vmm_vm_ww_release( (size_t)base, size, 0 );
++#endif
++        set_page_vprot_bits( base, size, VPROT_WRITEWATCH, 0 );
++    }
+ 
+     mprotect_range( base, size, 0, 0 );
+ }
+@@ -2454,6 +2485,10 @@
+     }
+     else host_end = ROUND_ADDR( base + size, host_page_mask );
+ 
++#ifdef _WIN64
++    /* judge write-watch fingerprints before the contents go */
++    if (vmm_4k_rust()) vmm_vm_ww_settle( (size_t)base, size, host_page_size );
++#endif
+     if (host_start < host_end) anon_mmap_fixed( host_start, host_end - host_start, PROT_NONE, 0 );
+     set_page_vprot_bits( base, size, 0, VPROT_COMMITTED );
+     if (host_start < host_end) kernel_writewatch_register_range( view, host_start, host_end - host_start );
+@@ -2590,6 +2625,9 @@
+     status = remove_pages_from_view( view, base, size );
+     if (!status)
+     {
++#ifdef _WIN64
++        if (vmm_4k_rust()) vmm_vm_ww_release( (size_t)base, size, 0 );
++#endif
+         set_page_vprot( base, size, 0 );
+         if (view->protect & VPROT_ARM64EC) clear_arm64ec_range( base, size );
+         if (host_base < host_end) unmap_area( host_base, host_end - host_base );
+@@ -4504,8 +4542,15 @@
+ #endif
+ 
+     /* setup no access guard page */
+-    if (guard_page)
++    if (guard_page && vmm_4k_rust())
+     {
++        set_page_vprot( view->base, 2 * host_page_size - page_size, 0 );
++        set_page_vprot( (char *)view->base + 2 * host_page_size - page_size, page_size,
++                        VPROT_READ | VPROT_WRITE | VPROT_COMMITTED | VPROT_GUARD );
++        mprotect_range( view->base, 2 * host_page_size , 0, 0 );
++    }
++    else if (guard_page)
++    {
+         set_page_vprot( view->base, host_page_size, 0 );
+         set_page_vprot( (char *)view->base + host_page_size, host_page_size,
+                         VPROT_READ | VPROT_WRITE | VPROT_COMMITTED | VPROT_GUARD );
+@@ -4724,6 +4769,24 @@
+     if (!is_inside_signal_stack( stack ) && (vprot & VPROT_GUARD))
+     {
+         struct thread_stack_info stack_info;
++#ifdef _WIN64
++        if (vmm_4k_rust())
++        {
++            /* per 4 KiB: a stack grows by 4 KiB pages until this host page has no guard page left;
++             * another guard page loses only its own guard */
++            size_t limit, lo, hi;
++            BOOL in_stack = is_inside_thread_stack( addr, &stack_info );
++            ret = vmm_vm_guard_fault( (size_t)addr, err, host_page_size, in_stack, (size_t)stack_info.start,
++                                      stack_info.guaranteed, &limit, &lo, &hi );
++            if (lo < hi) mprotect_range( (void *)lo, hi - lo, 0, 0 );
++            if (limit && in_stack)
++            {
++                if (stack_info.is_wow) get_wow_teb( NtCurrentTeb() )->Tib.StackLimit = PtrToUlong( (void *)limit );
++                else NtCurrentTeb()->Tib.StackLimit = (void *)limit;
++            }
++        }
++        else
++#endif
+         if (!is_inside_thread_stack( page, &stack_info ))
+         {
+             set_page_vprot_bits( page, host_page_size, 0, VPROT_GUARD );
+@@ -4742,6 +4805,16 @@
+                 rec->ExceptionInformation[2] = STATUS_EXECUTABLE_MEMORY_WRITE;
+                 ret = STATUS_IN_PAGE_ERROR;
+             }
++#ifdef _WIN64
++            else if (vmm_4k_rust())
++            {
++                /* the other armed 4 KiB pages of the host page are fingerprinted, then the host
++                 * page is writable until the next reset */
++                if (vmm_vm_ww_fault( (size_t)addr, host_page_size ) &&
++                    !mprotect_range( page, host_page_size, 0, VPROT_WRITEWATCH ))
++                    ret = STATUS_SUCCESS;
++            }
++#endif
+             else
+             {
+                 set_page_vprot_bits( page, host_page_size, 0, VPROT_WRITEWATCH );
+@@ -4800,6 +4873,26 @@
+     {
+         char *page = ROUND_ADDR( stack, host_page_mask );
+         mutex_lock( &virtual_mutex );  /* no need for signal masking inside signal handler */
++#ifdef _WIN64
++        if (vmm_4k_rust())
++        {
++            size_t limit = 0, lo = 0, hi = 0;
++            if ((get_host_page_vprot( page ) & VPROT_GUARD) &&
++                vmm_vm_guard_fault( (size_t)stack, EXCEPTION_WRITE_FAULT, host_page_size, TRUE, (size_t)stack_info.start,
++                                    stack_info.guaranteed, &limit, &lo, &hi ) == STATUS_STACK_OVERFLOW)
++            {
++                rec->ExceptionCode = STATUS_STACK_OVERFLOW;
++                rec->NumberParameters = 0;
++            }
++            if (lo < hi) mprotect_range( (void *)lo, hi - lo, 0, 0 );
++            if (limit)
++            {
++                if (stack_info.is_wow) get_wow_teb( NtCurrentTeb() )->Tib.StackLimit = PtrToUlong( (void *)limit );
++                else NtCurrentTeb()->Tib.StackLimit = (void *)limit;
++            }
++        }
++        else
++#endif
+         if ((get_host_page_vprot( page ) & VPROT_GUARD) && grow_thread_stack( page, &stack_info ))
+         {
+             rec->ExceptionCode = STATUS_STACK_OVERFLOW;
+@@ -4973,6 +5066,9 @@
+ {
+     if (!size) return TRUE;
+     if (!ptr) return FALSE;
++#ifdef _WIN64
++    if (vmm_4k_rust() && !vmm_4k_check( ptr, size, 0 )) return FALSE;
++#endif
+ 
+     __TRY
+     {
+@@ -5007,6 +5103,9 @@
+ {
+     if (!size) return TRUE;
+     if (!ptr) return FALSE;
++#ifdef _WIN64
++    if (vmm_4k_rust() && !vmm_4k_check( ptr, size, 1 )) return FALSE;
++#endif
+ 
+     __TRY
+     {
+@@ -6880,6 +6979,17 @@
+ 
+         if (use_kernel_writewatch)
+             kernel_get_write_watches( base, size, addresses, count, flags & WRITE_WATCH_FLAG_RESET );
++#ifdef _WIN64
++        else if (vmm_4k_rust())
++        {
++            /* written = write watch cleared, or a fingerprinted page whose contents changed;
++             * with RESET the scanned pages are armed again (protected below) */
++            *count = vmm_vm_ww_collect( (size_t)base, size, (size_t *)addresses, *count,
++                                        !!(flags & WRITE_WATCH_FLAG_RESET), host_page_size, &size );
++            if (flags & WRITE_WATCH_FLAG_RESET) mprotect_range( base, size, 0, 0 );
++            flags &= ~WRITE_WATCH_FLAG_RESET;
++        }
++#endif
+         else
+         {
+             while (pos < *count && addr < end)
+@@ -6949,6 +7059,13 @@
+         status = STATUS_ACCESS_VIOLATION;
+         size = 0;
+     }
++#ifdef _WIN64
++    else if (process == GetCurrentProcess() && vmm_4k_rust() && !vmm_4k_check( addr, size, 0 ))
++    {
++        status = STATUS_PARTIAL_COPY;
++        size = 0;
++    }
++#endif
+     else if (process == GetCurrentProcess())
+     {
+         __TRY

@@ -1,0 +1,29 @@
+vmmate engine patch 0101: ProcessVmCounters' VirtualSize on
+macOS is the task's mapped size. It was mapped + resident size, so it moved with every page touched and a commit in
+already reserved memory changed it by a page (ntdll:info info.c:2002, both arches; also i386 on Rosetta). ntdll's
+fill_vm_counters and the server's handler of patch 0097 alike. Glue.
+
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -1703,7 +1703,9 @@
+     infoCount = MACH_TASK_BASIC_INFO_COUNT;
+     if(task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &infoCount) == KERN_SUCCESS)
+     {
+-        pvmi->VirtualSize = info.resident_size + info.virtual_size;
++        /* VMMate: patch 0101, the mapped size alone (adding the resident size made it move
++         * with every page touched, so a commit in reserved memory changed it) */
++        pvmi->VirtualSize = info.virtual_size;
+         pvmi->PagefileUsage = info.virtual_size;
+         pvmi->WorkingSetSize = info.resident_size;
+         pvmi->PeakWorkingSetSize = info.resident_size_max;
+--- a/server/process.c
++++ b/server/process.c
+@@ -1825,7 +1825,7 @@
+ 
+         if (proc_pidinfo( process->unix_pid, PROC_PIDTASKINFO, 0, &ti, sizeof(ti) ) == sizeof(ti))
+         {
+-            reply->virtual_size = ti.pti_resident_size + ti.pti_virtual_size;
++            reply->virtual_size = ti.pti_virtual_size;  /* patch 0101: as fill_vm_counters */
+             reply->peak_virtual_size = reply->virtual_size;
+             reply->working_set_size = ti.pti_resident_size;
+             reply->peak_working_set_size = ti.pti_resident_size;

@@ -1,0 +1,54 @@
+vmmate engine patch 0154: crypt32's root store from
+a file the controller exports. When VMMATE_ROOTS_FILE is set (the controller writes it last into every child
+environment; patch 0150 keeps a Windows program from promoting it into a child), load_root_certs reads the PEM file it
+names (the Mac's system-domain trust roots, exported once per OS build, read-only to the environment) and never calls
+the Security framework, so the sandbox no longer needs com.apple.SecurityServer (securityd): a guest could otherwise
+open a keychain file of its own and make macOS show a keychain password dialog. Empty or relative: no roots. Without
+the variable (Wine's test runners, any non-vmmate use): Wine's behaviour. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/crypt32/unixlib.c
++++ b/dlls/crypt32/unixlib.c
+@@ -641,7 +641,7 @@
+  "/etc/security/cacerts",  /* Android */
+ };
+ 
+-static void load_root_certs(void)
++static void load_host_root_certs(void)
+ {
+     unsigned int i;
+ 
+@@ -680,6 +680,34 @@
+ 
+     for (i = 0; i < ARRAY_SIZE(CRYPT_knownLocations) && list_empty(&root_cert_list); i++)
+         import_certs_from_path( CRYPT_knownLocations[i], TRUE );
++}
++
++/* vmmate: the controller exports the Mac's system trust roots (Apple's public list, the same on
++ * every Mac of an OS build) into a read-only PEM file of the environment and names it in
++ * VMMATE_ROOTS_FILE, which it sets last for every process (patch 0150: a Windows program cannot
++ * promote it into a child). With it set, the roots come from that file only and the Security
++ * framework is never called: the sandbox no longer allows securityd (com.apple.SecurityServer),
++ * whose keychain API would let a guest make macOS show a keychain password dialog. An empty or
++ * relative value means no roots. Without the variable, Wine's behaviour. (The file is opened here,
++ * not through import_certs_from_path, which closes the descriptor a second time after
++ * import_certs_from_file's fclose.) */
++static void load_root_certs(void)
++{
++    const char *roots_file = getenv( "VMMATE_ROOTS_FILE" );
++    struct stat st;
++    int fd;
++
++    if (!roots_file)
++    {
++        load_host_root_certs();
++        return;
++    }
++    if (roots_file[0] == '/' && (fd = open( roots_file, O_RDONLY | O_CLOEXEC )) != -1)
++    {
++        if (!fstat( fd, &st ) && S_ISREG( st.st_mode )) import_certs_from_file( fd ); /* closes fd */
++        else close( fd );
++    }
++    if (list_empty( &root_cert_list )) WARN( "no root certificates in %s\n", debugstr_a(roots_file) );
+ }
+ 
+ static NTSTATUS enum_root_certs( void *args )

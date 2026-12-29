@@ -1,0 +1,48 @@
+From: vmmate lane A (arm64 Wine phase 3)
+Subject: x86-64 emulator: vmmate_x64.dll by default, Wine's xtajit64.dll as fallback
+
+wine.inf names VMMate's emulator DLL (lane B) under HKLM\Software\Microsoft\Wow64\amd64.
+When the named DLL does not load, ntdll falls back to xtajit64.dll (Wine's stub, which reports
+and terminates), so an engine without lane B's DLL still fails with a clear message and an A/B
+run is one registry edit or one file (arm64-wine.md section 6.1).
+
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -4918,12 +4918,24 @@
+         NtClose( key );
+     }
+ 
+-    if ((status = load_dll( NULL, module, 0, &wm, FALSE )) ||
+-        (status = arm64ec_process_init( wm->ldr.DllBase )))
++    /* VMMate (arm64-wine.md section 8): the base names VMMate's emulator (vmmate_x64.dll).
++     * Like every builtin it needs its file in system32, which wineboot puts there when the
++     * engine has the DLL at base creation (or at the next "wineboot -u"). When it does not
++     * load, fall back to the default xtajit64.dll (Wine's stub, which reports and terminates),
++     * so an A/B run is one registry edit or one file. */
++    status = load_dll( NULL, module, 0, &wm, FALSE );
++    if (status && wcsicmp( module + wcslen( L"C:\\windows\\system32\\" ), L"xtajit64.dll" ))
+     {
++        WARN( "%s: status %lx, falling back to xtajit64.dll\n", debugstr_w(module), status );
++        wcscpy( module, L"C:\\windows\\system32\\xtajit64.dll" );
++        status = load_dll( NULL, module, 0, &wm, FALSE );
++    }
++    if (status || (status = arm64ec_process_init( wm->ldr.DllBase )))
++    {
+         ERR( "could not load %s, status %lx\n", debugstr_w(module), status );
+         NtTerminateProcess( GetCurrentProcess(), status );
+     }
++    TRACE( "x86-64 emulator: %s\n", debugstr_w(module) );
+ }
+ 
+ #endif
+--- a/loader/wine.inf.in
++++ b/loader/wine.inf.in
+@@ -393,7 +393,7 @@
+ HKLM,%CurrentVersion%,"CommonFilesDir (x86)",,"%16428%"
+ HKLM,%CurrentVersion%,"ProgramFilesDir (Arm)",,"C:\Program Files (Arm)"
+ HKLM,%CurrentVersion%,"CommonFilesDir (Arm)",,"C:\Program Files (Arm)\Common Files"
+-HKLM,Software\Microsoft\Wow64\amd64,,2,"xtajit64.dll"
++HKLM,Software\Microsoft\Wow64\amd64,,2,"vmmate_x64.dll"
+ HKLM,Software\Microsoft\Wow64\arm,,2,"wowarmhw.dll"
+ HKLM,Software\Microsoft\Wow64\x86,,2,"xtajit.dll"
+ 

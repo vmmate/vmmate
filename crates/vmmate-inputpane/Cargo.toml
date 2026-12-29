@@ -1,0 +1,36 @@
+[package]
+name = "vmmate-inputpane"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's FrameworkInputPane class: CoCreateInstance(CLSID_FrameworkInputPane) answered as a Windows desktop without a touch keyboard answers it (Advise/Unadvise keep the handlers, Location is an empty rectangle), so apps that ask for it on every window (ImageGlass 10) stop failing; opt-in VMMATE_INPUTPANE=1 (docs/designs/winrt-classes.md)"
+publish = false
+
+# Sources: Microsoft's documentation of IFrameworkInputPane and
+# IFrameworkInputPaneHandler (shobjidl_core.h interface layouts and IIDs). Wine has no
+# such class.
+
+[lib]
+name = "vmmate_inputpane"
+# rlib for the host tests; the DLL is built per face by scripts/build-module.py vmmate_inputpane (cargo rustc
+# --crate-type cdylib): an ARM64X vmmate_inputpane.dll in system32 (aarch64 and ARM64EC faces) and an i386 one
+# in syswow64, installed and registered by the controller (crates/vmmate/src/winclasses.rs)
+crate-type = ["rlib"]
+
+[dependencies]
+vmmate-modrt = { path = "../vmmate-modrt" }
+
+[package.metadata.vmmate-module]
+module = "vmmate_inputpane"
+# Wine has no such module: the export table is the crate's own (build-module.py --no-fallback)
+fallback = false
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "Windows SDK shobjidl_core.h (IFrameworkInputPane and IFrameworkInputPaneHandler layouts and IIDs, CLSID_FrameworkInputPane) and Microsoft Learn (IFrameworkInputPane, FrameworkInputPane)"
+evidence = "Wine has no FrameworkInputPane class; vtable order, IIDs and the CLSID from shobjidl_core.h, behaviour from Microsoft Learn (the record per interface: docs/designs/winrt-classes.md). Only dependency vmmate-modrt (own-shared, LGPL-2.1-or-later)."

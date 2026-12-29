@@ -1,0 +1,8 @@
+{
+  "claude_code": "claude mcp add --scope user vmmate -- /Applications/vmmate.app/Contents/MacOS/vmmate mcp",
+  "cursor": "cursor://anysphere.cursor-deeplink/mcp/install?name=vmmate&config=eyJjb21tYW5kIjoiL0FwcGxpY2F0aW9ucy92bW1hdGUuYXBwL0NvbnRlbnRzL01hY09TL3ZtbWF0ZSIsImFyZ3MiOlsibWNwIl19",
+  "vscode": "vscode:mcp/install?%7B%22name%22%3A%22vmmate%22%2C%22type%22%3A%22stdio%22%2C%22command%22%3A%22%2FApplications%2Fvmmate.app%2FContents%2FMacOS%2Fvmmate%22%2C%22args%22%3A%5B%22mcp%22%5D%7D",
+  "vscode_cli": "code --add-mcp '{\"name\":\"vmmate\",\"type\":\"stdio\",\"command\":\"/Applications/vmmate.app/Contents/MacOS/vmmate\",\"args\":[\"mcp\"]}'",
+  "vscode_registry": "vscode:mcp/by-name/io.github.vmmate/vmmate",
+  "claude_desktop_mcpb": "vmmate-mcp-0.1.0.mcpb"
+}

@@ -1,0 +1,293 @@
+vmmate patch 0227 (LGPL-2.1-or-later, like the files it changes): Windows.Foundation.Metadata.ApiInformation's type
+and member probes answer instead of failing. Wine's IsTypePresent, IsMethodPresent(WithArity), IsEventPresent,
+Is(ReadOnly|Writeable)PropertyPresent and IsEnumNamedValuePresent returned E_NOTIMPL; a C++/WinRT caller turns a
+failed HRESULT into a thrown winrt::hresult_error, so a probe in a static initializer aborts the whole module:
+Signal's @indutny/simple-windows-notifications.node (IsPropertyPresent(ToastNotification, ExpiresOnReboot) at load)
+failed its dlopen with 0xE06D7363 and Signal stopped on "A JavaScript error occurred in the main process".
+A type is present when the engine provides a runtime class of that name (its ActivatableClassId key exists, the
+registry RoGetActivationFactory reads). Windows answers member probes from metadata the engine does not have, and
+the engine implements only part of most classes, so a member is present only when an allowlist names it (empty for
+now) and its type is present; every other member answers FALSE (the caller takes its fallback). Contracts compare
+major.minor (UniversalApiContract 10.0). A NULL out pointer is E_POINTER. Interim: belongs to the WinRT component
+(wintypes) when it moves to Rust.
+
+--- a/dlls/wintypes/Makefile.in
++++ b/dlls/wintypes/Makefile.in
+@@ -1,6 +1,6 @@
+ MODULE    = wintypes.dll
+ IMPORTLIB = wintypes
+-IMPORTS   = combase
++IMPORTS   = combase advapi32
+ 
+ SOURCES = \
+ 	buffer.c \
+--- a/dlls/wintypes/main.c
++++ b/dlls/wintypes/main.c
+@@ -18,6 +18,7 @@
+ 
+ #include "initguid.h"
+ #include "private.h"
++#include "winreg.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(wintypes);
+ 
+@@ -25,23 +26,79 @@
+ {
+     const WCHAR *name;
+     unsigned int max_major;
++    unsigned int max_minor; /* VMMate: minor version of max_major (contracts carry major.minor) */
+ }
+ present_contracts[] =
+ {
+-    { L"Windows.Foundation.UniversalApiContract", 10, },
++    { L"Windows.Foundation.UniversalApiContract", 10, 0, },
+ };
+ 
+-static BOOLEAN is_api_contract_present( const HSTRING hname, unsigned int version )
++/* VMMate (compat-triage3): a contract version is present when it is at most max_major.max_minor;
++ * an earlier major version is present with any minor. ByMajor passes minor 0. */
++static BOOLEAN is_api_contract_present( const HSTRING hname, unsigned int major, unsigned int minor )
+ {
+     const WCHAR *name = WindowsGetStringRawBuffer( hname, NULL );
+     unsigned int i;
+ 
+     for (i = 0; i < ARRAY_SIZE(present_contracts); ++i)
+-        if (!wcsicmp( name, present_contracts[i].name )) return version <= present_contracts[i].max_major;
++        if (!wcsicmp( name, present_contracts[i].name ))
++            return major < present_contracts[i].max_major
++                    || (major == present_contracts[i].max_major && minor <= present_contracts[i].max_minor);
+ 
+     return FALSE;
+ }
+ 
++/* VMMate (compat-triage2): whether a runtime class this engine provides is named `hname` (its
++ * ActivatableClassId key exists). ApiInformation's type and member probes answer from it instead of
++ * failing with E_NOTIMPL: a C++/WinRT caller turns a failed HRESULT into a thrown hresult_error, and
++ * a probe in a static initializer then aborts the whole module (Signal's notification addon on
++ * IsPropertyPresent). */
++static BOOLEAN is_runtime_class_present( const HSTRING hname )
++{
++    static const WCHAR prefix[] = L"Software\\Microsoft\\WindowsRuntime\\ActivatableClassId\\";
++    WCHAR path[ARRAY_SIZE(prefix) + 256];
++    UINT32 len;
++    const WCHAR *name = WindowsGetStringRawBuffer( hname, &len );
++    HKEY key;
++
++    if (!len || len >= 256 || wcschr( name, '\\' )) return FALSE;
++    memcpy( path, prefix, sizeof(prefix) - sizeof(WCHAR) );
++    memcpy( path + ARRAY_SIZE(prefix) - 1, name, len * sizeof(WCHAR) );
++    path[ARRAY_SIZE(prefix) - 1 + len] = 0;
++    if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &key )) return FALSE;
++    RegCloseKey( key );
++    return TRUE;
++}
++
++/* VMMate (compat-triage3): Windows answers a member probe from the type's metadata. This engine has
++ * no WinRT metadata and implements only part of most classes, so a member (method, property, event,
++ * enum value) is present only when it is listed here and its type is a runtime class the engine
++ * provides; anything else answers FALSE (S_OK), so a caller takes its fallback path instead of
++ * calling a member that would fail. Add an entry only for a member the engine implements. */
++static const struct
++{
++    const WCHAR *type;
++    const WCHAR *member;
++}
++implemented_members[] =
++{
++    { NULL, NULL },
++};
++
++static BOOLEAN is_member_present( const HSTRING htype, const HSTRING hmember )
++{
++    const WCHAR *type = WindowsGetStringRawBuffer( htype, NULL );
++    const WCHAR *member = WindowsGetStringRawBuffer( hmember, NULL );
++    unsigned int i;
++
++    if (!member || !*member) return FALSE;
++    for (i = 0; implemented_members[i].type; ++i)
++        if (!wcscmp( type, implemented_members[i].type ) && !wcscmp( member, implemented_members[i].member ))
++            return is_runtime_class_present( htype );
++
++    return FALSE;
++}
++
+ struct api_information_statics
+ {
+     IActivationFactory IActivationFactory_iface;
+@@ -145,99 +202,131 @@
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsTypePresent(
+         IApiInformationStatics *iface, HSTRING type_name, BOOLEAN *value)
+ {
+-    FIXME("iface %p, type_name %s, value %p stub!\n", iface, debugstr_hstring(type_name), value);
++    TRACE("iface %p, type_name %s, value %p\n", iface, debugstr_hstring(type_name), value);
+ 
+     if (!type_name)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    if (!value)
++        return E_POINTER;
++
++    *value = is_runtime_class_present( type_name );
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsMethodPresent(
+         IApiInformationStatics *iface, HSTRING type_name, HSTRING method_name, BOOLEAN *value)
+ {
+-    FIXME("iface %p, type_name %s, method_name %s, value %p stub!\n", iface,
++    TRACE("iface %p, type_name %s, method_name %s, value %p\n", iface,
+             debugstr_hstring(type_name), debugstr_hstring(method_name), value);
+ 
+     if (!type_name)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    if (!value)
++        return E_POINTER;
++
++    *value = is_member_present( type_name, method_name );
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsMethodPresentWithArity(
+         IApiInformationStatics *iface, HSTRING type_name, HSTRING method_name,
+         UINT32 input_parameter_count, BOOLEAN *value)
+ {
+-    FIXME("iface %p, type_name %s, method_name %s, input_parameter_count %u, value %p stub!\n",
++    TRACE("iface %p, type_name %s, method_name %s, input_parameter_count %u, value %p\n",
+             iface, debugstr_hstring(type_name), debugstr_hstring(method_name),
+             input_parameter_count, value);
+ 
+     if (!type_name)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    if (!value)
++        return E_POINTER;
++
++    *value = is_member_present( type_name, method_name );
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsEventPresent(
+         IApiInformationStatics *iface, HSTRING type_name, HSTRING event_name, BOOLEAN *value)
+ {
+-    FIXME("iface %p, type_name %s, event_name %s, value %p stub!\n", iface,
++    TRACE("iface %p, type_name %s, event_name %s, value %p\n", iface,
+             debugstr_hstring(type_name), debugstr_hstring(event_name), value);
+ 
+     if (!type_name)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    if (!value)
++        return E_POINTER;
++
++    *value = is_member_present( type_name, event_name );
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsPropertyPresent(
+         IApiInformationStatics *iface, HSTRING type_name, HSTRING property_name, BOOLEAN *value)
+ {
+-    FIXME("iface %p, type_name %s, property_name %s, value %p stub!\n", iface,
++    TRACE("iface %p, type_name %s, property_name %s, value %p\n", iface,
+             debugstr_hstring(type_name), debugstr_hstring(property_name), value);
+ 
+     if (!type_name)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    if (!value)
++        return E_POINTER;
++
++    *value = is_member_present( type_name, property_name );
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsReadOnlyPropertyPresent(
+         IApiInformationStatics *iface, HSTRING type_name, HSTRING property_name,
+         BOOLEAN *value)
+ {
+-    FIXME("iface %p, type_name %s, property_name %s, value %p stub!\n", iface,
++    TRACE("iface %p, type_name %s, property_name %s, value %p\n", iface,
+             debugstr_hstring(type_name), debugstr_hstring(property_name), value);
+ 
+     if (!type_name)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    if (!value)
++        return E_POINTER;
++
++    *value = is_member_present( type_name, property_name );
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsWriteablePropertyPresent(
+         IApiInformationStatics *iface, HSTRING type_name, HSTRING property_name, BOOLEAN *value)
+ {
+-    FIXME("iface %p, type_name %s, property_name %s, value %p stub!\n", iface,
++    TRACE("iface %p, type_name %s, property_name %s, value %p\n", iface,
+             debugstr_hstring(type_name), debugstr_hstring(property_name), value);
+ 
+     if (!type_name)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    if (!value)
++        return E_POINTER;
++
++    *value = is_member_present( type_name, property_name );
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsEnumNamedValuePresent(
+         IApiInformationStatics *iface, HSTRING enum_type_name, HSTRING value_name, BOOLEAN *value)
+ {
+-    FIXME("iface %p, enum_type_name %s, value_name %s, value %p stub!\n", iface,
++    TRACE("iface %p, enum_type_name %s, value_name %s, value %p\n", iface,
+             debugstr_hstring(enum_type_name), debugstr_hstring(value_name), value);
+ 
+     if (!enum_type_name)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    if (!value)
++        return E_POINTER;
++
++    *value = is_member_present( enum_type_name, value_name );
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsApiContractPresentByMajor(
+@@ -249,7 +338,7 @@
+     if (!contract_name)
+         return E_INVALIDARG;
+ 
+-    *value = is_api_contract_present( contract_name, major_version );
++    *value = is_api_contract_present( contract_name, major_version, 0 );
+     return S_OK;
+ }
+ 
+@@ -257,13 +346,17 @@
+         IApiInformationStatics *iface, HSTRING contract_name, UINT16 major_version,
+         UINT16 minor_version, BOOLEAN *value)
+ {
+-    FIXME("iface %p, contract_name %s, major_version %u, minor_version %u, value %p stub!\n", iface,
++    FIXME("iface %p, contract_name %s, major_version %u, minor_version %u, value %p semi-stub.\n", iface,
+             debugstr_hstring(contract_name), major_version, minor_version, value);
+ 
+     if (!contract_name)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    if (!value)
++        return E_POINTER;
++
++    *value = is_api_contract_present( contract_name, major_version, minor_version );
++    return S_OK;
+ }
+ 
+ static const struct IApiInformationStaticsVtbl api_information_statics_vtbl =

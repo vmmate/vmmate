@@ -1,0 +1,80 @@
+From: vmmate (own runtime, zero wineserver round trips)
+Subject: server + ntdll: WinEvent chains from the user mirror (opt-in); the request log counts userfast's own sends (K9d)
+
+K9d (docs/designs/k9-server-trips.md §7):
+- VMMATE_NT_ON=winevent (wineserver environment): the server announces VMM_USER_FEAT_WINEVENT and clients serve
+  start_hook_chain/get_hook_info for WH_WINEVENT when the walk meets only in-context hooks (crates/vmmate-server
+  user_reader.rs); a matching out-of-context hook leaves the whole walk to the server, which posts it.
+- The request log (patch 0050's .vmmate-reqlog) records userfast's own server sends (start_hook_chain and a
+  local chain's finish_hook_chain), and for a missed hook request one "H miss" line with the thread's hook record
+  (vmm_userfast_hook_describe), so a census counts every round trip and says why a chain was not served.
+The stale-record fix of this lane (vmm_userm_has_hooks checks the record's hook generation) is Rust only
+(user_ffi.rs/user_writer.rs). Applies on top of patches-arm64ec/0037 (lane patch 0005).
+Bridge; Rust destination: vmmate-server.
+
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -1529,6 +1529,9 @@
+     free( after.data );
+     free( data );
+ }
++
++static int reqlog_fd = -1;  /* the request log, below (VMMate K9d: defined up here, patch 0050 used it below only) */
++static void reqlog_write( unsigned int code, const struct __server_request_info *req, unsigned int ret );
+ 
+ static int userfast_finish( struct __server_request_info *req, unsigned int *ret )
+ {
+@@ -1545,6 +1548,7 @@
+     {
+         req->u.req.finish_hook_chain_request.id = id | VMM_HOOK_LOCAL_FINISH;
+         *ret = vmm_send( req );
++        if (reqlog_fd != -1) reqlog_write( REQ_finish_hook_chain, req, *ret );  /* VMMate K9d */
+         return 1;
+     }
+     memset( &req->u.reply, 0, sizeof(req->u.reply) );
+@@ -1695,6 +1699,17 @@
+     if (!vmm_userfast_call( &c ))
+     {
+         TRACE_(userfast)( "miss op %u handle %08x id %d\n", c.op, c.handle, c.id );
++        if (reqlog_fd != -1 && (code == REQ_start_hook_chain || code == REQ_get_hook_info))  /* VMMate K9d: why */
++        {
++            char line[1024];
++            /* get_hook_info: the hook's index is not known here: its entries are found by handle (-1) */
++            int hi = code == REQ_start_hook_chain ? index : -1, n;
++            n = snprintf( line, sizeof(line), "%04x H miss %u id %d ev %x h %x: ", (unsigned int)c.tid, c.op, c.id,
++                          c.event, c.handle );
++            n += vmm_userfast_hook_describe( c.tid, hi, c.handle, (uint8_t *)line + n, sizeof(line) - n - 1 );
++            line[n++] = '\n';
++            write( reqlog_fd, line, n );
++        }
+         free( before.data );
+         if (code == REQ_start_hook_chain) goto server_start;
+         return 0;
+@@ -1713,6 +1728,7 @@
+ 
+ server_start:
+     *ret = vmm_send( req );
++    if (reqlog_fd != -1) reqlog_write( code, req, *ret );  /* VMMate K9d: userfast's own sends count too */
+     if (!*ret && (req->u.reply.start_hook_chain_reply.proc || req->u.reply.start_hook_chain_reply.tid))
+         vmm_chain_push( index, 0 );
+     return 1;
+@@ -1751,7 +1767,6 @@
+  * server announces it (the user mirror's FEAT_BATCH) and not with VMMATE_BATCH=0 or
+  * VMMATE_USERFAST_VERIFY=1. Bridge; Rust destination: vmmate-server's ring transport. */
+ #define VMM_BATCH_MAX 8192
+-static int reqlog_fd = -1;  /* the request log, below */
+ 
+ struct vmm_batch
+ {
+--- a/server/window.c
++++ b/server/window.c
+@@ -897,6 +897,9 @@
+         vmm_userm_set_features( VMM_USER_FEAT_BATCH );  /* patch 0050: server/request.c vmm_batch */
+         /* VMMate K9b (docs/designs/k9-server-trips.md §6): clients answer find_atom from the atoms record */
+         if (vmm_nt_on( "atoms" )) vmm_userm_add_features( VMM_USER_FEAT_ATOMS );
++        /* VMMate K9d (k9-server-trips.md §7): clients serve WH_WINEVENT chains whose walk meets only
++         * in-context hooks (an out-of-context one is left to start_hook_chain/get_hook_info here) */
++        if (vmm_nt_on( "winevent" )) vmm_userm_add_features( VMM_USER_FEAT_WINEVENT );
+     }
+ }
+ 

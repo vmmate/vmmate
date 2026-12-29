@@ -1,0 +1,18 @@
+vmmate patch 0228 (LGPL-2.1-or-later, like the files it changes): wow64 passes NtQueryInformationProcess(ProcessHandleTable)
+through instead of failing with STATUS_INVALID_INFO_CLASS ("wow64_NtQueryInformationProcess unsupported class 58").
+Chromium's sandbox (HandleCloserAgent, GetCurrentProcessHandles) reads the process handle table in every sandboxed
+child right after LowerToken and terminates the child when the query fails, so every 32-bit Chromium/Electron
+renderer under WoW64 exited at start (GeoGebra Classic: "Renderer process crashed", no window). The answer is an
+array of ULONG handle values, the same layout for a 32-bit caller; the 64-bit side answers it (a stub: an empty
+table, which Chromium accepts, as it does for x64 Chromium today).
+
+--- a/dlls/wow64/process.c
++++ b/dlls/wow64/process.c
+@@ -614,6 +614,7 @@
+     case ProcessExecuteFlags:  /* ULONG */
+     case ProcessCookie:  /* ULONG */
+     case ProcessCycleTime:  /* PROCESS_CYCLE_TIME_INFORMATION */
++    case ProcessHandleTable:  /* ULONG[] (VMMate: handles are 32-bit values in both layouts) */
+         /* FIXME: check buffer alignment */
+         return NtQueryInformationProcess( handle, class, ptr, len, retlen );
+ 

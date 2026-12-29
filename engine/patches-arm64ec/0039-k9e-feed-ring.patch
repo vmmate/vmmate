@@ -1,0 +1,610 @@
+vmmate lane patch (K9e, docs/designs/k9-server-trips.md 8c; engine patch patches-arm64ec/0039 since integ-1103d): a local
+completion port's feed gets a packet ring in shared memory, so a completion reaches the remover without a
+wineserver request.
+
+Before, every wake of a remover on a local port with a file bound to it was one vmm_remove_completions request
+(K3 port feed, patch 0186) plus a msync pump registration of the feed's record; Firefox's IO threads took their
+packets one at a time: 15.0-15.4k of its ~57k requests per 20 s.
+
+Server (completion.c): new request vmm_port_ring (appended after the last request; SERVER_PROTOCOL_VERSION stays):
+the server makes, sizes and maps a 16 KiB POSIX shm object (macOS sizes it once: the process cannot shrink it
+under the server) and sends the descriptor before its reply. add_completion on a feed with a ring writes the
+packet into the ring while the feed's list is empty and the ring has room (else the list, as before), publishes
+the list depth, and wakes the remover whose tid the process published in the ring (msync_wake_thread, only a
+thread of the ring's process). vmm_remove_completions returns the ring's packets before the list's; put-front
+and Wine's own remove_completion move the ring's packets to the front of the list first; detach (promotion)
+does that and turns the ring off. The server keeps its own tail and dead flag and reads only head and waiter
+from the shared object, bounds-checked (a nonsense head kills the ring). Logic in Rust: vmmate-nt
+src/sync/cring.rs (vmm_cring_*), linked through vmmate-ntmem.
+ntdll (sync.c): the port host table's ring (request, descriptor received under fd_cache_mutex, mapped) and
+ring_detach entries; vmmate-nt iocp.rs drains the ring into the local port and sleeps for it on msync's word.
+Switches: VMMATE_NT_ON=cring in the wineserver's environment (off: vmm_port_ring fails, everything as
+before); VMMATE_NT_OFF=cring on the client side.
+LGPL-2.1-or-later, like the files it changes. Bridge; Rust destination: vmmate-server's completion ports.
+Applies on top of patches-arm64ec/0038.
+
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -3561,6 +3561,17 @@
+ 
+     if (kind == 7) ret = NtCreateIoCompletion( &handle, access, NULL, 0 );
+     else if (kind == 8) ret = NtCreateKeyedEvent( &handle, access, NULL, 0 );
++    else if (kind == 0x107)
++    {
++        /* VMMate k9f: a K3 feed, marked as this process's (only such a port gets a ring, K9e) */
++        SERVER_START_REQ( vmm_port_ring )
++        {
++            req->handle = 0;
++            req->detach = 2;
++            if (!(ret = wine_server_call( req ))) handle = wine_server_ptr_handle( reply->feed );
++        }
++        SERVER_END_REQ;
++    }
+     *out = (ULONG_PTR)handle;
+     return ret;
+ }
+@@ -3624,6 +3635,59 @@
+         req->attributes  = 0;
+         req->options     = 0;
+         if (!(ret = wine_server_call( req ))) *out = reply->handle;
++    }
++    SERVER_END_REQ;
++    return ret;
++}
++
++/* VMMate K9e (k9-server-trips.md 8c): feed h's packet ring: the server makes the shm object and sends
++ * its descriptor before the reply (received under fd_cache_mutex, as every descriptor from the server);
++ * mapped here for the process's life (vmmate-nt unmaps it with the port) */
++static uint32_t vmm_port_ring( uint64_t h, uint64_t *out )
++{
++    obj_handle_t fd_handle;
++    sigset_t sigset;
++    unsigned int ret;
++    int fd = -1;
++    void *p;
++
++    *out = 0;
++    server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
++    SERVER_START_REQ( vmm_port_ring )
++    {
++        req->handle = wine_server_obj_handle( (HANDLE)(ULONG_PTR)h );
++        req->detach = 0;
++        if (!(ret = wine_server_call( req )))
++        {
++            fd = wine_server_receive_fd( &fd_handle );
++            /* (not req->handle: the reply overwrote the request) */
++            if (fd != -1 && fd_handle != wine_server_obj_handle( (HANDLE)(ULONG_PTR)h ))
++            {
++                close( fd );
++                fd = -1;
++            }
++        }
++    }
++    SERVER_END_REQ;
++    server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
++    if (ret) return ret;
++    p = fd == -1 ? MAP_FAILED : mmap( NULL, VMM_CRING_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 );
++    if (fd != -1) close( fd );
++    if (p == MAP_FAILED) return STATUS_NO_MEMORY;  /* vmmate-nt turns the server's ring off (ring_detach) */
++    *out = (ULONG_PTR)p;
++    return STATUS_SUCCESS;
++}
++
++/* VMMate K9e: feed h's ring goes off; its packets go in front of the feed's list (promotion) */
++static uint32_t vmm_port_ring_detach( uint64_t h )
++{
++    unsigned int ret;
++
++    SERVER_START_REQ( vmm_port_ring )
++    {
++        req->handle = wine_server_obj_handle( (HANDLE)(ULONG_PTR)h );
++        req->detach = 1;
++        ret = wine_server_call( req );
+     }
+     SERVER_END_REQ;
+     return ret;
+@@ -3634,7 +3698,7 @@
+     static const struct vmm_sync_port_host host =
+     {
+         sizeof(struct vmm_sync_port_host), vmm_port_create, vmm_port_post, vmm_port_default_keyed,
+-        vmm_port_fetch, vmm_port_put_front, vmm_port_dup,
++        vmm_port_fetch, vmm_port_put_front, vmm_port_dup, vmm_port_ring, vmm_port_ring_detach,
+     };
+     vmm_sync_port_init( &host );
+ }
+--- a/include/wine/server_protocol.h
++++ b/include/wine/server_protocol.h
+@@ -6216,6 +6216,29 @@
+ {
+     struct reply_header __header;
+     int            unix_pid;
++    char __pad_12[4];
++};
++
++/* VMMate K9e (docs/designs/k9-server-trips.md 8c): a packet ring for a local port's feed (the server
++ * port of vmm_remove_completions). detach 0: the server makes, sizes and maps a 16 KiB shm object and
++ * sends its descriptor (for the handle) before this reply; while the feed's list is empty its packets
++ * go to the ring, and vmm_remove_completions returns the ring's before the list's. detach 1: the
++ * ring's packets go to the front of the list and the ring goes off for good (promotion). detach 2
++ * (k9f): a new unnamed port marked as a feed of this process (handle unused; reply handle, all
++ * access): only such a port gets a ring, and only for the process that made it. Without
++ * VMMATE_NT_ON=cring in the server's environment detach 0: STATUS_NOT_SUPPORTED. Appended after
++ * the last request: the others keep their numbers and SERVER_PROTOCOL_VERSION stays. */
++struct vmm_port_ring_request
++{
++    struct request_header __header;
++    obj_handle_t   handle;
++    int            detach;
++    char __pad_20[4];
++};
++struct vmm_port_ring_reply
++{
++    struct reply_header __header;
++    obj_handle_t   feed;
+     char __pad_12[4];
+ };
+ 
+@@ -6531,6 +6554,7 @@
+     REQ_vmm_batch,
+     REQ_vmm_remove_completions,
+     REQ_vmm_task_port,
++    REQ_vmm_port_ring,
+     REQ_NB_REQUESTS
+ };
+ 
+@@ -6847,6 +6871,7 @@
+     struct vmm_batch_request vmm_batch_request;
+     struct vmm_remove_completions_request vmm_remove_completions_request;
+     struct vmm_task_port_request vmm_task_port_request;
++    struct vmm_port_ring_request vmm_port_ring_request;
+ };
+ union generic_reply
+ {
+@@ -7161,6 +7186,7 @@
+     struct vmm_batch_reply vmm_batch_reply;
+     struct vmm_remove_completions_reply vmm_remove_completions_reply;
+     struct vmm_task_port_reply vmm_task_port_reply;
++    struct vmm_port_ring_reply vmm_port_ring_reply;
+ };
+ 
+ #define SERVER_PROTOCOL_VERSION 1811
+--- a/server/completion.c
++++ b/server/completion.c
+@@ -25,6 +25,12 @@
+ 
+ #include <stdarg.h>
+ #include <stdio.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/mman.h>
+ 
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+@@ -35,6 +41,10 @@
+ #include "file.h"
+ #include "handle.h"
+ #include "request.h"
++#include "thread.h"
++#include "process.h"
++#include "msync.h"
++#include "vmmate_nt.h"
+ 
+ 
+ static const WCHAR completion_name[] = {'I','o','C','o','m','p','l','e','t','i','o','n'};
+@@ -77,6 +87,13 @@
+     struct list         queue;
+     struct list         wait_queue;
+     unsigned int        depth;
++    /* VMMate K9e (k9-server-trips.md 8c): a local port feed's packet ring (vmm_port_ring) and the id
++     * of the process it was made for (only its threads are woken through it) */
++    struct vmm_cring_srv vmm_ring;
++    process_id_t        vmm_ring_pid;
++    /* VMMate k9f: the id of the process that made this port as a K3 feed (vmm_port_ring detach 2),
++     * 0 for every other port: only a feed gets a ring, only for that process */
++    process_id_t        vmm_feed_pid;
+ };
+ 
+ static void completion_wait_dump( struct object*, int );
+@@ -195,6 +212,7 @@
+     }
+ 
+     if (completion->sync) release_object( completion->sync );
++    if (completion->vmm_ring.ring) munmap( completion->vmm_ring.ring, VMM_CRING_SIZE );  /* VMMate K9e */
+ }
+ 
+ static void completion_dump( struct object *obj, int verbose )
+@@ -205,10 +223,20 @@
+     fprintf( stderr, "Completion depth=%u\n", completion->depth );
+ }
+ 
++static int vmm_ring_to_list( struct completion *completion, int detach );
++
+ static struct object *completion_get_sync( struct object *obj )
+ {
+     struct completion *completion = (struct completion *)obj;
+     assert( obj->ops == &completion_ops );
++    /* VMMate k9f: ring packets do not signal the sync (the ring's process sleeps for the ring, not on
++     * it): a wait on the feed from any other process turns the ring off first, so its packets are on
++     * the list and the sync is signaled for them. (The ring's own process never waits on the feed's
++     * sync while its ring is live and empty-listed: vmmate-nt waits on it only with spill, i.e. list
++     * packets, which signal it; a ring it cannot read it turns off or drops the feed, k9f.) */
++    if (current && completion->vmm_ring.ring && !completion->vmm_ring.dead
++        && current->process->id != completion->vmm_ring_pid)
++        vmm_ring_to_list( completion, 1 );
+     return grab_object( completion->sync );
+ }
+ 
+@@ -278,6 +306,9 @@
+             list_init( &completion->queue );
+             list_init( &completion->wait_queue );
+             completion->depth = 0;
++            vmm_cring_init( &completion->vmm_ring, NULL );  /* VMMate K9e: no ring */
++            completion->vmm_ring_pid = 0;
++            completion->vmm_feed_pid = 0;
+ 
+             if (!(completion->sync = create_internal_sync( 1, 0 )))
+             {
+@@ -293,16 +324,91 @@
+ struct completion *get_completion_obj( struct process *process, obj_handle_t handle, unsigned int access )
+ {
+     return (struct completion *) get_handle_obj( process, handle, access, &completion_ops );
++}
++
++/* VMMate K9e: the feed's list depth for the ring's process, and a wake of the remover sleeping for
++ * the ring (its tid is guest-written: woken only when it is a thread of the ring's process) */
++static void vmm_ring_publish( struct completion *completion, int wake )
++{
++    struct thread *thread;
++    thread_id_t tid;
++
++    if (!completion->vmm_ring.ring) return;
++    tid = vmm_cring_publish( &completion->vmm_ring, completion->depth );
++    if (!wake || !tid || !(thread = get_thread_from_id( tid ))) return;
++    if (thread->process->id == completion->vmm_ring_pid) msync_wake_thread( tid );
++    release_object( thread );
++}
++
++/* VMMate K9e: the ring's packets go to the front of the list, in order, all or none (put-front and
++ * Wine's own removals must see them first); detach: then the ring goes off for good. 0: out of memory
++ * (the ring keeps them). */
++static int vmm_ring_to_list( struct completion *completion, int detach )
++{
++    struct vmm_cring_pkt pkts[VMM_CRING_CAP];
++    struct comp_msg *msgs[VMM_CRING_CAP];
++    struct completion_wait *wait;
++    struct list front;
++    unsigned int n, got, i;
++
++    if (!completion->vmm_ring.ring || completion->vmm_ring.dead) return 1;
++    n = vmm_cring_len( &completion->vmm_ring );
++    if (n > VMM_CRING_CAP) n = VMM_CRING_CAP;
++    for (i = 0; i < n; i++)
++    {
++        if (!(msgs[i] = mem_alloc( sizeof(*msgs[i]) )))
++        {
++            while (i) free( msgs[--i] );
++            return 0;
++        }
++    }
++    got = n ? vmm_cring_take( &completion->vmm_ring, pkts, n ) : 0;
++    list_init( &front );
++    for (i = 0; i < got; i++)
++    {
++        msgs[i]->ckey = pkts[i].key;
++        msgs[i]->cvalue = pkts[i].value;
++        msgs[i]->information = pkts[i].info;
++        msgs[i]->status = pkts[i].status;
++        list_add_tail( &front, &msgs[i]->queue_entry );
++    }
++    for (; i < n; i++) free( msgs[i] );
++    if (detach) vmm_cring_detach( &completion->vmm_ring );
++    if (got)
++    {
++        list_move_head( &completion->queue, &front );
++        completion->depth += got;
++        LIST_FOR_EACH_ENTRY( wait, &completion->wait_queue, struct completion_wait, wait_queue_entry )
++        {
++            wake_up( &wait->obj, 1 );
++            if (list_empty( &completion->queue )) break;
++        }
++        if (!list_empty( &completion->queue )) signal_sync( completion->sync );
++    }
++    vmm_ring_publish( completion, detach );
++    return 1;
+ }
+ 
+ void add_completion( struct completion *completion, apc_param_t ckey, apc_param_t cvalue,
+                      unsigned int status, apc_param_t information )
+ {
+-    struct comp_msg *msg = mem_alloc( sizeof( *msg ) );
++    struct comp_msg *msg;
+     struct completion_wait *wait;
+ 
+-    if (!msg)
++    /* VMMate K9e: the feed's ring while its list is empty (ring packets are older than list ones); no
++     * msync signal: the remover sleeping for the ring is woken through it. Nobody else can be waiting
++     * for these packets (k9f): only the ring's process can have the ring (a K3 feed it made itself),
++     * the wait_queue is empty (Wine's own removals turn the ring off first), another process's wait
++     * on the feed turns it off in completion_get_sync, and vmmate-nt never keeps a ring it does not
++     * read (a failed detach drops the feed or fails the promotion) */
++    if (completion->vmm_ring.ring && list_empty( &completion->queue ) && list_empty( &completion->wait_queue )
++        && vmm_cring_push( &completion->vmm_ring, ckey, cvalue, information, status ))
++    {
++        vmm_ring_publish( completion, 1 );
+         return;
++    }
++    if (!(msg = mem_alloc( sizeof( *msg ) )))
++        return;
+ 
+     msg->ckey = ckey;
+     msg->cvalue = cvalue;
+@@ -311,6 +417,7 @@
+ 
+     list_add_tail( &completion->queue, &msg->queue_entry );
+     completion->depth++;
++    vmm_ring_publish( completion, 1 );  /* VMMate K9e: the spill */
+     LIST_FOR_EACH_ENTRY( wait, &completion->wait_queue, struct completion_wait, wait_queue_entry )
+     {
+         wake_up( &wait->obj, 1 );
+@@ -382,6 +489,12 @@
+ 
+     if (!completion) return;
+ 
++    /* VMMate K9e: Wine's own removal from a feed with a ring (not K3's): the ring goes off first */
++    if (completion->vmm_ring.ring && !completion->vmm_ring.dead && !vmm_ring_to_list( completion, 1 ))
++    {
++        release_object( completion );
++        return;
++    }
+     entry = list_head( &completion->queue );
+     if (req->alertable && !list_empty( &current->user_apc )
+         && !(entry && current->completion_wait && current->completion_wait->completion == completion))
+@@ -418,6 +531,7 @@
+         free( msg );
+         reply->wait_handle = 0;
+         if (list_empty( &completion->queue )) reset_sync( completion->sync );
++        vmm_ring_publish( completion, 0 );  /* VMMate K9e */
+     }
+ 
+     release_object( completion );
+@@ -450,7 +564,8 @@
+ 
+     if (!completion) return;
+ 
+-    reply->depth = completion->depth;
++    /* VMMate K9e: the ring's packets count (its process drains them itself; this is someone else) */
++    reply->depth = completion->depth + vmm_cring_len( &completion->vmm_ring );
+ 
+     release_object( completion );
+ }
+@@ -474,6 +589,12 @@
+         release_object( completion );
+         return;
+     }
++    /* VMMate K9e: put-front packets go in front of the ring's too */
++    if (nin && !vmm_ring_to_list( completion, 0 ))
++    {
++        release_object( completion );
++        return;
++    }
+     if (nin)
+     {
+         /* all or none: every message first, then the queue's front */
+@@ -510,9 +631,14 @@
+         if (!list_empty( &completion->queue )) signal_sync( completion->sync );
+     }
+     room = get_reply_max_size() / sizeof(*out);
+-    if (room > completion->depth) room = completion->depth;
++    {
++        /* VMMate K9e: the ring's packets first (they are older than the list's) */
++        data_size_t inring = vmm_cring_len( &completion->vmm_ring );
++        if (room > completion->depth + inring) room = completion->depth + inring;
++    }
+     if (room && (out = set_reply_data_size( room * sizeof(*out) )))
+     {
++        n = vmm_cring_take( &completion->vmm_ring, (struct vmm_cring_pkt *)out, room );
+         while (n < room && (entry = list_head( &completion->queue )))
+         {
+             struct comp_msg *msg = LIST_ENTRY( entry, struct comp_msg, queue_entry );
+@@ -527,9 +653,104 @@
+             free( msg );
+             n++;
+         }
++        /* VMMate K9e: a ring whose head the process moved meanwhile gave fewer: no stale heap bytes
++         * go out in the unused room */
++        if (n < room) memset( out + n, 0, (room - n) * sizeof(*out) );
+     }
+     if (list_empty( &completion->queue )) reset_sync( completion->sync );
++    vmm_ring_publish( completion, 0 );  /* VMMate K9e: the spill left */
+     reply->count = n;
+     reply->depth = completion->depth;
+     release_object( completion );
+ }
++
++/* VMMate K9e (k9-server-trips.md 8c): a feed's packet ring in a POSIX shm object the server makes and
++ * sizes (macOS sizes a shm object once, so the process can never shrink it under this mapping) */
++static int vmm_ring_shm(void)
++{
++    static unsigned int counter;
++    char name[32];
++    int fd, tries;
++
++    for (tries = 0; tries < 8; tries++)
++    {
++        /* vmmate's sandbox allows shm names starting with /mvg (crates/vmmate/src/policy.rs IPC_PREFIX) */
++        snprintf( name, sizeof(name), "/mvg%u.c%u.%x", (unsigned int)getpid(), counter++, arc4random() );
++        fd = shm_open( name, O_RDWR | O_CREAT | O_EXCL, 0600 );
++        if (fd == -1)
++        {
++            if (errno == EEXIST) continue;
++            return -1;
++        }
++        shm_unlink( name );
++        fcntl( fd, F_SETFD, FD_CLOEXEC );
++        if (ftruncate( fd, VMM_CRING_SIZE ) == -1)
++        {
++            close( fd );
++            return -1;
++        }
++        return fd;
++    }
++    return -1;
++}
++
++DECL_HANDLER(vmm_port_ring)
++{
++    static int on = -1;
++    struct completion *completion;
++    void *ring;
++    int fd;
++
++    if (req->detach == 2)
++    {
++        /* k9f: a K3 feed (unnamed, private to the process that made it) */
++        if ((completion = create_completion( NULL, NULL, 0, 0, NULL )))
++        {
++            completion->vmm_feed_pid = current->process->id;
++            reply->feed = alloc_handle_no_access_check( current->process, completion, IO_COMPLETION_ALL_ACCESS, 0 );
++            release_object( completion );
++        }
++        return;
++    }
++    if (req->detach != 0 && req->detach != 1)
++    {
++        set_error( STATUS_INVALID_PARAMETER );
++        return;
++    }
++    if (!(completion = get_completion_obj( current->process, req->handle, IO_COMPLETION_MODIFY_STATE ))) return;
++    if (req->detach)
++    {
++        if (!vmm_ring_to_list( completion, 1 )) set_error( STATUS_NO_MEMORY );
++        release_object( completion );
++        return;
++    }
++    if (on < 0) on = vmm_nt_on( "cring" );
++    /* k9f: only a feed this process made (another port could be shared with other processes) */
++    if (!on || completion->vmm_ring.ring || !list_empty( &completion->wait_queue )
++        || completion->vmm_feed_pid != current->process->id)
++    {
++        set_error( STATUS_NOT_SUPPORTED );
++        release_object( completion );
++        return;
++    }
++    if ((fd = vmm_ring_shm()) == -1)
++    {
++        set_error( STATUS_NO_MEMORY );
++        release_object( completion );
++        return;
++    }
++    ring = mmap( NULL, VMM_CRING_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 );
++    if (ring == MAP_FAILED)
++    {
++        close( fd );
++        set_error( STATUS_NO_MEMORY );
++        release_object( completion );
++        return;
++    }
++    vmm_cring_init( &completion->vmm_ring, ring );
++    completion->vmm_ring_pid = current->process->id;
++    vmm_ring_publish( completion, 0 );  /* packets already on the list stay in front */
++    send_client_fd( current->process, fd, req->handle );
++    close( fd );
++    release_object( completion );
++}
+--- a/server/protocol.def
++++ b/server/protocol.def
+@@ -4314,4 +4314,20 @@
+     int            write;          /* the control port instead of the read port */
+ @REPLY
+     int            unix_pid;       /* the target's Unix pid */
++@END
++
++/* VMMate K9e (docs/designs/k9-server-trips.md 8c): a packet ring for a local port's feed (the server
++ * port of vmm_remove_completions). detach 0: the server makes, sizes and maps a 16 KiB shm object and
++ * sends its descriptor (for the handle) before this reply; while the feed's list is empty its packets
++ * go to the ring, and vmm_remove_completions returns the ring's before the list's. detach 1: the
++ * ring's packets go to the front of the list and the ring goes off for good (promotion). detach 2
++ * (k9f): a new unnamed port marked as a feed of this process (handle unused; reply handle, all
++ * access): only such a port gets a ring, and only for the process that made it. Without
++ * VMMATE_NT_ON=cring in the server's environment detach 0: STATUS_NOT_SUPPORTED. Appended after
++ * the last request: the others keep their numbers and SERVER_PROTOCOL_VERSION stays. */
++@REQ(vmm_port_ring)
++    obj_handle_t   handle;         /* the feed's handle */
++    int            detach;         /* 0 ring, 1 turn the ring off, 2 make a feed */
++@REPLY
++    obj_handle_t   feed;           /* detach 2: the new feed's handle */
+ @END
+--- a/server/request_handlers.h
++++ b/server/request_handlers.h
+@@ -316,6 +316,7 @@
+ DECL_HANDLER(vmm_batch);
+ DECL_HANDLER(vmm_remove_completions);
+ DECL_HANDLER(vmm_task_port);
++DECL_HANDLER(vmm_port_ring);
+ 
+ typedef void (*req_handler)( const void *req, void *reply );
+ static const req_handler req_handlers[REQ_NB_REQUESTS] =
+@@ -629,6 +630,7 @@
+     (req_handler)req_vmm_batch,
+     (req_handler)req_vmm_remove_completions,
+     (req_handler)req_vmm_task_port,
++    (req_handler)req_vmm_port_ring,
+ };
+ 
+ C_ASSERT( sizeof(abstime_t) == 8 );
+@@ -2396,3 +2398,8 @@
+ C_ASSERT( sizeof(struct vmm_task_port_request) == 24 );
+ C_ASSERT( offsetof(struct vmm_task_port_reply, unix_pid) == 8 );
+ C_ASSERT( sizeof(struct vmm_task_port_reply) == 16 );
++C_ASSERT( offsetof(struct vmm_port_ring_request, handle) == 12 );
++C_ASSERT( offsetof(struct vmm_port_ring_request, detach) == 16 );
++C_ASSERT( sizeof(struct vmm_port_ring_request) == 24 );
++C_ASSERT( offsetof(struct vmm_port_ring_reply, feed) == 8 );
++C_ASSERT( sizeof(struct vmm_port_ring_reply) == 16 );
+--- a/server/request_trace.h
++++ b/server/request_trace.h
+@@ -3545,6 +3545,17 @@
+ static void dump_vmm_task_port_reply( const struct vmm_task_port_reply *req )
+ {
+     fprintf( stderr, " unix_pid=%d", req->unix_pid );
++}
++
++static void dump_vmm_port_ring_request( const struct vmm_port_ring_request *req )
++{
++    fprintf( stderr, " handle=%04x", req->handle );
++    fprintf( stderr, ", detach=%d", req->detach );
++}
++
++static void dump_vmm_port_ring_reply( const struct vmm_port_ring_reply *req )
++{
++    fprintf( stderr, " feed=%04x", req->feed );
+ }
+ 
+ typedef void (*dump_func)( const void *req );
+@@ -3860,6 +3871,7 @@
+     (dump_func)dump_vmm_batch_request,
+     (dump_func)dump_vmm_remove_completions_request,
+     (dump_func)dump_vmm_task_port_request,
++    (dump_func)dump_vmm_port_ring_request,
+ };
+ 
+ static const dump_func reply_dumpers[REQ_NB_REQUESTS] =
+@@ -4173,6 +4185,7 @@
+     (dump_func)dump_vmm_batch_reply,
+     (dump_func)dump_vmm_remove_completions_reply,
+     (dump_func)dump_vmm_task_port_reply,
++    (dump_func)dump_vmm_port_ring_reply,
+ };
+ 
+ static const char * const req_names[REQ_NB_REQUESTS] =
+@@ -4486,6 +4499,7 @@
+     "vmm_batch",
+     "vmm_remove_completions",
+     "vmm_task_port",
++    "vmm_port_ring",
+ };
+ 
+ static const struct

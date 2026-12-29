@@ -1,0 +1,63 @@
+vmmate lane patch (k9f, docs/designs/k9-server-trips.md 9; engine patch patches-arm64ec/0040 since integ-1103d): the client
+request log counts every request.
+
+Patch 0050's request log (<prefix>/.vmmate-reqlog, the K9 census) was written by wine_server_call only, so every
+request sent through server_call_unlocked directly was missing: virtual_locked_server_call's read and
+get_async_result (every pipe read and every async data fetch), server_select's select (every server wait and APC
+fetch), and the other unlocked callers. server_call_unlocked now logs (wine_server_call and vmm_send, which log
+themselves, call the unlogged send). Firefox, 20 s: 42,195 logged requests before, 80,450 with the full log
+(select 25.6 k, write 9.4 k, read 8.1 k, get_async_result 4.4 k).
+LGPL-2.1-or-later, like the files it changes. Bridge; Rust destination: vmmate-server's client transport.
+Applies on top of patches-arm64ec/0039.
+
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -305,13 +305,29 @@
+ /***********************************************************************
+  *           server_call_unlocked
+  */
+-unsigned int server_call_unlocked( void *req_ptr )
++static unsigned int server_call_unlocked_nolog( void *req_ptr )
+ {
+     struct __server_request_info * const req = req_ptr;
+     unsigned int ret;
+ 
+     if ((ret = send_request( req ))) return ret;
+     return wait_reply( req );
++}
++
++/* VMMate k9f: the request log (patch 0050's <prefix>/.vmmate-reqlog) counts the requests sent past
++ * wine_server_call too (virtual_locked_server_call's read, server_select, ...): the K9 census missed
++ * every pipe read and every server wait before */
++static int reqlog_fd;
++static void reqlog_write( unsigned int code, const struct __server_request_info *req, unsigned int ret );
++
++unsigned int server_call_unlocked( void *req_ptr )
++{
++    struct __server_request_info * const req = req_ptr;
++    unsigned int code = req->u.req.request_header.req & 0xfff;
++    unsigned int ret = server_call_unlocked_nolog( req_ptr );
++
++    if (reqlog_fd != -1) reqlog_write( code, req, ret );
++    return ret;
+ }
+ 
+ 
+@@ -1751,7 +1767,7 @@
+         if (code < REQ_NB_REQUESTS) __atomic_fetch_add( &regfast_sent[code], 1, __ATOMIC_RELAXED );
+     }
+     pthread_sigmask( SIG_BLOCK, &server_block_set, &old_set );
+-    ret = server_call_unlocked( req_ptr );
++    ret = server_call_unlocked_nolog( req_ptr );
+     pthread_sigmask( SIG_SETMASK, &old_set, NULL );
+     return ret;
+ }
+@@ -2394,7 +2410,7 @@
+     }
+     if (reqlog_fd != -1) reqlog_note( req );
+     pthread_sigmask( SIG_BLOCK, &server_block_set, &old_set );
+-    ret = server_call_unlocked( req_ptr );
++    ret = server_call_unlocked_nolog( req_ptr );
+     pthread_sigmask( SIG_SETMASK, &old_set, NULL );
+     if (reqlog_fd != -1) reqlog_write( code, req, ret );
+     if (code == REQ_new_process && !ret && vmmsrv_state > 0)

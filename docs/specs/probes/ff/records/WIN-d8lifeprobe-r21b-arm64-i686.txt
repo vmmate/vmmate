@@ -1,0 +1,173 @@
+# win-oracle probe record (scripts/win-oracle-run.ps1)
+# probe d8lifeprobe | source docs/specs/probes/ff/d8lifeprobe.c | sha256 149cb9f6b74a765182d4918d3bec54d08df077831f32c87caef7ddb2f15583e2 | commit 7fc29b0e889e25da42ddd6e88eed0f2b25b15b33
+# answered-by WIN+WARP: runtime and ddraw.dll answers; device calls on this runner are answered by the software driver WARP (no GPU)
+# runner arm64 | arch i686 | windows Microsoft Windows 11 Enterprise build 26200.9725 (25H2) | display adapter Microsoft Hyper-V Video
+# SysWOW64\d3d9.dll 10.0.26100.9549 (WinBuild.160101.0800) | SysWOW64\ddraw.dll 10.0.26100.8115 (WinBuild.160101.0800) | SysWOW64\d3d10warp.dll 10.0.26100.9711 (WinBuild.160101.0800)
+# complete yes: the last line is '# d8lifeprobe done', exit 0
+# end header
+# d8lifeprobe 1, 32-bit
+L1 device=hal create=00000000
+L1 created dev=1
+L1 getbackbuffer hr=00000000 bb=1 dev=2
+L1 getdepthstencil hr=00000000 ds=1 dev=3
+L1 getrendertarget hr=00000000 rt=2 same-as-bb=1 bb=2 dev=3
+L1 release rt=1 dev=3
+L1 release ds=0 dev=2
+L1 release bb=0 dev=1
+L1 getbackbuffer-again hr=00000000 same=1 bb=1 dev=2
+L1 release bb-again=0 dev=1
+L1 create texture hr=00000000 obj=1 dev=9
+L1 create cubetexture hr=00000000 obj=1 dev=9
+L1 create volumetexture hr=00000000 obj=1 dev=9
+L1 create vertexbuffer hr=00000000 obj=1 dev=9
+L1 create indexbuffer hr=00000000 obj=1 dev=9
+L1 create imagesurface hr=00000000 obj=1 dev=9
+L1 create rendertarget hr=00000000 obj=1 dev=9
+L1 create depthstencil hr=00000000 obj=1 dev=9
+L1 release texture=0 dev=8
+L1 release cubetexture=0 dev=7
+L1 release volumetexture=0 dev=6
+L1 release vertexbuffer=0 dev=5
+L1 release indexbuffer=0 dev=4
+L1 release imagesurface=0 dev=3
+L1 release rendertarget=0 dev=2
+L1 release depthstencil=0 dev=1
+L1 release-dev=0
+L1 done
+CHILD step=1 exit=00000000
+L2 device=hal create=00000000
+L2 texture create=00000000 tex=1 dev=2
+L2 texture getlevel=00000000 tex=2 level=2 dev=2
+L2 texture level-addref=3 level-release=2 tex=2
+L2 texture release-tex=1 dev=2
+L2 texture level-getdesc=00000000
+L2 texture level-getcontainer=00000000 same-as-tex=1 level=2
+L2 texture release-container=1
+L2 texture release-level=0 dev=1
+L2 cubetexture create=00000000 tex=1 dev=2
+L2 cubetexture getlevel=00000000 tex=2 level=2 dev=2
+L2 cubetexture level-addref=3 level-release=2 tex=2
+L2 cubetexture release-tex=1 dev=2
+L2 cubetexture level-getdesc=00000000
+L2 cubetexture level-getcontainer=00000000 same-as-tex=1 level=2
+L2 cubetexture release-container=1
+L2 cubetexture release-level=0 dev=1
+L2 volumetexture create=00000000 tex=1 dev=2
+L2 volumetexture getlevel=00000000 tex=2 level=2 dev=2
+L2 volumetexture level-addref=3 level-release=2 tex=2
+L2 volumetexture release-tex=1 dev=2
+L2 volumetexture level-getdesc=00000000
+L2 volumetexture level-getcontainer=00000000 same-as-tex=1 level=2
+L2 volumetexture release-container=1
+L2 volumetexture release-level=0 dev=1
+L2 release-dev=0
+L2 done
+CHILD step=2 exit=00000000
+L3 device=hal create=00000000
+L3 createswapchain=00000000 sc=1 dev=2
+L3 getbackbuffer=00000000 bb=1 sc=1 dev=3
+L3 release-sc=0 dev=2
+L3 bb=1
+L3 bb-getdesc=00000000
+L3 reset-while-held=88760868 bb=1 dev=2
+L3 release-bb=0 dev=2
+L3 release-dev=1
+L3 done
+CHILD step=3 exit=00000000
+L4 device=hal create=00000000
+L4 getbackbuffer=00000000 bb=1 dev=2
+L4 reset-while-held=88760868 dev=2
+L4 bb=1
+L4 release-bb=0 dev=2
+L4 reset-after-release=00000000 dev=2
+L4 getbackbuffer-after-reset=00000000 bb=1 dev=3
+L4 release-bb2=0 dev=2
+L4 release-dev=1
+L4 done
+CHILD step=4 exit=00000000
+L5 device=hal create=00000000
+L5 create=00000000 tex=1 dev=2
+L5 release-dev=1
+L5 getdevice=00000000 same=1
+L5 dev=2
+L5 release-dev-again=1
+L5 release-tex=0
+L5 done
+CHILD step=5 exit=00000000
+L6 device=hal create=00000000
+L6 create texture=00000000 imagesurface=00000000
+L6 texture null hr=00000000 pitch=256 bits=base
+L6 texture 0,0,64,64 hr=00000000 pitch=256 bits=base+0
+L6 texture 60,60,70,70 hr=00000000 pitch=256 bits=base+15600
+L6 texture 10,10,5,5 hr=00000000 pitch=256 bits=base+2600
+L6 texture 0,0,0,0 hr=00000000 pitch=256 bits=base+0
+L6 texture -1,0,4,4 hr=00000000 pitch=256 bits=base-4
+L6 texture second first=00000000 hr=8876086c pitch=preset bits=preset
+L6 imagesurface null hr=00000000 pitch=256 bits=base
+L6 imagesurface 0,0,64,64 hr=00000000 pitch=256 bits=base+0
+L6 imagesurface 60,60,70,70 hr=8876086c pitch=0 bits=null
+L6 imagesurface 10,10,5,5 hr=8876086c pitch=0 bits=null
+L6 imagesurface 0,0,0,0 hr=8876086c pitch=0 bits=null
+L6 imagesurface -1,0,4,4 hr=8876086c pitch=0 bits=null
+L6 imagesurface second first=00000000 hr=8876086c pitch=0 bits=null
+L6 release-dev=0
+L6 done
+CHILD step=6 exit=00000000
+L7 device=hal create=00000000
+L7 create 00000000 00000000
+L7 empty hr=8876086c mark5,5-at=-1,-1 mark0,0-at=-1,-1
+L7 inverted hr=8876086c mark5,5-at=-1,-1 mark0,0-at=-1,-1
+L7 null-rects hr=00000000 mark5,5-at=5,5 mark0,0-at=0,0
+L7 count0 hr=00000000 mark5,5-at=-1,-1 mark0,0-at=-1,-1
+L7 release-dev=0
+L7 done
+CHILD step=7 exit=00000000
+L8 device=hal create=00000000
+L8 created rs10=00000000
+L8 created rs30=00000000
+L8 created rs40=00000000
+L8 created rs164=3f800000
+L8 reset=00000000
+L8 after-reset rs10=00000000
+L8 after-reset rs30=00000000
+L8 after-reset rs40=00000000
+L8 after-reset rs164=3f800000
+L8 release-dev=0
+L8 done
+CHILD step=8 exit=00000000
+L9 default create=00000000 cw-after-create=007f
+L9 default cw-after-setrenderstate=027f
+L9 default cw-after-clear=027f
+L9 default cw-after-getbackbuffer=027f
+L9 default cw-after-present=027f
+L9 default reset=00000000 cw-after-reset=007f
+L9 default cw-after-release=027f
+L9 preserve create=00000000 cw-after-create=027f
+L9 preserve cw-after-setrenderstate=027f
+L9 preserve cw-after-clear=027f
+L9 preserve cw-after-getbackbuffer=027f
+L9 preserve cw-after-present=027f
+L9 preserve reset=00000000 cw-after-reset=027f
+L9 preserve cw-after-release=027f
+L9 done
+CHILD step=9 exit=00000000
+L10 device=hal create=00000000
+L10 buffers 1 1 1
+L10 control create=00000000 set=00000000 draw=00000000 px=ff0000
+L10 reg0-twice-stream0 create=8876086c set=00000000 draw=00000000 px=ffffffff
+L10 reg5-streams0and1 create=8876086c set=00000000 draw=00000000 px=ffffffff
+L10 release-dev=0
+L10 done
+CHILD step=10 exit=00000000
+L11 device=hal create=00000000
+L11 grid hr=00000000 pitch=32 map=00000000/00000000/00000600/00000000
+L11 rect-off hr=8876086c pitch=32 map=00000000/00000000/00000000/00000000
+L11 point-off hr=8876086c pitch=32 map=00000000/00000000/00000000/00000000
+L11 end-edge hr=00000000 pitch=32 map=10000000/00000000/00000000/00000000
+L11 end-off hr=8876086c pitch=32 map=00000000/00000000/00000000/00000000
+L11 two-blocks hr=00000000 pitch=32 map=00000000/00000000/00010200/00000000
+L11 release-dev=0
+L11 done
+CHILD step=11 exit=00000000
+# d8lifeprobe done
+exit 0 30.1

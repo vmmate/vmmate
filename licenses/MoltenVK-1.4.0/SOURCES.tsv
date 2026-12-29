@@ -1,0 +1,14 @@
+# MoltenVK v1.4.0 (458870543b9bcf6b0edd6f90aaa776707b310d96): the version of the pinned Gcenx libMoltenVK.dylib (engine/notices.tsv),
+# together with the libraries embedded in libMoltenVK.dylib (SPIRV-Cross, SPIRV-Tools, SPIRV-Headers, Vulkan-Headers, cereal, volk).
+# Vulkan-Tools is only used by MoltenVK's demo and is not linked into libMoltenVK.dylib.
+# cereal bundles rapidjson/rapidxml/base64 under include/cereal/external, but MoltenVK (MVKPipeline.mm:37-40) includes only
+# cereal/archives/binary.hpp and cereal/types/{map,string,vector}.hpp, which do not include anything under cereal/external/.
+MoltenVK-1.4.0	LICENSE	cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30	https://raw.githubusercontent.com/KhronosGroup/MoltenVK/458870543b9bcf6b0edd6f90aaa776707b310d96/LICENSE
+MoltenVK-1.4.0	SPIRV-Cross-LICENSE	cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30	https://raw.githubusercontent.com/KhronosGroup/SPIRV-Cross/0a88b2d5c08708d45692b7096a0a84e7bfae366c/LICENSE
+MoltenVK-1.4.0	SPIRV-Tools-LICENSE	cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30	https://raw.githubusercontent.com/KhronosGroup/SPIRV-Tools/783d7033613cedaa7147d0700b517abc5c32312d/LICENSE
+MoltenVK-1.4.0	SPIRV-Headers-LICENSE	ff04ae7e6a468587fe59434fee2e67c0e2a749b592c794b764ff80f30b94a084	https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/bab63ff679c41eb75fc67dac76e1dc44426101e1/LICENSE
+MoltenVK-1.4.0	Vulkan-Headers-LICENSE.md	ac24e5ea920e4318e4d02c4086ae51f53cfb03feed06c18df1019e7ada1ec7bc	https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/088a00d81d1fc30ff77aacf31485871aebec7cb2/LICENSE.md
+MoltenVK-1.4.0	Vulkan-Headers-Apache-2.0.txt	cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30	https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/088a00d81d1fc30ff77aacf31485871aebec7cb2/LICENSES/Apache-2.0.txt
+MoltenVK-1.4.0	Vulkan-Headers-MIT.txt	1ca3502222d967f3be5751c55f6b7ee735b5383909c3b501495f54b216dbf227	https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/088a00d81d1fc30ff77aacf31485871aebec7cb2/LICENSES/MIT.txt
+MoltenVK-1.4.0	cereal-LICENSE	18fd7618c44c9fe28b5f54cd19747df3c0472ed33e8507fea571e2acf6e72f34	https://raw.githubusercontent.com/USCiLab/cereal/51cbda5f30e56c801c07fe3d3aba5d7fb9e6cca4/LICENSE
+MoltenVK-1.4.0	volk-LICENSE.md	33c831f76b79501665e66c23ac8f876020457c216d44526a8f747da897999b35	https://raw.githubusercontent.com/zeux/volk/43c29e655cb8117fd9cfb65ad9cefe2d40965102/LICENSE.md

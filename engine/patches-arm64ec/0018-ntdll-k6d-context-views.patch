@@ -1,0 +1,113 @@
+K6d lane patch 0002 (merged as arm64ec/0018 at integ-1030a; docs/designs/k6-threads-signals.md §9):
+ntdll.so's thread context views in Rust (crates/vmmate-nt/src/fault/context.rs).
+- context_to_server / context_from_server (the conversions between the Windows CONTEXT layouts, i386, AMD64,
+  ARM and ARM64 with CONTEXT_EX/XSTATE, and the wineserver's struct context_data) become Wine's
+  wine_context_to_server / wine_context_from_server behind a switch: VMMATE_NT_CONTEXT unset/0 Wine's,
+  1 vmm_context_to_server / vmm_context_from_server, verify both (Wine's result is used; the Rust conversion runs
+  on a copy and vmm_context_check reports a byte difference as fault rule mismatch kind 6 "context").
+- The verify paths are noinline (their 1.7-2 KB buffers stay off the stack of the plain paths: contexts_from_server
+  runs inside the SIGUSR1 handler).
+- C_ASSERTs pin the struct context_data offsets and the four context sizes the Rust side writes at.
+- Independent of the other lane patches (thread.c only); needs engine/nt/vmmate_nt.h with the vmm_context_*
+  declarations and the ntmem staticlib from the same commit.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -268,7 +268,7 @@
+  *
+  * Convert a register context to the server format.
+  */
+-static NTSTATUS context_to_server( struct context_data *to, USHORT to_machine, const void *src, USHORT from_machine )
++static NTSTATUS wine_context_to_server( struct context_data *to, USHORT to_machine, const void *src, USHORT from_machine )
+ {
+     DWORD i, flags;
+ 
+@@ -680,7 +680,7 @@
+  *
+  * Convert a register context from the server format.
+  */
+-static NTSTATUS context_from_server( void *dst, const struct context_data *from, USHORT machine )
++static NTSTATUS wine_context_from_server( void *dst, const struct context_data *from, USHORT machine )
+ {
+     DWORD i, to_flags;
+ 
+@@ -1058,10 +1058,78 @@
+ 
+     default:
+         return STATUS_INVALID_PARAMETER;
++    }
++}
++
++
++/* vmmate K6d (lane patch k6d 0002, crates/vmmate-nt/src/fault/context.rs): the context views in Rust per
++ * VMMATE_NT_CONTEXT: unset/0 Wine's (above), 1 Rust's, verify both (Wine's result is used; a byte difference is a
++ * "context" fault rule mismatch). The Rust side writes these layouts at fixed offsets: */
++C_ASSERT( sizeof(struct context_data) == 0x6b8 );
++C_ASSERT( offsetof( struct context_data, ctl ) == 0x8 );
++C_ASSERT( offsetof( struct context_data, integer ) == 0x28 );
++C_ASSERT( offsetof( struct context_data, seg ) == 0x120 );
++C_ASSERT( offsetof( struct context_data, fp ) == 0x130 );
++C_ASSERT( offsetof( struct context_data, debug ) == 0x338 );
++C_ASSERT( offsetof( struct context_data, ext ) == 0x3b0 );
++C_ASSERT( offsetof( struct context_data, exec_space ) == 0x5b0 );
++C_ASSERT( offsetof( struct context_data, ymm ) == 0x5b8 );
++C_ASSERT( sizeof(I386_CONTEXT) == 0x2cc );
++C_ASSERT( sizeof(AMD64_CONTEXT) == 0x4d0 );
++C_ASSERT( sizeof(ARM_CONTEXT) == 0x1a0 );
++C_ASSERT( sizeof(ARM64_NT_CONTEXT) == 0x390 );
++C_ASSERT( sizeof(CONTEXT_EX) == 32 );
++
++static NTSTATUS __attribute__((noinline)) context_to_server_verify( struct context_data *to, USHORT to_machine,
++                                                                     const void *src, USHORT from_machine )
++{
++    struct context_data rust;
++    NTSTATUS ret = wine_context_to_server( to, to_machine, src, from_machine );
++
++    vmm_context_check( 0, ret, vmm_context_to_server( &rust, to_machine, src, from_machine ), to, &rust, sizeof(rust) );
++    return ret;
++}
++
++static NTSTATUS context_to_server( struct context_data *to, USHORT to_machine, const void *src, USHORT from_machine )
++{
++    switch (vmm_context_mode())
++    {
++    case 1: return vmm_context_to_server( to, to_machine, src, from_machine );
++    case 2: return context_to_server_verify( to, to_machine, src, from_machine );
++    default: return wine_context_to_server( to, to_machine, src, from_machine );
+     }
+ }
+ 
++/* the Rust conversion runs on a copy (the context, and its CONTEXT_EX + XSTATE when they follow it) */
++static NTSTATUS __attribute__((noinline)) context_from_server_verify( void *dst, const struct context_data *from,
++                                                                       USHORT machine )
++{
++    char rust[2048] __attribute__((aligned(16)));
++    size_t span = vmm_context_span( dst, machine );
++    NTSTATUS ret, rret = 0;
+ 
++    if (span > sizeof(rust)) span = 0;
++    if (span)
++    {
++        memcpy( rust, dst, span );
++        rret = vmm_context_from_server( rust, from, machine );
++    }
++    ret = wine_context_from_server( dst, from, machine );
++    if (span) vmm_context_check( 1, ret, rret, dst, rust, span );
++    return ret;
++}
++
++static NTSTATUS context_from_server( void *dst, const struct context_data *from, USHORT machine )
++{
++    switch (vmm_context_mode())
++    {
++    case 1: return vmm_context_from_server( dst, from, machine );
++    case 2: return context_from_server_verify( dst, from, machine );
++    default: return wine_context_from_server( dst, from, machine );
++    }
++}
++
++
+ /***********************************************************************
+  *           contexts_to_server
+  */

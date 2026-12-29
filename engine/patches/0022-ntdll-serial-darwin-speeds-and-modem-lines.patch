@@ -1,0 +1,94 @@
+vmmate patch 0022: serial ports on Darwin. ntdll's serial.c keeps the Windows
+ioctl plumbing; what differs on macOS goes through VMMate's Rust layer in ntdll.so
+(crates/vmmate-ntmem/src/serial.rs, header engine/ntmem/vmmate_ntmem.h, linked by patch 0014):
+any line speed both ways (Darwin's termios speeds are the rates; rates termios does not name,
+e.g. 250000/460800/921600, go in through IOSSIOSPEED after the rest of a termios write), and a
+port without modem lines (a pty: ENOTTY) reports none and accepts DTR/RTS changes. Every
+termios write of serial.c goes through vmm_serial_tcsetattr so a later DCB change keeps a
+custom rate. Thin bridge: its Rust destination is VMMate's serial device layer.
+
+--- a/dlls/ntdll/unix/serial.c
++++ b/dlls/ntdll/unix/serial.c
+@@ -62,6 +62,17 @@
+ #include "unix_private.h"
+ #include "wine/debug.h"
+ 
++#ifdef __APPLE__
++/* VMMate (patch 0022): Darwin serial semantics are in Rust
++ * (crates/vmmate-ntmem/src/serial.rs; Rust destination: VMMate's serial device layer).
++ * Any line speed both ways (rates termios does not name go in through IOSSIOSPEED), and a
++ * port without modem lines (a pty) reports none and accepts DTR/RTS changes. Every termios
++ * write of this file goes through vmm_serial_tcsetattr, so a later DCB change keeps a
++ * custom rate. */
++#include "vmmate_ntmem.h"
++#define tcsetattr(fd, action, t) vmm_serial_tcsetattr( (fd), (action), (t) )
++#endif
++
+ #ifdef HAVE_LINUX_SERIAL_H
+ #ifdef HAVE_ASM_TYPES_H
+ #include <asm/types.h>
+@@ -135,6 +146,16 @@
+ 
+     /* TERMIOS2 supports separate input and output baudrate, but wine supports only the common baudrate. */
+     sbr->BaudRate = port.c_ospeed;
++#elif defined(__APPLE__)
++    uint32_t rate;
++    int err = vmm_serial_get_speed( fd, &rate );
++
++    if (err)
++    {
++        ERR("tcgetattr error '%s'\n", strerror(err));
++        return errno_to_status( err );
++    }
++    sbr->BaudRate = rate;
+ #else
+     struct termios port;
+     int speed;
+@@ -339,7 +360,14 @@
+ 
+     *lpModemStat = 0;
+ #ifdef TIOCMGET
++#ifdef __APPLE__
++    int err = vmm_serial_modem_get( fd, (uint32_t *)&mstat );
++
++    if (err) errno = err;
++    if (!err)
++#else
+     if (!ioctl(fd, TIOCMGET, &mstat))
++#endif
+     {
+ #ifdef TIOCM_CTS
+         if (mstat & TIOCM_CTS)  *lpModemStat |= MS_CTS_ON;
+@@ -515,6 +543,14 @@
+         ERR("ioctl TCSETS2 error '%s'\n", strerror(errno));
+         return errno_to_status( errno );
+     }
++#elif defined(__APPLE__)
++    int err = vmm_serial_set_speed( fd, sbr->BaudRate );
++
++    if (err)
++    {
++        ERR("baudrate %u: %s\n", (UINT)sbr->BaudRate, strerror(err));
++        return errno_to_status( err );
++    }
+ #else
+     struct termios port;
+ 
+@@ -633,7 +669,16 @@
+ 
+ static int whack_modem(int fd, unsigned int andy, unsigned int orrie)
+ {
+-#ifdef TIOCMGET
++#ifdef __APPLE__
++    int err = vmm_serial_modem_set( fd, andy ? ~andy : 0, orrie );
++
++    if (err)
++    {
++        errno = err;
++        return -1;
++    }
++    return 0;
++#elif defined(TIOCMGET)
+     unsigned int mstat, okay;
+     okay = ioctl(fd, TIOCMGET, &mstat);
+     if (okay) return okay;

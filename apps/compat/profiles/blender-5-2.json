@@ -1,0 +1,9 @@
+{
+  "id": "title:blender-5-2",
+  "entry": "blender",
+  "match": {"exe": ["blender.exe"], "version": ">=5.2, <5.3"},
+  "args": {"append": ["--gpu-backend", "vulkan"]},
+  "switches": ["vk_features:blender"],
+  "why": "Blender 5.2 draws its viewport on its own Vulkan backend only when the device reports geometryShader, logicOp and VK_EXT_provoking_vertex, which MoltenVK lacks; the vmmate-vkdrv interposer reports them and checks every pipeline that would use one (proved, or refused with a logged and counted line)",
+  "evidence": "docs/designs/gl43-plan.md §5.1a; Blender 5.2.3 vk_backend.cc:141-222; MoltenVK 1.4.0 on Apple Silicon; blender.exe 5.2.3 FILEVERSION 5.2.3.0, FileVersion \"5.2\""
+}

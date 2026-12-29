@@ -1,0 +1,54 @@
+vmmate engine patch 0073 (own runtime K3): WSAEventSelect passes its event
+handle inside IOCTL_AFD_EVENT_SELECT's input buffer (struct afd_event_select_params, _32 for WoW64), where
+wine_server_obj_handle never sees it. A K3 process-local event (CreateEvent without a name) reached the
+wineserver as an unknown handle: STATUS_INVALID_PARAMETER, WSAEINVAL, and every WSAEventSelect-based socket
+loop failed (webservices: 22-24 failing checks with K3 on vs 0-2 off; ws2_32 and dplayx likewise).
+NtDeviceIoControlFile now promotes a local event found there (vmm_sync_server_handle) and sends a copy of
+the buffer; the caller's buffer is not changed. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -7332,6 +7332,8 @@
+                               out_buffer, out_size );
+ }
+ #endif
++
++#define VMM_IOCTL_AFD_EVENT_SELECT CTL_CODE(FILE_DEVICE_BEEP, 0x821, METHOD_NEITHER, FILE_ANY_ACCESS)  /* wine/afd.h, patch 0073 */
+ 
+ /******************************************************************************
+  *              NtDeviceIoControlFile   (NTDLL.@)
+@@ -7378,6 +7380,34 @@
+ 
+     if (status == STATUS_NOT_SUPPORTED || status == STATUS_BAD_DEVICE_TYPE)
+     {
++        /* VMMate: patch 0073. WSAEventSelect's event handle is inside the input buffer (the server reads
++         * it as struct afd_event_select_params_64, or _32 for a WoW64 process): a local sync handle there
++         * is promoted and a copy of the buffer is sent, the caller's stays as it was. */
++        if (code == VMM_IOCTL_AFD_EVENT_SELECT && in_buffer)
++        {
++            if (is_wow64() && in_size >= 2 * sizeof(ULONG))
++            {
++                struct { ULONG event; int mask; } copy32;
++                memcpy( &copy32, in_buffer, sizeof(copy32) );
++                if (vmm_sync_is_local( ULongToHandle( copy32.event ) ))
++                {
++                    copy32.event = (ULONG)vmm_sync_server_handle( copy32.event );
++                    return server_ioctl_file( handle, event, apc, apc_context, io, code,
++                                              &copy32, sizeof(copy32), out_buffer, out_size );
++                }
++            }
++            else if (!is_wow64() && in_size >= sizeof(ULONGLONG) + sizeof(int))
++            {
++                struct { ULONGLONG event; int mask; } copy64;
++                memcpy( &copy64, in_buffer, sizeof(ULONGLONG) + sizeof(int) );
++                if (vmm_sync_is_local( (HANDLE)(ULONG_PTR)copy64.event ))
++                {
++                    copy64.event = vmm_sync_server_handle( copy64.event );
++                    return server_ioctl_file( handle, event, apc, apc_context, io, code,
++                                              &copy64, sizeof(copy64), out_buffer, out_size );
++                }
++            }
++        }
+ #ifdef __APPLE__
+         /* VMMate 0047: a poll's timeout ends on the process's timer tick, as on Windows */
+         if (code == VMM_IOCTL_AFD_POLL) return afd_poll_on_tick( handle, event, apc, apc_context, io,

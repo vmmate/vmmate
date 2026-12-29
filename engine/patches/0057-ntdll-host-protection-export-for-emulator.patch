@@ -1,0 +1,32 @@
+From: vmmate Rust VM lane (docs/designs/rust-vm.md section 7)
+Subject: ntdll: export the host protection ntdll wants on a page, for the emulator's code-write tracking
+
+The x86 emulator (crates/vmmate-x86 jit/smc.rs) write-protects host pages holding translated code
+and, on the first write fault or when the code owner goes away, restored the protection it saved at
+that time. If ntdll changed the page meanwhile (a write-watch reset made it read-only, PAGE_GUARD
+made it inaccessible, VirtualProtect), the restore re-opened it and the write watch or guard page
+was missed.
+
+ntdll.so now exports vmm_vm_host_prot(host_page_addr) (Rust, crates/vmmate-ntmem vm.rs, linked
+into ntdll.so): the PROT_* mask mprotect_range would apply to that host page now (the union of its
+4 KiB page bytes through get_unix_prot and mprotect_exec), or -1 when unknown. Lock-free and
+async-signal-safe (the page table, and the address-space map read under its sequence counter), so
+smc's signal handler can call it even while its thread holds the virtual mutex. smc looks it up
+with dlsym and keeps its saved value when the symbol is missing or answers -1.
+
+This patch only mirrors force_exec_prot (virtual_set_force_exec) into Rust, so the answer includes
+mprotect_exec's forced PROT_EXEC.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -5206,6 +5206,10 @@
+     if (!force_exec_prot != !enable)  /* change all existing views */
+     {
+         force_exec_prot = enable;
++#ifdef _WIN64
++        /* VMMate (patch 0057): vmm_vm_host_prot answers what mprotect_exec would apply */
++        vmm_vm_set_force_exec( enable );
++#endif
+ 
+         WINE_RB_FOR_EACH_ENTRY( view, &views_tree, struct file_view, entry )
+         {

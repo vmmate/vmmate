@@ -1,0 +1,41 @@
+From: vmmate
+Subject: ntdll: arm64 macOS processor features from Rust (IsProcessorFeaturePresent)
+
+crates/vmmate-cputopo/src/arm.rs (the FEAT_* -> PF_* mapping), crates/vmmate-nt/src/cpus.rs (vmm_cpu_features:
+hw.optional.arm.FEAT_* sysctls). Wine fills ProcessorFeatures and the extended feature bitmap from /proc/cpuinfo on
+Linux only, so on macOS IsProcessorFeaturePresent says FALSE to every ARM extension and native ARM64 apps take
+their software paths. Opt-in: VMMATE_NT_ON=cpufeatures; without it vmm_cpu_features answers 0, writes nothing,
+and both tables are as before. Routing only, no decision here.
+(1) system.c, aarch64 init_shared_data_cpuinfo: on Apple, Rust sets the features below PROCESSOR_FEATURE_MAX in
+KUSER_SHARED_DATA (VFP, NEON, crypto, CRC32, LSE, DotProd, JSCVT, LRCPC, LSE2). The shared data is written by
+the process that starts wineboot, once per wineserver session, so its environment decides for every process.
+(2) system.c, aarch64 init_cpu_model: on Apple, Rust sets PF 64 and up in this process's cpu_features_bitmap
+(SystemProcessorFeaturesBitMapInformation: SHA3, SHA512, FP16; I8MM, BF16 and EBF16 only when a sysctl says 1; never
+SME, whose state Wine's exception paths do not save).
+vmm_cpu_features is declared by vmmate_nt.h, which patches-arm64ec/0033 includes in system.c.
+
+--- a/dlls/ntdll/unix/system.c
++++ b/dlls/ntdll/unix/system.c
+@@ -620,6 +620,10 @@
+         }
+         fclose( f );
+     }
++#elif defined(__APPLE__)
++    /* vmmate cpufeatures: PF 64 and up (SHA3, SHA512, I8MM, FP16, BF16, EBF16) from hw.optional.arm.FEAT_*; this
++     * bitmap is per process, so every process asks. Off (vmm_cpu_features answers 0) it stays empty, as before. */
++    vmm_cpu_features( NULL, 0, cpu_features_bitmap );
+ #endif
+     cpu_level = part;
+     cpu_revision = (variant << 8) | revision;
+@@ -694,6 +698,11 @@
+         }
+         fclose( f );
+     }
++#elif defined(__APPLE__)
++    /* vmmate cpufeatures (VMMATE_NT_ON=cpufeatures in the environment of the process that creates the shared data,
++     * the first one of a wineserver session): VFP, NEON, crypto, CRC32, LSE, DotProd, JSCVT, LRCPC and LSE2 from
++     * hw.optional.arm.FEAT_*, as /proc/cpuinfo gives them on Linux. Off (0) Wine's answers stand. */
++    vmm_cpu_features( features, PROCESSOR_FEATURE_MAX, NULL );
+ #endif
+ 
+     features[PF_FASTFAIL_AVAILABLE]      = TRUE;

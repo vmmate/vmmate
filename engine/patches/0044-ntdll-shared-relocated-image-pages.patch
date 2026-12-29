@@ -1,0 +1,120 @@
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -3012,16 +3012,23 @@
+            !(sec->VirtualAddress & page_mask) && file_start + file_size <= st->st_size;
+ }
+ 
++static const char *image_cache_dir(void)
++{
++    static char *cache_dir;
++
++    if (!cache_dir && config_dir && asprintf( &cache_dir, "%s/.vmmate-images", config_dir ) < 0)
++        cache_dir = NULL;
++    return cache_dir;
++}
++
+ static int open_image_layout( int fd, const IMAGE_SECTION_HEADER *sec, unsigned int count,
+                               SIZE_T align_mask, const struct stat *st )
+ {
+-    static char *cache_dir;
++    const char *cache_dir = image_cache_dir();
+     uint64_t ranges[3 * 128];
+     unsigned int i, n = 0;
+     SIZE_T file_start, file_size;
+ 
+-    if (!cache_dir && config_dir && asprintf( &cache_dir, "%s/.vmmate-images", config_dir ) < 0)
+-        cache_dir = NULL;
+     if (!cache_dir || count > 128) return -1;
+     for (i = 0; i < count; i++)
+     {
+@@ -3035,6 +3042,45 @@
+     if (!n) return -1;
+     return vmm_image_layout_open( fd, cache_dir, ranges, n );
+ }
++
++/* VMMate: the cache of relocated pages (crates/vmmate-ntmem reloc.rs): the
++ * server gives a dynamic-base DLL the same address in every process, so the pages Wine's
++ * relocation writes are the same in every process too; the first one saves them, later ones map
++ * them (shared, copy-on-write) over the sections and skip the relocation.
++ * VMMATE_RELOC_CACHE=0 keeps Wine's relocation in every process. */
++static const char *reloc_cache_dir(void)
++{
++    static int enabled = -1;
++
++    if (enabled == -1)
++    {
++        const char *env = getenv( "VMMATE_RELOC_CACHE" );
++        enabled = !env || strcmp( env, "0" );
++    }
++    return enabled ? image_cache_dir() : NULL;
++}
++
++/* view ranges (start, end pairs) no relocation may write and no relocated run may cover: the
++ * headers and the shared writable sections; 0 if there are too many */
++static unsigned int reloc_forbidden( const IMAGE_SECTION_HEADER *sec, unsigned int count,
++                                     SIZE_T header_end, SIZE_T align_mask, uint64_t *out, unsigned int max )
++{
++    unsigned int i, n = 0;
++    SIZE_T map_size, file_start, file_size;
++
++    out[2 * n] = 0;
++    out[2 * n++ + 1] = header_end;
++    for (i = 0; i < count; i++)
++    {
++        if (!(sec[i].Characteristics & IMAGE_SCN_MEM_SHARED) || !(sec[i].Characteristics & IMAGE_SCN_MEM_WRITE))
++            continue;
++        if (n == max) return 0;
++        map_size = get_section_file_range( &sec[i], align_mask, &file_start, &file_size );
++        out[2 * n] = sec[i].VirtualAddress & ~page_mask;
++        out[2 * n++ + 1] = ROUND_SIZE( 0, (UINT64)sec[i].VirtualAddress + map_size, page_mask );
++    }
++    return n;
++}
+ #endif
+ 
+ /***********************************************************************
+@@ -3248,9 +3294,44 @@
+         {
+             IMAGE_BASE_RELOCATION *rel = (IMAGE_BASE_RELOCATION *)(ptr + dir->VirtualAddress);
+             IMAGE_BASE_RELOCATION *end = (IMAGE_BASE_RELOCATION *)((char *)rel + dir->Size);
++#ifdef _WIN64
++            const char *reloc_dir = removable ? NULL : reloc_cache_dir();
++            uint64_t forbid[2 * 64], runs[2 * VMM_RELOC_MAX_RUNS];
++            unsigned int nforbid = 0;
++            uint32_t nruns = 0;
++            int reloc_fd = -1;
+ 
++            if (reloc_dir)
++                nforbid = reloc_forbidden( sec, nt->FileHeader.NumberOfSections,
++                                           max( (SIZE_T)(header_end - ptr), ROUND_SIZE( 0, header_map_size, align_mask )),
++                                           align_mask, forbid, 64 );
++            if (nforbid && (reloc_fd = vmm_reloc_open( fd, reloc_dir, delta, total_size, forbid, nforbid,
++                                                       runs, VMM_RELOC_MAX_RUNS, &nruns )) != -1)
++            {
++                for (i = 0; i < nruns; i++)
++                    if (map_file_into_view( view, reloc_fd, runs[2 * i], runs[2 * i + 1], runs[2 * i],
++                                            VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY, FALSE ) != STATUS_SUCCESS)
++                        break;
++                close( reloc_fd );
++                if (i < nruns)
++                {
++                    ERR_(module)( "could not map %s relocated pages\n", debugstr_us(nt_name) );
++                    status = STATUS_NO_MEMORY;
++                    goto done;
++                }
++                TRACE_(module)( "%s relocated from its shared layout (%u runs)\n", debugstr_us(nt_name), nruns );
++                rel = NULL;  /* those pages are relocated, the others have no relocation */
++            }
++#endif
++
+             while (rel && rel < end - 1 && rel->SizeOfBlock && rel->VirtualAddress < total_size)
+                 rel = process_relocation_block( ptr + rel->VirtualAddress, rel, delta );
++#ifdef _WIN64
++            if (nforbid && reloc_fd == -1 &&
++                vmm_reloc_save( fd, reloc_dir, delta, (const uint8_t *)ptr, total_size, dir->VirtualAddress,
++                                dir->Size, forbid, nforbid ))
++                TRACE_(module)( "%s relocated pages saved to a shared layout\n", debugstr_us(nt_name) );
++#endif
+         }
+     }
+ 

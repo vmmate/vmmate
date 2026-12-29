@@ -1,0 +1,600 @@
+vmmate patch 0037 (VFS phase 1, docs/perf/hotspots.md row 2; Rust: crates/vmmate-ntmem/src/vfs.rs):
+fewer system calls per file operation in ntdll's unix file layer, every answer unchanged
+(engine probe `vfs`: listings, attributes, opens, final paths, volume serials and lookups
+byte-identical with VMMATE_VFS=0, 64-bit and WoW64).
+- NtQueryDirectoryFile makes the directory the calling thread's working directory
+  (pthread_fchdir_np: the same permission check as fchdir) instead of the process's:
+  2 system calls instead of 4, and other threads' relative paths are no longer redirected.
+- Directory listings (unix, long and 8.3 names, sorted) are kept per directory state (device,
+  inode, mtime/ctime ns, size, link count; not kept within 20 ms of the directory's last
+  change) and reused while a fresh fstat matches: no readdir and no name conversion for
+  directories listed again (VSCodium lists each built-in extension directory ~11 times).
+  Masks are applied to a kept listing exactly as append_entry() applies them while reading;
+  names without wildcards are still looked up by the kernel first.
+- One (f)listxattr answers both attribute probes (reparse data, DOS attributes) per stat, and none
+  for a file already seen without either in the same state (dev, inode, ctime; APFS/HFS+ move
+  ctime on every xattr change): enumerating a directory costs one lstat per entry.
+- lookup_unix_name: when the full path does not exist but its parent does, one fstatat of
+  the parent replaces one per path element and the last element's exact spelling is not
+  retried; the case-sensitivity answer is reused for the "name?" reparse probe.
+- find_dos_device (volume queries): the deepest drive root named above the server's
+  canonical path, from the roots' realpath() kept per root identity, instead of a stat per
+  path element (falls back to Wine's walk when no root name matches).
+VMMATE_VFS=0 in a Wine process's environment keeps Wine's code; trace channel +vfs.
+Needs engine/ntmem/vmmate_ntmem.h and libvmmate_ntmem.a, like patch 0014.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -126,6 +126,25 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(file);
+ WINE_DECLARE_DEBUG_CHANNEL(winediag);
++WINE_DECLARE_DEBUG_CHANNEL(vfs);
++
++/* VMMate patch 0037 (VFS phase 1, docs/perf/hotspots.md row 2; Rust: crates/vmmate-ntmem/src/vfs.rs):
++ * fewer system calls per file operation, the same answers. VMMATE_VFS=0 in a Wine process's
++ * environment keeps Wine's code everywhere below (A/B, engine probe `vfs`). */
++#ifdef __APPLE__
++extern int pthread_fchdir_np( int fd ) __attribute__((weak_import));  /* libsystem_pthread, macOS 10.12+ */
++#endif
++
++static int vmm_vfs_on(void)
++{
++    static int on = -1;
++    if (on == -1)
++    {
++        const char *env = getenv( "VMMATE_VFS" );
++        on = !(env && env[0] == '0');
++    }
++    return on;
++}
+ 
+ #define MAX_DOS_DRIVES 26
+ 
+@@ -448,10 +467,122 @@
+     }
+ 
+     errno = ENOATTR;
++    return FALSE;
++}
++#endif
++
++
++/* VMMate patch 0037: one (f)listxattr answers whether XATTR_REPARSE (bit 0) and
++ * SAMBA_XATTR_DOS_ATTRIB (bit 1) may exist, as xattr_exists() does for each: a name is
++ * looked for in the list, a list too long for the buffer (ERANGE) means "maybe" for both, any
++ * other error means "no" with that errno (*err), a name not listed means ENOATTR */
++static unsigned int vmm_xattr_list( const char *path, int filedes, int *err )
++{
++#ifdef __APPLE__
++    char xattrs[1024];
++    ssize_t ret;
++
++    if (path)
++        ret = listxattr( path, xattrs, sizeof(xattrs), 0 );
++    else
++        ret = flistxattr( filedes, xattrs, sizeof(xattrs), 0 );
++    if (ret == -1)
++    {
++        *err = errno;
++        return errno == ERANGE ? 3 : 0;
++    }
++    *err = ENOATTR;
++    return vmm_vfs_xattr_scan( (const uint8_t *)xattrs, ret, XATTR_REPARSE, SAMBA_XATTR_DOS_ATTRIB );
++#else
++    *err = 0;
++    return 3;
++#endif
++}
++
++/* VMMate patch 0037: is a file's ctime moved by every xattr change on this device (APFS, HFS+:
++ * checked)? Then "neither of Wine's xattrs" is kept per (dev, inode, ctime) in vfs.rs and a
++ * matching lstat answers without a listxattr. statfs once per device per process. */
++static BOOL vmm_ctime_tracks_xattrs( dev_t dev, const char *path, int fd )
++{
++#ifdef __APPLE__
++    static pthread_mutex_t devs_mutex = PTHREAD_MUTEX_INITIALIZER;
++    static struct { dev_t dev; int ok; } devs[16];
++    static unsigned int next;
++    struct statfs sfs;
++    unsigned int i;
++    int ok;
++
++    mutex_lock( &devs_mutex );
++    for (i = 0; i < ARRAY_SIZE(devs); i++)
++        if (devs[i].ok && devs[i].dev == dev)
++        {
++            ok = devs[i].ok == 1;
++            mutex_unlock( &devs_mutex );
++            return ok;
++        }
++    mutex_unlock( &devs_mutex );
++    if ((path ? statfs( path, &sfs ) : fstatfs( fd, &sfs )) == -1 || sfs.f_fsid.val[0] == 0) return FALSE;
++    ok = (!strcmp( sfs.f_fstypename, "apfs" ) || !strcmp( sfs.f_fstypename, "hfs" )) && (sfs.f_flags & MNT_LOCAL);
++    mutex_lock( &devs_mutex );
++    devs[next % ARRAY_SIZE(devs)].dev = dev;
++    devs[next % ARRAY_SIZE(devs)].ok = ok ? 1 : -1;
++    next++;
++    mutex_unlock( &devs_mutex );
++    return ok;
++#else
+     return FALSE;
++#endif
+ }
++
++/* vmm_xattr_list() for a file whose (l)stat is *st: answered from the xattr-absence table when
++ * the file is unchanged since it was seen without either attribute */
++static unsigned int vmm_xattr_list_st( const char *path, int fd, const struct stat *st, int *err )
++{
++#ifdef __APPLE__
++    uint64_t ctime_ns = (uint64_t)st->st_ctimespec.tv_sec * 1000000000 + st->st_ctimespec.tv_nsec;
++    unsigned int listed;
++    struct timespec now;
++
++    if (vmm_vfs_noxattr_known( st->st_dev, st->st_ino, ctime_ns ))
++    {
++        *err = ENOATTR;
++        return 0;
++    }
++    listed = vmm_xattr_list( path, fd, err );
++    if (!listed && *err == ENOATTR && vmm_ctime_tracks_xattrs( st->st_dev, path, fd ))
++    {
++        clock_gettime( CLOCK_REALTIME, &now );
++        vmm_vfs_noxattr_put( st->st_dev, st->st_ino, ctime_ns, (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec );
++    }
++    return listed;
++#else
++    return vmm_xattr_list( path, fd, err );
+ #endif
++}
+ 
++/* xattr_get()/xattr_fget() once vmm_xattr_list() has answered whether the name may exist */
++static int vmm_xattr_get_listed( const char *path, int filedes, const char *name, void *value, size_t size,
++                                 BOOL listed, int err )
++{
++    if (!listed)
++    {
++        errno = err;
++        return -1;
++    }
++#ifdef HAVE_SYS_XATTR_H
++# ifdef XATTR_ADDITIONAL_OPTIONS
++    return path ? getxattr( path, name, value, size, 0, 0 ) : fgetxattr( filedes, name, value, size, 0, 0 );
++# else
++    return path ? getxattr( path, name, value, size ) : fgetxattr( filedes, name, value, size );
++# endif
++#elif defined(HAVE_SYS_EXTATTR_H)
++    return path ? extattr_get_file( path, EXTATTR_NAMESPACE_USER, &name[XATTR_USER_PREFIX_LEN], value, size )
++                : extattr_get_fd( filedes, EXTATTR_NAMESPACE_USER, &name[XATTR_USER_PREFIX_LEN], value, size );
++#else
++    errno = ENOSYS;
++    return -1;
++#endif
++}
+ 
+ static int xattr_get( const char *path, const char *name, void *value, size_t size )
+ {
+@@ -1697,6 +1828,22 @@
+         }
+     }
+ 
++    if (vmm_vfs_on())
++    {
++        int err;
++        unsigned int listed = vmm_xattr_list_st( NULL, fd, st, &err );
++
++        attr_len = vmm_xattr_get_listed( NULL, fd, XATTR_REPARSE, buffer, sizeof(buffer), listed & 1, err );
++        if (attr_len >= 0 && attr_len >= sizeof(ULONG))
++        {
++            *attr |= FILE_ATTRIBUTE_REPARSE_POINT;
++            if (reparse_tag) memcpy( reparse_tag, buffer, sizeof(ULONG) );
++        }
++        attr_len = vmm_xattr_get_listed( NULL, fd, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1,
++                                         listed & 2, err );
++    }
++    else
++    {
+     attr_len = xattr_fget( fd, XATTR_REPARSE, buffer, sizeof(buffer) );
+     if (attr_len >= 0 && attr_len >= sizeof(ULONG))
+     {
+@@ -1705,6 +1852,7 @@
+     }
+ 
+     attr_len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1 );
++    }
+     if (attr_len != -1)
+         *attr |= parse_samba_dos_attrib_data( attr_data, attr_len );
+     else
+@@ -1813,6 +1961,22 @@
+     }
+     *attr |= get_file_attributes( st );
+ 
++    if (vmm_vfs_on())
++    {
++        int err;
++        unsigned int listed = vmm_xattr_list_st( path, -1, st, &err );
++
++        attr_len = vmm_xattr_get_listed( path, -1, XATTR_REPARSE, buffer, sizeof(buffer), listed & 1, err );
++        if (attr_len >= 0 && attr_len >= sizeof(ULONG))
++        {
++            *attr |= FILE_ATTRIBUTE_REPARSE_POINT;
++            if (reparse_tag) memcpy( reparse_tag, buffer, sizeof(ULONG) );
++        }
++        attr_len = vmm_xattr_get_listed( path, -1, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1,
++                                         listed & 2, err );
++    }
++    else
++    {
+     attr_len = xattr_get( path, XATTR_REPARSE, buffer, sizeof(buffer) );
+     if (attr_len >= 0 && attr_len >= sizeof(ULONG))
+     {
+@@ -1821,6 +1985,7 @@
+     }
+ 
+     attr_len = xattr_get( path, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1 );
++    }
+     if (attr_len != -1)
+         *attr |= parse_samba_dos_attrib_data( attr_data, attr_len );
+     else
+@@ -2325,6 +2490,56 @@
+     return ret;
+ }
+ 
++
++/* VMMate patch 0037: the drive whose root is the deepest directory above a canonical path,
++ * from the roots' canonical names (realpath() once per root identity) instead of a stat() per
++ * path element. Only for a path on the roots' device, in the plain (not /System/Volumes/...)
++ * form both realpath() and the server's names use: a directory then has one canonical name, so
++ * the deepest root named above the path is the one find_dos_device()'s walk meets first.
++ * Returns -1 when no root's name is above the path (the walk decides then). */
++static int vmm_drive_by_root_name( const char *path, dev_t dev, const struct file_identity info[MAX_DOS_DRIVES] )
++{
++    static pthread_mutex_t root_mutex = PTHREAD_MUTEX_INITIALIZER;
++    static struct { dev_t dev; ino_t ino; int state; char *canon; } roots[MAX_DOS_DRIVES];
++    const char *cand[MAX_DOS_DRIVES];
++    int i, ret;
++
++    if (path[0] != '/' || !strncmp( path, "/System/Volumes/", 16 )) return -1;
++    mutex_lock( &root_mutex );
++    for (i = 0; i < MAX_DOS_DRIVES; i++)
++    {
++        cand[i] = NULL;
++        if (!info[i].dev || info[i].dev != dev) continue;
++        if (!roots[i].state || roots[i].dev != info[i].dev || roots[i].ino != info[i].ino)
++        {
++            char *link, *canon = NULL;
++            struct stat st;
++
++            free( roots[i].canon );
++            roots[i].canon = NULL;
++            roots[i].dev = info[i].dev;
++            roots[i].ino = info[i].ino;
++            roots[i].state = -1;
++            if (asprintf( &link, "%s/dosdevices/%c:", config_dir, 'a' + i ) != -1)
++            {
++                canon = realpath( link, NULL );
++                free( link );
++            }
++            if (canon && canon[0] == '/' && strncmp( canon, "/System/Volumes/", 16 ) &&
++                !stat( canon, &st ) && st.st_dev == info[i].dev && st.st_ino == info[i].ino)
++            {
++                roots[i].canon = canon;
++                roots[i].state = 1;
++            }
++            else free( canon );
++            TRACE_(vfs)( "drive %c: root %s\n", 'a' + i, debugstr_a(roots[i].canon) );
++        }
++        cand[i] = roots[i].canon;
++    }
++    ret = vmm_vfs_longest_root( path, cand, MAX_DOS_DRIVES );
++    mutex_unlock( &root_mutex );
++    return ret;
++}
+ 
+ /* Find a DOS device which can act as the root of "path".
+  * Similar to find_drive_root(), but returns -1 instead of crossing volumes. */
+@@ -2341,6 +2556,12 @@
+ 
+     if (stat( path, &st ) < 0) return -1;
+     dev_id = st.st_dev;
++
++    if (vmm_vfs_on() && (drive = vmm_drive_by_root_name( path, dev_id, info )) != -1)
++    {
++        TRACE( "%s -> drive %c: (by root name)\n", debugstr_a(path), 'A' + drive );
++        return drive;
++    }
+ 
+     /* strip off trailing slashes */
+     while (len > 1 && path[len - 1] == '/') len--;
+@@ -2757,7 +2978,108 @@
+ }
+ 
+ 
++/* VMMate patch 0037: append_entry()'s mask test on names already converted by append_entry() */
++static BOOL vmm_add_listed( struct dir_data *data, const struct dir_data_names *n, const UNICODE_STRING *mask )
++{
++    if (mask && !match_filename( n->long_name, wcslen( n->long_name ), mask ))
++    {
++        if (!n->short_name[0]) return TRUE;  /* no short name to match */
++        if (!match_filename( n->short_name, wcslen( n->short_name ), mask )) return TRUE;
++    }
++    return add_dir_data_names( data, n->long_name, n->short_name, n->unix_name );
++}
++
+ /***********************************************************************
++ *           vmm_read_directory_data
++ *
++ * VMMate patch 0037: read_directory_data() with the directory's listing kept while the
++ * directory is unchanged (crates/vmmate-ntmem/src/vfs.rs). The listing kept is what
++ * read_directory_data_readdir() builds without a mask (sorted as init_cached_dir_data() sorts);
++ * a mask is then applied to it exactly as append_entry() applies it while reading. A name
++ * without wildcards is still looked up by the kernel first, as Wine does. *st is the
++ * directory's fstat when *have_st.
++ */
++static NTSTATUS vmm_read_directory_data( struct dir_data *data, int fd, const UNICODE_STRING *mask,
++                                         struct stat *st, BOOL *have_st )
++{
++    struct dir_data *full;
++    struct dir_data_names *names;
++    struct timespec now;
++    uint64_t stamp[4];
++    NTSTATUS status;
++    unsigned int i, count;
++    int kept;
++
++    if (!has_wildcard( mask ))
++    {
++        /* convert the mask to a Unix name and check for it */
++        char unix_name[MAX_DIR_ENTRY_LEN * 3 + 1];
++        int ret = ntdll_wcstoumbs( mask->Buffer, mask->Length / sizeof(WCHAR),
++                                   unix_name, sizeof(unix_name) - 1, TRUE );
++        if (ret > 0)
++        {
++            unix_name[ret] = 0;
++#ifdef HAVE_GETATTRLIST
++            if (!(status = read_directory_data_getattrlist( data, unix_name ))) return status;
++#endif
++            if (!(status = read_directory_data_stat( data, unix_name ))) return status;
++        }
++    }
++
++    if (fstat( fd, st ) == -1) return read_directory_data_readdir( data, mask );
++    *have_st = TRUE;
++    stamp[0] = (uint64_t)st->st_mtimespec.tv_sec * 1000000000 + st->st_mtimespec.tv_nsec;
++    stamp[1] = (uint64_t)st->st_ctimespec.tv_sec * 1000000000 + st->st_ctimespec.tv_nsec;
++    stamp[2] = st->st_size;
++    stamp[3] = st->st_nlink;
++
++    if ((count = vmm_vfs_dir_get( st->st_dev, st->st_ino, stamp, (void **)&names )))
++    {
++        TRACE_(vfs)( "listing of dev %llx ino %llx reused (%u names)\n", (long long)st->st_dev,
++                     (long long)st->st_ino, count );
++        for (i = 0; i < count; i++)
++            if (!vmm_add_listed( data, &names[i], mask )) return STATUS_NO_MEMORY;
++        return STATUS_SUCCESS;
++    }
++
++    clock_gettime( CLOCK_REALTIME, &now );  /* before reading: a change after it is never "settled" */
++    if (!(full = calloc( 1, sizeof(*full) ))) return STATUS_NO_MEMORY;
++    if ((status = read_directory_data_readdir( full, NULL )))
++    {
++        free_dir_data( full );
++        return status;
++    }
++    /* sorted as init_cached_dir_data() sorts, so a filtered copy is in the same order */
++    i = 0;
++    if (i < full->count && !strcmp( full->names[i].unix_name, "." )) i++;
++    if (i < full->count && !strcmp( full->names[i].unix_name, ".." )) i++;
++    if (i < full->count) qsort( full->names + i, full->count - i, sizeof(*full->names), name_compare );
++
++    kept = vmm_vfs_dir_put( st->st_dev, st->st_ino, stamp, (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec,
++                            full->names, full->count );
++    TRACE_(vfs)( "listing of dev %llx ino %llx read (%u names), kept %d\n", (long long)st->st_dev,
++                 (long long)st->st_ino, full->count, kept );
++    if (!mask)
++    {
++        struct dir_data tmp = *data;
++        *data = *full;
++        *full = tmp;
++    }
++    else
++    {
++        for (i = 0; i < full->count; i++)
++            if (!vmm_add_listed( data, &full->names[i], mask ))
++            {
++                free_dir_data( full );
++                return STATUS_NO_MEMORY;
++            }
++    }
++    free_dir_data( full );
++    return STATUS_SUCCESS;
++}
++
++
++/***********************************************************************
+  *           init_cached_dir_data
+  *
+  * Initialize the cached directory contents.
+@@ -2768,10 +3090,13 @@
+     struct stat st;
+     NTSTATUS status;
+     unsigned int i;
++    BOOL have_st = FALSE;
+ 
+     if (!(data = calloc( 1, sizeof(*data) ))) return STATUS_NO_MEMORY;
+ 
+-    if ((status = read_directory_data( data, fd, mask )))
++    if (vmm_vfs_on()) status = vmm_read_directory_data( data, fd, mask, &st, &have_st );
++    else status = read_directory_data( data, fd, mask );
++    if (status)
+     {
+         free_dir_data( data );
+         return status;
+@@ -2796,7 +3121,7 @@
+ 
+     if (data->count)
+     {
+-        fstat( fd, &st );
++        if (!have_st) fstat( fd, &st );
+         data->id.dev = st.st_dev;
+         data->id.ino = st.st_ino;
+     }
+@@ -2960,6 +3285,41 @@
+ 
+     mutex_lock( &dir_mutex );
+ 
++#ifdef __APPLE__
++    /* VMMate patch 0037: the directory becomes this thread's working directory only
++     * (pthread_fchdir_np, the same permission check as fchdir) instead of the process's:
++     * 2 system calls instead of 4 (open ".", fchdir, fchdir back, close), and other threads'
++     * relative paths are not redirected meanwhile */
++    if (vmm_vfs_on() && pthread_fchdir_np)
++    {
++        if (pthread_fchdir_np( fd ) != -1)
++        {
++            if (!(status = get_cached_dir_data( handle, &data, fd, mask, restart_scan )))
++            {
++                union file_directory_info *last_info = NULL;
++
++                while (!status && data->pos < data->count)
++                {
++                    status = get_dir_data_entry( data, buffer, io, length, info_class, &last_info );
++                    if (!status || status == STATUS_BUFFER_OVERFLOW) data->pos++;
++                    if (single_entry && last_info) break;
++                }
++
++                if (!last_info) status = STATUS_NO_MORE_FILES;
++                else if (status == STATUS_MORE_ENTRIES) status = STATUS_SUCCESS;
++            }
++            pthread_fchdir_np( -1 );  /* back to the process's working directory */
++        }
++        else status = errno_to_status( errno );
++
++        if (status != STATUS_NO_SUCH_FILE) io->Status = status;
++        mutex_unlock( &dir_mutex );
++        if (needs_close) close( fd );
++        TRACE( "=> %x (%ld)\n", status, io->Information );
++        return status;
++    }
++#endif
++
+     cwd = open( ".", O_RDONLY );
+     if (fchdir( fd ) != -1)
+     {
+@@ -3000,7 +3360,7 @@
+  * There must be at least MAX_DIR_ENTRY_LEN+2 chars available at pos.
+  */
+ static NTSTATUS find_file_in_dir( int root_fd, char *unix_name, int pos, const WCHAR *name, int length,
+-                                  BOOLEAN check_case )
++                                  BOOLEAN check_case, int *case_memo, BOOL exact_missing )
+ {
+     WCHAR buffer[MAX_DIR_ENTRY_LEN];
+     BOOLEAN is_name_8_dot_3;
+@@ -3016,7 +3376,8 @@
+     if (ret >= 0 && ret <= MAX_DIR_ENTRY_LEN)
+     {
+         unix_name[pos + ret] = 0;
+-        if (!fstatat( root_fd, unix_name, &st, 0 )) return STATUS_SUCCESS;
++        /* VMMate patch 0037: exact_missing = the caller's fstatat of this very path just failed */
++        if (!exact_missing && !fstatat( root_fd, unix_name, &st, 0 )) return STATUS_SUCCESS;
+     }
+     if (check_case) goto not_found;  /* we want an exact match */
+ 
+@@ -3030,7 +3391,14 @@
+     is_name_8_dot_3 = is_name_8_dot_3 && length >= 8 && name[4] == '~';
+ #endif
+ 
+-    if (!is_name_8_dot_3 && !get_dir_case_sensitivity( root_fd, unix_name )) goto not_found;
++    if (!is_name_8_dot_3)
++    {
++        /* VMMate patch 0037: case_memo keeps the answer for this directory within one lookup
++         * (the name and its reparse-point form "name?" ask about the same directory) */
++        int sensitive = case_memo && *case_memo != -1 ? *case_memo : get_dir_case_sensitivity( root_fd, unix_name );
++        if (case_memo) *case_memo = sensitive;
++        if (!sensitive) goto not_found;
++    }
+ 
+     /* now look for it through the directory */
+ 
+@@ -3599,6 +3967,7 @@
+     struct stat st;
+     char *unix_name = *buffer;
+     const WCHAR *ptr, *end;
++    BOOL full_missing = FALSE, last_missing = FALSE;
+ 
+     /* check syntax of individual components */
+ 
+@@ -3638,6 +4007,7 @@
+             if (disposition == FILE_CREATE) return STATUS_OBJECT_NAME_COLLISION;
+             return STATUS_SUCCESS;
+         }
++        full_missing = TRUE;
+     }
+ 
+     if (!name_len)  /* empty name -> drive root doesn't exist */
+@@ -3645,12 +4015,42 @@
+     if (is_unix && (disposition == FILE_OPEN || disposition == FILE_OVERWRITE))
+         return STATUS_OBJECT_NAME_NOT_FOUND;
+ 
++    /* VMMate patch 0037: when only the last element is missing (a file about to be created, a
++     * probe for a file), the elements before it resolve exactly as the shortcut spelled them, so
++     * one fstatat of the parent replaces one per element, and the last element's exact spelling
++     * is the path that just failed */
++    if (full_missing && vmm_vfs_on())
++    {
++        const WCHAR *last = NULL, *w;
++
++        for (w = name; w < name + name_len; w++) if (*w == '\\') last = w;
++        if (last && last + 1 < name + name_len)
++        {
++            ret = ntdll_wcstoumbs( name, last - name, unix_name + pos + 1, unix_len - pos - 1, TRUE );
++            if (ret > 0 && ret < unix_len - pos - 1)
++            {
++                char *p;
++                unix_name[pos + 1 + ret] = 0;
++                for (p = unix_name + pos ; *p; p++) if (*p == '\\') *p = '/';
++                if (!fstatat( root_fd, unix_name, &st, 0 ) && S_ISDIR( st.st_mode ))
++                {
++                    pos += 1 + ret;
++                    nt_pos += last + 1 - name;
++                    name_len -= last + 1 - name;
++                    name = last + 1;
++                    last_missing = TRUE;
++                }
++            }
++        }
++    }
++
+     /* now do it component by component */
+ 
+     while (name_len)
+     {
+         const WCHAR *end, *next;
+         WCHAR *reparse_name;
++        int case_memo = -1, *memo = vmm_vfs_on() ? &case_memo : NULL;
+ 
+         end = name;
+         while (end < name + name_len && *end != '\\') end++;
+@@ -3668,7 +4068,7 @@
+             unix_name = *buffer = new_name;
+         }
+ 
+-        status = find_file_in_dir( root_fd, unix_name, pos, name, end - name, is_unix );
++        status = find_file_in_dir( root_fd, unix_name, pos, name, end - name, is_unix, memo, last_missing && !name_len );
+ 
+         /* try to resolve it as a reparse point */
+         if (status == STATUS_OBJECT_NAME_NOT_FOUND && (reparse_name = malloc( (end - name + 1) * sizeof(WCHAR) )))
+@@ -3680,11 +4080,11 @@
+ 
+             if (!name_len && open_reparse)
+             {
+-                status = find_file_in_dir( root_fd, unix_name, pos, reparse_name, end - name + 1, is_unix );
++                status = find_file_in_dir( root_fd, unix_name, pos, reparse_name, end - name + 1, is_unix, memo, FALSE );
+             }
+             else
+             {
+-                if (!find_file_in_dir( root_fd, unix_name, pos, reparse_name, end - name + 1, is_unix )
++                if (!find_file_in_dir( root_fd, unix_name, pos, reparse_name, end - name + 1, is_unix, memo, FALSE )
+                     && (reparse_fd = openat( root_fd, unix_name, O_RDONLY )) >= 0)
+                 {
+                     status = resolve_reparse_point( reparse_fd, root_fd, attr, nt_name, nt_pos, next - name, buffer,

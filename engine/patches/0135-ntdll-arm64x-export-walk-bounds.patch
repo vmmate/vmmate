@@ -1,0 +1,95 @@
+vmmate engine patch 0135 (breakin-bounds lane patch 0001 before the merge; review of engine patch 0133): dlls/ntdll/process.c arm64x_x64_export walks its own module's ARM64X
+dynamic relocations with every read bounded: the relocation table header and size within its section, each dynamic
+relocation's header and payload within the table, each block's SizeOfBlock at least the block header, a multiple of
+4 and within the payload (a SizeOfBlock below 8 looped forever), and each VALUE/DELTA fixup's payload within its
+block. Anything else returns NULL (the remote break-in then starts at the native DbgUiRemoteBreakin, as before 0133).
+The input is ntdll's own mapped image, so this is hardening, not a reachable bug.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ntdll/process.c
++++ b/dlls/ntdll/process.c
+@@ -743,52 +743,70 @@
+     if (!cfg->DynamicValueRelocTableSection || cfg->DynamicValueRelocTableSection > nt->FileHeader.NumberOfSections)
+         return NULL;
+     sec = IMAGE_FIRST_SECTION( nt ) + cfg->DynamicValueRelocTableSection - 1;
+-    if (cfg->DynamicValueRelocTableOffset >= sec->Misc.VirtualSize) return NULL;
++    /* vmmate: patch 0135: every header, block and fixup payload within the section */
++    if (cfg->DynamicValueRelocTableOffset >= sec->Misc.VirtualSize ||
++        sec->Misc.VirtualSize - cfg->DynamicValueRelocTableOffset < sizeof(*table)) return NULL;
+     table = (const IMAGE_DYNAMIC_RELOCATION_TABLE *)(base + sec->VirtualAddress + cfg->DynamicValueRelocTableOffset);
++    if (table->Size > sec->Misc.VirtualSize - cfg->DynamicValueRelocTableOffset - sizeof(*table)) return NULL;
+     ptr = (const char *)(table + 1);
+     end = ptr + table->Size;
+     while (ptr < end)
+     {
+-        const IMAGE_BASE_RELOCATION *reloc, *reloc_end;
++        const IMAGE_BASE_RELOCATION *reloc;
++        const char *reloc_end;
+         ULONGLONG symbol;
++        size_t left = end - ptr, hdr, fixups;
+ 
+         if (table->Version == 1)
+         {
+             const IMAGE_DYNAMIC_RELOCATION64 *dyn = (const IMAGE_DYNAMIC_RELOCATION64 *)ptr;
++            if (left < sizeof(*dyn)) return NULL;
+             symbol = dyn->Symbol;
+-            reloc = (const IMAGE_BASE_RELOCATION *)(dyn + 1);
+-            ptr += sizeof(*dyn) + dyn->BaseRelocSize;
++            hdr = sizeof(*dyn);
++            fixups = dyn->BaseRelocSize;
+         }
+         else if (table->Version == 2)
+         {
+             const IMAGE_DYNAMIC_RELOCATION64_V2 *dyn = (const IMAGE_DYNAMIC_RELOCATION64_V2 *)ptr;
++            if (left < sizeof(*dyn) || dyn->HeaderSize < sizeof(*dyn)) return NULL;
+             symbol = dyn->Symbol;
+-            reloc = (const IMAGE_BASE_RELOCATION *)(ptr + dyn->HeaderSize);
+-            if (!dyn->HeaderSize) return NULL;
+-            ptr += dyn->HeaderSize + dyn->FixupInfoSize;
++            hdr = dyn->HeaderSize;
++            fixups = dyn->FixupInfoSize;
+         }
+         else return NULL;
+-        if (symbol != IMAGE_DYNAMIC_RELOCATION_ARM64X) continue;
+-        reloc_end = (const IMAGE_BASE_RELOCATION *)ptr;
+-        while (reloc < reloc_end - 1 && reloc->SizeOfBlock)
++        if (hdr > left || fixups > left - hdr) return NULL;
++        reloc = (const IMAGE_BASE_RELOCATION *)(ptr + hdr);
++        ptr += hdr + fixups;
++        if (symbol != IMAGE_DYNAMIC_RELOCATION_ARM64X) continue;
++        reloc_end = ptr;
++        while ((size_t)(reloc_end - (const char *)reloc) >= sizeof(*reloc) && reloc->SizeOfBlock)
+         {
+-            const USHORT *rel = (const USHORT *)(reloc + 1);
+-            const USHORT *rel_end = (const USHORT *)reloc + reloc->SizeOfBlock / sizeof(USHORT);
++            const USHORT *rel = (const USHORT *)(reloc + 1), *rel_end;
+ 
++            if (reloc->SizeOfBlock < sizeof(*reloc) || (reloc->SizeOfBlock & 3) ||
++                reloc->SizeOfBlock > (size_t)(reloc_end - (const char *)reloc)) return NULL;
++            rel_end = (const USHORT *)((const char *)reloc + reloc->SizeOfBlock);
+             while (rel < rel_end && *rel)
+             {
+                 ULONG at = reloc->VirtualAddress + (*rel & 0xfff);
+                 USHORT type = (*rel >> 12) & 3, arg = *rel >> 14;
++                size_t words;
+ 
+                 rel++;
+                 if (type == IMAGE_DVRT_ARM64X_FIXUP_TYPE_VALUE)
+                 {
++                    words = (1 << arg) / sizeof(USHORT);
++                    if ((size_t)(rel_end - rel) < words) return NULL;
+                     if (at == field && arg == 2) memcpy( &rva, rel, sizeof(rva) );
+                     else if (at == field && arg == 3) { memcpy( &rva, rel, sizeof(rva) ); memcpy( &exp_size, rel + 2, sizeof(exp_size) ); }
+                     else if (at == field + 4 && arg == 2) memcpy( &exp_size, rel, sizeof(exp_size) );
+-                    rel += (1 << arg) / sizeof(USHORT);
++                    rel += words;
+                 }
+-                else if (type == IMAGE_DVRT_ARM64X_FIXUP_TYPE_DELTA) rel++;
++                else if (type == IMAGE_DVRT_ARM64X_FIXUP_TYPE_DELTA)
++                {
++                    if (rel >= rel_end) return NULL;
++                    rel++;
++                }
+             }
+             reloc = (const IMAGE_BASE_RELOCATION *)rel_end;
+         }

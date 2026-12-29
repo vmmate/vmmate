@@ -1,0 +1,27 @@
+[package]
+name = "vmmate-xvol"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate-volumes (XV1, docs/designs/xvol.md): the one process a confined environment on an external volume is attributed to for macOS privacy (TCC). Started self-responsible by the controller, it forks the sandbox-exec chain without disclaiming, waits, and exits as its child did. Tiny and rarely rebuilt on purpose: its code identity is what the person grants Removable Volumes to once. Behind VMMATE_XVOL (default off)."
+publish = false
+
+# Kept free of every other crate of the workspace: a rebuild of the controller must not change
+# these bytes (an ad-hoc signature pins the TCC grant to the cdhash).
+[dependencies]
+libc = "=0.2.177"
+
+[[bin]]
+name = "vmmate-volumes"
+path = "src/main.rs"
+test = false
+doctest = false
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "Tiny macOS TCC attribution launcher; no ancestry."

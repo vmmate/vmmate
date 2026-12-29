@@ -1,0 +1,1488 @@
+vmmate patch patches-arm64ec/0045 (docs/designs/inproc-msgqueue-afd.md §5, §5d; goal G4): the message
+queue moves into the process for what stays in it. Posted messages from threads of the process and the thread's own
+timers live in a per-process shared object (Treiber stack per thread), so PostMessage, PeekMessage, GetMessage, SetTimer,
+KillTimer, GetQueueStatus and the queue wait make no server round trip. Sent messages, hardware input, paint, hotkeys,
+WM_QUIT, DDE, internal messages and everything from other processes stay on the wineserver, which owns the switch and the
+shm object. Glue only: the logic is crates/vmmate-nt src/msgq/.
+include/Makefile.in lists wine/vmm_msgq.h, so a Makefile regeneration (makedep) finds the header.
+
+win32u (message.c, input.c): peek_message drains first and takes a local match, asking get_message with internal = 2 when
+a sent or driver message goes before it; timers after the server said STATUS_PENDING; NtUserPostMessage,
+NtUserPostThreadMessage, NtUserSetTimer, NtUserSetSystemTimer, NtUserKillTimer, NtUserKillSystemTimer try local first;
+queue status and queue signals are the union of both; wait_message uses vmmate-nt's K3 wait with the local queue as an
+extra wake source; MWMO_WAITALL or a wait K3 forwards detaches: messages, timers and changed bits go to the server for good.
+ntdll (sync.c): vmm_msgq_ops(), the table win32u.so calls (it cannot link the static vmmate-nt), msgq_attach, the
+wait's wrappers. Server (queue.c, process.c): srv_posted and srv_timers gates at each list and timer change; requests
+vmm_msgq_area, vmm_msgq_detach, vmm_msgq_shadow (appended, SERVER_PROTOCOL_VERSION stays); get_message internal = 2 and
+STATUS_RETRY when an undrained local post may be older than a server message; is_queue_hung sees the local queue.
+
+tools/make_requests: a variable passed to set_win32_error is no error name (sock.c's value), so regenerating request_trace.h
+no longer adds a line trace.c cannot compile (4e7e01ed removed the same line from arm64ec/0043).
+
+Switches: VMMATE_NT_ON=msgq (wineserver; default off, the kill switch), VMMATE_NT_OFF=msgq (process),
+VMMATE_NT_VERIFY=msgq (shadow verify), VMMATE_NT_MSGQ_STATS=1 (a counters line at exit). Applies on top of arm64ec/0044.
+LGPL-2.1-or-later, like the files it changes. Bridge; Rust destination: vmmate-server's queue.
+
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -77,6 +77,7 @@
+ #endif
+ #include "msync.h"
+ #include "vmmate_nt.h"  /* vmmate pecores-qos: vmm_pe_thread_stale */
++#include "wine/vmm_msgq.h"  /* VMMate msgq */
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(sync);
+ 
+@@ -3058,9 +3059,105 @@
+     vmm_idle_leave();
+     vmm_prio_after_wait();  /* vmmate pecores-qos */
+     return status;
++}
++
++
++/* VMMate msgq (docs/designs/inproc-msgqueue-afd.md §5d): the wrappers every blocking system call has, around
++ * vmmate-nt's wait on the handles and the thread's local queue */
++static unsigned int msgq_wait( unsigned int count, const HANDLE *handles, unsigned int alertable,
++                               const LARGE_INTEGER *timeout, unsigned int wake_mask, unsigned int changed_mask )
++{
++    unsigned int i, ret;
++
++    vmm_server_flush();
++    if (!count || count > MAXIMUM_WAIT_OBJECTS) return STATUS_INVALID_PARAMETER_1;
++    for (i = 0; i < count; i++) if (is_pseudo_handle( handles[i] )) return STATUS_INVALID_HANDLE;
++    vmm_idle_enter();
++    ret = vmm_nt_msgq_wait( count, (const uint64_t *)handles, alertable, (const int64_t *)timeout, wake_mask, changed_mask );
++    vmm_idle_leave();
++    if (ret != VMM_MSGQ_FORWARD) vmm_prio_after_wait();
++    return ret;
+ }
++
++/* VMMate msgq: the thread's area, and the process's object the first time. The object's descriptor comes
++ * before the reply, tagged; fd_cache_mutex keeps it from another thread's receive. */
++static void msgq_attach(void)
++{
++    obj_handle_t tag;
++    sigset_t sigset;
++    unsigned int status, idx = 0, gen = 0;
++    int ask = vmm_nt_msgq_table_begin();
+ 
++    if (ask == -1) return;  /* another thread is asking: this one stays on the server path and asks later */
++    if (ask == 1)
++    {
++        void *p = NULL;
++        int fd = -1;
+ 
++        server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
++        SERVER_START_REQ( vmm_msgq_area )
++        {
++            req->op = 0;
++            if (!wine_server_call( req ))
++            {
++                fd = wine_server_receive_fd( &tag );
++                if (fd != -1 && tag != VMM_MSGQ_FD_TAG)
++                {
++                    close( fd );
++                    fd = -1;
++                }
++            }
++        }
++        SERVER_END_REQ;
++        server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
++        if (fd != -1)
++        {
++            p = mmap( NULL, VMM_MSGQ_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 );
++            close( fd );
++            if (p == MAP_FAILED) p = NULL;
++        }
++        if (!vmm_nt_msgq_table_end( p ))
++        {
++            if (p) munmap( p, VMM_MSGQ_SIZE );
++            vmm_nt_msgq_bind( -1, 0 );
++            return;
++        }
++    }
++    SERVER_START_REQ( vmm_msgq_area )
++    {
++        req->op = 1;
++        if (!(status = wine_server_call( req )))
++        {
++            idx = reply->idx;
++            gen = reply->gen;
++        }
++    }
++    SERVER_END_REQ;
++    vmm_nt_msgq_bind( status ? -1 : (int)idx, gen );
++    if (!status && vmm_nt_msgq_state() != 1)
++    {
++        /* posters find it in the directory: it must not stay with an owner that never looks */
++        SERVER_START_REQ( vmm_msgq_area )
++        {
++            req->op = 2;
++            wine_server_call( req );
++        }
++        SERVER_END_REQ;
++    }
++}
++
++const struct vmm_msgq_ops * CDECL vmm_msgq_ops(void)
++{
++    static const struct vmm_msgq_ops ops =
++    {
++        vmm_nt_msgq_mode, vmm_nt_msgq_state, msgq_attach, vmm_nt_msgq_can_post, vmm_nt_msgq_post,
++        vmm_nt_msgq_peek_begin, vmm_nt_msgq_peek, vmm_nt_msgq_commit, vmm_nt_msgq_note_server_first, vmm_nt_msgq_timer,
++        vmm_nt_msgq_set_timer, vmm_nt_msgq_kill_timer, vmm_nt_msgq_update_timer, vmm_nt_msgq_bits, vmm_nt_msgq_signaled,
++        msgq_wait, vmm_nt_msgq_detach, vmm_nt_msgq_verified,
++    };
++    return vmm_nt_msgq_mode() ? &ops : NULL;
++}
++
+ /******************************************************************
+  *		NtWaitForSingleObject (NTDLL.@)
+  */
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -851,7 +851,7 @@
+  */
+ DWORD WINAPI NtUserGetQueueStatus( UINT flags )
+ {
+-    UINT ret, wake_bits, changed_bits;
++    UINT ret, wake_bits, changed_bits, msgq_wake, msgq_changed;
+ 
+     if (flags & ~(QS_ALLINPUT | QS_ALLPOSTMESSAGE | QS_SMRESULT))
+     {
+@@ -860,14 +860,16 @@
+     }
+ 
+     check_for_events( flags );
++
++    msgq_queue_bits( flags, &msgq_wake, &msgq_changed );  /* VMMate msgq: the queue is the union of both */
+ 
+     if (get_shared_queue_bits( &wake_bits, &changed_bits ) && !(changed_bits & flags))
+-        ret = MAKELONG( changed_bits & flags, wake_bits & flags );
++        ret = MAKELONG( (changed_bits | msgq_changed) & flags, (wake_bits | msgq_wake) & flags );
+     else SERVER_START_REQ( get_queue_status )
+     {
+         req->clear_bits = flags;
+         wine_server_call( req );
+-        ret = MAKELONG( reply->changed_bits & flags, reply->wake_bits & flags );
++        ret = MAKELONG( (reply->changed_bits | msgq_changed) & flags, (reply->wake_bits | msgq_wake) & flags );
+     }
+     SERVER_END_REQ;
+     return ret;
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -38,6 +38,7 @@
+ #include "dde.h"
+ #include "immdev.h"
+ #include "wine/debug.h"
++#include "wine/vmm_msgq.h"  /* VMMate msgq */
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(msg);
+ WINE_DECLARE_DEBUG_CHANNEL(key);
+@@ -3082,8 +3083,197 @@
+     }
+     vmm_qbits_note( why, bits );
+     return skip;
++}
++
++/* VMMate msgq (docs/designs/inproc-msgqueue-afd.md §5, §5d; crates/vmmate-nt src/msgq/): posted messages from
++ * threads of this process and the thread's own timers live in the process. What cannot land there goes to the
++ * server as before, so every helper here may answer "not local". */
++static const struct vmm_msgq_ops *msgq_ops(void)
++{
++    static const struct vmm_msgq_ops *ops;
++    static int done;
++
++    if (!__atomic_load_n( &done, __ATOMIC_ACQUIRE ))
++    {
++        ops = vmm_msgq_ops();
++        __atomic_store_n( &done, 1, __ATOMIC_RELEASE );
++    }
++    return ops;
++}
++
++/* the ops when this thread has its area already */
++static const struct vmm_msgq_ops *msgq_active(void)
++{
++    const struct vmm_msgq_ops *ops = msgq_ops();
++    return ops && ops->state() == VMM_MSGQ_STATE_ACTIVE ? ops : NULL;
++}
++
++/* the ops when this thread has its area, asking the server the first time */
++static const struct vmm_msgq_ops *msgq_self(void)
++{
++    const struct vmm_msgq_ops *ops = msgq_ops();
++
++    if (!ops) return NULL;
++    if (ops->state() == VMM_MSGQ_STATE_ASK) ops->attach();
++    return ops->state() == VMM_MSGQ_STATE_ACTIVE ? ops : NULL;
++}
++
++/* is_window and is_child may set the last error, and a peek must not */
++static unsigned int msgq_check( unsigned int filter, unsigned int win )
++{
++    HWND hwnd = wine_server_ptr_handle( win ), parent = wine_server_ptr_handle( filter );
++    DWORD err = RtlGetLastWin32Error();
++    unsigned int ret;
++
++    if (!is_window( hwnd )) ret = 2;
++    else ret = !filter || filter == ~0u || filter == 1 || parent == hwnd || is_child( parent, hwnd );
++    RtlSetLastWin32Error( err );
++    return ret;
++}
++
++static unsigned int msgq_filter_win( HWND hwnd )
++{
++    if (!hwnd || hwnd == (HWND)1 || hwnd == (HWND)-1) return (unsigned int)(ULONG_PTR)hwnd;
++    return wine_server_user_handle( get_full_window_handle( hwnd ) );
++}
++
++/* the raw cursor position, what the server stamps a posted message with */
++static void msgq_cursor( int *x, int *y )
++{
++    struct object_lock lock = OBJECT_LOCK_INIT;
++    const desktop_shm_t *desktop_shm;
++    UINT status;
++
++    *x = *y = 0;
++    while ((status = get_shared_desktop( &lock, &desktop_shm )) == STATUS_PENDING)
++    {
++        *x = desktop_shm->cursor.x;
++        *y = desktop_shm->cursor.y;
++    }
++}
++
++static void msgq_fill( struct received_message_info *info, const struct vmm_msgq_msg *m )
++{
++    info->type        = MSG_POSTED;
++    info->msg.hwnd    = wine_server_ptr_handle( m->win );
++    info->msg.message = m->msg;
++    info->msg.wParam  = m->wparam;
++    info->msg.lParam  = m->lparam;
++    info->msg.time    = m->time;
++    info->msg.pt.x    = m->x;
++    info->msg.pt.y    = m->y;
++}
++
++/* VMMATE_NT_VERIFY=msgq, §5d A10: the server keeps a shadow of each local post (op 0, before the post lands; op 1
++ * takes it back when the post was refused) and compares each local retrieval (op 2) */
++static void msgq_shadow_post( const struct vmm_msgq_ops *ops, int op, DWORD tid, unsigned int win, UINT msg,
++                              WPARAM wparam, LPARAM lparam )
++{
++    if (ops->mode() != 2) return;
++    SERVER_START_REQ( vmm_msgq_shadow )
++    {
++        req->op     = op;
++        req->tid    = tid;
++        req->poster = GetCurrentThreadId();
++        req->win    = win;
++        req->msg    = msg;
++        req->wparam = wparam;
++        req->lparam = lparam;
++        wine_server_call( req );
++    }
++    SERVER_END_REQ;
++}
++
++static void msgq_shadow_check( const struct vmm_msgq_ops *ops, const struct vmm_msgq_msg *m, unsigned int get_win,
++                               UINT first, UINT last, UINT flags )
++{
++    if (ops->mode() != 2) return;
++    SERVER_START_REQ( vmm_msgq_shadow )
++    {
++        req->op        = 2;
++        req->poster    = m->poster;
++        req->win       = m->win;
++        req->msg       = m->msg;
++        req->wparam    = m->wparam;
++        req->lparam    = m->lparam;
++        req->get_win   = get_win;
++        req->get_first = first;
++        req->get_last  = last;
++        req->remove    = !!(flags & PM_REMOVE);
++        ops->verified( !wine_server_call( req ) && reply->same );
++    }
++    SERVER_END_REQ;
++}
++
++static BOOL check_internal_bits( UINT mask );
++
++/* a post lands locally, or the caller sends it to the server */
++static BOOL msgq_post( DWORD tid, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
++{
++    const struct vmm_msgq_ops *ops = msgq_ops();
++    DWORD self = GetCurrentThreadId();
++    unsigned int win;
++    int x, y;
++    BOOL ok;
++
++    if (!ops) return FALSE;
++    if (tid == self && !(ops = msgq_self())) return FALSE;
++    /* first: a post that cannot land locally costs nothing more than with the switch off */
++    if (!ops->can_post( tid, msg )) return FALSE;
++    /* what the thread kept for the server goes before the other thread can act on this post */
++    if (tid != self) vmm_server_flush();
++    win = hwnd ? wine_server_user_handle( get_full_window_handle( hwnd ) ) : 0;
++    msgq_cursor( &x, &y );
++    msgq_shadow_post( ops, 0, tid, win, msg, wparam, lparam );
++    ok = ops->post( tid, self, win, msg, wparam, lparam, get_tick_count(), x, y ) != 0;
++    if (!ok) msgq_shadow_post( ops, 1, tid, win, msg, wparam, lparam );
++    return ok;
++}
++
++static BOOL msgq_set_timer( HWND hwnd, UINT msg, UINT_PTR id, UINT rate, ULONG_PTR lparam, UINT_PTR *ret )
++{
++    const struct vmm_msgq_ops *ops = msgq_ops();
++    unsigned long long out = 0;
++    unsigned int win;
++
++    if (!ops) return FALSE;
++    win = hwnd ? wine_server_user_handle( get_full_window_handle( hwnd ) ) : 0;
++    if (!hwnd || is_current_thread_window( hwnd ))
++    {
++        if (!(ops = msgq_self()) || !ops->set_timer( win, msg, id, rate, lparam, &out )) return FALSE;
++        if (msg == WM_TIMER) kill_deferred_timer( hwnd, id );
++        *ret = out;
++        return TRUE;
++    }
++    /* another thread's window: only a timer its owner holds locally is ours to change */
++    {
++        DWORD tid = get_window_thread( hwnd, NULL );
++        if (!tid || !ops->update_timer( tid, win, msg, id, rate, lparam )) return FALSE;
++        *ret = id;
++        return TRUE;
++    }
+ }
+ 
++static BOOL msgq_kill_timer( HWND hwnd, UINT msg, UINT_PTR id )
++{
++    const struct vmm_msgq_ops *ops = msgq_ops();
++    DWORD tid;
++
++    if (!ops) return FALSE;
++    tid = hwnd ? get_window_thread( hwnd, NULL ) : GetCurrentThreadId();
++    if (!tid) return FALSE;
++    return ops->kill_timer( tid, hwnd ? wine_server_user_handle( get_full_window_handle( hwnd ) ) : 0, msg, id ) != 0;
++}
++
++/* the local part of GetQueueStatus */
++void msgq_queue_bits( UINT clear, UINT *wake_bits, UINT *changed_bits )
++{
++    const struct vmm_msgq_ops *ops = msgq_active();
++
++    *wake_bits = *changed_bits = 0;
++    if (ops) ops->bits( clear, msgq_check, wake_bits, changed_bits );
++}
++
+ /***********************************************************************
+  *           peek_message
+  *
+@@ -3104,6 +3294,7 @@
+     unsigned char buffer_init[1024];
+     size_t buffer_size = sizeof(buffer_init);
+     void *buffer = buffer_init;
++    BOOL msgq_asked = FALSE;  /* VMMate msgq: the server just said it has nothing to go before a local message */
+ 
+     if (!first && !last) last = ~0;
+     if (hwnd == HWND_BROADCAST) hwnd = HWND_TOPMOST;
+@@ -3114,6 +3305,9 @@
+         size_t size = 0;
+         const union message_data *msg_data = buffer;
+         UINT wake_mask, signal_bits, wake_bits, changed_bits, clear_bits = 0;
++        const struct vmm_msgq_ops *msgq;
++        struct vmm_msgq_msg msgq_msg;
++        BOOL msgq_found;
+ 
+         /* use the same logic as in server/queue.c get_message */
+         if (!(signal_bits = flags >> 16)) signal_bits = QS_ALLINPUT;
+@@ -3133,12 +3327,36 @@
+         wake_mask = filter->mask & (QS_SENDMESSAGE | QS_SMRESULT);
+         flush_due_timer( FALSE );
+ 
+-        if (check_queue_bits( wake_mask, filter->mask, wake_mask | signal_bits, filter->mask | clear_bits,
+-                              &wake_bits, &changed_bits, filter->internal, TRUE ))
++        /* VMMate msgq: drain first, so an arrival is either cleared with this peek or reads as changed at the
++         * next look. A local message is never younger than a server posted message (srv_posted), so it goes
++         * first; sent and driver messages go before it, through internal = 2, which never answers with a
++         * posted message. */
++        msgq_found = FALSE;
++        msgq = NULL;
++        if (!filter->internal && (signal_bits & (QS_POSTMESSAGE | QS_TIMER)) && (msgq = msgq_self()))
++        {
++            msgq->peek_begin( clear_bits, (unsigned long long)get_tick_count() * 10000 );
++            if (signal_bits & QS_POSTMESSAGE)
++                msgq_found = msgq->peek( msgq_filter_win( hwnd ), first, last, msgq_check, &msgq_msg );
++        }
++
++        if (msgq_found && (msgq_asked ||
++                           (check_queue_bits( wake_mask, filter->mask, wake_mask | QS_SENDMESSAGE, filter->mask | clear_bits,
++                                              &wake_bits, &changed_bits, FALSE, TRUE ) &&
++                            !check_internal_bits( QS_HARDWARE ))))
++        {
++            msgq->commit( !!(flags & PM_REMOVE) );
++            msgq_shadow_check( msgq, &msgq_msg, msgq_filter_win( hwnd ), first, last, flags );
++            msgq_fill( &info, &msgq_msg );
++            hw_id = 0;
++            res = 0;
++        }
++        else if (!msgq_found && check_queue_bits( wake_mask, filter->mask, wake_mask | signal_bits, filter->mask | clear_bits,
++                                                  &wake_bits, &changed_bits, filter->internal, TRUE ))
+             res = STATUS_PENDING;
+         else SERVER_START_REQ( get_message )
+         {
+-            req->internal  = filter->internal;
++            req->internal  = msgq_found ? 2 : filter->internal;
+             req->flags     = flags;
+             req->get_win   = wine_server_user_handle( hwnd );
+             req->get_first = first;
+@@ -3160,10 +3378,31 @@
+                 info.msg.pt.y    = reply->y;
+                 hw_id            = 0;
+             }
+-            else buffer_size = reply->total;
++            /* VMMate msgq: only an overflow says a size; a retry or a pending answer to internal = 2 stays in this loop */
++            else if (res == STATUS_BUFFER_OVERFLOW) buffer_size = reply->total;
+         }
+         SERVER_END_REQ;
+ 
++        /* VMMate msgq: a local message came before the server's posted one: drain and look again */
++        if (res == STATUS_RETRY) continue;
++        if (msgq_found && res == STATUS_PENDING)
++        {
++            msgq->note_server_first();
++            msgq_asked = TRUE;
++            continue;
++        }
++        if (!res || !msgq_found) msgq_asked = FALSE;
++        /* VMMate msgq: the server has nothing, timers come last */
++        if (res == STATUS_PENDING && msgq && (signal_bits & QS_TIMER) &&
++            msgq->timer( msgq_filter_win( hwnd ), first, last, !!(flags & PM_REMOVE), msgq_check, &msgq_msg ))
++        {
++            msgq_msg.time = get_tick_count();
++            msgq_cursor( &msgq_msg.x, &msgq_msg.y );
++            msgq_fill( &info, &msgq_msg );
++            hw_id = 0;
++            res = 0;
++        }
++
+         if (res)
+         {
+             if (buffer != buffer_init) free( buffer );
+@@ -3630,6 +3869,12 @@
+         *signaled = (queue_shm->wake_bits & wake_mask) || (queue_shm->changed_bits & changed_mask);
+     }
+     if (status) return FALSE;
++    /* VMMate msgq: the queue is the union of both */
++    if (usable && !*signaled)
++    {
++        const struct vmm_msgq_ops *ops = msgq_active();
++        *signaled = ops && ops->signaled( wake_mask, changed_mask );
++    }
+     return usable;
+ }
+ 
+@@ -3668,13 +3913,52 @@
+     if (ret == count - 1) get_user_thread_info()->last_driver_time = get_driver_check_time();
+     *result = ret;
+     return TRUE;
++}
++
++/* VMMate msgq: everything local goes to the server for good, timers and changed bits too, so the queue object tells
++ * the truth for Wine's own wait (§5d A14) */
++static void msgq_detach( const struct vmm_msgq_ops *ops )
++{
++    struct vmm_msgq_msg msgs[VMM_MSGQ_NODES];
++    struct vmm_msgq_timer timers[VMM_MSGQ_TIMERS];
++    unsigned int ntimers = 0, changed = 0;
++    unsigned int n = ops->detach( msgs, ARRAY_SIZE(msgs), timers, ARRAY_SIZE(timers), &ntimers, &changed );
++
++    if (!n && !ntimers && !changed) return;
++    SERVER_START_REQ( vmm_msgq_detach )
++    {
++        req->msgs    = n;
++        req->timers  = ntimers;
++        req->changed = changed;
++        wine_server_add_data( req, msgs, n * sizeof(msgs[0]) );
++        wine_server_add_data( req, timers, ntimers * sizeof(timers[0]) );
++        wine_server_call( req );
++    }
++    SERVER_END_REQ;
+ }
+ 
++/* VMMate msgq: the thread's wait. ops is NULL when the masks do not look at anything local. */
++static DWORD msgq_wait_objects( const struct vmm_msgq_ops *ops, DWORD count, const HANDLE *handles, WAIT_TYPE type,
++                                BOOLEAN alertable, const LARGE_INTEGER *abs, DWORD wake_mask, DWORD changed_mask )
++{
++    DWORD ret;
++
++    if (!ops) return NtWaitForMultipleObjects( count, handles, type, alertable, abs );
++    if (type == WaitAny)
++    {
++        ret = ops->wait( count, handles, alertable, abs, wake_mask, changed_mask );
++        if (ret != VMM_MSGQ_FORWARD_STATUS) return ret;
++    }
++    msgq_detach( ops );
++    return NtWaitForMultipleObjects( count, handles, type, alertable, abs );
++}
++
+ /* wait for message or signaled handle */
+ static DWORD wait_message( DWORD count, const HANDLE *handles, DWORD timeout, DWORD wake_mask, DWORD changed_mask, DWORD flags )
+ {
+     struct thunk_lock_params params = {.dispatch.callback = thunk_lock_callback};
+     WAIT_TYPE type = flags & MWMO_WAITALL ? WaitAll : WaitAny;
++    const struct vmm_msgq_ops *msgq;
+     LARGE_INTEGER time, now, *abs;
+     void *ret_ptr;
+     ULONG ret_len;
+@@ -3700,8 +3984,11 @@
+     process_driver_events( QS_ALLINPUT, wake_mask, changed_mask );
+     if (!(changed_mask & QS_SMRESULT) && (event = get_user_thread_info()->idle_event)) NtSetEvent( event, NULL );
+ 
+-    do ret = NtWaitForMultipleObjects( count, handles, type, !!(flags & MWMO_ALERTABLE), abs );
+-    while (ret == count - 1 && !process_driver_events( QS_ALLINPUT, wake_mask, changed_mask ));
++    /* VMMate msgq: count - 1 may come from the local queue, which the server's masks know nothing of */
++    msgq = count && ((wake_mask | changed_mask) & (VMM_MSGQ_QS_POST | QS_TIMER)) ? msgq_active() : NULL;
++    do ret = msgq_wait_objects( msgq, count, handles, type, !!(flags & MWMO_ALERTABLE), abs, wake_mask, changed_mask );
++    while (ret == count - 1 && !(msgq && msgq->signaled( wake_mask, changed_mask )) &&
++           !process_driver_events( QS_ALLINPUT, wake_mask, changed_mask ));
+ 
+     if (HIWORD(ret)) /* is it an error code? */
+     {
+@@ -4738,6 +5025,8 @@
+ 
+     timeout = min( max( USER_TIMER_MINIMUM, timeout ), USER_TIMER_MAXIMUM );
+ 
++    /* VMMate msgq: the thread's own timers live in the process while the server holds none */
++    if (msgq_set_timer( hwnd, WM_TIMER, id, timeout, (ULONG_PTR)winproc, &ret )) return ret ? ret : TRUE;
+     if (defer_timer( hwnd, id, timeout, (ULONG_PTR)winproc )) return id ? id : TRUE;
+     flush_deferred_timer();
+ 
+@@ -4779,6 +5068,8 @@
+ 
+     timeout = min( max( USER_TIMER_MINIMUM, timeout ), USER_TIMER_MAXIMUM );
+ 
++    if (msgq_set_timer( hwnd, WM_SYSTIMER, id, timeout, 0, &ret )) return ret ? ret : TRUE;  /* VMMate msgq */
++
+     SERVER_START_REQ( set_win_timer )
+     {
+         BOOL own = hwnd && is_current_thread_window( hwnd );
+@@ -4810,6 +5101,7 @@
+ {
+     BOOL ret;
+ 
++    if (msgq_kill_timer( hwnd, WM_TIMER, id )) return TRUE;  /* VMMate msgq */
+     if (kill_deferred_timer( hwnd, id )) return TRUE;
+     flush_deferred_timer();
+ 
+@@ -4836,6 +5128,8 @@
+ {
+     BOOL ret;
+ 
++    if (msgq_kill_timer( hwnd, WM_SYSTIMER, id )) return TRUE;  /* VMMate msgq */
++
+     SERVER_START_REQ( kill_win_timer )
+     {
+         req->win = wine_server_user_handle( hwnd );
+@@ -5002,6 +5296,8 @@
+ 
+     if (is_exiting_thread( info.dest_tid )) return TRUE;
+ 
++    if (msgq_post( info.dest_tid, hwnd, msg, wparam, lparam )) return TRUE;  /* VMMate msgq */
++
+     return put_message_in_queue( &info, NULL );
+ }
+ 
+@@ -5019,6 +5315,8 @@
+     }
+     if (is_exiting_thread( thread )) return TRUE;
+ 
++    if (msgq_post( thread, 0, msg, wparam, lparam )) return TRUE;  /* VMMate msgq */
++
+     info.type     = MSG_POSTED;
+     info.dest_tid = thread;
+     info.hwnd     = 0;
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -265,6 +265,7 @@
+ extern HWND get_desktop_window(void);
+ extern UINT get_dpi_for_window( HWND hwnd );
+ extern HWND get_full_window_handle( HWND hwnd );
++extern void msgq_queue_bits( UINT clear, UINT *wake_bits, UINT *changed_bits );  /* VMMate msgq, message.c */
+ extern HWND get_parent( HWND hwnd );
+ extern HWND get_hwnd_message_parent(void);
+ extern UINT get_window_dpi_awareness_context( HWND hwnd );
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -982,6 +982,7 @@
+ 	wine/mmsystem16.h \
+ 	wine/mscvpdb.h \
+ 	wine/vmm_mmcss.h \
++	wine/vmm_msgq.h \
+ 	wine/mssign.h \
+ 	wine/nsi.h \
+ 	wine/opengl_driver.h \
+--- /dev/null
++++ b/include/wine/vmm_msgq.h
+@@ -0,0 +1,75 @@
++/*
++ * VMMate msgq: the in-process message queue's calls from win32u.so into ntdll.so, whose static
++ * vmmate-nt has them (docs/designs/inproc-msgqueue-afd.md §5, §5d; crates/vmmate-nt src/msgq/).
++ * LGPL-2.1-or-later, like the files it joins.
++ */
++#ifndef __WINE_WINE_VMM_MSGQ_H
++#define __WINE_WINE_VMM_MSGQ_H
++
++#ifndef VMM_MSGQ_TYPES
++#define VMM_MSGQ_TYPES
++struct vmm_msgq_msg
++{
++    unsigned int win;
++    unsigned int msg;
++    unsigned long long wparam;
++    unsigned long long lparam;
++    unsigned int time;
++    int x;
++    int y;
++    unsigned int poster;
++};
++struct vmm_msgq_timer
++{
++    unsigned int win;
++    unsigned int msg;
++    unsigned long long id;
++    unsigned long long lparam;
++    unsigned long long left;  /* until it is due, in 100 ns units; 0: due now */
++    unsigned int rate_ms;
++    unsigned int pad;
++};
++typedef unsigned int (*vmm_msgq_check)( unsigned int filter_win, unsigned int msg_win );
++#endif
++
++#define VMM_MSGQ_FORWARD_STATUS 0xE1D00F0Du
++#define VMM_MSGQ_STATE_ACTIVE 1
++#define VMM_MSGQ_STATE_ASK 0
++#define VMM_MSGQ_NODES 246
++#define VMM_MSGQ_TIMERS 64
++#define VMM_MSGQ_QS_POST 0x0108  /* QS_POSTMESSAGE | QS_ALLPOSTMESSAGE */
++
++struct vmm_msgq_ops
++{
++    unsigned int (*mode)(void);
++    unsigned int (*state)(void);
++    void (*attach)(void);  /* asks the server for the thread's area; state() then says */
++    int (*can_post)( unsigned int tid, unsigned int msg );  /* a cheap look before the post's own work */
++    int (*post)( unsigned int tid, unsigned int poster, unsigned int win, unsigned int msg, unsigned long long wparam,
++                 unsigned long long lparam, unsigned int time, int x, int y );
++    void (*peek_begin)( unsigned int clear, unsigned long long access_time );
++    int (*peek)( unsigned int win, unsigned int first, unsigned int last, vmm_msgq_check check, struct vmm_msgq_msg *out );
++    void (*commit)( int remove );
++    void (*note_server_first)(void);
++    int (*timer)( unsigned int win, unsigned int first, unsigned int last, int remove, vmm_msgq_check check,
++                  struct vmm_msgq_msg *out );
++    int (*set_timer)( unsigned int win, unsigned int msg, unsigned long long id, unsigned int rate_ms,
++                      unsigned long long lparam, unsigned long long *out );
++    int (*kill_timer)( unsigned int tid, unsigned int win, unsigned int msg, unsigned long long id );
++    int (*update_timer)( unsigned int tid, unsigned int win, unsigned int msg, unsigned long long id,
++                         unsigned int rate_ms, unsigned long long lparam );
++    void (*bits)( unsigned int clear, vmm_msgq_check check, unsigned int *wake_bits, unsigned int *changed_bits );
++    int (*signaled)( unsigned int wake_mask, unsigned int changed_mask );
++    /* NtWaitForMultipleObjects (wait-any), the queue handle last, ending too when the local queue is
++     * signaled for the masks (the answer is then count - 1); VMM_MSGQ_FORWARD_STATUS: use Wine's */
++    unsigned int (*wait)( unsigned int count, const HANDLE *handles, unsigned int alertable, const LARGE_INTEGER *timeout,
++                          unsigned int wake_mask, unsigned int changed_mask );
++    unsigned int (*detach)( struct vmm_msgq_msg *out, unsigned int max, struct vmm_msgq_timer *tout, unsigned int tmax,
++                            unsigned int *tcount, unsigned int *changed );
++    void (*verified)( int same );
++};
++
++/* NULL with the switch off (VMMATE_NT_OFF=msgq, VMMATE_NT=0) */
++NTSYSAPI const struct vmm_msgq_ops * CDECL vmm_msgq_ops(void);
++
++#endif
+--- a/include/wine/server_protocol.h
++++ b/include/wine/server_protocol.h
+@@ -6261,10 +6261,66 @@
+ {
+     struct reply_header __header;
+     unsigned int   slot;
++    unsigned int   gen;
++};
++
++
++/* VMMate msgq (docs/designs/inproc-msgqueue-afd.md §5, §5d): op 0: the process's object, 16 KiB + 256 areas of 16 KiB,
++ * whose descriptor is sent before this reply (tagged VMM_MSGQ_FD_TAG); op 1: an area for the calling thread's queue;
++ * op 2: gives that area up. Without VMMATE_NT_ON=msgq in the server's environment: STATUS_NOT_SUPPORTED. Appended after
++ * the last request: the others keep their numbers and SERVER_PROTOCOL_VERSION stays. */
++struct vmm_msgq_area_request
++{
++    struct request_header __header;
++    int            op;
++};
++struct vmm_msgq_area_reply
++{
++    struct reply_header __header;
++    unsigned int   idx;
+     unsigned int   gen;
+ };
+ 
++/* VMMate msgq: the calling thread's closed area goes to the server for good: its messages, oldest first, in front of its
++ * posted list; its timers; the changed bits the client kept */
++struct vmm_msgq_detach_request
++{
++    struct request_header __header;
++    unsigned int   msgs;
++    unsigned int   timers;
++    unsigned int   changed;
++    /* VARARG(data,bytes); */
++};
++struct vmm_msgq_detach_reply
++{
++    struct reply_header __header;
++};
+ 
++/* VMMate msgq, VMMATE_NT_VERIFY=msgq only: op 0 notes a post to tid before it lands, op 1 takes it back, op 2
++ * compares a local retrieval by the caller with what the server's own list rules would have returned for that poster */
++struct vmm_msgq_shadow_request
++{
++    struct request_header __header;
++    int            op;
++    unsigned int   tid;
++    unsigned int   poster;
++    user_handle_t  win;
++    unsigned int   msg;
++    lparam_t       wparam;
++    lparam_t       lparam;
++    user_handle_t  get_win;
++    unsigned int   get_first;
++    unsigned int   get_last;
++    int            remove;
++};
++struct vmm_msgq_shadow_reply
++{
++    struct reply_header __header;
++    int            same;
++    char __pad_12[4];
++};
++
++
+ enum request
+ {
+     REQ_new_process,
+@@ -6578,6 +6634,9 @@
+     REQ_vmm_task_port,
+     REQ_vmm_port_ring,
+     REQ_vmm_sock_fast,
++    REQ_vmm_msgq_area,
++    REQ_vmm_msgq_detach,
++    REQ_vmm_msgq_shadow,
+     REQ_NB_REQUESTS
+ };
+ 
+@@ -6896,6 +6955,9 @@
+     struct vmm_task_port_request vmm_task_port_request;
+     struct vmm_port_ring_request vmm_port_ring_request;
+     struct vmm_sock_fast_request vmm_sock_fast_request;
++    struct vmm_msgq_area_request vmm_msgq_area_request;
++    struct vmm_msgq_detach_request vmm_msgq_detach_request;
++    struct vmm_msgq_shadow_request vmm_msgq_shadow_request;
+ };
+ union generic_reply
+ {
+@@ -7212,6 +7274,9 @@
+     struct vmm_task_port_reply vmm_task_port_reply;
+     struct vmm_port_ring_reply vmm_port_ring_reply;
+     struct vmm_sock_fast_reply vmm_sock_fast_reply;
++    struct vmm_msgq_area_reply vmm_msgq_area_reply;
++    struct vmm_msgq_detach_reply vmm_msgq_detach_reply;
++    struct vmm_msgq_shadow_reply vmm_msgq_shadow_reply;
+ };
+ 
+ #define SERVER_PROTOCOL_VERSION 1811
+--- a/server/process.c
++++ b/server/process.c
+@@ -871,6 +871,7 @@
+     process->vmm_app_role    = 0;  /* vmmate pecores-mmcss */
+     process->rawinput_devices = NULL;
+     process->vmm_afd         = NULL;  /* VMMate afdfast */
++    process->vmm_msgq        = NULL;  /* VMMate msgq */
+     process->rawinput_device_count = 0;
+     process->rawinput_mouse  = NULL;
+     process->rawinput_kbd    = NULL;
+@@ -953,6 +954,7 @@
+     assert( obj->ops == &process_ops );
+ 
+     vmm_life_forget( (unsigned long)process );  /* VMMate K8a */
++    if (process->vmm_msgq) vmm_msgq_srv_free( process->vmm_msgq );  /* VMMate msgq: its threads' queues let go first */
+     if (process->vmm_afd) vmm_afd_srv_unref( process->vmm_afd );  /* VMMate afdfast: sockets' slots may keep it */
+     /* we can't have a thread remaining */
+     assert( list_empty( &process->thread_list ));
+--- a/server/process.h
++++ b/server/process.h
+@@ -92,6 +92,7 @@
+     struct list          kernel_object;   /* list of kernel object pointers */
+     struct pe_image_info image_info;      /* main exe image info */
+     struct vmm_afd_srv  *vmm_afd;         /* VMMate afdfast: the process's AFD table (sock.c vmm_sock_fast), or NULL */
++    struct vmm_msgq_srv *vmm_msgq;        /* VMMate msgq: the process's areas (queue.c vmm_msgq_area), or NULL */
+ };
+ 
+ /* process functions */
+--- a/server/protocol.def
++++ b/server/protocol.def
+@@ -4348,3 +4348,42 @@
+     unsigned int   slot;           /* op 1: the slot */
+     unsigned int   gen;            /* op 1: its generation */
+ @END
++
++
++/* VMMate msgq (docs/designs/inproc-msgqueue-afd.md §5, §5d): op 0: the process's object, 16 KiB + 256 areas of 16 KiB,
++ * whose descriptor is sent before this reply (tagged VMM_MSGQ_FD_TAG); op 1: an area for the calling thread's queue;
++ * op 2: gives that area up. Without VMMATE_NT_ON=msgq in the server's environment: STATUS_NOT_SUPPORTED. Appended after
++ * the last request: the others keep their numbers and SERVER_PROTOCOL_VERSION stays. */
++@REQ(vmm_msgq_area)
++    int            op;             /* 0 object, 1 area, 2 release */
++@REPLY
++    unsigned int   idx;            /* op 1: the area */
++    unsigned int   gen;            /* op 1: its generation */
++@END
++
++/* VMMate msgq: the calling thread's closed area goes to the server for good: its messages, oldest first, in front of its
++ * posted list; its timers; the changed bits the client kept */
++@REQ(vmm_msgq_detach)
++    unsigned int   msgs;           /* how many struct vmm_msgq_msg the data starts with */
++    unsigned int   timers;         /* how many struct vmm_msgq_timer follow them */
++    unsigned int   changed;        /* QS_POSTMESSAGE, QS_ALLPOSTMESSAGE, QS_TIMER */
++    VARARG(data,bytes);
++@END
++
++/* VMMate msgq, VMMATE_NT_VERIFY=msgq only: op 0 notes a post to tid before it lands, op 1 takes it back, op 2
++ * compares a local retrieval by the caller with what the server's own list rules would have returned for that poster */
++@REQ(vmm_msgq_shadow)
++    int            op;
++    unsigned int   tid;
++    unsigned int   poster;
++    user_handle_t  win;
++    unsigned int   msg;
++    lparam_t       wparam;
++    lparam_t       lparam;
++    user_handle_t  get_win;
++    unsigned int   get_first;
++    unsigned int   get_last;
++    int            remove;
++@REPLY
++    int            same;
++@END
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -44,8 +44,14 @@
+ #include "thread.h"
+ #include "process.h"
+ #include "request.h"
++#include "vmmate_nt.h"  /* VMMate msgq */
+ #include "user.h"
+ #include "vmmate_server.h"
++#include <errno.h>  /* VMMate msgq */
++#include <fcntl.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/mman.h>
+ #include <time.h>  /* VMMate afdfast M0: clock_gettime_nsec_np */
+ 
+ #define QS_DRIVER       0x80000000
+@@ -142,8 +148,38 @@
+     struct hook_table     *hooks;           /* hook table */
+     int                    keystate_lock;   /* owns an input keystate lock */
+     queue_shm_t           *shared;          /* queue in session shared memory */
++    /* VMMate msgq (docs/designs/inproc-msgqueue-afd.md §5d): the thread's area in its process's object */
++    struct vmm_msgq_srv   *vmm_msgq;        /* NULL: no area */
++    unsigned int           vmm_area;
++    unsigned int           vmm_posted;      /* messages in msg_list[POST_MESSAGE], the area's gate for new local posts */
++    unsigned int           vmm_timers;      /* timers here, the area's gate for new local timers */
++    struct list            vmm_shadow;      /* VMMATE_NT_VERIFY=msgq: what was posted locally */
+ };
+ 
++/* VMMate msgq: a local post the shadow verify remembers */
++struct vmm_shadow
++{
++    struct list    entry;
++    user_handle_t  win;
++    unsigned int   msg;
++    unsigned int   poster;
++    lparam_t       wparam;
++    lparam_t       lparam;
++};
++
++/* VMMate msgq */
++static inline void vmm_msgq_posted( struct msg_queue *queue, int delta )
++{
++    queue->vmm_posted += delta;
++    if (queue->vmm_msgq) vmm_msgq_srv_posted( queue->vmm_msgq, queue->vmm_area, queue->vmm_posted );
++}
++
++static inline void vmm_msgq_timers( struct msg_queue *queue, int delta )
++{
++    queue->vmm_timers += delta;
++    if (queue->vmm_msgq) vmm_msgq_srv_timers( queue->vmm_msgq, queue->vmm_area, queue->vmm_timers );
++}
++
+ struct hotkey
+ {
+     struct list         entry;        /* entry in desktop hotkey list */
+@@ -345,6 +381,11 @@
+         queue->input           = (struct thread_input *)grab_object( input );
+         queue->hooks           = NULL;
+         queue->keystate_lock   = 0;
++        queue->vmm_msgq        = NULL;  /* VMMate msgq */
++        queue->vmm_area        = 0;
++        queue->vmm_posted      = 0;
++        queue->vmm_timers      = 0;
++        list_init( &queue->vmm_shadow );
+         list_init( &queue->send_result );
+         list_init( &queue->callback_result );
+         list_init( &queue->pending_timers );
+@@ -391,6 +432,12 @@
+ {
+     remove_thread_hooks( thread );
+     if (!thread->queue) return;
++    /* VMMate msgq: before the process can go; the object may outlive the thread in a handle */
++    if (thread->queue->vmm_msgq)
++    {
++        vmm_msgq_srv_release( thread->queue->vmm_msgq, thread->queue->vmm_area );
++        thread->queue->vmm_msgq = NULL;
++    }
+     release_object( thread->queue );
+     thread->queue = NULL;
+ }
+@@ -1051,6 +1098,7 @@
+         if (list_empty( &queue->msg_list[kind] )) clear_queue_bits( queue, QS_SENDMESSAGE );
+         break;
+     case POST_MESSAGE:
++        vmm_msgq_posted( queue, -1 );  /* VMMate msgq */
+         if (list_empty( &queue->msg_list[kind] ) && !queue->quit_message)
+             clear_queue_bits( queue, QS_POSTMESSAGE|QS_ALLPOSTMESSAGE );
+         if (msg->msg == WM_HOTKEY && --queue->hotkey_count == 0)
+@@ -1313,7 +1361,18 @@
+ static int is_queue_hung( struct msg_queue *queue )
+ {
+     /* queue is hung if it's signaled and thread didn't access it for more than 5 seconds */
+-    return get_queue_status( queue ) && monotonic_time - queue->shared->access_time > 5 * TICKS_PER_SEC;
++    /* VMMate msgq: the local queue counts as signaled, and its peeks as accesses */
++    timeout_t access = queue->shared->access_time;
++    int signaled = get_queue_status( queue ) != 0;
++
++    if (queue->vmm_msgq)
++    {
++        timeout_t local = vmm_msgq_srv_access( queue->vmm_msgq, queue->vmm_area );
++        if (local > access) access = local;
++        if (vmm_msgq_srv_pending( queue->vmm_msgq, queue->vmm_area, queue->shared->wake_mask,
++                                  queue->shared->changed_mask )) signaled = 1;
++    }
++    return signaled && monotonic_time - access > 5 * TICKS_PER_SEC;
+ }
+ 
+ static struct object *msg_queue_get_sync( struct object *obj )
+@@ -1341,6 +1400,11 @@
+ 
+     cleanup_results( queue );
+     for (i = 0; i < NB_MSG_KINDS; i++) empty_msg_list( &queue->msg_list[i] );
++    while ((ptr = list_head( &queue->vmm_shadow )))  /* VMMate msgq */
++    {
++        list_remove( ptr );
++        free( LIST_ENTRY( ptr, struct vmm_shadow, entry ) );
++    }
+ 
+     LIST_FOR_EACH_ENTRY_SAFE( hotkey, hotkey2, &queue->input->desktop->hotkeys, struct hotkey, entry )
+     {
+@@ -1627,6 +1691,7 @@
+ {
+     list_remove( &timer->entry );
+     free( timer );
++    vmm_msgq_timers( queue, -1 );  /* VMMate msgq */
+     set_next_timer( queue );
+ }
+ 
+@@ -1667,6 +1732,7 @@
+         timer->rate = max( rate, 1 );
+         timer->when = -monotonic_time - (timeout_t)timer->rate * 10000;
+         link_timer( queue, timer );
++        vmm_msgq_timers( queue, 1 );  /* VMMate msgq */
+         /* check if we replaced the next timer */
+         if (list_head( &queue->pending_timers ) == &timer->entry) set_next_timer( queue );
+     }
+@@ -1830,6 +1896,7 @@
+     msg->data_size = 0;
+ 
+     list_add_tail( &hotkey->queue->msg_list[POST_MESSAGE], &msg->entry );
++    vmm_msgq_posted( hotkey->queue, 1 );  /* VMMate msgq */
+     set_queue_bits( hotkey->queue, QS_POSTMESSAGE|QS_ALLPOSTMESSAGE|QS_HOTKEY );
+     hotkey->queue->hotkey_count++;
+     return 1;
+@@ -2932,6 +2999,7 @@
+         get_message_defaults( thread->queue, &msg->x, &msg->y, &msg->time );
+ 
+         list_add_tail( &thread->queue->msg_list[POST_MESSAGE], &msg->entry );
++        vmm_msgq_posted( thread->queue, 1 );  /* VMMate msgq */
+         set_queue_bits( thread->queue, QS_POSTMESSAGE|QS_ALLPOSTMESSAGE );
+         if (message == WM_HOTKEY)
+         {
+@@ -3246,6 +3314,7 @@
+             break;
+         case MSG_POSTED:
+             list_add_tail( &recv_queue->msg_list[POST_MESSAGE], &msg->entry );
++            vmm_msgq_posted( recv_queue, 1 );  /* VMMate msgq */
+             set_queue_bits( recv_queue, QS_POSTMESSAGE|QS_ALLPOSTMESSAGE );
+             if (msg->msg == WM_HOTKEY)
+             {
+@@ -3362,7 +3431,7 @@
+                               WM_WINE_LAST_DRIVER_MSG, req->flags, reply ))
+         return;
+ 
+-    if (req->internal) /* check for internal messages only, leave queue flags unchanged */
++    if (req->internal == 1) /* check for internal messages only, leave queue flags unchanged */
+     {
+         set_error( STATUS_PENDING );
+         return;
+@@ -3400,6 +3469,18 @@
+ 
+     if (!get_queue_status( queue )) reset_sync( queue->sync );
+ 
++    /* VMMate msgq: internal = 2, the client holds a local message and only asks what goes before it:
++     * driver and sent messages, handled above, and the changed bits; nothing posted comes back. */
++    if (req->internal == 2) goto vmm_done;
++
++    /* VMMate msgq: a local post the client has not seen may be older than this answer, whichever of the checks below
++     * gives it: posted, hardware, paint or timer. The client drains and asks again. */
++    if ((filter & QS_POSTMESSAGE) && queue->vmm_msgq && vmm_msgq_srv_undrained( queue->vmm_msgq, queue->vmm_area ))
++    {
++        set_error( STATUS_RETRY );
++        return;
++    }
++
+     /* then check for posted messages */
+     if ((filter & QS_POSTMESSAGE) &&
+         get_posted_message( queue, get_win, req->get_first, req->get_last, req->flags, reply ))
+@@ -3448,6 +3529,7 @@
+         return;
+     }
+ 
++vmm_done:
+     SHARED_WRITE_BEGIN( queue_shm, queue_shm_t )
+     {
+         shared->wake_mask = req->wake_mask;
+@@ -4264,4 +4346,267 @@
+     if (!desktop->key_repeat.enable) stop_key_repeat( desktop );
+ 
+     release_object( desktop );
++}
++
++/* VMMate msgq: a process's shm object; vmmate's sandbox allows names starting with /mvg
++ * (crates/vmmate/src/policy.rs IPC_PREFIX) */
++static int vmm_msgq_shm(void)
++{
++    static unsigned int counter;
++    char name[32];
++    int fd, tries;
++
++    for (tries = 0; tries < 8; tries++)
++    {
++        snprintf( name, sizeof(name), "/mvg%u.m%u.%x", (unsigned int)getpid(), counter++, arc4random() );
++        fd = shm_open( name, O_RDWR | O_CREAT | O_EXCL, 0600 );
++        if (fd == -1)
++        {
++            if (errno == EEXIST) continue;
++            return -1;
++        }
++        shm_unlink( name );
++        fcntl( fd, F_SETFD, FD_CLOEXEC );
++        if (ftruncate( fd, VMM_MSGQ_SIZE ) == -1)
++        {
++            close( fd );
++            return -1;
++        }
++        return fd;
++    }
++    return -1;
+ }
++
++/* VMMate msgq: the process's object (op 0), or an area for the calling thread's queue (op 1, 2) */
++DECL_HANDLER(vmm_msgq_area)
++{
++    struct process *process = current->process;
++    struct msg_queue *queue;
++    unsigned int idx, gen;
++    void *map;
++    int fd;
++
++    if (!vmm_msgq_srv_on())
++    {
++        set_error( STATUS_NOT_SUPPORTED );
++        return;
++    }
++    switch (req->op)
++    {
++    case 0:
++        if (process->vmm_msgq) set_error( STATUS_ALREADY_COMPLETE );
++        else if ((fd = vmm_msgq_shm()) == -1) set_error( STATUS_NO_MEMORY );
++        else
++        {
++            map = mmap( NULL, VMM_MSGQ_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 );
++            if (map == MAP_FAILED) set_error( STATUS_NO_MEMORY );
++            else if (!(process->vmm_msgq = vmm_msgq_srv_new( map )))
++            {
++                munmap( map, VMM_MSGQ_SIZE );
++                set_error( STATUS_NO_MEMORY );
++            }
++            else send_client_fd( process, fd, VMM_MSGQ_FD_TAG );
++            close( fd );
++        }
++        break;
++    case 1:
++        if (!(queue = get_current_queue())) return;
++        if (queue->vmm_msgq || !process->vmm_msgq) set_error( STATUS_NOT_SUPPORTED );
++        else if (!vmm_msgq_srv_alloc( process->vmm_msgq, current->id, queue->vmm_posted, queue->vmm_timers, &idx, &gen ))
++            set_error( STATUS_NO_MEMORY );
++        else
++        {
++            queue->vmm_msgq = process->vmm_msgq;
++            queue->vmm_area = idx;
++            reply->idx = idx;
++            reply->gen = gen;
++        }
++        break;
++    case 2:
++        if ((queue = current->queue) && queue->vmm_msgq)
++        {
++            vmm_msgq_srv_release( queue->vmm_msgq, queue->vmm_area );
++            queue->vmm_msgq = NULL;
++        }
++        break;
++    default:
++        set_error( STATUS_INVALID_PARAMETER );
++        break;
++    }
++}
++
++/* VMMate msgq: a window the queue's thread still owns; the server drops a dead window's messages and timers when it
++ * goes (queue_cleanup_window), and these were out of its reach until now */
++static user_handle_t vmm_msgq_own_window( user_handle_t handle )
++{
++    struct thread *owner;
++    user_handle_t win = get_user_full_handle( handle );
++
++    if (!win || !get_user_object( win, NTUSER_OBJ_WINDOW ) || !(owner = get_window_thread( win ))) return 0;
++    if (owner != current) win = 0;
++    release_object( owner );
++    return win;
++}
++
++/* VMMate msgq: the calling thread's closed area goes to the server for good, so the queue object tells the truth for a
++ * wait Wine runs. Messages go in front of its posted list; timers keep the time they have left. */
++DECL_HANDLER(vmm_msgq_detach)
++{
++    struct msg_queue *queue = current->queue;
++    const char *data = get_req_data();
++    data_size_t size = get_req_data_size(), i;
++    data_size_t msgs_size = (data_size_t)req->msgs * sizeof(struct vmm_msgq_msg);
++    data_size_t timers_size = (data_size_t)req->timers * sizeof(struct vmm_msgq_timer);
++    unsigned int changed = req->changed & (QS_POSTMESSAGE | QS_ALLPOSTMESSAGE | QS_TIMER);
++    struct list *ptr;
++    int added = 0;
++
++    if (!queue || !queue->vmm_msgq)
++    {
++        set_error( STATUS_ACCESS_DENIED );
++        return;
++    }
++    if (req->msgs > VMM_MSGQ_AREA_NODES || req->timers > VMM_MSGQ_AREA_TIMERS || size != msgs_size + timers_size)
++    {
++        set_error( STATUS_INVALID_PARAMETER );
++        return;
++    }
++    while ((ptr = list_head( &queue->vmm_shadow )))
++    {
++        list_remove( ptr );
++        free( LIST_ENTRY( ptr, struct vmm_shadow, entry ) );
++    }
++    for (i = req->msgs; i-- > 0;)
++    {
++        struct vmm_msgq_msg m;
++        struct message *msg;
++        user_handle_t win = 0;
++
++        memcpy( &m, data + i * sizeof(m), sizeof(m) );
++        /* what never lands locally: a process must not reach the server's hotkey count or internal messages this way */
++        if (m.msg == WM_HOTKEY || (m.msg & 0x80000000)) continue;
++        if (m.win && !(win = vmm_msgq_own_window( m.win ))) continue;
++        if (!(msg = mem_alloc( sizeof(*msg) ))) break;
++        msg->type      = MSG_POSTED;
++        msg->win       = win;
++        msg->msg       = m.msg;
++        msg->wparam    = m.wparam;
++        msg->lparam    = m.lparam;
++        msg->x         = m.x;
++        msg->y         = m.y;
++        msg->time      = m.time;
++        msg->result    = NULL;
++        msg->data      = NULL;
++        msg->data_size = 0;
++        list_add_head( &queue->msg_list[POST_MESSAGE], &msg->entry );
++        added++;
++    }
++    if (added) vmm_msgq_posted( queue, added );
++    for (i = 0; i < req->timers; i++)
++    {
++        struct vmm_msgq_timer t;
++        struct timer *timer;
++        user_handle_t win = 0;
++
++        memcpy( &t, data + msgs_size + i * sizeof(t), sizeof(t) );
++        if (t.msg != WM_TIMER && t.msg != WM_SYSTIMER) continue;
++        if (t.win && !(win = vmm_msgq_own_window( t.win ))) continue;
++        /* another thread's SetTimer got here first: that one is newer */
++        if (find_timer( queue, win, t.msg, t.id )) continue;
++        if (!(timer = set_timer( queue, t.rate_ms ))) break;
++        timer->win    = win;
++        timer->msg    = t.msg;
++        timer->id     = t.id;
++        timer->lparam = t.lparam;
++        /* the time it had left, not a new period: bounded, since the rate is a client's number too */
++        list_remove( &timer->entry );
++        timer->when = -monotonic_time - (timeout_t)min( t.left, (unsigned long long)timer->rate * 10000 );
++        link_timer( queue, timer );
++        set_next_timer( queue );
++    }
++    /* set_queue_bits would raise the changed bits too, and the client says which of them are still up */
++    if (added || changed)
++    {
++        queue_shm_t *queue_shm = queue->shared;
++
++        SHARED_WRITE_BEGIN( queue_shm, queue_shm_t )
++        {
++            if (added) shared->wake_bits |= QS_POSTMESSAGE | QS_ALLPOSTMESSAGE;
++            shared->changed_bits |= changed;
++        }
++        SHARED_WRITE_END;
++        if (get_queue_status( queue )) signal_sync( queue->sync );
++    }
++}
++
++/* VMMate msgq: shadow verify, §5d A10 */
++DECL_HANDLER(vmm_msgq_shadow)
++{
++    struct vmm_shadow *s, *next;
++    struct msg_queue *queue;
++    struct thread *thread;
++
++    if (!vmm_msgq_srv_on())
++    {
++        set_error( STATUS_NOT_SUPPORTED );
++        return;
++    }
++    switch (req->op)
++    {
++    case 0:
++        if (!(thread = get_thread_from_id( req->tid ))) return;
++        if (thread->process == current->process && (queue = thread->queue) && list_count( &queue->vmm_shadow ) < 4096 &&
++            (s = mem_alloc( sizeof(*s) )))
++        {
++            s->win = req->win;
++            s->msg = req->msg;
++            s->poster = req->poster;
++            s->wparam = req->wparam;
++            s->lparam = req->lparam;
++            list_add_tail( &queue->vmm_shadow, &s->entry );
++        }
++        release_object( thread );
++        break;
++    case 1:
++        if (!(thread = get_thread_from_id( req->tid ))) return;
++        if (thread->process == current->process && (queue = thread->queue))
++        {
++            LIST_FOR_EACH_ENTRY_SAFE_REV( s, next, &queue->vmm_shadow, struct vmm_shadow, entry )
++            {
++                if (s->poster != req->poster || s->msg != req->msg || s->win != req->win ||
++                    s->wparam != req->wparam || s->lparam != req->lparam) continue;
++                list_remove( &s->entry );
++                free( s );
++                break;
++            }
++        }
++        release_object( thread );
++        break;
++    case 2:
++        if (!(queue = current->queue)) return;
++        LIST_FOR_EACH_ENTRY_SAFE( s, next, &queue->vmm_shadow, struct vmm_shadow, entry )
++        {
++            /* the client drops a dead window's messages too */
++            if (s->win && !get_user_object( s->win, NTUSER_OBJ_WINDOW ))
++            {
++                list_remove( &s->entry );
++                free( s );
++                continue;
++            }
++            if (s->poster != req->poster) continue;
++            if (!match_window( req->get_win, s->win )) continue;
++            if (!check_msg_filter( s->msg, req->get_first, req->get_last )) continue;
++            reply->same = s->win == req->win && s->msg == req->msg && s->wparam == req->wparam && s->lparam == req->lparam;
++            if (reply->same && req->remove)
++            {
++                list_remove( &s->entry );
++                free( s );
++            }
++            break;
++        }
++        break;
++    default:
++        set_error( STATUS_INVALID_PARAMETER );
++        break;
++    }
++}
+--- a/server/request_handlers.h
++++ b/server/request_handlers.h
+@@ -318,6 +318,9 @@
+ DECL_HANDLER(vmm_task_port);
+ DECL_HANDLER(vmm_port_ring);
+ DECL_HANDLER(vmm_sock_fast);
++DECL_HANDLER(vmm_msgq_area);
++DECL_HANDLER(vmm_msgq_detach);
++DECL_HANDLER(vmm_msgq_shadow);
+ 
+ typedef void (*req_handler)( const void *req, void *reply );
+ static const req_handler req_handlers[REQ_NB_REQUESTS] =
+@@ -633,6 +636,9 @@
+     (req_handler)req_vmm_task_port,
+     (req_handler)req_vmm_port_ring,
+     (req_handler)req_vmm_sock_fast,
++    (req_handler)req_vmm_msgq_area,
++    (req_handler)req_vmm_msgq_detach,
++    (req_handler)req_vmm_msgq_shadow,
+ };
+ 
+ C_ASSERT( sizeof(abstime_t) == 8 );
+@@ -2414,3 +2420,26 @@
+ C_ASSERT( offsetof(struct vmm_sock_fast_reply, slot) == 8 );
+ C_ASSERT( offsetof(struct vmm_sock_fast_reply, gen) == 12 );
+ C_ASSERT( sizeof(struct vmm_sock_fast_reply) == 16 );
++C_ASSERT( offsetof(struct vmm_msgq_area_request, op) == 12 );
++C_ASSERT( sizeof(struct vmm_msgq_area_request) == 16 );
++C_ASSERT( offsetof(struct vmm_msgq_area_reply, idx) == 8 );
++C_ASSERT( offsetof(struct vmm_msgq_area_reply, gen) == 12 );
++C_ASSERT( sizeof(struct vmm_msgq_area_reply) == 16 );
++C_ASSERT( offsetof(struct vmm_msgq_detach_request, msgs) == 12 );
++C_ASSERT( offsetof(struct vmm_msgq_detach_request, timers) == 16 );
++C_ASSERT( offsetof(struct vmm_msgq_detach_request, changed) == 20 );
++C_ASSERT( sizeof(struct vmm_msgq_detach_request) == 24 );
++C_ASSERT( offsetof(struct vmm_msgq_shadow_request, op) == 12 );
++C_ASSERT( offsetof(struct vmm_msgq_shadow_request, tid) == 16 );
++C_ASSERT( offsetof(struct vmm_msgq_shadow_request, poster) == 20 );
++C_ASSERT( offsetof(struct vmm_msgq_shadow_request, win) == 24 );
++C_ASSERT( offsetof(struct vmm_msgq_shadow_request, msg) == 28 );
++C_ASSERT( offsetof(struct vmm_msgq_shadow_request, wparam) == 32 );
++C_ASSERT( offsetof(struct vmm_msgq_shadow_request, lparam) == 40 );
++C_ASSERT( offsetof(struct vmm_msgq_shadow_request, get_win) == 48 );
++C_ASSERT( offsetof(struct vmm_msgq_shadow_request, get_first) == 52 );
++C_ASSERT( offsetof(struct vmm_msgq_shadow_request, get_last) == 56 );
++C_ASSERT( offsetof(struct vmm_msgq_shadow_request, remove) == 60 );
++C_ASSERT( sizeof(struct vmm_msgq_shadow_request) == 64 );
++C_ASSERT( offsetof(struct vmm_msgq_shadow_reply, same) == 8 );
++C_ASSERT( sizeof(struct vmm_msgq_shadow_reply) == 16 );
+--- a/server/request_trace.h
++++ b/server/request_trace.h
+@@ -3570,9 +3570,48 @@
+ static void dump_vmm_sock_fast_reply( const struct vmm_sock_fast_reply *req )
+ {
+     fprintf( stderr, " slot=%08x", req->slot );
++    fprintf( stderr, ", gen=%08x", req->gen );
++}
++
++static void dump_vmm_msgq_area_request( const struct vmm_msgq_area_request *req )
++{
++    fprintf( stderr, " op=%d", req->op );
++}
++
++static void dump_vmm_msgq_area_reply( const struct vmm_msgq_area_reply *req )
++{
++    fprintf( stderr, " idx=%08x", req->idx );
+     fprintf( stderr, ", gen=%08x", req->gen );
++}
++
++static void dump_vmm_msgq_detach_request( const struct vmm_msgq_detach_request *req )
++{
++    fprintf( stderr, " msgs=%08x", req->msgs );
++    fprintf( stderr, ", timers=%08x", req->timers );
++    fprintf( stderr, ", changed=%08x", req->changed );
++    dump_varargs_bytes( ", data=", cur_size );
+ }
+ 
++static void dump_vmm_msgq_shadow_request( const struct vmm_msgq_shadow_request *req )
++{
++    fprintf( stderr, " op=%d", req->op );
++    fprintf( stderr, ", tid=%08x", req->tid );
++    fprintf( stderr, ", poster=%08x", req->poster );
++    fprintf( stderr, ", win=%08x", req->win );
++    fprintf( stderr, ", msg=%08x", req->msg );
++    dump_uint64( ", wparam=", &req->wparam );
++    dump_uint64( ", lparam=", &req->lparam );
++    fprintf( stderr, ", get_win=%08x", req->get_win );
++    fprintf( stderr, ", get_first=%08x", req->get_first );
++    fprintf( stderr, ", get_last=%08x", req->get_last );
++    fprintf( stderr, ", remove=%d", req->remove );
++}
++
++static void dump_vmm_msgq_shadow_reply( const struct vmm_msgq_shadow_reply *req )
++{
++    fprintf( stderr, " same=%d", req->same );
++}
++
+ typedef void (*dump_func)( const void *req );
+ 
+ static const dump_func req_dumpers[REQ_NB_REQUESTS] =
+@@ -3888,6 +3927,9 @@
+     (dump_func)dump_vmm_task_port_request,
+     (dump_func)dump_vmm_port_ring_request,
+     (dump_func)dump_vmm_sock_fast_request,
++    (dump_func)dump_vmm_msgq_area_request,
++    (dump_func)dump_vmm_msgq_detach_request,
++    (dump_func)dump_vmm_msgq_shadow_request,
+ };
+ 
+ static const dump_func reply_dumpers[REQ_NB_REQUESTS] =
+@@ -4203,6 +4245,9 @@
+     (dump_func)dump_vmm_task_port_reply,
+     (dump_func)dump_vmm_port_ring_reply,
+     (dump_func)dump_vmm_sock_fast_reply,
++    (dump_func)dump_vmm_msgq_area_reply,
++    NULL,
++    (dump_func)dump_vmm_msgq_shadow_reply,
+ };
+ 
+ static const char * const req_names[REQ_NB_REQUESTS] =
+@@ -4518,6 +4563,9 @@
+     "vmm_task_port",
+     "vmm_port_ring",
+     "vmm_sock_fast",
++    "vmm_msgq_area",
++    "vmm_msgq_detach",
++    "vmm_msgq_shadow",
+ };
+ 
+ static const struct
+@@ -4653,6 +4701,7 @@
+     { "PROCESS_IS_TERMINATING",      STATUS_PROCESS_IS_TERMINATING },
+     { "PROCESS_NOT_IN_JOB",          STATUS_PROCESS_NOT_IN_JOB },
+     { "REPARSE_POINT_NOT_RESOLVED",  STATUS_REPARSE_POINT_NOT_RESOLVED },
++    { "RETRY",                       STATUS_RETRY },
+     { "SECTION_TOO_BIG",             STATUS_SECTION_TOO_BIG },
+     { "SEMAPHORE_LIMIT_EXCEEDED",    STATUS_SEMAPHORE_LIMIT_EXCEEDED },
+     { "SHARING_VIOLATION",           STATUS_SHARING_VIOLATION },
+--- a/tools/make_requests
++++ b/tools/make_requests
+@@ -342,7 +342,8 @@
+             {
+                 $errors{$1} = "STATUS_$1" unless ($1 eq "SUCCESS" || $1 eq "WAIT_0");
+             }
+-            while (/\bset_win32_error\s*\(\s*(\w+)\s*\)/g)
++            # names only: a variable (sock.c set_win32_error( value )) is no error name
++            while (/\bset_win32_error\s*\(\s*((?:WSA|ERROR_)\w+)\s*\)/g)
+             {
+                 $errors{$1} = "0xc0010000 | $1";
+             }

@@ -1,0 +1,59 @@
+vmmate engine patch 0067 (own runtime K3, increment c; docs/designs/k3-sync.md section 5):
+when the wineserver queues a thread's first user APC it sets the thread's msync alert record (as before) and
+now also wakes the thread's msync word (shm_tid_map[tid]: store 0 and ulock-wake, what msync's pump does
+for a registered wait). vmmate-nt's alertable waits and sleeps sleep on that word, so they no longer
+register the alert record with the pump (two Mach messages per blocking alertable wait); Wine's own msync
+waits of the thread see a spurious wake and retry. VMMATE_NT_APCWAKE=0 (client side) registers as before.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/server/msync.h
++++ b/server/msync.h
+@@ -47,5 +47,6 @@
+ extern void msync_set_event( struct msync *msync );
+ extern void msync_reset_event( struct msync *msync );
+ extern void msync_abandon_mutexes( thread_id_t tid );
++extern void msync_wake_thread( thread_id_t tid );  /* VMMate: patch 0067 */
+ 
+ #endif /* __APPLE__ */
+--- a/server/msync.c
++++ b/server/msync.c
+@@ -796,6 +796,15 @@
+     }
+ }
+ 
++/* VMMate: patch 0067 (K3, docs/designs/k3-sync.md 5). A user APC was queued for thread `tid`: wake the
++ * thread's msync word, which vmmate-nt's alertable waits sleep on without registering their alert record
++ * with the pump. Waits of Wine's own msync code see a spurious wake and retry. */
++void msync_wake_thread( thread_id_t tid )
++{
++    if (!shm_tid_map) return;
++    wake_tid( tid );
++}
++
+ void msync_grab_object( struct msync *msync )
+ {
+     struct msync_shm *obj = get_shm( msync->shm_idx );
+@@ -805,6 +814,10 @@
+ 
+ #else /* __APPLE__ */
+ 
++void msync_wake_thread( thread_id_t tid )
++{
++}
++
+ int do_msync(void)
+ {
+     return 0;
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -1479,7 +1479,10 @@
+     if (!list_prev( queue, &apc->entry ))  /* first one */
+     {
+         if (apc->call.type == APC_USER && thread->alert_sync)
++        {
+             signal_inproc_sync( thread->alert_sync );
++            if (do_msync()) msync_wake_thread( thread->id );  /* VMMate: patch 0067 */
++        }
+         wake_thread( thread );
+     }
+ 

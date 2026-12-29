@@ -1,0 +1,129 @@
+vmmate KUSER tick leeway: with VMMATE_KUSER_TICK_LEEWAY_MS=1..8 the wineserver's
+KUSER_SHARED_DATA tick is a periodic 15.625 ms kqueue timer with that much NOTE_LEEWAY (disabled while the idle
+tick is parked) instead of the main loop's 16 ms timeout, so XNU can coalesce its 64 wakeups a second. Off by default.
+
+diff --git a/server/fd.c b/server/fd.c
+index ea35ffe..7e0c637 100644
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -386,6 +386,12 @@ static timeout_t vmm_tick_quiet_since, vmm_tick_last_dump, vmm_tick_last_scan;
+ #define VMM_TICK_PARK_DELAY (200 * 10000)  /* 200 ms without a running thread at a scan */
+ extern int vmm_any_thread_running( int dump );
+ 
++/* vmmate KUSER tick leeway: with VMMATE_KUSER_TICK_LEEWAY_MS=1..8 the
++ * 16 ms clock tick is a periodic kqueue timer with XNU leeway (period, leeway and switch: crates/vmmate-server
++ * kusertick.rs) instead of the main loop's 16 ms timeout; disabled while the idle tick is parked. Off by default. */
++static int vmm_kuser_timer_on;
++static void vmm_kuser_timer_enable( int enable );
++
+ /* VMMATE_<name>, else its VMMATE_<name> twin */
+ static const char *vmm_getenv( const char *name )
+ {
+@@ -414,6 +420,7 @@ static void vmm_tick_unpark(void)
+     vmm_tick_quiet_since = monotonic_time;
+     if (!vmm_tick_parked) return;
+     vmm_tick_parked = 0;
++    vmm_kuser_timer_enable( 1 );
+     vmm_userm_set_parked( 0 );  /* release: after set_current_time wrote the time */
+ }
+ 
+@@ -446,6 +453,7 @@ static void vmm_tick_update(void)
+         return;
+     }
+     vmm_tick_parked = 1;
++    vmm_kuser_timer_enable( 0 );
+     if (vmm_tick_debug) fprintf( stderr, "idle-tick: parked\n" );
+ }
+ 
+@@ -731,6 +739,35 @@ static inline void init_epoll(void)
+     kqueue_fd = kqueue();
+ }
+ 
++/* vmmate KUSER tick leeway: the timer's ident (no fd is this large) */
++#define VMM_KUSER_TIMER_ID 0x7ffe0000
++
++static void vmm_kuser_timer_enable( int enable )
++{
++    struct kevent ev;
++
++    if (!vmm_kuser_timer_on || kqueue_fd == -1) return;
++    EV_SET( &ev, VMM_KUSER_TIMER_ID, EVFILT_TIMER, enable ? EV_ENABLE : EV_DISABLE, 0, 0, NULL );
++    if (kevent( kqueue_fd, &ev, 1, NULL, 0, NULL ) == -1) vmm_kuser_timer_on = 0;
++}
++
++static void vmm_kuser_timer_init(void)
++{
++    uint32_t leeway = vmm_kuser_tick_leeway_us();
++    struct kevent64_s ev;
++
++    if (!leeway || !user_shared_data) return;
++    EV_SET64( &ev, VMM_KUSER_TIMER_ID, EVFILT_TIMER, EV_ADD | (vmm_tick_parked ? EV_DISABLE : EV_ENABLE),
++              NOTE_USECONDS | NOTE_LEEWAY, vmm_kuser_tick_period_us(), 0, 0, leeway );
++    if (kevent64( kqueue_fd, &ev, 1, NULL, 0, 0, NULL ) == -1) return;
++    vmm_kuser_timer_on = 1;
++}
++
++static inline int vmm_kuser_timer_event( const struct kevent *ev )
++{
++    return ev->filter == EVFILT_TIMER && ev->ident == VMM_KUSER_TIMER_ID;
++}
++
+ static inline void set_fd_epoll_events( struct fd *fd, int user, int events )
+ {
+     struct kevent ev[2];
+@@ -833,6 +870,7 @@ static inline void main_loop_epoll(void)
+     struct kevent events[128];
+ 
+     if (kqueue_fd == -1) return;
++    vmm_kuser_timer_init();
+ 
+     while (active_users)
+     {
+@@ -850,11 +888,13 @@ static inline void main_loop_epoll(void)
+         for (i = 0; i < ret; i++)
+         {
+             long user = (long)events[i].udata;
++            if (vmm_kuser_timer_event( &events[i] )) continue;
+             pollfd[user].revents = 0;
+         }
+         for (i = 0; i < ret; i++)
+         {
+             long user = (long)events[i].udata;
++            if (vmm_kuser_timer_event( &events[i] )) continue;
+             if (events[i].filter == EVFILT_READ) pollfd[user].revents |= POLLIN;
+             else if (events[i].filter == EVFILT_WRITE) pollfd[user].revents |= POLLOUT;
+             else if (events[i].filter == EVFILT_EXCEPT)  /* vmmate: K3 "winsock", urgent data only */
+@@ -871,10 +911,12 @@ static inline void main_loop_epoll(void)
+         for (i = 0; i < ret; i++)
+         {
+             long user = (long)events[i].udata;
++            if (vmm_kuser_timer_event( &events[i] )) continue;
+             if (pollfd[user].revents) fd_poll_event( poll_users[user], pollfd[user].revents );
+             pollfd[user].revents = 0;
+         }
+     }
++    vmm_kuser_timer_on = 0;  /* the poll() loop below keeps the 16 ms timeout */
+ }
+ 
+ #elif defined(USE_EVENT_PORTS)
+@@ -979,6 +1021,10 @@ static inline void main_loop_epoll(void) { }
+ 
+ #endif /* USE_EPOLL */
+ 
++#if defined(USE_EPOLL) || !defined(HAVE_KQUEUE)
++static void vmm_kuser_timer_enable( int enable ) { }
++#endif
++
+ 
+ /* add a user in the poll array and return its index, or -1 on failure */
+ static int add_poll_user( struct fd *fd )
+@@ -1040,7 +1086,8 @@ static void remove_poll_user( struct fd *fd, int user )
+ static int get_next_timeout( struct timespec *ts )
+ {
+     /* vmmate: idle tick, parked: look again once a second */
+-    timeout_t ret = user_shared_data ? (vmm_tick_parked ? TICKS_PER_SEC : user_shared_data_timeout) : -1;
++    timeout_t ret = user_shared_data ? (vmm_tick_parked ? TICKS_PER_SEC
++                                       : vmm_kuser_timer_on ? -1 : user_shared_data_timeout) : -1;
+ 
+     if (!list_empty( &abs_timeout_list ) || !list_empty( &rel_timeout_list ))
+     {

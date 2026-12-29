@@ -1,0 +1,372 @@
+From: vmmate (own runtime, thread and process lifetime)
+Subject: ntdll + server: pre-existing thread-start / thread-exit faults and the msync index cap (no switch)
+
+K8a (docs/designs/k8a-lifetime.md), independent of VMMATE_NT_ON=lifetime (patches-lane K8a switch layers
+on top). Install ntdll.so, wineserver and the aarch64-windows + i386-windows ntdll.dll together.
+(1) server receive_fd: an fd message naming a gone thread left STATUS_INVALID_CID set; inside new_thread
+the creator got the error although the thread and its handle were created (CreateThread error 87, leaked
+thread object + handle, ~0.15 % after TerminateThread of a suspended thread). The caller's error is kept.
+(2) A thread killed before the server read its init_thread waited for its reply for ever (it holds the
+reply pipe's write end; no SIGQUIT without a unix tid). vmm_init_thread_call polls the reply pipe and every
+50 ms checks the request pipe for the server's hang-up, then ends the thread.
+(3) SIGQUIT before signal_start_thread (no syscall frame) took the user-mode abort through NULL ("nested
+exception on signal stack"): susp_op_in_syscall treats no frame as inside a syscall.
+(4) TerminateThread leaked the victim's TEB, kernel stack and stacks (upstream too; i386 ran out of 32-bit
+address space after ~4,000 terminations). abort_thread keeps a send right to its Mach thread port and
+queues its TEB on a lock-free list; NtCreateThreadEx and exit_thread free the TEBs whose port is dead
+(pthread_join then returns at once) with exit signals blocked, and leave a victim still in pthread_exit
+queued (never an unbounded join). A per-thread vmm_gone flag (not the app's start address) marks a thread
+already exiting. VMMATE_TEST_ABORT_STALL_MS stalls each victim (probe lifestall, + lifebench badstart).
+(5) ExitProcess starved on the loader lock while other threads kept starting and exiting: a thread that
+reaches LdrShutdownThread or loader_init after RtlExitUserProcess began runs its FLS callbacks and does
+not queue on the loader lock (a starting one ends); threads already queued still run DLL detach/attach.
+(6) ntdll's msync_init left a 128-slot shm page table, so get_shm_slow never mapped patch 0069's full one:
+a record index of 131,072 or more (128 pages of 1,024 records) read as NULL ("shm index out of range") and
+every wait, signal or CreateProcess touching it faulted (ERROR_NOACCESS 998; a child left suspended).
+Leaked records (a process killed with cached sync references never releases them) push the index there in
+a long session: exitstressx64 with VMMATE_NT_ON=lifetime after ~9,500 children. The table starts empty;
+the server's tid map is one lazily touched mapping of the 28-bit index space (was realloc'd to 8 bytes x
+the highest index); VMMATE_MSYNC_START_IDX=<n> allocates from index n (probe msyncmap).
+Probes: lifeterm, lifestall, exitstress, msyncmap (scripts/engine-probes.py).
+
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -94,6 +94,7 @@
+ /* VMMate 0008: loader_init is loading kernel32 through LdrLoadDll and attaches it itself */
+ static BOOL loading_bootstrap;
+ static BOOL process_detaching = FALSE;  /* set on process detach to avoid deadlocks with thread detach */
++static volatile LONG vmm_exit_started;  /* VMMate K8a: RtlExitUserProcess has begun (see there) */
+ static int free_lib_count;   /* recursion depth of LdrUnloadDll calls */
+ static LONG path_safe_mode;  /* path mode set by RtlSetSearchPathMode */
+ static LONG dll_safe_mode = 1;  /* dll search mode */
+@@ -4547,6 +4548,7 @@
+  */
+ void WINAPI RtlExitUserProcess( DWORD status )
+ {
++    InterlockedExchange( &vmm_exit_started, 1 );  /* VMMate K8a: no new loader-lock waiters (see the flag) */
+     RtlEnterCriticalSection( &loader_section );
+     RtlAcquirePebLock();
+     NtTerminateProcess( 0, status );
+@@ -4573,6 +4575,10 @@
+ 
+     RtlProcessFlsData( NtCurrentTeb()->FlsSlots, 1 );
+ 
++    /* VMMate K8a: a thread that reaches the loader lock after ExitProcess began does not queue on it (the
++     * exiting thread would wait behind every such thread); one already queued still runs its detach */
++    if (vmm_exit_started) return;
++
+     RtlEnterCriticalSection( &loader_section );
+ 
+     if (!NtCurrentTeb()->SkipThreadAttach)
+@@ -5105,6 +5111,9 @@
+     if (process_detaching) NtTerminateThread( GetCurrentThread(), 0 );
+ 
+     if (NtCurrentTeb()->SkipLoaderInit) return;
++
++    /* VMMate K8a: a thread starting while the process exits does not queue on the loader lock */
++    if (attach_done && vmm_exit_started) NtTerminateThread( GetCurrentThread(), 0 );
+ 
+     RtlEnterCriticalSection( &loader_section );
+ 
+--- a/server/msync.c
++++ b/server/msync.c
+@@ -204,23 +204,29 @@
+ static int *shm_tid_map;
+ static const mach_vm_size_t shm_tid_size = 64 * 1024 * 1024; /* 64 MB to index 24 bit tids */
+ 
+-/* This function should only be called from get_tid_list() */
+-static void grow_tid_map( unsigned int shm_idx )
+-{
+-    size_t new_size = max(tid_map_size ? tid_map_size * 2 : 256, shm_idx + 1);
+-    struct tid_list *new_tid_map;
++/* VMMate K8a: one slot per index of the 28-bit space, mapped once and touched only where indexes are used
++ * (records a dead process still referenced stay allocated, so the highest index only grows; the old realloc
++ * to 8 bytes x that index was unbounded and moved the table). An index past the space gets a scratch list. */
++#define VMM_TID_MAP_SLOTS (1u << 28)
+ 
+-    new_tid_map = realloc( tid_map, new_size * sizeof(struct tid_list) );
+-    assert( new_tid_map );
+-    memset( new_tid_map + tid_map_size, 0, (new_size - tid_map_size) * sizeof(struct tid_list) );
+-    tid_map = new_tid_map;
+-    tid_map_size = new_size;
+-}
+-
+ /* This function is not thread-safe and should only be called from the message thread! */
+ static inline struct tid_list *get_tid_list( unsigned int shm_idx )
+ {
+-    if( shm_idx >= tid_map_size ) grow_tid_map( shm_idx );
++    static struct tid_list scratch;
++
++    if (!tid_map)
++    {
++        void *map = mmap( NULL, (size_t)VMM_TID_MAP_SLOTS * sizeof(struct tid_list), PROT_READ | PROT_WRITE,
++                          MAP_PRIVATE | MAP_ANON, -1, 0 );
++        if (map == MAP_FAILED) fatal_error( "could not map the msync tid map\n" );
++        tid_map = map;
++        tid_map_size = VMM_TID_MAP_SLOTS;
++    }
++    if (shm_idx >= tid_map_size)
++    {
++        scratch.head = NULL;
++        return &scratch;
++    }
+     return tid_map + shm_idx;
+ }
+ 
+@@ -618,6 +624,9 @@
+     if (shm_addrs == MAP_FAILED) fatal_error( "could not map the msync page table\n" );
+     if (getenv( "VMMATE_MSYNC_FAIL_MAP" )) msync_fail_map = atoi( getenv( "VMMATE_MSYNC_FAIL_MAP" ) );
+     msync_poison_stack = getenv( "VMMATE_MSYNC_POISON_STACK" ) != NULL;
++    /* VMMate K8a: probe msyncmap allocates records from this index (past the clients' old 131,072 cap) */
++    if (getenv( "VMMATE_MSYNC_START_IDX" ))
++        last_allocated_idx = min( (unsigned int)strtoul( getenv( "VMMATE_MSYNC_START_IDX" ), NULL, 10 ), 1u << 27 );
+ 
+     kr = mach_vm_map( mach_task_self(), (mach_vm_address_t *)&shm_tid_map, shm_tid_size, 0, VM_FLAGS_ANYWHERE,
+                       MACH_PORT_NULL, 0, FALSE, VM_PROT_DEFAULT, VM_PROT_DEFAULT, VM_INHERIT_SHARE );
+--- a/dlls/ntdll/unix/msync.c
++++ b/dlls/ntdll/unix/msync.c
+@@ -652,8 +652,9 @@
+ 
+     pagesize = (long)vm_kernel_page_size;
+ 
+-    shm_addrs = calloc( 128, sizeof(shm_addrs[0]) );
+-    shm_addrs_size = 128;
++    /* VMMate K8a: no small initial table. get_shm_slow maps the full one (patch 0069) only while shm_addrs is
++     * NULL: a 128-slot table left here capped the index at 128 pages (131,072 records); a record past it read
++     * as NULL ("shm index out of range"), and every wait and CreateProcess on it then faulted (998). */
+ 
+     /* Bootstrap mach wineserver communication */
+ 
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -44,6 +44,7 @@
+ #include <string.h>
+ #include <sys/types.h>
+ #include <sys/mman.h>
++#include <poll.h>  /* VMMate K8a: vmm_init_thread_call */
+ #include <sys/socket.h>
+ #include <sys/wait.h>
+ #ifdef HAVE_SYS_UN_H
+@@ -4169,8 +4170,42 @@
+     assert( !status );
+     signal_start_thread( main_image_info.TransferAddress, peb, suspend, NtCurrentTeb() );
+ }
++
++
++/* VMMate K8a: init_thread's call. A thread killed before the server read this request (TerminateThread
++ * of a thread created suspended) gets no reply and no SIGQUIT (the server knew no unix tid yet), and the
++ * reply pipe cannot reach EOF (we hold its write end until the server has received it). The server closes
++ * the thread's request pipe when it drops it: a reply wait that sees that hang-up ends the thread. */
++static unsigned int vmm_init_thread_call( void *req_ptr, int reply_write )
++{
++    unsigned int ret;
++    int request_fd = ntdll_get_thread_data()->request_fd;
++    int reply_fd = ntdll_get_thread_data()->reply_fd;
+ 
++    if ((ret = send_request( req_ptr ))) return ret;
++    for (;;)
++    {
++        struct pollfd pfd = { reply_fd, POLLIN, 0 };
++        int n = poll( &pfd, 1, 50 );
+ 
++        if (n > 0) break;
++        if (n < 0 && errno != EINTR) break;  /* wait_reply reports it */
++        if (!n)
++        {
++            struct pollfd hup = { request_fd, POLLOUT, 0 };
++            if (poll( &hup, 1, 0 ) > 0 && (hup.revents & (POLLHUP | POLLERR)))
++            {
++                close( reply_write );
++                abort_thread( 0 );
++            }
++        }
++    }
++    ret = wait_reply( req_ptr );
++    if (reqlog_fd != -1) reqlog_write( REQ_init_thread, req_ptr, ret );  /* as wine_server_call logs it */
++    return ret;
++}
++
++
+ /***********************************************************************
+  *           server_init_thread
+  *
+@@ -4191,7 +4226,7 @@
+         req->entry     = wine_server_client_ptr( entry_point );
+         req->reply_fd  = reply_pipe;
+         req->wait_fd   = ntdll_get_thread_data()->wait_fd[1];
+-        wine_server_call( req );
++        vmm_init_thread_call( req, reply_pipe );  /* VMMate K8a: wine_server_call, ends a dropped thread */
+         *suspend = reply->suspend;
+     }
+     SERVER_END_REQ;
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1772,7 +1772,8 @@
+ {
+     struct susp_cx *cx = p;
+     unsigned int slot = susp_begin( cx, VMM_SSTAGE_IN_SYSCALL );
+-    unsigned int ret = !!is_inside_syscall( SP_sig( (ucontext_t *)cx->sigcontext ) );
++    /* VMMate K8a: no syscall frame yet = the thread is still in its unix start (start_thread): inside */
++    unsigned int ret = !get_syscall_frame() || is_inside_syscall( SP_sig( (ucontext_t *)cx->sigcontext ) );
+ 
+     susp_end( cx, slot, ret );
+     return ret;
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -1211,6 +1211,9 @@
+     pthread_exit( UIntToPtr(status) );
+ }
+ 
++
++static void vmm_reap_dead_tebs(void);  /* VMMate K8a: see abort_thread */
++static int vmm_abort_stall_us = -1;  /* VMMate K8a: VMMATE_TEST_ABORT_STALL_MS (probe lifestall) */
+ 
+ /***********************************************************************
+  *           start_thread
+@@ -1515,6 +1518,12 @@
+         return status;
+     }
+ 
++    if (vmm_abort_stall_us < 0)  /* VMMate K8a: probe lifestall's stand-in for a slow pthread_exit */
++    {
++        const char *e = getenv( "VMMATE_TEST_ABORT_STALL_MS" );
++        vmm_abort_stall_us = e ? atoi( e ) * 1000 : 0;
++    }
++    vmm_reap_dead_tebs();  /* VMMate K8a: free aborted threads' TEBs and stacks before allocating */
+     pthread_sigmask( SIG_BLOCK, &server_block_set, &sigset );
+ 
+     if ((status = virtual_alloc_teb( &teb ))) goto done;
+@@ -1615,12 +1624,97 @@
+      * ExitProcess kills the exiting thread too, and nobody else would) */
+     if (InterlockedDecrement( &nb_threads ) <= 0) abort_process( 0 );
+     for (;;) sigsuspend( &all );
++}
++
++/* VMMate K8a: TEBs of aborted threads, freed by a later NtCreateThreadEx or exit_thread (see abort_thread) */
++static void *vmm_dead_tebs;
++
++static void vmm_queue_dead_teb( TEB *teb )
++{
++    struct ntdll_thread_data *thread_data = (struct ntdll_thread_data *)&teb->GdiTebBatch;
++    void *head;
++
++    do
++    {
++        head = __atomic_load_n( &vmm_dead_tebs, __ATOMIC_RELAXED );
++        thread_data->param = head;
++    } while (InterlockedCompareExchangePointer( &vmm_dead_tebs, teb, head ) != head);
++}
++
++/* True when the aborted thread's host thread has ended, so pthread_join returns at once. abort_thread kept
++ * a send right to its Mach thread port in thread_data->affinity (unused after the abort): the port dies
++ * with the thread. A victim stuck in pthread_exit (killed in unix code with a lock held, a TSD destructor
++ * waiting) stays queued and leaks as before instead of blocking every later thread create / exit. */
++static BOOL vmm_dead_teb_gone( struct ntdll_thread_data *thread_data )
++{
++#ifdef __APPLE__
++    mach_port_t port = (mach_port_t)thread_data->affinity;
++    thread_basic_info_data_t info;
++    mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
++
++    if (port == MACH_PORT_NULL) return FALSE;
++    if (thread_info( port, THREAD_BASIC_INFO, (thread_info_t)&info, &count ) == KERN_SUCCESS) return FALSE;
++    mach_port_deallocate( mach_task_self(), port );
++    thread_data->affinity = 0;
++    return TRUE;
++#else
++    return TRUE;
++#endif
++}
++
++/* Frees the TEBs and stacks of aborted threads whose host thread has ended. Exit signals stay blocked while
++ * it runs: a TerminateThread of the caller would lose the taken list or leave virtual_mutex owned. */
++static void vmm_reap_dead_tebs(void)
++{
++    sigset_t block = server_block_set, old;
++    TEB *teb, *keep = NULL;
++
++    if (!__atomic_load_n( &vmm_dead_tebs, __ATOMIC_RELAXED )) return;
++    sigaddset( &block, SIGQUIT );
++    pthread_sigmask( SIG_BLOCK, &block, &old );
++    teb = InterlockedExchangePointer( &vmm_dead_tebs, NULL );
++    while (teb)
++    {
++        struct ntdll_thread_data *thread_data = (struct ntdll_thread_data *)&teb->GdiTebBatch;
++        TEB *next = thread_data->param;
++
++        if (!thread_data->pthread_id) { /* never started a host thread: nothing to join */ }
++        else if (vmm_dead_teb_gone( thread_data ))
++        {
++            pthread_join( thread_data->pthread_id, NULL );
++            virtual_free_teb( teb );
++        }
++        else
++        {
++            thread_data->param = keep;  /* still ending: back on the list after this pass */
++            keep = teb;
++        }
++        teb = next;
++    }
++    while (keep)
++    {
++        teb = keep;
++        keep = ((struct ntdll_thread_data *)&teb->GdiTebBatch)->param;
++        vmm_queue_dead_teb( teb );
++    }
++    pthread_sigmask( SIG_SETMASK, &old, NULL );
+ }
+ 
+ void abort_thread( int status )
+ {
++    struct ntdll_thread_data *thread_data = ntdll_get_thread_data();
++
+     vmm_block_exit_signals();  /* VMMate: patch 0068 */
++    if (thread_data->vmm_gone) pthread_exit_wrapper( status );  /* VMMate K8a: nested exit */
++    thread_data->vmm_gone = 1;
+     if (InterlockedDecrement( &nb_threads ) <= 0) abort_process( status );
++    /* VMMate K8a: queue this TEB for a later join + free (it stays in use until pthread_exit is done); the
++     * reaper frees it once this thread's Mach port is dead */
++#ifdef __APPLE__
++    thread_data->affinity = (ULONG_PTR)mach_thread_self();
++#endif
++    vmm_queue_dead_teb( NtCurrentTeb() );
++    if (vmm_abort_stall_us > 0) usleep( vmm_abort_stall_us );  /* probe lifestall: a victim slow to end */
+     pthread_exit_wrapper( status );
+ }
+ 
+@@ -1644,8 +1738,10 @@
+ 
+     vmm_block_exit_signals();  /* VMMate: patch 0068 */
+ 
++    ntdll_get_thread_data()->vmm_gone = 1;  /* VMMate K8a: a nested abort_thread must not queue it */
+     if (InterlockedDecrement( &nb_threads ) <= 0) exit_process( status );
+ 
++    vmm_reap_dead_tebs();  /* VMMate K8a */
+     if ((teb = InterlockedExchangePointer( &prev_teb, NtCurrentTeb() )))
+     {
+         struct ntdll_thread_data *thread_data = (struct ntdll_thread_data *)&teb->GdiTebBatch;
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -134,6 +134,7 @@
+     void                     *param;         /* thread entry point parameter */
+     void                     *jmp_buf;       /* setjmp buffer for exception handling */
+     int                       vmm_idle_depth; /* vmmate idle tick: nesting of blocking waits */
++    int                       vmm_gone;      /* VMMate K8a: exit_thread/abort_thread began (nested abort: no requeue) */
+     ULONG_PTR                 affinity;      /* affinity mask the thread set on itself (0: none) */
+ };
+ 
+--- a/server/request.c
++++ b/server/request.c
+@@ -710,9 +710,12 @@
+     if (ret == sizeof(data))
+     {
+         struct thread *thread;
++
++        unsigned int vmm_err = get_error();  /* VMMate K8a: a gone thread's fd sets no error */
+ 
+         if (data.tid) thread = get_thread_from_id( data.tid );
+         else thread = (struct thread *)grab_object( get_process_first_thread( process ));
++        set_error( vmm_err );
+ 
+         if (!thread || thread->process != process || thread->state == TERMINATED)
+         {

@@ -1,0 +1,256 @@
+VMMate engine patch: three functions that Chrome binds late exist and fail.
+Licence: LGPL-2.1-or-later, as Wine.
+Chrome 157 binds AddConditionalAce, GetPointerDevice and UiaDisconnectAllProviders late. A call to a missing export
+raises 0xc06d007f and ends the process, as with 0281. AddConditionalAce and GetPointerDevice return FALSE with
+ERROR_CALL_NOT_IMPLEMENTED; the ACL is not changed, so no protection is reported that is not there.
+UiaDisconnectAllProviders releases nothing. It returns E_NOTIMPL while the provider thread's list holds a node, and
+S_OK otherwise; providers held by an event registration or an in-process node are not on that list.
+Chrome reaches AddConditionalAce only after it has read a security attribute from its token, which
+NtQueryInformationToken does not support here. Whoever adds that must do AddConditionalAce first.
+
+diff -urN a/dlls/advapi32/advapi32.spec b/dlls/advapi32/advapi32.spec
+--- a/dlls/advapi32/advapi32.spec	2026-07-15 12:37:33
++++ b/dlls/advapi32/advapi32.spec	2026-12-26 02:43:26
+@@ -25,7 +25,7 @@
+ @ stdcall -import AddAuditAccessAce(ptr long long ptr long long)
+ @ stdcall -import AddAuditAccessAceEx(ptr long long long ptr long long)
+ @ stdcall -import AddAuditAccessObjectAce(ptr long long long ptr ptr ptr long long)
+-# @ stub AddConditionalAce
++@ stdcall AddConditionalAce(ptr long long long long ptr wstr ptr)
+ @ stdcall -import AddMandatoryAce(ptr long long long ptr)
+ # @ stub AddUsersToEncryptedFile
+ # @ stub AddUsersToEncryptedFileEx
+diff -urN a/dlls/advapi32/security.c b/dlls/advapi32/security.c
+--- a/dlls/advapi32/security.c	2026-12-25 21:49:31
++++ b/dlls/advapi32/security.c	2026-12-26 02:43:26
+@@ -3412,6 +3412,20 @@
+                                      LPVOID buffer, DWORD size)
+ {
+     FIXME("(%p %u %p %lu) stub\n", handle, infotype, buffer, size);
++    return FALSE;
++}
++
++/******************************************************************************
++ * AddConditionalAce   [ADVAPI32.@]
++ *
++ * Conditions are not evaluated here, so the ACL stays as it is and the call fails.
++ */
++BOOL WINAPI AddConditionalAce( ACL *acl, DWORD revision, DWORD flags, UCHAR type, DWORD access,
++                               PSID sid, WCHAR *condition, DWORD *length )
++{
++    FIXME( "(%p %lu %#lx %#x %#lx %s %s %p) stub\n", acl, revision, flags, type, access,
++           debugstr_sid(sid), debugstr_w(condition), length );
++    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+     return FALSE;
+ }
+ 
+diff -urN a/dlls/advapi32/tests/security.c b/dlls/advapi32/tests/security.c
+--- a/dlls/advapi32/tests/security.c	2026-07-15 12:37:33
++++ b/dlls/advapi32/tests/security.c	2026-12-26 02:50:37
+@@ -6489,7 +6489,51 @@
+     ok(!ret, "AddAce succeeded\n");
+     ok(GetLastError() == ERROR_INVALID_PARAMETER, "GetLastError() = %ld\n", GetLastError());
+ }
++
++static void test_AddConditionalAce(void)
++{
++    BOOL (WINAPI *pAddConditionalAce)(PACL,DWORD,DWORD,UCHAR,DWORD,PSID,WCHAR *,DWORD *);
++    static WCHAR condition[] = L"(EXISTS TESTATTR)";
++    static SID world = {SID_REVISION, 1, {SECURITY_WORLD_SID_AUTHORITY}, {SECURITY_WORLD_RID}};
++    char buffer[256], before[256];
++    ACL *acl = (ACL *)buffer;
++    ACE_HEADER *ace;
++    DWORD length;
++    BOOL ret;
++
++    pAddConditionalAce = (void *)GetProcAddress(GetModuleHandleA("advapi32.dll"), "AddConditionalAce");
++    if (!pAddConditionalAce && strcmp(winetest_platform, "wine"))
++    {
++        win_skip("AddConditionalAce not supported, skipping test\n");
++        return;
++    }
++    ok(!!pAddConditionalAce, "AddConditionalAce is missing.\n");
++    if (!pAddConditionalAce) return;
+ 
++    memset(buffer, 0, sizeof(buffer));
++    ret = InitializeAcl(acl, sizeof(buffer), ACL_REVISION);
++    ok(ret, "InitializeAcl failed, error %lu.\n", GetLastError());
++    memcpy(before, buffer, sizeof(buffer));
++
++    length = 0;
++    SetLastError(0xdeadbeef);
++    ret = pAddConditionalAce(acl, ACL_REVISION, 0, ACCESS_ALLOWED_CALLBACK_ACE_TYPE, GENERIC_READ,
++                             &world, condition, &length);
++    todo_wine ok(ret, "AddConditionalAce failed, error %lu.\n", GetLastError());
++    if (ret)
++    {
++        ok(acl->AceCount == 1, "Got %u ACEs.\n", acl->AceCount);
++        ret = GetAce(acl, 0, (void **)&ace);
++        ok(ret, "GetAce failed, error %lu.\n", GetLastError());
++        if (ret) ok(ace->AceType == ACCESS_ALLOWED_CALLBACK_ACE_TYPE, "Got type %#x.\n", ace->AceType);
++    }
++    else
++    {
++        ok(GetLastError() == ERROR_CALL_NOT_IMPLEMENTED, "Got error %lu.\n", GetLastError());
++        ok(!memcmp(before, buffer, sizeof(buffer)), "The ACL was changed.\n");
++    }
++}
++
+ static void test_AddMandatoryAce(void)
+ {
+     static SID low_level = {SID_REVISION, 1, {SECURITY_MANDATORY_LABEL_AUTHORITY},
+@@ -8769,6 +8813,7 @@
+     test_default_dacl_owner_group_sid();
+     test_AdjustTokenPrivileges();
+     test_AddAce();
++    test_AddConditionalAce();
+     test_AddMandatoryAce();
+     test_system_security_access();
+     test_GetSidIdentifierAuthority();
+diff -urN a/dlls/uiautomationcore/tests/uiautomation.c b/dlls/uiautomationcore/tests/uiautomation.c
+--- a/dlls/uiautomationcore/tests/uiautomation.c	2026-06-29 20:51:01
++++ b/dlls/uiautomationcore/tests/uiautomation.c	2026-12-26 02:43:26
+@@ -18602,6 +18602,25 @@
+     CoUninitialize();
+     destroy_test_hwnd(hwnd[0], "ProxyProviderWinEventHandler test class", "ProxyProviderWinEventHandler test child class");
+     UiaRegisterProviderCallback(NULL);
++}
++
++static void test_UiaDisconnectAllProviders(void)
++{
++    HRESULT (WINAPI *pUiaDisconnectAllProviders)(void);
++    HRESULT hr;
++
++    pUiaDisconnectAllProviders = (void *)GetProcAddress(GetModuleHandleA("uiautomationcore.dll"), "UiaDisconnectAllProviders");
++    if (!pUiaDisconnectAllProviders && strcmp(winetest_platform, "wine"))
++    {
++        win_skip("UiaDisconnectAllProviders not exported by uiautomationcore.dll\n");
++        return;
++    }
++    ok(!!pUiaDisconnectAllProviders, "UiaDisconnectAllProviders is missing.\n");
++    if (!pUiaDisconnectAllProviders) return;
++
++    /* No provider is connected. */
++    hr = pUiaDisconnectAllProviders();
++    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+ }
+ 
+ static void test_UiaClientsAreListening(void)
+@@ -18670,6 +18689,7 @@
+     }
+ 
+     test_UiaClientsAreListening();
++    test_UiaDisconnectAllProviders();
+     test_UiaHostProviderFromHwnd();
+     test_uia_reserved_value_ifaces();
+     test_UiaLookupId();
+diff -urN a/dlls/uiautomationcore/uia_provider.c b/dlls/uiautomationcore/uia_provider.c
+--- a/dlls/uiautomationcore/uia_provider.c	2026-07-15 12:37:33
++++ b/dlls/uiautomationcore/uia_provider.c	2026-12-26 02:43:26
+@@ -2286,6 +2286,26 @@
+     }
+ 
+     return uia_lresult_from_node(node);
++}
++
++/***********************************************************************
++ *          UiaDisconnectAllProviders (uiautomationcore.@)
++ */
++HRESULT WINAPI UiaDisconnectAllProviders(void)
++{
++    HRESULT hr = S_OK;
++
++    TRACE("()\n");
++
++    EnterCriticalSection(&provider_thread_cs);
++    if (provider_thread.ref && !list_empty(&provider_thread.nodes_list))
++    {
++        FIXME("Connected providers are not released.\n");
++        hr = E_NOTIMPL;
++    }
++    LeaveCriticalSection(&provider_thread_cs);
++
++    return hr;
+ }
+ 
+ /***********************************************************************
+diff -urN a/dlls/uiautomationcore/uiautomationcore.spec b/dlls/uiautomationcore/uiautomationcore.spec
+--- a/dlls/uiautomationcore/uiautomationcore.spec	2026-07-15 12:37:33
++++ b/dlls/uiautomationcore/uiautomationcore.spec	2026-12-26 02:43:26
+@@ -55,7 +55,7 @@
+ @ stub TransformPattern_Rotate
+ @ stdcall UiaAddEvent(ptr long ptr long ptr long ptr ptr)
+ @ stdcall UiaClientsAreListening()
+-#@ stub UiaDisconnectAllProviders
++@ stdcall UiaDisconnectAllProviders()
+ @ stdcall UiaDisconnectProvider(ptr)
+ @ stdcall UiaEventAddWindow(ptr long)
+ @ stdcall UiaEventRemoveWindow(ptr long)
+diff -urN a/dlls/user32/input.c b/dlls/user32/input.c
+--- a/dlls/user32/input.c	2026-07-15 12:37:33
++++ b/dlls/user32/input.c	2026-12-26 02:43:26
+@@ -742,6 +742,13 @@
+     return FALSE;
+ }
+ 
++BOOL WINAPI GetPointerDevice( HANDLE device, POINTER_DEVICE_INFO *info )
++{
++    FIXME( "device %p, info %p stub!\n", device, info );
++    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
++    return FALSE;
++}
++
+ BOOL WINAPI GetPointerDeviceProperties( HANDLE device, UINT32 *count,
+                                         POINTER_DEVICE_PROPERTY *properties)
+ {
+diff -urN a/dlls/user32/tests/input.c b/dlls/user32/tests/input.c
+--- a/dlls/user32/tests/input.c	2026-07-15 12:37:33
++++ b/dlls/user32/tests/input.c	2026-12-26 02:43:26
+@@ -6470,6 +6470,27 @@
+     ok(ret == 2, "Got unexpected %d.\n", ret);
+ 
+     DestroyWindow(hwnd);
++}
++
++static void test_GetPointerDevice(void)
++{
++    BOOL (WINAPI *pGetPointerDevice)(HANDLE, POINTER_DEVICE_INFO *);
++    POINTER_DEVICE_INFO info;
++    BOOL ret;
++
++    pGetPointerDevice = (void *)GetProcAddress( GetModuleHandleA( "user32.dll" ), "GetPointerDevice" );
++    if (!pGetPointerDevice && strcmp( winetest_platform, "wine" ))
++    {
++        win_skip( "GetPointerDevice is not available\n" );
++        return;
++    }
++    ok( !!pGetPointerDevice, "GetPointerDevice is missing\n" );
++    if (!pGetPointerDevice) return;
++
++    SetLastError( 0xdeadbeef );
++    ret = pGetPointerDevice( (HANDLE)0xdeadbeef, &info );
++    ok( !ret, "GetPointerDevice succeeded\n" );
++    ok( GetLastError() != 0xdeadbeef, "last error was not set\n" );
+ }
+ 
+ START_TEST(input)
+@@ -6541,6 +6562,7 @@
+         win_skip( "GetPointerType is not available\n" );
+ 
+     test_UnregisterDeviceNotification();
++    test_GetPointerDevice();
+ 
+     if (!pEnableMouseInPointer)
+         win_skip( "EnableMouseInPointer not found, skipping tests\n" );
+diff -urN a/dlls/user32/user32.spec b/dlls/user32/user32.spec
+--- a/dlls/user32/user32.spec	2026-12-25 21:49:31
++++ b/dlls/user32/user32.spec	2026-12-26 02:43:26
+@@ -625,7 +625,7 @@
+ @ stdcall GetParent(long)
+ @ stdcall GetPhysicalCursorPos(ptr)
+ # @ stub GetPointerCursorId
+-# @ stub GetPointerDevice
++@ stdcall GetPointerDevice(ptr ptr)
+ # @ stub GetPointerDeviceCursors
+ # @ stub GetPointerDeviceInputSpace
+ # @ stub GetPointerDeviceOrientation

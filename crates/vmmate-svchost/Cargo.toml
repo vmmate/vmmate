@@ -1,0 +1,24 @@
+[package]
+name = "vmmate-svchost"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "VMMate's Windows service host: the service control manager (svcctl), the COM local-server registry and running object table (irpcss, irot), PnP event fan-out and the mount manager / network store / raw-input drivers in one small process, in place of Wine's services.exe, rpcss.exe, plugplay.exe, the EventLog svchost and winedevice.exe"
+publish = false
+
+[[bin]]
+name = "vmmate-svchost"
+path = "src/main.rs"
+
+[dependencies]
+vmmate-peimage = { path = "../vmmate-peimage" }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "wine-port"
+wine-sources = ["programs/services/services.c", "programs/services/rpc.c", "programs/rpcss/*", "programs/plugplay/main.c", "programs/wineboot/wineboot.c", "dlls/ntoskrnl.exe/ntoskrnl.c", "dlls/mountmgr.sys/*", "dlls/nsiproxy.sys/icmp_echo.c", "include/wine/server_protocol.h", "include/wine/server.h", "include/wine/nsi.h", "include/wine/svcctl.idl", "include/wine/irpcss.idl", "include/wine/irot.idl", "include/wine/epm.idl", "include/wine/plugplay.idl", "programs/services/services.h", "programs/services/utils.c", "dlls/hidclass.sys/device.c", "dlls/winebus.sys/unixlib.c", "dlls/nsiproxy.sys/device.c", "dlls/nsiproxy.sys/nsi.c", "dlls/nsiproxy.sys/ndis.c", "dlls/nsiproxy.sys/ip.c", "dlls/nsiproxy.sys/tcp.c", "dlls/nsiproxy.sys/udp.c", "dlls/nsiproxy.sys/nsiproxy_private.h", "include/wine/hid.h", "include/ddk/mountmgr.h"]
+evidence = "src/scm.rs:231-266 validate_config is Wine's validate_service_config (services.c:503-540) check for check, scm.rs:1-3 'Wine's services.exe semantics, reimplemented'; src/devproto.rs:1-10 and devwin.rs:1-9,93-200 speak wineserver's private device-manager protocol with request layouts from server_protocol.h 1809 through ntdll's wine_server_call; nsi.rs:12-17 and icmp.rs:4-25 serve Wine's private nsiproxy IOCTLs and reply rules; the notes list programs/services, rpcss and ntoskrnl as its public-source basis. Moved to engine (LGPL-2.1-or-later) by LIC3 2026-11-11; LICENSE names Wine's authors; it links vmmate-peimage, own-shared."

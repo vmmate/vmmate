@@ -1,0 +1,171 @@
+Engine patch 0205, K5.6 lane (lane patch 0002 before the merge; docs/designs/k5-sections.md §20): sections
+over files and sections received from other processes. Applies after engine patch 0200 (K5.5) on ref1 r19/r20.
+- ntdll sync.c NtCreateSection: an unnamed SEC_COMMIT section with a read-only protection of a file this
+  process holds without write access is made in the process (crates/vmmate-nt/src/section/data.rs
+  vmm_sec_data_local): a pool handle, the kept answer, the file's descriptor, an op 4 record with
+  VMM_VIEW_CREATE_DATA and the size read. A mapped file cannot be truncated: after queuing, the process waits
+  for the request handler that may have been running (K4.6's request epoch), then checks that the size is
+  unchanged and that the inode has no writer (the server's summary and the pending opens), else it withdraws
+  the section (a queued close) and takes the request path. Verify mode compares the answer with the server's.
+  Switch VMMATE_NT_OFF=data_local.
+- server mapping.c vmm_image_create_apply: the data record is made with create_mapping(SEC_COMMIT,
+  FILE_READ_DATA, the size read); no image-table count. Review F1 (K5.7): the process counts the section
+  as a pending mapping in the K4 files area before its last writer check (record `start` = the pending
+  entry + 1); vmm_sec_data_applied gives it back after the creation (made or not) and when the record is
+  dropped with its process, so a truncating open made in another process sees it.
+- server handle.c/mapping.c/object.h: duplicate_handle of a data or pagefile-backed section into another
+  process publishes its get_mapping_info answer by object address (crates/vmmate-nt/src/section/answers.rs),
+  withdrawn in mapping_destroy; ntdll's kept-answer miss reads it (VMMATE_NT_OFF=section_received).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -3973,7 +3973,33 @@
+             return STATUS_SUCCESS;
+         }
+     }
++
++    /* VMMate K5.6a (engine patch 0205, crates/vmmate-nt/src/section/data.rs): an unnamed read-only
++     * data section of a file this process holds without write access is made in the process; the
++     * server object follows through the view queue. VMMATE_NT_OFF=data_local */
++    if (sec_flags == SEC_COMMIT && file && file_access == FILE_READ_DATA && (!size || !size->QuadPart) &&
++        (vmm_sec_features() & (VMM_SEC_DATA_LOCAL | VMM_SEC_VERIFY)) == VMM_SEC_DATA_LOCAL &&
++        (!attr || (!attr->RootDirectory && !attr->SecurityDescriptor && !attr->SecurityQualityOfService &&
++                   (!attr->ObjectName || !attr->ObjectName->Length) &&
++                   !(attr->Attributes & ~(OBJ_CASE_INSENSITIVE | OBJ_OPENIF)))))
++    {
++        int fd, r;
++        unsigned int fd_type, fd_access, fd_options, local;
+ 
++        if (!vmm_nt_fd_get( HandleToULong( file ), &fd, &fd_type, &fd_access, &fd_options ) &&
++            fd_type == FD_TYPE_FILE)
++        {
++            r = vmm_sec_data_local( HandleToULong( file ), fd, access, file_access, &local );
++            if (r > 0)
++            {
++                *handle = ULongToHandle( local );
++                return STATUS_SUCCESS;
++            }
++            /* withdrawn and its close could not be queued: the server closes it (applying the queue first) */
++            if (r < 0) NtClose( ULongToHandle( local ));
++        }
++    }
++
+     if ((ret = alloc_object_attributes( attr, &objattr, &len ))) return ret;
+ 
+     SERVER_START_REQ( create_mapping )
+@@ -4002,6 +4028,17 @@
+         if (!ret && wine_server_reply_size( reply ))
+         {
+             vmm_sec_info_put( reply->handle, vmm_info, wine_server_reply_size( reply ));
++            /* VMMate K5.6a (engine patch 0205), verify mode: the answer the process would have built */
++            if (sec_flags == SEC_COMMIT && file && file_access == FILE_READ_DATA && (!size || !size->QuadPart) &&
++                (vmm_sec_features() & (VMM_SEC_DATA_LOCAL | VMM_SEC_VERIFY)) == (VMM_SEC_DATA_LOCAL | VMM_SEC_VERIFY))
++            {
++                int fd, needs_close;
++                if (!server_get_unix_fd( file, 0, &fd, &needs_close, NULL, NULL ))
++                {
++                    vmm_sec_data_check( fd, vmm_info, wine_server_reply_size( reply ));
++                    if (needs_close) close( fd );
++                }
++            }
+             /* VMMate: patch 0078 (K5.4a), the process's own reading of the image header against
+              * the server's (VMMATE_NT_VERIFY=image_parse; nothing else changes) */
+             if ((sec_flags & SEC_IMAGE) && (vmm_sec_features() & VMM_SEC_IMAGE_VERIFY))
+--- a/server/handle.c
++++ b/server/handle.c
+@@ -1006,6 +1006,7 @@
+ 
+     if (res && (options & DUPLICATE_SAME_ATTRIBUTES))
+         set_handle_flags( dst, res, ~0u, src_flags );
++    if (res && dst != src && !(options & DUPLICATE_MAKE_GLOBAL)) vmm_mapping_duplicated( obj );  /* VMMate K5.6b */
+ 
+     release_object( obj );
+     return res;
+--- a/server/mapping.c
++++ b/server/mapping.c
+@@ -1356,6 +1356,7 @@
+ {
+     struct mapping *mapping = (struct mapping *)obj;
+     assert( obj->ops == &mapping_ops );
++    vmm_secans_withdraw( (unsigned long)obj );  /* VMMate K5.6b (engine patch 0205) */
+     unlink_temp_file( mapping->tmp_name );
+     if (mapping->fd) release_object( mapping->fd );
+     if (mapping->committed) release_object( mapping->committed );
+@@ -1663,6 +1664,21 @@
+ static void vmm_kobj_publish_mapping( struct mapping *mapping, obj_handle_t rootdir,
+                                       const struct unicode_str *req_name, unsigned int attributes );
+ 
++/* VMMate K5.6b (engine patch 0205, crates/vmmate-nt/src/section/answers.rs): a handle of a data or
++ * pagefile-backed section went into another process: its get_mapping_info answer is published for
++ * that process's first map (withdrawn in mapping_destroy) */
++void vmm_mapping_duplicated( struct object *obj )
++{
++    struct mapping *mapping = (struct mapping *)obj;
++    char blob[VMM_SECINFO_MAX];
++    data_size_t len;
++
++    if (obj->ops != &mapping_ops || (mapping->flags & SEC_IMAGE) || mapping->shared) return;
++    if ((len = vmm_section_blob( mapping, NULL )) != sizeof(struct vmm_sec_info)) return;
++    vmm_section_blob( mapping, blob );
++    vmm_secans_publish( (unsigned long)obj, (const unsigned char *)blob, len );
++}
++
+ /* create a file mapping */
+ DECL_HANDLER(create_mapping)
+ {
+@@ -1901,12 +1917,20 @@
+     struct stat st;
+     int unix_fd;
+ 
++    /* VMMate K5.6a (engine patch 0205): pad[2] bit 1, a read-only data section of the size the process
++     * read (crates/vmmate-nt/src/section/data.rs); a file shrunk meanwhile fails with STATUS_SECTION_TOO_BIG */
++    int data = (rec->pad[2] & VMM_VIEW_CREATE_DATA) != 0;
++
+     vmm_create_process = process;
+-    mapping = create_mapping( NULL, &empty, 0, 0, SEC_IMAGE, rec->pad[0], rec->pad[3] & FILE_READ_DATA, NULL );
++    if (data)
++        mapping = rec->size ? create_mapping( NULL, &empty, 0, rec->size, SEC_COMMIT, rec->pad[0], FILE_READ_DATA, NULL )
++                            : NULL;
++    else
++        mapping = create_mapping( NULL, &empty, 0, 0, SEC_IMAGE, rec->pad[0], rec->pad[3] & FILE_READ_DATA, NULL );
+     vmm_create_process = NULL;
+     if (mapping)
+     {
+-        if (rec->pad[2] & 1) vmm_assign_aslr( mapping );
++        if (!data && (rec->pad[2] & 1)) vmm_assign_aslr( mapping );
+         /* the file the section was made of must be the one the process counted its creation on */
+         if (mapping->fd && (unix_fd = get_unix_fd( mapping->fd )) != -1 && !fstat( unix_fd, &st ) &&
+             (unsigned long long)st.st_ino == ino)
+@@ -1935,8 +1959,11 @@
+         fprintf( stderr, "vmmate K5.4e: section %04x of process %04x (file %04x) could not be made: %08x\n",
+                  rec->mapping, process->id, rec->pad[0], get_error() );
+     }
++    /* VMMate K5.6 review F1 (engine patch 0205): the data record's pending mapping (start: its entry + 1)
++     * goes back now that the mapping's descriptor is in the inode's summary (or the creation failed) */
++    if (data) vmm_sec_data_applied( rec->start );
+     /* the count is the ring owner's: a record naming another process releases nothing */
+-    if ((unsigned int)(rec->start >> 32) == (unsigned int)process->unix_pid)
++    if (!data && (unsigned int)(rec->start >> 32) == (unsigned int)process->unix_pid)
+         vmm_img_create_done( rec->start & 0xffffffff, dev, ino, process->unix_pid );
+ }
+ 
+@@ -2031,6 +2058,8 @@
+         else if (rec.op == VMM_VIEW_FOPEN)  /* its counts and name slot go back */
+             vmm_files_open_done( region, rec.pad[4], (uint32_t)(rec.start >> 32), rec.base, 0, 0 );
+         else if (rec.op == VMM_VIEW_RENAMED) vmm_files_name_free( region, rec.pad[4] );
++        else if (rec.op == VMM_VIEW_CREATE && (rec.pad[2] & VMM_VIEW_CREATE_DATA))  /* K5.6 review F1 */
++            vmm_sec_data_applied( rec.start );
+     }
+     current = saved;
+     global_error = error;
+--- a/server/object.h
++++ b/server/object.h
+@@ -387,4 +387,7 @@
+ #define KEYEDEVENT_WAKE       0x0002
+ #define KEYEDEVENT_ALL_ACCESS (STANDARD_RIGHTS_REQUIRED | 0x0003)
+ 
++/* VMMate K5.6b (engine patch 0205): mapping.c, a handle of `obj` went into another process */
++extern void vmm_mapping_duplicated( struct object *obj );
++
+ #endif  /* __WINE_SERVER_OBJECT_H */

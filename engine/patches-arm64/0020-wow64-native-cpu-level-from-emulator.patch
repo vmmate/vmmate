@@ -1,0 +1,35 @@
+From: vmmate x86 emulator lane
+Subject: wow64: the native CPU information carries the emulated CPU's level and revision
+
+On Windows on ARM64 an i386 process's native view of the CPU (RtlGetNativeSystemInformation,
+SystemCpuInformation) has the same ProcessorLevel and ProcessorRevision as the emulated one
+(ntdll:info test_query_cpu), and GetNativeSystemInfo reports level 15, revision 0x40a
+(kernel32:process test_SystemInfo). Wine's wow64 returned the host's ARM64 values (level 0,
+revision 0). The architecture stays the host's (the test accepts AMD64 or ARM64); level and
+revision come from the emulator's BTCpuUpdateProcessorInformation.
+
+Backlog 2026-10-18 C7. Checks: ntdll:info i386 info.c:366/368.
+
+---
+--- a/dlls/wow64/system.c
++++ b/dlls/wow64/system.c
+@@ -849,6 +849,19 @@
+         return status;
+ 
+     case SystemCpuInformation:
++        /* VMMate: the native CPU keeps its architecture but has the emulated one's level and
++         * revision, as on Windows on ARM64 (ntdll:info test_query_cpu, kernel32:process) */
++        status = NtQuerySystemInformation( class, ptr, len, retlen );
++        if (!status && pBTCpuUpdateProcessorInformation && len >= sizeof(SYSTEM_CPU_INFORMATION))
++        {
++            SYSTEM_CPU_INFORMATION *info = ptr, emu = *info;
++
++            pBTCpuUpdateProcessorInformation( &emu );
++            info->ProcessorLevel = emu.ProcessorLevel;
++            info->ProcessorRevision = emu.ProcessorRevision;
++        }
++        return status;
++
+     case SystemEmulationProcessorInformation:
+     case SystemNativeBasicInformation:
+         return NtQuerySystemInformation( class, ptr, len, retlen );

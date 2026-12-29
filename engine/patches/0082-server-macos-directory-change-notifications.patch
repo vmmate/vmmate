@@ -1,0 +1,186 @@
+vmmate engine patch 0082 (own runtime, file family): directory change notifications on macOS.
+Wine's server watches directories with inotify or dnotify, neither of which macOS has, so FindFirstChangeNotification
+and ReadDirectoryChangesW never fired on a Mac (kernel32:change: 71 failing checks; editors', git's and node's
+watchers never woke). server/change.c now hands a directory object to vmmate-ntmem's kqueue backend
+(crates/vmmate-ntmem/src/fswatch.rs: EVFILT_VNODE on the directory, its subtree and, for content filters, its
+files; each change read back as Windows' actions by comparing the directory's listings) and polls that backend's
+kqueue like inotify's descriptor: vmm_fsw_add when a read is queued, vmm_fsw_poll when the kqueue is readable
+(records and wakes as inotify's path does), vmm_fsw_remove when the directory object goes. When the backend
+loses changes (a root past its budget of watched directories or files, a listing cut at its size limit, more
+than 64 names gone or new at once, a directory that cannot be watched at all), it reports action 0, and the
+next read_change answers STATUS_NOTIFY_ENUM_DIR, as Windows does when its buffer overflows: the reader
+enumerates the directory again instead of waiting for nothing. A directory that cannot be watched is
+tried again by each read (running out of descriptors may pass) but reported at most once a second, at
+once when its failure is new, early (not within 100 ms of the last telling) after a watch or descriptor
+was given back: a reader told on every read would enumerate again in a busy loop (libuv, .NET). A reader waiting meanwhile hears it from the backend's EVFILT_TIMER through the same kqueue,
+which the server now polls (vmm_fsw_queue) even before any watch succeeds. Linux is unchanged.
+LGPL-2.1-or-later, like the file it changes.
+The server's kqueue poller registers a read and a write filter for every descriptor; a kqueue descriptor (the
+watcher's) has no write filter, so kevent() failed and printed "kevent: Invalid argument". The filters are
+now set with EV_RECEIPT, one result each, and a missing write filter on a descriptor that does not wait for
+writes is not an error (server/fd.c).
+
+--- a/server/change.c
++++ b/server/change.c
+@@ -49,6 +49,7 @@
+ #include "security.h"
+ #include "winternl.h"
+ #include "vmmate_nt.h"
++#include "vmmate_ntmem.h"  /* VMMate: patch 0082 */
+ 
+ /* dnotify support */
+ 
+@@ -434,6 +435,9 @@
+ 
+     if (dir->filter)
+         remove_change( dir );
++#ifdef __APPLE__
++    vmm_fsw_remove( (ULONG_PTR)dir );  /* VMMate: patch 0082 */
++#endif
+ 
+     if (dir->inode)
+     {
+@@ -1130,11 +1134,77 @@
+ {
+     return 0;
+ }
++
++#ifdef __APPLE__
++/* VMMate: patch 0082. macOS has no inotify: vmmate-ntmem's kqueue backend (fswatch.rs) watches the
++ * directory (and its subtree), reads it again when the kernel says it changed and reports Windows'
++ * actions by comparing listings. Its one kqueue is polled here like inotify's descriptor. */
++static struct fd *vmm_fsw_fd;
++
++static int vmm_fsw_get_poll_events( struct fd *fd )
++{
++    return POLLIN;
++}
++
++/* a change of directory object `token` (alive: dir_destroy removes its watches first); action 0
++ * (VMM_FSW_OVERFLOW) says changes were lost: read_change then answers STATUS_NOTIFY_ENUM_DIR */
++static void vmm_fsw_report( uint64_t token, uint32_t action, uint32_t cookie, const uint8_t *name, uint32_t len )
++{
++    struct dir *dir = (struct dir *)(ULONG_PTR)token;
++    struct change_record *record;
++
++    if (dir->want_data && (record = malloc( offsetof(struct change_record, event.name[len]) )))
++    {
++        record->cookie = cookie;
++        record->event.action = action;
++        if (len) memcpy( record->event.name, name, len );
++        record->event.len = len;
++        list_add_tail( &dir->change_records, &record->entry );
++    }
++    fd_async_wake_up( dir->fd, ASYNC_TYPE_WAIT, STATUS_ALERTED );
++}
++
++static void vmm_fsw_poll_event( struct fd *fd, int event )
++{
++    vmm_fsw_poll( vmm_fsw_report );
++}
++
++static const struct fd_ops vmm_fsw_fd_ops =
++{
++    vmm_fsw_get_poll_events,     /* get_poll_events */
++    vmm_fsw_poll_event,          /* poll_event */
++    NULL,                        /* flush */
++    NULL,                        /* get_fd_type */
++    NULL,                        /* ioctl */
++    NULL,                        /* queue_async */
++    NULL                         /* reselect_async */
++};
+ 
+ static int inotify_adjust_changes( struct dir *dir )
+ {
++    int kq = vmm_fsw_add( (ULONG_PTR)dir, get_unix_fd( dir->fd ), dir->filter, dir->subtree );
++    int queue = vmm_fsw_queue();
++
++    /* polled even before a watch succeeds: the timer telling a failed root's reader comes through it */
++    if (!vmm_fsw_fd && queue >= 0)
++    {
++        /* the descriptor stays vmmate-ntmem's: this fd object is never released */
++        if (!(vmm_fsw_fd = create_anonymous_fd( &vmm_fsw_fd_ops, dup( queue ), NULL, 0 ))) return 0;
++        set_fd_events( vmm_fsw_fd, POLLIN );
++    }
++    /* cannot be watched now (out of watches or descriptors): the reader hears it as an overflow
++     * instead of waiting for nothing (-1), or, told less than a second ago (-2), from the backend's
++     * timer once the second is over, so that it does not enumerate again in a busy loop; every
++     * read tries again */
++    if (kq == -1) vmm_fsw_report( (ULONG_PTR)dir, 0, 0, NULL, 0 );
++    return 1;
++}
++#else
++static int inotify_adjust_changes( struct dir *dir )
++{
+     return 0;
+ }
++#endif
+ 
+ static void free_inode( struct inode *inode )
+ {
+@@ -1265,8 +1335,24 @@
+         return;
+     }
+ 
++#ifdef __APPLE__
++    /* VMMate: patch 0082, changes were lost (vmm_fsw_report's action 0): enumerate again */
+     LIST_FOR_EACH_ENTRY( record, &events, struct change_record, entry )
++        if (!record->event.action) break;
++    if (&record->entry != &events)
+     {
++        LIST_FOR_EACH_ENTRY_SAFE( record, next, &events, struct change_record, entry )
++        {
++            list_remove( &record->entry );
++            free( record );
++        }
++        set_error( STATUS_NOTIFY_ENUM_DIR );
++        return;
++    }
++#endif
++
++    LIST_FOR_EACH_ENTRY( record, &events, struct change_record, entry )
++    {
+         size += (offsetof(struct filesystem_event, name[record->event.len])
+                 + sizeof(int)-1) / sizeof(int) * sizeof(int);
+     }
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -666,14 +666,33 @@
+         ev[1].flags |= (events & POLLOUT) ? EV_ENABLE : EV_DISABLE;
+     }
+ 
+-    if (kevent( kqueue_fd, ev, 2, NULL, 0, NULL ) == -1)
++    /* VMMate: one result per filter (EV_RECEIPT). A descriptor with no write filter (a kqueue,
++     * patch 0082's directory watcher) rejects that one alone; it only ever waits for reads. */
+     {
+-        if (errno == ENOMEM)  /* not enough memory, give up on kqueue */
++        struct kevent res[2];
++        int i, n;
++
++        ev[0].flags |= EV_RECEIPT;
++        ev[1].flags |= EV_RECEIPT;
++        n = kevent( kqueue_fd, ev, 2, res, 2, NULL );
++        for (i = 0; i < n; i++)
+         {
+-            close( kqueue_fd );
+-            kqueue_fd = -1;
++            if (!(res[i].flags & EV_ERROR) || !res[i].data) continue;
++            if (res[i].filter == EVFILT_WRITE && (events == -1 || !(events & POLLOUT)) &&
++                (res[i].data == EINVAL || res[i].data == ENOENT)) continue;
++            errno = res[i].data;
++            n = -1;
++            break;
+         }
+-        else perror( "kevent" );  /* should not happen */
++        if (n == -1)
++        {
++            if (errno == ENOMEM)  /* not enough memory, give up on kqueue */
++            {
++                close( kqueue_fd );
++                kqueue_fd = -1;
++            }
++            else perror( "kevent" );  /* should not happen */
++        }
+     }
+ }
+ 

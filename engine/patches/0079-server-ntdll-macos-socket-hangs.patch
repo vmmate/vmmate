@@ -1,0 +1,474 @@
+vmmate engine patch 0079 (own runtime K3; docs/designs/k3-sync.md section 11): BSD socket
+behaviour that differs from Linux made Wine's sockets hang on macOS (ws2_32:sock never finished, on every native
+engine with the K families on or off). Each fix keeps Wine's Linux behaviour:
+- server/sock.c, listen: sockets that share an address through SO_REUSEADDR (SO_REUSEPORT on macOS) may all
+  bind, but only the first may listen (WSAEADDRINUSE for the next, as on Linux); and a second socket on a shared
+  TCP address binds in the kernel only when it listens or connects: macOS hands an incoming connection to the
+  newest socket bound to the address, listening or not, so the first listener's accept() waited forever or the
+  SYN was swallowed (connect timed out). Windows delivers to the first listener.
+- server/sock.c, send/recv: a stream socket that was never connected is tried at once (WSAENOTCONN): poll()
+  reports POLLOUT|POLLHUP for one on Linux but nothing on macOS, so a blocking send queued an async nothing woke.
+- server/sock.c, connect: a BSD stream socket whose connect failed can never connect again (EISCONN); when
+  Wine's state says unconnected the socket gets a fresh descriptor at the same number with the same options
+  (socket, TCP keepalive, IP TOS/TTL, IPv6 hops/class, linger, and the program's own bind, whose failure fails
+  the connect), and connects again, as Linux and Windows allow. Clients must never hold a copy of the old
+  descriptor: a stream socket becomes cacheable only once it is connected (not while connecting), and a
+  socket that ever was cacheable is never renewed (the connect fails as before).
+- dlls/ntdll/unix/virtual.c: macOS read()/recvmsg() into a buffer that faults (a write-watched page) fails
+  with EFAULT after taking the data off the socket, so Wine's retry with the watch lifted lost it. A
+  write-watched buffer of a socket now goes straight to Wine's locked path: lift the watch, read with
+  recv()/recvmsg() and MSG_DONTWAIT (never blocking with the mutex held, whatever the shared O_NONBLOCK
+  flag says; EAGAIN goes back as from a non-blocking read), and record the pages the data reached, all
+  under the virtual mutex, so a concurrent ResetWriteWatch (the .NET GC) or a second read on the same
+  page cannot re-protect it mid-read. Other descriptors (a pipe, a serial port) keep Wine's
+  read-then-retry.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -5426,8 +5426,68 @@
+     server_leave_uninterrupted_section( &virtual_mutex, &sigset );
+     return ret;
+ }
++
+ 
++/* VMMate: on macOS a read() or recvmsg() whose buffer faults (a write-watched page is mapped
++ * read-only until written) fails with EFAULT *after* taking the data off the socket: Wine's
++ * retry with the watch lifted then finds nothing, and the data is gone (ws2_32:sock
++ * test_write_watch waited for it forever). Linux leaves the data queued. So a write-watched
++ * buffer of a socket is read with the watch lifted from the start, as Wine's retry does: lift,
++ * read and record the written pages all under the virtual mutex, so ResetWriteWatch (the .NET
++ * GC) or a second read on the same page cannot re-protect it mid-read. The read is
++ * recv()/recvmsg() with MSG_DONTWAIT, which never blocks with the mutex held whatever the
++ * descriptor's O_NONBLOCK (a file status flag another process may change); EAGAIN goes back to
++ * the caller as from a non-blocking read. Other descriptors (a pipe, a serial port) keep Wine's
++ * read-then-retry. The protection bytes may be read without the mutex
++ * (concurrent readers see each byte before or after a write); a page that gains a watch
++ * meanwhile still faults as before. */
++static BOOL vmm_lift_first( int fd, const void *addr, size_t size )
++{
++    const char *p = ROUND_ADDR( addr, host_page_mask ), *end = (const char *)addr + size;
++    struct stat st;
+ 
++    if (use_kernel_writewatch || !size) return FALSE;
++    for (; p < end; p += host_page_size)
++        if (get_host_page_vprot( p ) & VPROT_WRITEWATCH)
++            return !fstat( fd, &st ) && S_ISSOCK( st.st_mode );
++    return FALSE;
++}
++
++/* VMMate: Wine's locked read of a socket (recv() or recvmsg(), never waiting), recording the
++ * pages the data reached as written (Wine's recvmsg retry recorded none). */
++static ssize_t vmm_locked_io( int fd, void *addr, size_t size, struct msghdr *hdr, int flags )
++{
++    sigset_t sigset;
++    BOOL has_write_watch = FALSE;
++    size_t i, j, n = hdr ? hdr->msg_iovlen : 1, done;
++    ssize_t ret = -1;
++    int err = EFAULT;
++
++    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
++    for (i = 0; i < n; i++)
++        if (check_write_access( hdr ? hdr->msg_iov[i].iov_base : addr, hdr ? hdr->msg_iov[i].iov_len : size,
++                                &has_write_watch )) break;
++    if (i == n)
++    {
++        ret = hdr ? recvmsg( fd, hdr, flags | MSG_DONTWAIT ) : recv( fd, addr, size, MSG_DONTWAIT );
++        err = errno;
++    }
++    if (has_write_watch)
++    {
++        done = ret > 0 ? ret : 0;
++        for (j = 0; j < i; j++)
++        {
++            void *base = hdr ? hdr->msg_iov[j].iov_base : addr;
++            size_t len = hdr ? hdr->msg_iov[j].iov_len : size, got = min( len, done );
++            update_write_watches( base, len, got );
++            done -= got;
++        }
++    }
++    server_leave_uninterrupted_section( &virtual_mutex, &sigset );
++    errno = err;
++    return ret;
++}
++
+ /***********************************************************************
+  *           virtual_locked_read
+  */
+@@ -5436,8 +5496,12 @@
+     sigset_t sigset;
+     BOOL has_write_watch = FALSE;
+     int err = EFAULT;
++    ssize_t ret;
+ 
+-    ssize_t ret = read( fd, addr, size );
++    if (vmm_lift_first( fd, addr, size ))  /* VMMate: lift the watch first */
++        return vmm_locked_io( fd, addr, size, NULL, 0 );
++
++    ret = read( fd, addr, size );
+     if (ret != -1 || use_kernel_writewatch || errno != EFAULT) return ret;
+ 
+     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+@@ -5485,10 +5549,15 @@
+ {
+     sigset_t sigset;
+     size_t i;
+-    BOOL has_write_watch = FALSE;
++    BOOL has_write_watch = FALSE, watched = FALSE;
+     int err = EFAULT;
++    ssize_t ret;
+ 
+-    ssize_t ret = recvmsg( fd, hdr, flags );
++    for (i = 0; i < hdr->msg_iovlen && !watched; i++)  /* VMMate: lift a watch first */
++        watched = vmm_lift_first( fd, hdr->msg_iov[i].iov_base, hdr->msg_iov[i].iov_len );
++    if (watched) return vmm_locked_io( fd, NULL, 0, hdr, flags );
++
++    ret = recvmsg( fd, hdr, flags );
+     if (ret != -1 || use_kernel_writewatch || errno != EFAULT) return ret;
+ 
+     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -229,6 +229,7 @@
+     union unix_sockaddr addr;
+     int match_any_addr;
+     int reuse_count;
++    int listen_count; /* VMMate: sockets sharing this address that listen */
+ };
+ 
+ #define MAX_ICMP_HISTORY_LENGTH 8
+@@ -303,6 +304,12 @@
+     unsigned int        vmm_lo_bound : 1; /* VMMate 0034: it holds a namespace name (bind) */
+     unsigned int        reset : 1;   /* did we get a TCP reset? */
+     unsigned int        reuseaddr : 1; /* winsock SO_REUSEADDR option value */
++    unsigned int        listen_counted : 1; /* VMMate: counted in bound_addr->listen_count */
++    unsigned int        vmm_bind_deferred : 1; /* VMMate: bound in Wine only, see vmm_bind_now */
++    unsigned int        vmm_bound_by_bind : 1; /* VMMate: the program bound it (vmm_renew_stream_socket) */
++    unsigned int        vmm_fd_cached : 1; /* VMMate: clients may cache its descriptor (never renewed) */
++    union unix_sockaddr vmm_bind_addr;      /* VMMate: the Unix address of a deferred bind */
++    socklen_t           vmm_bind_len;
+     unsigned int        exclusiveaddruse : 1; /* winsock SO_EXCLUSIVEADDRUSE option value */
+ };
+ 
+@@ -424,6 +431,7 @@
+ 
+     bound_addr->addr = *addr;
+     bound_addr->match_any_addr = sock->exclusiveaddruse && is_any_addr( addr );
++    bound_addr->listen_count = 0;
+ 
+     if (rb_put( &bound_addresses_tree, bound_addr, &bound_addr->entry ))
+     {
+@@ -443,8 +451,117 @@
+         bound_addr->reuse_count = sock->reuseaddr ? 1 : -1;
+     }
+     return bound_addr;
++}
++
++static int sock_get_ntstatus( int err );
++
++/* VMMate: another socket of this server is already bound to exactly this TCP address (a
++ * SO_REUSEADDR share that check_addr_usage allowed). */
++static int vmm_addr_shared( struct sock *sock, const union unix_sockaddr *addr )
++{
++    struct bound_addr search_addr;
++
++    if (!should_track_conflicts_for_addr( sock, addr )) return 0;
++    search_addr.addr = *addr;
++    search_addr.match_any_addr = sock->exclusiveaddruse && is_any_addr( addr );
++    return rb_get( &bound_addresses_tree, &search_addr ) != NULL;
++}
++
++/* VMMate: the Unix bind of a deferred TCP bind, done when the socket first needs its address
++ * (listen, connect). On macOS SO_REUSEADDR is SO_REUSEPORT, and the kernel hands an incoming
++ * connection to the most recently bound of the sockets sharing an address, listening or not:
++ * a second socket merely bound to a shared address took the first listener's connections
++ * (accept on the first waited forever, ws2_32:sock test_reuseaddr) or swallowed the SYN (connect
++ * timed out). Windows delivers them to the first listener; so the second socket is bound in
++ * Wine's tables at once and in the kernel only when it listens (which the one-listener rule in
++ * IOCTL_AFD_LISTEN allows only once the address has no listener) or connects. */
++static int vmm_bind_now( struct sock *sock, int unix_fd )
++{
++    if (!sock->vmm_bind_deferred) return 0;
++    if (bind( unix_fd, &sock->vmm_bind_addr.addr, sock->vmm_bind_len ) < 0)
++    {
++        set_error( sock_get_ntstatus( errno == EADDRINUSE ? EACCES : errno ) );
++        return -1;
++    }
++    sock->vmm_bind_deferred = 0;
++    return 0;
+ }
+ 
++/* VMMate: clients may cache the socket's descriptor from now on (vmm_renew_stream_socket must then
++ * never replace it: a cached copy would keep the dead socket) */
++static void vmm_allow_caching( struct sock *sock )
++{
++    sock->vmm_fd_cached = 1;
++    allow_fd_caching( sock->fd );
++}
++
++#ifdef __APPLE__
++static void sock_reselect( struct sock *sock );
++
++/* VMMate: a BSD stream socket whose connect() failed can never connect again (connect() says
++ * EISCONN), where Linux and Windows let the program try again on the same socket (ws2_32:sock
++ * test_connect then waited in accept() forever). The socket gets a fresh descriptor at the same
++ * number with the same options (and the program's own bind), as patch 0038's egress replaces one. */
++static int vmm_renew_stream_socket( struct sock *sock, int unix_fd )
++{
++    static const int opts[][2] =
++    {
++        { SOL_SOCKET, SO_REUSEADDR }, { SOL_SOCKET, SO_REUSEPORT }, { SOL_SOCKET, SO_KEEPALIVE },
++        { SOL_SOCKET, SO_OOBINLINE }, { SOL_SOCKET, SO_RCVBUF }, { SOL_SOCKET, SO_SNDBUF },
++        { SOL_SOCKET, SO_DONTROUTE }, { SOL_SOCKET, SO_BROADCAST },
++        { IPPROTO_TCP, TCP_NODELAY }, { IPPROTO_TCP, TCP_KEEPALIVE }, { IPPROTO_TCP, TCP_KEEPINTVL },
++        { IPPROTO_TCP, TCP_KEEPCNT },
++    };
++    static const int opts4[][2] = { { IPPROTO_IP, IP_TOS }, { IPPROTO_IP, IP_TTL } };
++    static const int opts6[][2] = { { IPPROTO_IPV6, IPV6_V6ONLY }, { IPPROTO_IPV6, IPV6_UNICAST_HOPS },
++                                    { IPPROTO_IPV6, IPV6_TCLASS } };
++    union unix_sockaddr name;
++    socklen_t len = sizeof(name), vlen;
++    struct linger linger;
++    int fd, value, flags;
++    unsigned int i;
++
++    /* a descriptor clients may have cached is never replaced: the connect fails as before */
++    if (sock->vmm_fd_cached) return -1;
++    if (getsockname( unix_fd, &name.addr, &len ) < 0) return -1;
++    if ((fd = socket( name.addr.sa_family, SOCK_STREAM, 0 )) < 0) return -1;
++#define VMM_COPY_OPTS(list) \
++    for (i = 0; i < ARRAY_SIZE(list); i++) \
++    { \
++        vlen = sizeof(value); \
++        if (!getsockopt( unix_fd, list[i][0], list[i][1], &value, &vlen )) \
++            setsockopt( fd, list[i][0], list[i][1], &value, sizeof(value) ); \
++    }
++    VMM_COPY_OPTS( opts )
++    if (name.addr.sa_family == AF_INET) VMM_COPY_OPTS( opts4 )
++    if (name.addr.sa_family == AF_INET6) VMM_COPY_OPTS( opts6 )
++#undef VMM_COPY_OPTS
++    vlen = sizeof(linger);
++    if (!getsockopt( unix_fd, SOL_SOCKET, SO_LINGER, &linger, &vlen ))
++        setsockopt( fd, SOL_SOCKET, SO_LINGER, &linger, sizeof(linger) );
++    flags = fcntl( unix_fd, F_GETFL );
++    fcntl( fd, F_SETFL, flags < 0 ? O_NONBLOCK : flags );
++    /* the descriptor is replaced: drop its kqueue filters, sock_reselect adds them again */
++    set_fd_events( sock->fd, -1 );
++    if (dup2( fd, unix_fd ) < 0)
++    {
++        close( fd );
++        sock_reselect( sock );
++        return -1;
++    }
++    close( fd );
++    if (sock->vmm_bound_by_bind && bind( unix_fd, &name.addr, len ) < 0)
++    {
++        int err = errno;  /* the program's own address is taken meanwhile: the connect fails with it */
++        sock_reselect( sock );
++        errno = err;
++        return -1;
++    }
++    sock_reselect( sock );
++    return 0;
++}
++#endif
++
+ static void update_addr_usage( struct sock *sock, const union unix_sockaddr *addr, int v6only )
+ {
+     union unix_sockaddr v4addr;
+@@ -1585,6 +1702,7 @@
+             sock->state = SOCK_CONNECTED;
+             sock->connect_time = current_time;
+             sock->errors[AFD_POLL_BIT_CONNECT_ERR] = 0;
++            vmm_allow_caching( sock );  /* VMMate: deferred from the connect (Apple) */
+         }
+         break;
+ 
+@@ -1904,6 +2022,7 @@
+ 
+     for (i = 0; i < 2; ++i)
+     {
++        if (sock->bound_addr[i] && sock->listen_counted) --sock->bound_addr[i]->listen_count;
+         if (sock->bound_addr[i] && --sock->bound_addr[i]->reuse_count <= 0)
+         {
+             rb_remove( &bound_addresses_tree, &sock->bound_addr[i]->entry );
+@@ -1966,6 +2085,11 @@
+     sock->bound = 0;
+     sock->reset = 0;
+     sock->reuseaddr = 0;
++    sock->listen_counted = 0;
++    sock->vmm_bind_deferred = 0;
++    sock->vmm_bound_by_bind = 0;
++    sock->vmm_bind_len = 0;
++    sock->vmm_fd_cached = 0;
+     sock->exclusiveaddruse = 0;
+     sock->rcvbuf = 0;
+     sock->sndbuf = 0;
+@@ -2226,7 +2350,7 @@
+ 
+     /* We can't immediately allow caching for a connection-mode socket, since it
+      * might be accepted into (changing the underlying fd object.) */
+-    if (sock->type != WS_SOCK_STREAM) allow_fd_caching( sock->fd );
++    if (sock->type != WS_SOCK_STREAM) vmm_allow_caching( sock );
+ 
+     return 0;
+ }
+@@ -2299,6 +2423,7 @@
+             release_object( acceptsock );
+             return NULL;
+         }
++        acceptsock->vmm_fd_cached = 1;  /* VMMate */
+         allow_fd_caching( acceptsock->fd );
+         acceptsock->vmm_lo = sock->vmm_lo;
+         unix_len = sizeof(unix_addr);
+@@ -2350,6 +2475,7 @@
+                                             get_fd_options( acceptsock->fd ) )))
+             return FALSE;
+     }
++    acceptsock->vmm_fd_cached = 1;  /* VMMate */
+     allow_fd_caching( newfd );
+ 
+     acceptsock->state = SOCK_CONNECTED;
+@@ -2832,6 +2958,22 @@
+             return;
+         }
+ 
++        /* VMMate: one listener per shared address. Sockets that share an
++         * address through SO_REUSEADDR (SO_REUSEPORT on macOS) may all be
++         * bound, but only the first may listen: macOS would hand incoming
++         * connections to the newest listener, while Windows delivers them to
++         * the first one, so the first listener's accept() waited forever.
++         * A second listener fails with WSAEADDRINUSE, as on Linux. */
++        if (!sock->listen_counted
++            && ((sock->bound_addr[0] && sock->bound_addr[0]->listen_count)
++                || (sock->bound_addr[1] && sock->bound_addr[1]->listen_count)))
++        {
++            set_error( sock_get_ntstatus( EADDRINUSE ) );
++            return;
++        }
++
++        if (vmm_bind_now( sock, unix_fd )) return;
++
+         if (listen( unix_fd, params->backlog ) < 0)
+         {
+             set_error( sock_get_ntstatus( errno ) );
+@@ -2839,9 +2981,16 @@
+         }
+ 
+         sock->state = SOCK_LISTENING;
++        if (!sock->listen_counted)
++        {
++            unsigned int i;
++            for (i = 0; i < 2; ++i)
++                if (sock->bound_addr[i]) ++sock->bound_addr[i]->listen_count;
++            sock->listen_counted = 1;
++        }
+ 
+         /* a listening socket can no longer be accepted into */
+-        allow_fd_caching( sock->fd );
++        vmm_allow_caching( sock );
+ 
+         /* we may already be selecting for AFD_POLL_ACCEPT */
+         sock_reselect( sock );
+@@ -2975,7 +3124,15 @@
+             unix_addr.in.sin_addr.s_addr = htonl( INADDR_LOOPBACK );
+ 
+         memcpy( &peer_addr, &unix_addr, sizeof(unix_addr) );
++        if (vmm_bind_now( sock, unix_fd )) return;  /* VMMate */
+         ret = connect( unix_fd, &unix_addr.addr, unix_len );
++#ifdef __APPLE__
++        /* VMMate: an earlier connect of this socket failed (Wine's state is unconnected, the
++         * kernel's is not): connect again on a fresh descriptor */
++        if (ret < 0 && errno == EISCONN && sock->type == WS_SOCK_STREAM && sock->state == SOCK_UNCONNECTED
++            && !vmm_renew_stream_socket( sock, unix_fd ))
++            ret = connect( unix_fd, &unix_addr.addr, unix_len );
++#endif
+         }
+         if (ret < 0 && errno == ECONNABORTED)
+         {
+@@ -3014,7 +3171,13 @@
+         }
+ 
+         /* a connected or connecting socket can no longer be accepted into */
+-        allow_fd_caching( sock->fd );
++#ifdef __APPLE__
++        /* VMMate: but a stream socket still connecting is cached only once connected (sock_poll_event):
++         * if the connect fails, vmm_renew_stream_socket may replace its descriptor */
++        if (ret < 0 && sock->type == WS_SOCK_STREAM) {}
++        else
++#endif
++        vmm_allow_caching( sock );
+ 
+         unix_len = sizeof(unix_addr);
+         getsockname( unix_fd, &unix_addr.addr, &unix_len );
+@@ -3389,6 +3552,17 @@
+                 set_error( sock_get_ntstatus( EADDRINUSE ) );
+                 return;
+             }
++        }
++        else
++#endif
++#ifdef __APPLE__
++        if (sock->reuseaddr && vmm_addr_shared( sock, &bind_addr ))
++        {
++            /* VMMate: a second socket on a shared TCP address binds in the kernel later
++             * (vmm_bind_now); its name is the requested one */
++            sock->vmm_bind_addr = bind_addr;
++            sock->vmm_bind_len = unix_len;
++            sock->vmm_bind_deferred = 1;
+         }
+         else
+ #endif
+@@ -3402,9 +3576,17 @@
+         }
+ 
+         sock->bound = 1;
++        sock->vmm_bound_by_bind = 1;  /* VMMate */
+ 
+         unix_len = sizeof(bind_addr);
+-        if (!getsockname( unix_fd, &bind_addr.addr, &unix_len ))
++        if (sock->vmm_bind_deferred)  /* VMMate */
++        {
++            if (bind_addr.addr.sa_family == AF_INET)
++                bind_addr.in.sin_addr = unix_addr.in.sin_addr;
++            sock->addr_len = sockaddr_from_unix( &bind_addr, &sock->addr.addr, sizeof(sock->addr) );
++            bind_addr = sock->vmm_bind_addr;
++        }
++        else if (!getsockname( unix_fd, &bind_addr.addr, &unix_len ))
+         {
+             /* store the interface or magic loopback address instead of the
+              * actual unix address */
+@@ -4239,6 +4421,15 @@
+                                      unsigned int attr, const struct security_descriptor *sd )
+ {
+     return create_named_object( root, &socket_device_ops, name, attr, sd );
++}
++
++/* VMMate: a stream socket that was never connected. poll() on one reports POLLOUT|POLLHUP on
++ * Linux but nothing at all on macOS, so a blocking send or receive on it queued an async that
++ * nothing ever woke (ws2_32:sock test_WSASendMsg hung); the call is tried at once instead and
++ * fails as on Linux (WSAENOTCONN). */
++static int vmm_never_connected( struct sock *sock )
++{
++    return sock->type == WS_SOCK_STREAM && sock->state == SOCK_UNCONNECTED;
+ }
+ 
+ DECL_HANDLER(recv_socket)
+@@ -4265,7 +4456,7 @@
+          * asyncs will not consume all available data; if there's no data
+          * available, the current request won't be immediately satiable.
+          */
+-        if ((!req->force_async && sock->nonblocking) ||
++        if ((!req->force_async && sock->nonblocking) || vmm_never_connected( sock ) ||
+             check_fd_events( sock->fd, req->oob && !is_oobinline( sock ) ? POLLPRI : POLLIN ))
+         {
+             /* Give the client opportunity to complete synchronously.
+@@ -4381,7 +4572,7 @@
+          * asyncs will not consume all available space; if there's no space
+          * available, the current request won't be immediately satiable.
+          */
+-        if ((!force_async && sock->nonblocking) || check_fd_events( sock->fd, POLLOUT ))
++        if ((!force_async && sock->nonblocking) || vmm_never_connected( sock ) || check_fd_events( sock->fd, POLLOUT ))
+         {
+             /* Give the client opportunity to complete synchronously.
+              * If it turns out that the I/O request is not actually immediately satiable,

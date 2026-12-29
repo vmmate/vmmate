@@ -1,0 +1,197 @@
+vmmate engine patch 0117 (vk1 lane patch 0001 before the merge): on arm64, a fault that reaches
+Windows exception handling on a thread Wine never created (a GCD or Metal completion-queue thread inside a host
+framework such as MoltenVK) has no TEB. handle_syscall_fault, setup_exception, the trap handler and
+virtual_handle_fault's guard-page and write-exception paths now check for it: the default signal actions are
+restored, the fault is reported (with dladdr image names) and the signal is raised again, so the process ends with a
+crash report instead of faulting inside the handler and spinning at 100% CPU (vulkan-1 "resized").
+
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -32,6 +32,8 @@
+ #include <stdlib.h>
+ #include <stdarg.h>
+ #include <stdio.h>
++#include <string.h>
++#include <dlfcn.h>
+ #include <sys/types.h>
+ #include <unistd.h>
+ #ifdef HAVE_SYS_PARAM_H
+@@ -734,11 +736,125 @@
+  *
+  * Modify the signal context to call the exception raise function.
+  */
++/* vmmate: a fault that reaches Windows exception handling on a thread Wine never created (a GCD
++ * or Metal completion-queue thread inside a host framework such as MoltenVK) has no TEB
++ * (NtCurrentTeb(), the unix side's pthread_getspecific of the TEB key, is NULL there), so
++ * handle_syscall_fault, setup_exception and the trap handler would read through a NULL TEB, fault
++ * inside the handler and spin at 100% CPU forever while the app waits on that thread (vulkan-1
++ * "resized"). There is no Windows frame to raise into, so do what a native
++ * process does: restore the default actions, report the fault, and raise the signal again; it
++ * is delivered when the handler returns (a synchronous fault would also fault again) and the
++ * process terminates with a crash report. The defaults go first, so a fault while reporting ends
++ * the process too; only async-signal-safe calls, except dladdr for the image names. */
++static void foreign_thread_append( char **p, char *end, const char *s )
++{
++    while (*s && *p < end) *(*p)++ = *s++;
++}
++
++static void foreign_thread_hex( char **p, char *end, ULONG_PTR v )
++{
++    char buf[19];
++    int i = 18;
++
++    buf[i] = 0;
++    do { buf[--i] = "0123456789abcdef"[v & 15]; v >>= 4; } while (v && i > 2);
++    buf[--i] = 'x';
++    buf[--i] = '0';
++    foreign_thread_append( p, end, buf + i );
++}
++
++static void foreign_thread_where( char **p, char *end, ULONG_PTR addr )
++{
++    Dl_info info;
++
++    foreign_thread_hex( p, end, addr );
++    if (!dladdr( (void *)addr, &info ) || !info.dli_fname) return;
++    foreign_thread_append( p, end, " (" );
++    foreign_thread_append( p, end, strrchr( info.dli_fname, '/' ) ? strrchr( info.dli_fname, '/' ) + 1 : info.dli_fname );
++    if (info.dli_sname)
++    {
++        foreign_thread_append( p, end, "`" );
++        foreign_thread_append( p, end, info.dli_sname );
++        foreign_thread_append( p, end, "+" );
++        foreign_thread_hex( p, end, addr - (ULONG_PTR)info.dli_saddr );
++    }
++    else
++    {
++        foreign_thread_append( p, end, "+" );
++        foreign_thread_hex( p, end, addr - (ULONG_PTR)info.dli_fbase );
++    }
++    foreign_thread_append( p, end, ")" );
++}
++
++/* the host signal behind an exception code (the signal raised again after the report) */
++static int foreign_thread_signal( DWORD code )
++{
++    switch (code)
++    {
++    case EXCEPTION_ACCESS_VIOLATION:
++    case EXCEPTION_GUARD_PAGE:
++    case EXCEPTION_STACK_OVERFLOW:
++    case EXCEPTION_IN_PAGE_ERROR:
++        return SIGSEGV;
++    case EXCEPTION_DATATYPE_MISALIGNMENT:
++        return SIGBUS;
++    case EXCEPTION_ILLEGAL_INSTRUCTION:
++    case EXCEPTION_PRIV_INSTRUCTION:
++        return SIGILL;
++    case EXCEPTION_BREAKPOINT:
++    case EXCEPTION_SINGLE_STEP:
++    case STATUS_ASSERTION_FAILURE:
++    case STATUS_STACK_BUFFER_OVERRUN:
++        return SIGTRAP;
++    case EXCEPTION_INT_DIVIDE_BY_ZERO:
++    case EXCEPTION_INT_OVERFLOW:
++    case EXCEPTION_FLT_DIVIDE_BY_ZERO:
++    case EXCEPTION_FLT_INVALID_OPERATION:
++    case EXCEPTION_FLT_OVERFLOW:
++    case EXCEPTION_FLT_UNDERFLOW:
++    case EXCEPTION_FLT_INEXACT_RESULT:
++    case EXCEPTION_FLT_DENORMAL_OPERAND:
++        return SIGFPE;
++    default:
++        return SIGABRT;
++    }
++}
++
++static BOOL foreign_thread_fault( ucontext_t *context, const EXCEPTION_RECORD *rec )
++{
++    static const int fatal[] = { SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGABRT };
++    struct sigaction dfl;
++    char msg[1024], *p = msg, *end = msg + sizeof(msg) - 1;
++    unsigned int i;
++
++    if (NtCurrentTeb()) return FALSE;
++    memset( &dfl, 0, sizeof(dfl) );
++    dfl.sa_handler = SIG_DFL;
++    sigemptyset( &dfl.sa_mask );
++    for (i = 0; i < ARRAY_SIZE(fatal); i++) sigaction( fatal[i], &dfl, NULL );
++
++    foreign_thread_append( &p, end, "vmmate: fatal exception " );
++    foreign_thread_hex( &p, end, rec->ExceptionCode );
++    foreign_thread_append( &p, end, " on a non-Wine thread, address " );
++    foreign_thread_hex( &p, end, rec->NumberParameters >= 2 ? rec->ExceptionInformation[1] : 0 );
++    foreign_thread_append( &p, end, "\n  pc " );
++    foreign_thread_where( &p, end, PC_sig(context) );
++    foreign_thread_append( &p, end, "\n  lr " );
++    foreign_thread_where( &p, end, LR_sig(context) );
++    foreign_thread_append( &p, end, "\n" );
++    write( 2, msg, p - msg );
++
++    raise( foreign_thread_signal( rec->ExceptionCode ) );  /* this thread */
++    return TRUE;
++}
++
++
+ static void setup_exception( ucontext_t *sigcontext, EXCEPTION_RECORD *rec )
+ {
+     CONTEXT context;
+ 
+     rec->ExceptionAddress = (void *)PC_sig(sigcontext);
++    if (foreign_thread_fault( sigcontext, rec )) return;
+     save_context( &context, sigcontext );
+     setup_raise_exception( sigcontext, rec, &context );
+ }
+@@ -1006,10 +1122,12 @@
+  */
+ static BOOL handle_syscall_fault( ucontext_t *context, EXCEPTION_RECORD *rec )
+ {
+-    struct syscall_frame *frame = get_syscall_frame();
++    struct syscall_frame *frame;
+     DWORD i;
+ 
++    if (foreign_thread_fault( context, rec )) return TRUE;  /* vmmate: no TEB below */
+     if (!is_inside_syscall( SP_sig(context) )) return FALSE;
++    frame = get_syscall_frame();
+ 
+     TRACE( "code=%x flags=%x addr=%p pc=%p tid=%04x\n",
+            rec->ExceptionCode, rec->ExceptionFlags, rec->ExceptionAddress,
+@@ -1138,6 +1256,9 @@
+     CONTEXT ctx;
+ 
+     rec.ExceptionAddress = (void *)PC_sig(context);
++    rec.ExceptionCode = EXCEPTION_BREAKPOINT;
++    if (foreign_thread_fault( context, &rec )) return;  /* vmmate: no TEB below */
++    rec.ExceptionCode = 0;
+     save_context( &ctx, sigcontext );
+ 
+     switch (siginfo->si_code)
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -4889,8 +4889,15 @@
+ static BOOL is_inside_thread_stack( void *ptr, struct thread_stack_info *stack )
+ {
+     TEB *teb = NtCurrentTeb();
+-    WOW_TEB *wow_teb = get_wow_teb( teb );
++    WOW_TEB *wow_teb;
+     size_t min_guaranteed = max( page_size * (is_win64 ? 2 : 1), host_page_size );
++
++    if (!teb)  /* vmmate: a thread Wine never created (GCD, Metal) has no TEB and no Windows stack */
++    {
++        memset( stack, 0, sizeof(*stack) );
++        return FALSE;
++    }
++    wow_teb = get_wow_teb( teb );
+ 
+     stack->start = teb->DeallocationStack;
+     stack->limit = teb->Tib.StackLimit;
+@@ -5021,7 +5028,8 @@
+     {
+         if (vprot & VPROT_WRITEWATCH)
+         {
+-            if (enable_write_exceptions && is_vprot_exec_write( vprot ) && !ntdll_get_thread_data()->allow_writes)
++            if (enable_write_exceptions && is_vprot_exec_write( vprot ) &&
++                (!NtCurrentTeb() || !ntdll_get_thread_data()->allow_writes))  /* vmmate: no TEB on a foreign thread */
+             {
+                 rec->NumberParameters = 3;
+                 rec->ExceptionInformation[2] = STATUS_EXECUTABLE_MEMORY_WRITE;

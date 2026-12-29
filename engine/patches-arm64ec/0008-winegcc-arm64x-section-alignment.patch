@@ -1,0 +1,28 @@
+From: vmmate lane A (arm64 Wine phase 4)
+Subject: winegcc: 64K section/file alignment for ARM64EC/ARM64X images on mingw toolchains
+
+On mingw targets winegcc picks its alignment flags through two trial links. The trial cannot
+build an ARM64EC/ARM64X test image, so both trials failed and every ARM64X module of the
+ARM64EC engine got lld's 4K default instead of Wine's 0x10000 for ARM64. On 16K-page macOS hosts
+those sections cannot be mapped (patch 0014 reads them into private memory), which made the
+ARM64X engine's processes 3-5x larger and slower to start than the aarch64-only engine. For
+ARM64EC targets pass llvm-mingw lld's mingw-syntax flags directly (arm64-wine.md §9).
+
+--- a/tools/winegcc/winegcc.c
++++ b/tools/winegcc/winegcc.c
+@@ -569,7 +569,14 @@
+ 
+         if (strip) strarray_add( &link_args, "-s" );
+ 
+-        if (!try_link( link_args, "-Wl,-Xlink=-filealign:0x1000,-Xlink=-align:0x1000,-Xlink=-driver" ))
++        if (target.cpu == CPU_ARM64EC)
++            /* VMMate: the trial link below cannot build an ARM64EC/ARM64X test image, so both
++             * trials failed and these images got lld's 4K default; 16K-page hosts then read
++             * every section into private memory instead of mapping it (arm64-wine.md §9).
++             * llvm-mingw's lld takes the mingw syntax. */
++            strarray_add( &link_args, strmake( "-Wl,--file-alignment,%s,--section-alignment,%s",
++                                               file_align, section_align ));
++        else if (!try_link( link_args, "-Wl,-Xlink=-filealign:0x1000,-Xlink=-align:0x1000,-Xlink=-driver" ))
+             /* lld from llvm 10 does not support mingw style --file-alignment,
+              * but it's possible to use msvc syntax
+              * the -driver option is needed to silence a warning about using -align */

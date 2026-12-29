@@ -1,0 +1,22 @@
+[package]
+name = "vmmate-peimage"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "Safe, dependency-free PE32/PE32+ header, section and import-table reader for untrusted images (vmmate-pe's core; linked by the LGPL service host)"
+publish = false
+
+[features]
+# the hand-built test image of the unit tests, for vmmate-pe's own tests
+testpe = []
+
+[dependencies]
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "own-shared"
+evidence = "No Wine code (PE/COFF specification). Split out of vmmate-pe (error.rs, image.rs, imports.rs, read.rs; LIC3 review H1, 2026-11-11) so that the LGPL vmmate-svchost links only the header and import-table reader and vmmate-pe stays own. Linked by vmmate-svchost (engine) and by vmmate-pe (own, GPL-3.0-or-later, which re-exports it)."

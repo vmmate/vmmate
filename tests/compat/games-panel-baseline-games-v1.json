@@ -1,0 +1,51 @@
+{
+ "_doc": "games-v1 smoke baseline (scripts/games-v1.py smoke --baseline): per title the median FPS of 3 runs and their spread; `smoke` fails below fps * (1 - 2 * noise).",
+ "made": "2026-11-05 20:25:13",
+ "engine": "wine-arm64x-wow-ref1",
+ "engine_build": "9a4f1044cdff/757d942254b0/81f0719a5d99",
+ "controller": "22f5ccb10c7a",
+ "display": "headless",
+ "wall_s": [
+  167.9,
+  167.0,
+  166.6
+ ],
+ "titles": {
+  "woof": {
+   "works": true,
+   "fps": 413.9,
+   "runs_fps": [
+    405.8,
+    417.7,
+    413.9
+   ],
+   "noise": 0.05,
+   "api": "D3D11 (SDL3 renderer)",
+   "arch": "x86"
+  },
+  "spelunky": {
+   "works": true,
+   "fps": 59.0,
+   "runs_fps": [
+    59.0,
+    59.0,
+    59.0
+   ],
+   "noise": 0.05,
+   "api": "Direct3D 8",
+   "arch": "x86"
+  },
+  "ddnet": {
+   "works": true,
+   "fps": 1091.5,
+   "runs_fps": [
+    1112.9,
+    1091.5,
+    1075.7
+   ],
+   "noise": 0.05,
+   "api": "OpenGL",
+   "arch": "x64"
+  }
+ }
+}

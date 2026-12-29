@@ -1,0 +1,34 @@
+[package]
+name = "vmmate-gdi"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "vmmate's GDI engine (docs/designs/wine-exit.md rank 6): the DIB engine's primitives (fills, lines, patterns, ROP2 blits, AlphaBlend, GradientFill, masks, glyphs, format conversion, StretchBlt rows, HALFTONE) in Rust with NEON, slotted into win32u's dibdrv primitive tables per primitive behind VMMATE_GDI=1, every other primitive and every declined case left to Wine"
+publish = false
+
+[lib]
+name = "vmmate_gdi"
+# rlib for the host tests; the engine's dylib is `cargo rustc -p vmmate-gdi --release
+# --target aarch64-apple-darwin --crate-type cdylib` (scripts/gdi-lane-engine.sh dylib), installed next to
+# win32u.so as libvmmate_gdi.dylib and dlopen()ed by the lane engine patch (engine/patches/0216) only under VMMATE_GDI=1.
+crate-type = ["rlib"]
+
+[dev-dependencies]
+# the DC-table bench's model of Wine's gdi_lock (a pthread mutex, as win32u's)
+libc = "=0.2.177"
+
+[build-dependencies]
+# Wine's oracle (tests only): build.rs compiles Wine's dlls/win32u/dibdrv/primitives.c from the
+# reference source tree when it exists and links it into the integration tests alone.
+cc = "=1.8.0"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "wine-port"
+wine-sources = ["dlls/win32u/dibdrv/primitives.c", "dlls/win32u/dibdrv/dibdrv.h"]
+wine-modules = ["win32u.so (libvmmate_gdi.dylib loaded beside it into dibdrv's primitive tables, patches 0216/0217/0219; built at engine/build-arm64.sh:192)"]
+evidence = "Reimplements Wine's dibdrv primitives (12 primitives.c citations); first commit eeac8575f."

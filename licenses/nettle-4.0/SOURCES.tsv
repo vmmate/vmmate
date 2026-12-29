@@ -1,0 +1,2 @@
+# nettle 4.0: verified licence texts from the archive pinned in engine/arm64/deps.py. Columns: name, file, sha256, source.
+nettle-4.0	COPYING.LESSERv3	e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118	Homebrew arm64_sequoia bottle nettle 4.0 (nettle/4.0/COPYING.LESSERv3)

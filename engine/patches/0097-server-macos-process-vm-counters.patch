@@ -1,0 +1,44 @@
+vmmate engine patch 0097: process memory counters on macOS
+for a handle. NtQueryInformationProcess(ProcessVmCounters) answers GetCurrentProcess() in-process (mach task_info)
+but any other handle (OpenProcess on itself or another process: Task Manager-like tools, installers checking memory,
+ntdll:info info.c:1955/1956 on every macOS engine including Rosetta) through the wineserver, whose
+get_process_vm_counters had only Linux (/proc) and FreeBSD (libprocstat) code and returned zeros. server/process.c:
+proc_pidinfo(PROC_PIDTASKINFO) for the process, the same figures fill_vm_counters gives a process for itself,
+except the peak working set (proc_taskinfo has none: the current resident size).
+Glue (a host query in the server's existing handler).
+
+--- a/server/process.c
++++ b/server/process.c
+@@ -32,6 +32,9 @@
+ #include <sys/types.h>
+ #include <sys/time.h>
+ #include <sys/socket.h>
++#ifdef __APPLE__
++#include <libproc.h>  /* VMMate: patch 0097 */
++#endif
+ #include <unistd.h>
+ #include <poll.h>
+ #ifdef HAVE_SYS_PARAM_H
+@@ -1814,6 +1817,22 @@
+             procstat_close( procstat );
+         }
+         else set_error( STATUS_ACCESS_DENIED );
++#elif defined(__APPLE__)
++        /* VMMate: patch 0097. The same counters as ntdll's fill_vm_counters gives a process for
++         * itself (unix/process.c, mach task_info), for any process of this user: OpenProcess handles,
++         * other processes (Task Manager, Process Explorer, installers checking memory). */
++        struct proc_taskinfo ti;
++
++        if (proc_pidinfo( process->unix_pid, PROC_PIDTASKINFO, 0, &ti, sizeof(ti) ) == sizeof(ti))
++        {
++            reply->virtual_size = ti.pti_resident_size + ti.pti_virtual_size;
++            reply->peak_virtual_size = reply->virtual_size;
++            reply->working_set_size = ti.pti_resident_size;
++            reply->peak_working_set_size = ti.pti_resident_size;
++            reply->pagefile_usage = ti.pti_virtual_size;
++            reply->peak_pagefile_usage = reply->pagefile_usage;
++        }
++        else set_error( STATUS_ACCESS_DENIED );
+ #endif
+     }
+     else set_error( STATUS_ACCESS_DENIED );

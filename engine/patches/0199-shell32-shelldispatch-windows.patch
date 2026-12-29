@@ -1,0 +1,32 @@
+Engine patch 0199 (app-v3 lane patch 0001 before the merge): shell32's
+IShellDispatch::Windows returns the ShellWindows collection (CoCreateInstance CLSID_ShellWindows, as Windows
+does) instead of E_NOTIMPL. ImageGlass 10 (D2Phap.EggShell.GetForegroundWindowView, through IShellDispatch6)
+showed "Unhandled exception: The method or operation is not implemented" at start. Glue only.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/shell32/shelldispatch.c
++++ b/dlls/shell32/shelldispatch.c
+@@ -29,6 +29,7 @@
+ #include "shlwapi.h"
+ #include "shlobj.h"
+ #include "shldisp.h"
++#include "exdisp.h"
+ #include "debughlp.h"
+ 
+ #include "shell32_main.h"
+@@ -2256,10 +2257,12 @@
+ static HRESULT WINAPI ShellDispatch_Windows(IShellDispatch6 *iface,
+         IDispatch **ppid)
+ {
+-    FIXME("(%p,%p)\n", iface, ppid);
++    TRACE("(%p,%p)\n", iface, ppid);
+ 
+-    *ppid = NULL;
+-    return E_NOTIMPL;
++    if (!ppid) return E_POINTER;
++    /* vmmate (engine patch): the ShellWindows collection, as on Windows (served by the desktop's
++     * explorer); ImageGlass 10 (D2Phap.EggShell) threw NotImplementedException at start */
++    return CoCreateInstance( &CLSID_ShellWindows, NULL, CLSCTX_ALL, &IID_IDispatch, (void **)ppid );
+ }
+ 
+ static HRESULT WINAPI ShellDispatch_Open(IShellDispatch6 *iface, VARIANT dir)

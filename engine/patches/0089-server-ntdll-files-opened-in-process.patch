@@ -1,0 +1,994 @@
+vmmate: existing files and directories opened, renamed and linked in the process (own runtime
+K4.3-wide, docs/designs/k4-file-io.md §K4.3; patch 0089, after main's 0084 and K3's 0085-0088). Made on top of 0083.
+
+ntdll's open_unix_file opens an existing plain file or directory itself (FILE_OPEN, or FILE_OPEN_IF of
+a file that exists; no delete-on-close, extended attributes, root directory or security descriptor)
+with the server's open mode: the open's share counts go into a pending table in the view-queue file,
+a handle index from the K5.4b pool becomes the handle, the descriptor is sent tagged on the process's
+socket (VMM_FOPEN_TID) and an op 6 record queued with the names in a name slot. The server applies
+the record before any request: create_file from the very descriptor the process holds (open_fd takes
+vmm_fopen_unix_fd instead of opening), placed at the reserved index (vmm_fopen_apply). The server
+publishes per inode the union of its opens' access, the share modes of those taking part and a
+pending delete (vmm_inode_publish, from check_sharing, fd_destroy, set_fd_disposition, inode_destroy)
+and makes an epoch odd while a request handler runs; the process waits for the handler that ran when
+it queued, then checks its open with the server's own rule over the server's and the pending opens,
+and withdraws it (a queued close) on a conflict, a pending delete or a file that lost its last link.
+FileRenameInformation / FileLinkInformation to a name that does not exist are done with
+renamex_np(RENAME_EXCL) / link in the process; a rename queues an op 7 record that gives the server's
+descriptor the new names (vmm_renamed_apply). The pool grows to 32 cells (vmm_rsv 40).
+Review fixes: the descriptor is sent and its record queued under one lock (room checked first); the
+server checks a record's descriptor, inode, name, open mode and arguments (vmm_fopen_valid), forces
+only a sharing violation and reports per record whether its own check passed (vmm_files_open_done's
+outcome), so the process withdraws only real conflicts; a withdrawal whose close cannot be queued
+closes through a close_handle request (vmm_file_open_local returns -1).
+K4.5 step 1: the server publishes each console screen buffer's mode while K4.2's cache knows it
+(vmm_console_mode_publish: learnt from conhost's completions, withdrawn when a SET_MODE is queued and
+when the buffer goes); ntdll answers a flagged IOCTL_CONDRV_GET_MODE from it (vmm_console_mode_local),
+the IOSB from the options learnt on the handle's first server answer.
+Switches: VMMATE_NT_OFF=local_open / local_link / console_mode; VMMATE_NT_VERIFY=FILE predicts, sends and compares.
+Bridge; Rust destination: crates/vmmate-nt file/ (the object manager's file opens).
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -5150,7 +5150,45 @@
+     struct object_attributes *objattr;
+     unsigned int status;
+     data_size_t len;
++    uint64_t vmm_pred[4] = { 0 };
++    BOOL vmm_local = FALSE;
+ 
++    /* VMMate: patch 0089 (K4.3-wide), an existing plain file or directory opened in the process
++     * and registered with the server through the view queue (crates/vmmate-nt file/open.rs) */
++    if ((vmm_nt_file_features() & VMM_FILE_LOCAL_OPEN) && !ea_length && attr->ObjectName &&
++        !attr->RootDirectory && !attr->SecurityDescriptor)
++    {
++        uint32_t h, ty, granted;
++        int32_t fd;
++
++        if (vmm_nt_file_features() & VMM_FILE_VERIFY)
++            vmm_file_open_predict( unix_name, attr->ObjectName->Length, access, sharing, disposition, options,
++                                   attr->Attributes, vmm_pred );
++        else switch (vmm_file_open_local( unix_name, (const uint8_t *)attr->ObjectName->Buffer, attr->ObjectName->Length,
++                                          access, sharing, disposition, options, attr->Attributes, &h, &fd, &ty, &granted ))
++        {
++        case 1:
++            vmm_obj_cache_local_fd( h, fd, ty, granted, options );
++            *handle = ULongToHandle( h );
++            vmm_local = TRUE;
++            break;
++        case -1:  /* withdrawn, the close queue full: the server applies the open, then closes it */
++        {
++            sigset_t mask = granted;  /* left blocked until the close is done */
++            SERVER_START_REQ( close_handle )
++            {
++                req->handle = h;
++                wine_server_call( req );
++            }
++            SERVER_END_REQ;
++            pthread_sigmask( SIG_SETMASK, &mask, NULL );
++            break;
++        }
++        }
++    }
++
++    if (!vmm_local)
++    {
+     if ((status = alloc_object_attributes( attr, &objattr, &len ))) return status;
+ 
+     SERVER_START_REQ( create_file )
+@@ -5167,6 +5205,14 @@
+     }
+     SERVER_END_REQ;
+     free( objattr );
++    if (vmm_pred[0])  /* VMMate: patch 0089, verify mode */
++    {
++        int32_t vfd = -1;
++        if (!status) vmm_nt_fd_get( HandleToULong( *handle ), &vfd, NULL, NULL, NULL );
++        vmm_file_open_compare( vmm_pred, status, HandleToULong( *handle ), vfd );
++    }
++    }
++    else status = STATUS_SUCCESS;
+     /* VMMate: patch 0070 (K4.1), this process owns the new object, and its name's hidden bit is known */
+     if (!status && vmm_nt_file_features())
+     {
+@@ -5997,8 +6043,20 @@
+             name_str.MaximumLength = info->FileNameLength + sizeof(WCHAR);
+             InitializeObjectAttributes( &attr, &name_str, OBJ_CASE_INSENSITIVE, info->RootDirectory, NULL );
+             status = get_nt_and_unix_names( &attr, &nt_name, &unix_name, FILE_OPEN_IF, TRUE );
+-            if (status == STATUS_SUCCESS || status == STATUS_NO_SUCH_FILE)
++            /* VMMate: patch 0089 (K4.3-wide), a rename to a name that does not exist, in the process */
++            if (status == STATUS_NO_SUCH_FILE && !attr.RootDirectory &&
++                (vmm_nt_file_features() & (VMM_FILE_LOCAL_LINK | VMM_FILE_VERIFY)) == VMM_FILE_LOCAL_LINK &&
++                vmm_file_rename_local( HandleToULong( handle ), unix_name, (const uint8_t *)attr.ObjectName->Buffer,
++                                       attr.ObjectName->Length, 0 ))
++            {
++                status = STATUS_SUCCESS;
++                vmm_nt_fd_mark( HandleToULong( handle ), 0, VMM_FD_NAME );
++            }
++            else if (status == STATUS_SUCCESS || status == STATUS_NO_SUCH_FILE)
+             {
++                int vmm_pred = status == STATUS_NO_SUCH_FILE && !attr.RootDirectory &&
++                               vmm_file_rename_predict( HandleToULong( handle ), unix_name, 0 );
++
+                 SERVER_START_REQ( set_fd_name_info )
+                 {
+                     req->handle   = wine_server_obj_handle( handle );
+@@ -6011,6 +6069,7 @@
+                     status = wine_server_call( req );
+                 }
+                 SERVER_END_REQ;
++                if (vmm_pred) vmm_nt_file_count( VMM_FILE_CTR_VERIFY, !status );  /* VMMate: patch 0089 */
+                 /* VMMate: patch 0070 (K4.1), the new name decides the hidden bit */
+                 if (!status) vmm_nt_fd_mark( HandleToULong( handle ), 0, VMM_FD_NAME );
+             }
+@@ -6043,8 +6102,17 @@
+             name_str.MaximumLength = info->FileNameLength + sizeof(WCHAR);
+             InitializeObjectAttributes( &attr, &name_str, OBJ_CASE_INSENSITIVE, info->RootDirectory, NULL );
+             status = get_nt_and_unix_names( &attr, &nt_name, &unix_name, FILE_OPEN_IF, TRUE );
+-            if (status == STATUS_SUCCESS || status == STATUS_NO_SUCH_FILE)
++            /* VMMate: patch 0089 (K4.3-wide), a link with a name that does not exist, in the process */
++            if (status == STATUS_NO_SUCH_FILE && !attr.RootDirectory &&
++                (vmm_nt_file_features() & (VMM_FILE_LOCAL_LINK | VMM_FILE_VERIFY)) == VMM_FILE_LOCAL_LINK &&
++                vmm_file_rename_local( HandleToULong( handle ), unix_name, (const uint8_t *)attr.ObjectName->Buffer,
++                                       attr.ObjectName->Length, 1 ))
++                status = STATUS_SUCCESS;
++            else if (status == STATUS_SUCCESS || status == STATUS_NO_SUCH_FILE)
+             {
++                int vmm_pred = status == STATUS_NO_SUCH_FILE && !attr.RootDirectory &&
++                               vmm_file_rename_predict( HandleToULong( handle ), unix_name, 1 );
++
+                 SERVER_START_REQ( set_fd_name_info )
+                 {
+                     req->handle   = wine_server_obj_handle( handle );
+@@ -6057,6 +6125,7 @@
+                     status  = wine_server_call( req );
+                 }
+                 SERVER_END_REQ;
++                if (vmm_pred) vmm_nt_file_count( VMM_FILE_CTR_VERIFY, !status );  /* VMMate: patch 0089 */
+ 
+             }
+             free( unix_name );
+@@ -6374,6 +6443,26 @@
+     /* VMMate: patch 0070, K4.2: console writes need not wait for conhost */
+     int nowait = (code == IOCTL_CONDRV_WRITE_CONSOLE || code == IOCTL_CONDRV_WRITE_FILE ||
+                   code == IOCTL_CONDRV_GET_MODE) && vmm_console_nowait( event, apc, apc_context );
++    /* VMMate: patch 0089 (K4.5 step 1), a screen buffer's mode from the server's table */
++    int vmm_mode_q = nowait && code == IOCTL_CONDRV_GET_MODE && !in_size && out_size == sizeof(uint32_t);
++    uint32_t vmm_pred_mode = 0, vmm_pred_token = 0;
++    uint64_t vmm_mode_key = 0;
++    int vmm_pred = 0;
++
++    if (vmm_mode_q && (vmm_nt_file_features() & VMM_FILE_CONSOLE_MODE))
++    {
++        uint32_t mode, mode_options;
++
++        vmm_mode_key = vmm_console_mode_snapshot( HandleToULong( handle ));  /* the handle before the request */
++        if (vmm_nt_file_features() & VMM_FILE_VERIFY)
++            vmm_pred = vmm_console_mode_predict( HandleToULong( handle ), &vmm_pred_mode, &vmm_pred_token );
++        else if (vmm_console_mode_local( HandleToULong( handle ), &mode, &mode_options ))
++        {
++            memcpy( out_buffer, &mode, sizeof(mode) );
++            set_sync_iosb( io, STATUS_SUCCESS, sizeof(mode), mode_options );
++            return STATUS_SUCCESS;
++        }
++    }
+ 
+     if (!(async = (struct async_irp *)alloc_fileio( sizeof(*async), irp_completion, handle )))
+         return STATUS_NO_MEMORY;
+@@ -6394,8 +6483,13 @@
+         if (wait_handle && status != STATUS_PENDING)
+             set_sync_iosb( io, status, wine_server_reply_size( reply ), options );
+         else if (nowait && vmm_console_done( status, wait_handle ))
++        {
+             set_sync_iosb( io, status, code == IOCTL_CONDRV_WRITE_FILE ? in_size : wine_server_reply_size( reply ),
+                            options );
++            /* VMMate: patch 0089 (K4.5), the handle's options for later answers in process */
++            if (vmm_mode_q && !status && wine_server_reply_size( reply ) == sizeof(uint32_t))
++                vmm_console_mode_learn( HandleToULong( handle ), vmm_mode_key, options );
++        }
+     }
+     SERVER_END_REQ;
+ 
+@@ -6406,6 +6500,12 @@
+     if (status != STATUS_PENDING) free( async );
+ 
+     if (wait_handle) status = wait_async( wait_handle, (options & FILE_SYNCHRONOUS_IO_ALERT) );
++    if (vmm_pred)  /* VMMate: patch 0089 (K4.5), verify mode: the server's final answer, failures too */
++    {
++        uint32_t got = 0;
++        if (!status) memcpy( &got, out_buffer, sizeof(got) );
++        vmm_console_mode_compare( HandleToULong( handle ), vmm_pred_mode, vmm_pred_token, status, got );
++    }
+     return status;
+ }
+ 
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -3059,6 +3059,23 @@
+         if (first != VMM_PUSH_TAG) server_protocol_error( "descriptor %x where a pushed one was expected\n", first );
+         vmm_push_stash( first, fd );
+     }
++}
++
++/* VMMate: patch 0089 (K4.3-wide), vmm_file_open_local's -1 gives back a signal mask in 32 bits */
++C_ASSERT( sizeof(sigset_t) == sizeof(uint32_t) );
++
++/* VMMate: patch 0089 (K4.3-wide), the descriptor of a file this process opened itself goes into
++ * the descriptor cache (as a pushed one would) */
++void vmm_obj_cache_local_fd( unsigned int handle, int fd, unsigned int type, unsigned int access,
++                             unsigned int options )
++{
++    sigset_t sigset;
++    int cached;
++
++    server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
++    cached = vmm_nt_fd_add( handle, vmm_nt_handle_gen( handle ), fd, type, access, options );
++    server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
++    if (!cached) close( fd );
+ }
+ 
+ /* VMMate: patch 0065, a create_file / create_mapping / open_mapping / get_mapping_info request
+@@ -3707,6 +3724,7 @@
+ 
+     set_thread_id( NtCurrentTeb(), pid, tid );
+     vmm_obj_setup( pid );  /* VMMate: patch 0065 */
++    vmm_file_set_socket( fd_socket );  /* VMMate: patch 0089, descriptors of files opened in process */
+ 
+     for (i = 0; i < supported_machines_count; i++)
+         if (supported_machines[i] == current_machine) return info_size;
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -272,6 +272,8 @@
+ extern unsigned int server_queue_process_apc( HANDLE process, const union apc_call *call,
+                                               union apc_result *result );
+ extern unsigned int vmm_obj_push_call( void *req_ptr );
++extern void vmm_obj_cache_local_fd( unsigned int handle, int fd, unsigned int type, unsigned int access,
++                                    unsigned int options );  /* VMMate: patch 0089 (server.c) */
+ extern __thread HANDLE vmm_builtin_orig;
+ extern NTSTATUS virtual_map_nls_file( int fd, ULONGLONG file_size, void **ptr, SIZE_T *size );  /* VMMate: patch 0071 */  /* VMMate: patch 0071 (virtual.c), the image section load_builtin replaces */
+ extern void vmm_dir_forget( HANDLE handle );  /* VMMate: patch 0070 (file.c) */
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -1166,6 +1166,7 @@
+         free( fd->unix_name );
+         free( fd );
+     }
++    if (vmm_files_active()) vmm_files_inode( (unsigned int)inode->device->dev, inode->ino, 0, 7, 0, 0 );  /* VMMate: patch 0089 */
+     release_object( inode->device );
+ }
+ 
+@@ -1202,6 +1203,31 @@
+     return inode;
+ }
+ 
++/* VMMate: patch 0089 (K4.3-wide), publish what processes opening a file themselves must know of
++ * the inode's opens: the union of their access, the share modes of those taking part, whether a
++ * delete is pending (crates/vmmate-nt file/share.rs) */
++static void vmm_inode_publish( struct inode *inode )
++{
++    const unsigned int all_access = FILE_READ_DATA | FILE_EXECUTE | FILE_WRITE_DATA | FILE_APPEND_DATA | DELETE;
++    unsigned int access = 0, sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
++    int open = 0, unlink_pending = 0;
++    struct closed_fd *closed;
++    struct fd *fd;
++
++    if (!inode || !vmm_files_active()) return;
++    LIST_FOR_EACH_ENTRY( fd, &inode->open, struct fd, inode_entry )
++    {
++        open = 1;
++        access |= fd->access;
++        if (fd->access & all_access) sharing &= fd->sharing;
++        if ((fd->options & FILE_DELETE_ON_CLOSE) || (fd->closed && (fd->closed->disp_flags & FILE_DISPOSITION_DELETE)))
++            unlink_pending = 1;
++    }
++    LIST_FOR_EACH_ENTRY( closed, &inode->closed, struct closed_fd, entry )
++        if (closed->disp_flags & FILE_DISPOSITION_DELETE) unlink_pending = 1;
++    vmm_files_inode( (unsigned int)inode->device->dev, inode->ino, access, sharing, open, unlink_pending );
++}
++
+ static int inode_has_pending_close( struct inode *inode, const char *path )
+ {
+     struct closed_fd *fd;
+@@ -1688,6 +1714,7 @@
+     if (fd->inode)
+     {
+         inode_add_closed_fd( fd->inode, fd->closed );
++        vmm_inode_publish( fd->inode );  /* VMMate: patch 0089 */
+         release_object( fd->inode );
+     }
+     else  /* no inode, close it right away */
+@@ -1700,8 +1727,40 @@
+ 
+ /* check if the desired access is possible without violating */
+ /* the sharing mode of other opens of the same file */
++static unsigned int check_sharing_wine( struct fd *fd, unsigned int access, unsigned int sharing,
++                                        unsigned int open_flags, unsigned int options );
++
++/* VMMate: patch 0089 (K4.3-wide), an open a process already made itself (applied from its view
++ * queue): it passed the same check against what the server published, so a sharing violation here
++ * is a race the process lost after it queued; the open stands (vmm_fopen_forced tells the process,
++ * which withdraws it with a close). */
++int vmm_fopen_applying;
++int vmm_fopen_forced;
++
+ static unsigned int check_sharing( struct fd *fd, unsigned int access, unsigned int sharing,
+                                    unsigned int open_flags, unsigned int options )
++{
++    unsigned int err = check_sharing_wine( fd, access, sharing, open_flags, options );
++
++    if (err == STATUS_SHARING_VIOLATION && vmm_fopen_applying)
++    {
++        /* the process withdraws a forced open (it never kept one: an open it kept was applied
++         * before any conflicting one could be, see file/open.rs): until its close, it takes no
++         * part in other opens' share checks, which would otherwise be refused for it */
++        vmm_files_note( 1 );  /* forced */
++        vmm_fopen_forced = 1;
++        fd->access = 0;
++        fd->sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
++        err = 0;
++    }
++    /* an applied open's summary is published after its outcome (vmm_fd_settle); a refused one's when
++     * its fd goes (fd_destroy), without it */
++    if (!err && !vmm_fopen_applying) vmm_inode_publish( fd->inode );
++    return err;
++}
++
++static unsigned int check_sharing_wine( struct fd *fd, unsigned int access, unsigned int sharing,
++                                        unsigned int open_flags, unsigned int options )
+ {
+     /* only a few access bits are meaningful wrt sharing */
+     const unsigned int read_access = FILE_READ_DATA | FILE_EXECUTE;
+@@ -2032,8 +2091,157 @@
+         return strdup( buf );
+ #endif
+     return realpath( path, NULL );
++}
++
++/* VMMate: patch 0089 (K4.3-wide): descriptors processes sent for the files they opened themselves,
++ * by (process, tag), until the op 6 record naming the tag is applied */
++struct vmm_fopen_fd
++{
++    struct list     entry;
++    struct process *process;
++    unsigned int    tag;
++    int             fd;
++};
++static struct list vmm_fopen_fds = LIST_INIT( vmm_fopen_fds );
++int vmm_fopen_unix_fd = -1;  /* open_fd takes this descriptor instead of opening the name */
++#define VMM_FOPEN_MAX_UNCLAIMED 64
++
++void vmm_fopen_stash( struct process *process, unsigned int tag, int fd )
++{
++    struct vmm_fopen_fd *e;
++    int n = 0;
++
++    if (fd == -1) return;
++    /* a process has at most its pool's worth of opens queued: more unclaimed descriptors are
++     * not kept (a process must not be able to exhaust the server's descriptors) */
++    LIST_FOR_EACH_ENTRY( e, &vmm_fopen_fds, struct vmm_fopen_fd, entry )
++        if (e->process == process) n++;
++    if (n >= VMM_FOPEN_MAX_UNCLAIMED || !(e = mem_alloc( sizeof(*e) )))
++    {
++        close( fd );
++        return;
++    }
++    e->process = process;
++    e->tag     = tag;
++    e->fd      = fd;
++    list_add_tail( &vmm_fopen_fds, &e->entry );
++}
++
++/* the descriptor sent with tag `tag` (read from the process's socket if it is still there) */
++int vmm_fopen_take( struct process *process, unsigned int tag )
++{
++    struct vmm_fopen_fd *e;
++    int i, fd;
++
++    for (i = 0; i < 4096; i++)
++    {
++        LIST_FOR_EACH_ENTRY( e, &vmm_fopen_fds, struct vmm_fopen_fd, entry )
++        {
++            if (e->process != process || e->tag != tag) continue;
++            fd = e->fd;
++            list_remove( &e->entry );
++            free( e );
++            return fd;
++        }
++        if (!process->msg_fd || process->is_terminating || receive_fd( process ) == -1) break;
++    }
++    return -1;
+ }
+ 
++void vmm_fopen_process_gone( struct process *process )
++{
++    struct vmm_fopen_fd *e, *next;
++
++    LIST_FOR_EACH_ENTRY_SAFE( e, next, &vmm_fopen_fds, struct vmm_fopen_fd, entry )
++    {
++        if (e->process != process) continue;
++        close( e->fd );
++        list_remove( &e->entry );
++        free( e );
++    }
++}
++
++/* VMMate: patch 0089 (K4.3-wide), the process renamed the file of `rec->mapping` itself: its
++ * descriptor takes the new names, as set_fd_name gives them */
++void vmm_renamed_apply( struct process *process, int region, const struct vmm_view_rec *rec )
++{
++    static char name[VMM_FILES_UNIX_MAX + 1];
++    static WCHAR nt[VMM_FILES_NT_MAX / sizeof(WCHAR)];
++    uint32_t len, nt_len;
++    struct unicode_str nt_name;
++    struct fd *fd;
++
++    if (vmm_files_names( region, rec->pad[4], (uint8_t *)name, (uint8_t *)nt, &len, &nt_len ) &&
++        (fd = get_handle_fd_obj( process, rec->mapping, 0 )))
++    {
++        struct stat st, st_name;
++        char *path = NULL;
++
++        /* the name must lead to the handle's file (R0, R2); when it no longer does (renamed again
++         * meanwhile), a directory or a file with one link takes its descriptor's own path, others
++         * keep their names */
++        if (fd->inode && fd->unix_name && fd->unix_fd != -1 && !fstat( fd->unix_fd, &st ))
++        {
++            /* the canonical name first, then whether it is the file (no rename between the two) */
++            if ((path = realpath( name, NULL )) &&
++                (stat( path, &st_name ) || st_name.st_dev != st.st_dev || st_name.st_ino != st.st_ino))
++            {
++                free( path );
++                path = NULL;
++            }
++#ifdef F_GETPATH
++            if (!path && (st.st_nlink == 1 || S_ISDIR( st.st_mode )))
++            {
++                char buf[MAXPATHLEN];
++                if (fcntl( fd->unix_fd, F_GETPATH, buf ) != -1 && buf[0] == '/') path = strdup( buf );
++            }
++#endif
++        }
++        if (path)
++        {
++            nt_name.str = nt;
++            nt_name.len = nt_len;
++            free( fd->nt_name );
++            fd->nt_name = dup_nt_name( NULL, nt_name, &fd->nt_namelen );
++            free( fd->unix_name );
++            fd->closed->unix_name = fd->unix_name = path;
++            vmm_files_note( 3 );  /* renamed */
++        }
++        release_object( fd );
++    }
++    vmm_files_name_free( region, rec->pad[4] );
++}
++
++/* VMMate: patch 0089 (K4.3-wide), an open a process made itself, placed: its Unix name must lead to
++ * its descriptor (R0: the name decides what a delete disposition unlinks; a rename between the
++ * server's check and its open could make them differ: the descriptor's own path then), and its
++ * inode's summary is published (after the process's outcome) */
++void vmm_fd_settle( struct fd *fd )
++{
++    struct stat st, st_name;
++
++    if (fd->inode && fd->unix_name && fd->unix_fd != -1 && !fstat( fd->unix_fd, &st ) &&
++        (stat( fd->unix_name, &st_name ) || st_name.st_dev != st.st_dev || st_name.st_ino != st.st_ino))
++    {
++        /* one of the file's names (several links: any of them), checked to lead to it; else the
++         * stale name stays, which unlink_closed_fd never unlinks (it checks the inode first) */
++#ifdef F_GETPATH
++        char buf[MAXPATHLEN];
++        if (fcntl( fd->unix_fd, F_GETPATH, buf ) != -1 && buf[0] == '/' &&
++            !stat( buf, &st_name ) && st_name.st_dev == st.st_dev && st_name.st_ino == st.st_ino)
++        {
++            char *path = strdup( buf );
++            if (path)
++            {
++                free( fd->unix_name );
++                fd->closed->unix_name = fd->unix_name = path;
++            }
++        }
++#endif
++    }
++    vmm_inode_publish( fd->inode );
++}
++
+ /* open() wrapper that returns a struct fd with no fd user set */
+ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_name,
+                     int flags, mode_t *mode, unsigned int access,
+@@ -2094,7 +2302,12 @@
+     }
+     else rw_mode = O_RDONLY;
+ 
+-    if ((fd->unix_fd = open( name, rw_mode | (flags & ~O_TRUNC), *mode )) == -1)
++    if (vmm_fopen_unix_fd != -1)  /* VMMate: patch 0089, the descriptor the process opened itself */
++    {
++        fd->unix_fd = vmm_fopen_unix_fd;
++        vmm_fopen_unix_fd = -1;
++    }
++    else if ((fd->unix_fd = open( name, rw_mode | (flags & ~O_TRUNC), *mode )) == -1)
+     {
+         /* if we tried to open a directory for write access, retry read-only */
+         if (errno == EISDIR)
+@@ -3028,6 +3241,7 @@
+     fd->closed->disp_flags =
+         (flags & (FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS)) |
+         ((fd->options & FILE_DELETE_ON_CLOSE) ? FILE_DISPOSITION_DELETE : 0);
++    vmm_inode_publish( fd->inode );  /* VMMate: patch 0089 */
+ }
+ 
+ /* set new name for the fd */
+--- a/server/file.c
++++ b/server/file.c
+@@ -30,6 +30,7 @@
+ #include <sys/stat.h>
+ #include <sys/time.h>
+ #include <sys/types.h>
++#include <sys/param.h>  /* VMMate: patch 0089, MAXPATHLEN */
+ #include <time.h>
+ #include <unistd.h>
+ #ifdef HAVE_UTIME_H
+@@ -655,6 +656,111 @@
+ int get_file_unix_fd( struct file *file )
+ {
+     return get_unix_fd( file->fd );
++}
++
++/* VMMate: patch 0089 (K4.3-wide), whether a record's descriptor, inode, name and arguments agree
++ * (R0, R2: nothing from the process is taken unchecked): the descriptor is a plain file or directory
++ * and the inode the record names; the name leads to it (else, renamed meanwhile, the descriptor's own
++ * path replaces it); its open mode is the one create_file
++ * would use for the access; the arguments are those a process may open itself (no delete-on-close,
++ * no maximum allowed or system security access, no object attributes but inherit and case). */
++static int vmm_fopen_valid( int fd, char *name, uint32_t *len, const struct vmm_view_rec *rec )
++{
++    unsigned int access = map_access( rec->access, &file_type.mapping );
++    unsigned int options = rec->pad[2];
++    struct stat st, st_name;
++    int mode, want;
++
++    if ((options & FILE_DELETE_ON_CLOSE) || (rec->access & (MAXIMUM_ALLOWED | ACCESS_SYSTEM_SECURITY)) ||
++        (rec->pad[3] & ~(OBJ_INHERIT | OBJ_CASE_INSENSITIVE)))
++        return 0;
++    if (fstat( fd, &st ) == -1 || !(S_ISREG( st.st_mode ) || S_ISDIR( st.st_mode ))) return 0;
++    if ((unsigned int)st.st_dev != (unsigned int)rec->start || st.st_ino != rec->size) return 0;
++    if (stat( name, &st_name ) == -1 || st_name.st_dev != st.st_dev || st_name.st_ino != st.st_ino)
++    {
++        /* the name no longer leads to the file (renamed meanwhile): the descriptor's own path */
++#ifdef F_GETPATH
++        char buf[MAXPATHLEN];
++        size_t n;
++
++        if (fcntl( fd, F_GETPATH, buf ) == -1 || buf[0] != '/' || (n = strlen( buf )) > VMM_FILES_UNIX_MAX ||
++            stat( buf, &st_name ) == -1 || st_name.st_dev != st.st_dev || st_name.st_ino != st.st_ino)
++            return 0;
++        memcpy( name, buf, n + 1 );
++        *len = n;
++#else
++        return 0;
++#endif
++    }
++    if ((mode = fcntl( fd, F_GETFL )) == -1) return 0;
++    if (S_ISDIR( st.st_mode ) || !(access & FILE_UNIX_WRITE_ACCESS) || (options & FILE_DIRECTORY_FILE))
++        want = O_RDONLY;
++    else want = (access & FILE_UNIX_READ_ACCESS) ? O_RDWR : O_WRONLY;
++    return (mode & O_ACCMODE) == want;
++}
++
++/* VMMate: patch 0089 (K4.3-wide, crates/vmmate-nt file/open.rs): an existing plain file or
++ * directory a process opened itself at a handle index the server reserved for it. The process sent
++ * the descriptor (tagged rec->pad[5]); the object is made as create_file makes it from that
++ * descriptor, with the same names, access, sharing and options, and placed at that index. */
++void vmm_fopen_apply( struct process *process, int region, const struct vmm_view_rec *rec )
++{
++    static char name[VMM_FILES_UNIX_MAX + 1];
++    static WCHAR nt[VMM_FILES_NT_MAX / sizeof(WCHAR)];
++    unsigned int error = get_error();
++    struct unicode_str nt_name;
++    struct object *file = NULL;
++    obj_handle_t handle = 0;
++    uint32_t len, nt_len;
++    int fd;
++
++    grab_object( process );
++    fd = vmm_fopen_take( process, rec->pad[5] );
++    if (fd != -1 && vmm_files_names( region, rec->pad[4], (uint8_t *)name, (uint8_t *)nt, &len, &nt_len ) &&
++        vmm_fopen_valid( fd, name, &len, rec ))
++    {
++        nt_name.str = nt;
++        nt_name.len = nt_len;
++        clear_error();
++        vmm_fopen_unix_fd = fd;
++        vmm_fopen_applying = 1;
++        vmm_fopen_forced = 0;
++        file = create_file( NULL, name, len, nt_name, rec->access, rec->pad[1], FILE_OPEN, rec->pad[2], 0, NULL );
++        vmm_fopen_applying = 0;
++        if (vmm_fopen_unix_fd != -1) close( vmm_fopen_unix_fd );  /* refused before it was taken */
++        vmm_fopen_unix_fd = -1;
++        fd = -1;
++        if (file)
++            handle = vmm_ht_alloc_reserved( process, (int)(rec->mapping >> 2) - 1, file, rec->access,
++                                            rec->pad[3] & OBJ_INHERIT, rec->pad[0] );
++    }
++    if (fd != -1) close( fd );
++    if (handle) vmm_files_note( 0 );  /* opened */
++    else
++    {
++        vmm_files_note( 2 );  /* failed */
++        vmm_ht_tombstone( process, (int)(rec->mapping >> 2) - 1 );
++        fprintf( stderr, "vmmate K4.3: file %04x of process %04x could not be opened: %08x\n",
++                 rec->mapping, process->id, get_error() );
++    }
++    /* the process learns whether the server's own share check passed (a forced open withdraws),
++     * before the inode's summary counts the open (else it would read the open against itself);
++     * the summary before the pending counts are taken back (an open always counts in one) */
++    vmm_files_open_result( region, rec->pad[4], rec->pad[5],
++                           !handle ? VMM_FOPEN_FAILED : vmm_fopen_forced ? VMM_FOPEN_FORCED : VMM_FOPEN_CLEAN );
++    if (file)
++    {
++        struct fd *obj_fd = get_obj_fd( file );
++        if (obj_fd)
++        {
++            vmm_fd_settle( obj_fd );
++            release_object( obj_fd );
++        }
++        release_object( file );  /* a failed placement destroys it: its summary is published then */
++    }
++    vmm_files_open_done( region, rec->pad[4], (uint32_t)(rec->start >> 32), rec->base, 0, 0 );
++    release_object( process );
++    set_error( error );
+ }
+ 
+ /* create a file */
+--- a/server/file.h
++++ b/server/file.h
+@@ -315,6 +315,26 @@
+ #define FILE_UNIX_READ_ACCESS (FILE_READ_DATA|FILE_READ_ATTRIBUTES|FILE_READ_EA)
+ 
+ /* access rights that require Unix write permission */
++/* VMMate: patch 0089 (K4.3-wide), files and renames done by processes themselves (fd.c, file.c) */
++struct vmm_view_rec;
++extern int vmm_fopen_unix_fd;
++extern int vmm_fopen_applying;
++extern int vmm_fopen_forced;
++extern void vmm_fd_settle( struct fd *fd );
++/* VMMate: patch 0089 (K4.5 step 1), a screen buffer's mode for processes to read (file/console.rs) */
++#ifndef VMM_CON_BUFFER
++#define VMM_CON_BUFFER  1  /* as in vmmate_nt.h */
++#define VMM_CON_CONSOLE 2
++#define VMM_CON_OUTPUT  3
++#endif
++extern void vmm_console_mode_publish( uint32_t kind, uint64_t obj, uint32_t mode, int32_t known );
++extern void vmm_console_process( int32_t region, uint64_t console );
++extern void vmm_fopen_stash( struct process *process, unsigned int tag, int fd );
++extern int vmm_fopen_take( struct process *process, unsigned int tag );
++extern void vmm_fopen_process_gone( struct process *process );
++extern void vmm_fopen_apply( struct process *process, int region, const struct vmm_view_rec *rec );
++extern void vmm_renamed_apply( struct process *process, int region, const struct vmm_view_rec *rec );
++
+ #define FILE_UNIX_WRITE_ACCESS (FILE_WRITE_DATA|FILE_APPEND_DATA|FILE_WRITE_ATTRIBUTES|FILE_WRITE_EA)
+ 
+ /* magic file access rights for mappings */
+--- a/server/handle.c
++++ b/server/handle.c
+@@ -57,7 +57,7 @@
+     int                  free;        /* first entry that may be free */
+     struct handle_entry *entries;     /* handle entries */
+     int                  vmm_region;  /* VMMate: region in the handle mirror (patch 0065), -1 = none */
+-    int                  vmm_rsv[8];  /* VMMate: patch 0081 (K5.4b), indices reserved for the process */
++    int                  vmm_rsv[40];  /* VMMate: patch 0081 (K5.4b), indices reserved for the process (0089: 40) */
+     int                  vmm_nrsv;
+     int                 *vmm_dead;    /* VMMate: patch 0081, tombstoned indices (a placement failed) */
+     int                  vmm_ndead;
+@@ -174,6 +174,12 @@
+         return;
+     }
+     *flags = VMM_HT_F_DEFER;
++}
++
++/* VMMate: patch 0089 (K4.5), the process's region in the handle mirror (-1 none) */
++int vmm_ht_process_region( struct process *process )
++{
++    return process && process->handles ? process->handles->vmm_region : -1;
+ }
+ 
+ /* publish entry `index` of `table` (a new handle: a new generation) */
+@@ -447,11 +453,15 @@
+     table->count   = count;
+     return 1;
+ }
++
++#define VMM_RSV_BASE 1024
++#define VMM_DEAD_MAX 64  /* VMMate: patch 0081, tombstones after which a process's pool stops */
+ 
+ /* VMMate: patch 0081 (K5.4b), is `index` reserved for a handle the process creates itself? */
+ static int vmm_rsv_has( const struct handle_table *table, int index )
+ {
+     int i;
++    if (index < VMM_RSV_BASE) return 0;  /* VMMate: patch 0089, reservations start there */
+     for (i = 0; i < table->vmm_nrsv; i++) if (table->vmm_rsv[i] == index) return 1;
+     for (i = 0; i < table->vmm_ndead; i++) if (table->vmm_dead[i] == index) return 1;  /* tombstones */
+     return 0;
+@@ -487,8 +497,6 @@
+ /* VMMate: patch 0081 (K5.4b), keep the handle pool of a process that asked for one filled: free
+  * indices from VMM_RSV_BASE on, reserved in the table (alloc_entry skips them) and in the mirror (a
+  * new generation each), handed out through the process's ring */
+-#define VMM_RSV_BASE 1024
+-#define VMM_DEAD_MAX 64  /* VMMate: patch 0081, tombstones after which a process's pool stops */
+ void vmm_ht_rsv_refill( struct process *process )
+ {
+     struct handle_table *table = process->handles;
+--- a/server/handle.h
++++ b/server/handle.h
+@@ -73,4 +73,6 @@
+ void enum_handles_of_type( const struct object_ops *ops,
+                            int (*cb)(struct process*, struct object*, void*), void *user );
+ 
++extern int vmm_ht_process_region( struct process *process );  /* VMMate: patch 0089 (K4.5) */
++
+ #endif  /* __WINE_SERVER_HANDLE_H */
+--- a/server/mapping.c
++++ b/server/mapping.c
+@@ -1938,6 +1938,8 @@
+     if ((unsigned int)(rec->start >> 32) == (unsigned int)process->unix_pid)
+         vmm_img_create_done( rec->start & 0xffffffff, dev, ino, process->unix_pid );
+ }
++
++static int vmm_view_region;  /* VMMate: patch 0089, the region of the record being applied */
+ 
+ /* VMMate K5.3b (patch 0071): a view registration a process queued instead of map_image_view /
+  * map_view / unmap_view (crates/vmmate-nt section/views.rs). Applied before any request, with the
+@@ -1961,6 +1963,16 @@
+     if (rec->op == VMM_VIEW_KOPEN)
+     {
+         vmm_kobj_open_apply( process, rec );
++        return;
++    }
++    if (rec->op == VMM_VIEW_FOPEN)  /* VMMate: patch 0089 */
++    {
++        vmm_fopen_apply( process, vmm_view_region, rec );
++        return;
++    }
++    if (rec->op == VMM_VIEW_RENAMED)  /* VMMate: patch 0089 */
++    {
++        vmm_renamed_apply( process, vmm_view_region, rec );
+         return;
+     }
+     if (!is_valid_view_addr( process, rec->base, rec->size )) return;
+@@ -2013,7 +2025,11 @@
+     while (vmm_views_take( &region, &rec ))
+     {
+         struct process *process = vmm_ht_region_process( region );
++        vmm_view_region = region;  /* VMMate: patch 0089, the record's name slots are the region's */
+         if (process) vmm_view_apply( process, &rec );
++        else if (rec.op == VMM_VIEW_FOPEN)  /* its counts and name slot go back */
++            vmm_files_open_done( region, rec.pad[4], (uint32_t)(rec.start >> 32), rec.base, 0, 0 );
++        else if (rec.op == VMM_VIEW_RENAMED) vmm_files_name_free( region, rec.pad[4] );
+     }
+     current = saved;
+     global_error = error;
+--- a/server/process.c
++++ b/server/process.c
+@@ -940,6 +940,7 @@
+     assert( !process->sigkill_timeout );  /* timeout should hold a reference to the process */
+ 
+     close_process_handles( process );
++    vmm_fopen_process_gone( process );  /* VMMate: patch 0089, descriptors sent for opens never applied */
+     set_process_startup_state( process, STARTUP_ABORTED );
+ 
+     if (process->job)
+--- a/server/request.c
++++ b/server/request.c
+@@ -310,7 +310,9 @@
+ 
+     while (read( unix_fd, buf, sizeof(buf) ) > 0) ;
+     vmm_ht_note_bell();
++    vmm_files_epoch( 1 );  /* VMMate: patch 0089, a process may wait for these closes */
+     vmm_ht_apply_closes();
++    vmm_files_epoch( 0 );
+ }
+ 
+ static const struct object_ops vmm_bell_ops =
+@@ -387,6 +389,7 @@
+     enum request req = thread->req.request_header.req;
+     int vmm_push = 0;
+ 
++    vmm_files_epoch( 1 );  /* VMMate: patch 0089, a handler runs: files opened in process meanwhile wait for it */
+     vmm_views_apply();  /* VMMate: patch 0071, views registered in process come first (their handles still open) */
+     vmm_ht_apply_closes();  /* VMMate: patch 0065, closes queued in process come first */
+     if (thread->process) vmm_ht_rsv_refill( thread->process );  /* VMMate: patch 0081, its handle pool */
+@@ -431,6 +434,7 @@
+         req_handlers[req]( &current->req, &reply );
+     else
+         set_error( STATUS_NOT_IMPLEMENTED );
++    vmm_files_epoch( 0 );  /* VMMate: patch 0089 */
+     vmm_update_flush();  /* VMMate: patch 0061, the records this request dropped */
+     vmm_userm_set_thread( 0 );
+ 
+@@ -684,6 +688,13 @@
+         }
+     }
+ 
++    if (ret == sizeof(data) && data.tid == VMM_FOPEN_TID)
++    {
++        /* VMMate: patch 0089, the descriptor of a file the process opened itself (its op 6 record
++         * names the tag) */
++        vmm_fopen_stash( process, data.fd, fd );
++        return 0;
++    }
+     if (ret == sizeof(data))
+     {
+         struct thread *thread;
+--- a/server/console.c
++++ b/server/console.c
+@@ -229,6 +229,10 @@
+     unsigned int          vmm_mode_gen;
+     int                   vmm_mode_known;
+ };
++
++/* VMMate: patch 0089 (K4.5 step 1), published for processes to answer GET_MODE */
++static void vmm_console_publish_active( struct console *console );
++static void vmm_process_console( struct process *process );
+ 
+ static void screen_buffer_dump( struct object *obj, int verbose );
+ static void screen_buffer_destroy( struct object *obj );
+@@ -694,7 +698,17 @@
+ 
+     if (server->console)
+     {
++        struct screen_buffer *curr;
++
+         assert( server->console->server == server );
++        /* VMMate: patch 0089 (K4.5), without conhost the server answers GET_MODE with an error:
++         * nothing may be answered in process any more */
++        vmm_console_mode_publish( VMM_CON_CONSOLE, (unsigned long)server->console, 0, 0 );
++        LIST_FOR_EACH_ENTRY( curr, &server->console->screen_buffers, struct screen_buffer, entry )
++        {
++            curr->vmm_mode_known = 0;
++            vmm_console_mode_publish( VMM_CON_BUFFER, (unsigned long)curr, 0, 0 );
++        }
+         server->console->server = NULL;
+         server->console = NULL;
+         signal_sync( server->sync );
+@@ -713,6 +727,7 @@
+     if (console->active == screen_buffer) return;
+     if (console->active) release_object( console->active );
+     console->active = (struct screen_buffer *)grab_object( screen_buffer );
++    vmm_console_publish_active( console );  /* VMMate: patch 0089 (K4.5) */
+ 
+     if (console->server) queue_host_ioctl( console->server, IOCTL_CONDRV_ACTIVATE,
+                                            screen_buffer->id, NULL, NULL );
+@@ -853,9 +868,14 @@
+ 
+     if (console->active) release_object( console->active );
+     console->active = NULL;
++    vmm_console_mode_publish( VMM_CON_CONSOLE, (unsigned long)console, 0, 0 );  /* VMMate: patch 0089 */
+ 
+     LIST_FOR_EACH_ENTRY( curr, &console->screen_buffers, struct screen_buffer, entry )
++    {
+         curr->input = NULL;
++        curr->vmm_mode_known = 0;
++        vmm_console_mode_publish( VMM_CON_BUFFER, (unsigned long)curr, 0, 0 );  /* VMMate: patch 0089 */
++    }
+ 
+     LIST_FOR_EACH_ENTRY( input, &console->inputs, struct console_input, entry )
+         input->console = NULL;
+@@ -893,7 +913,10 @@
+     }
+ 
+     if (console)
++    {
+         current->process->console = (struct console *)grab_object( console );
++        vmm_process_console( current->process );  /* VMMate: patch 0089 (K4.5) */
++    }
+ 
+     return &connection->obj;
+ }
+@@ -939,6 +962,7 @@
+     struct screen_buffer *screen_buffer = (struct screen_buffer *)obj;
+ 
+     assert( obj->ops == &screen_buffer_ops );
++    vmm_console_mode_publish( VMM_CON_BUFFER, (unsigned long)screen_buffer, 0, 0 );  /* VMMate: patch 0089 (K4.5) */
+ 
+     if (screen_buffer->input)
+     {
+@@ -1209,7 +1233,34 @@
+     set_reply_data( &mode, sizeof(mode) );
+     return 1;
+ }
++
++/* VMMate: patch 0089 (K4.5 step 1), what processes may answer GET_MODE from (file/console.rs): the
++ * buffer's mode while known, and its console's entry when it is the console's active buffer (a
++ * console output object acts on the caller's console's active buffer) */
++static void vmm_console_publish_active( struct console *console )
++{
++    struct screen_buffer *active = console ? console->active : NULL;
+ 
++    if (!console) return;
++    vmm_console_mode_publish( VMM_CON_CONSOLE, (unsigned long)console, active ? active->vmm_mode : 0,
++                              console->server && active && active->vmm_mode_known );
++}
++
++static void vmm_screen_buffer_publish( struct screen_buffer *screen_buffer )
++{
++    vmm_console_mode_publish( VMM_CON_BUFFER, (unsigned long)screen_buffer, screen_buffer->vmm_mode,
++                              screen_buffer->input && screen_buffer->input->server &&
++                              screen_buffer->vmm_mode_known );
++    if (screen_buffer->input && screen_buffer->input->active == screen_buffer)
++        vmm_console_publish_active( screen_buffer->input );
++}
++
++/* the process's console (0 none) for its own GET_MODE on console output objects */
++static void vmm_process_console( struct process *process )
++{
++    vmm_console_process( vmm_ht_process_region( process ), (unsigned long)process->console );
++}
++
+ /* a GET_MODE / SET_MODE was just queued for conhost (the queue's tail): a SET_MODE makes the mode
+  * unknown until conhost has done it; both learn the mode when conhost completes them, unless a
+  * later SET_MODE was queued meanwhile */
+@@ -1225,6 +1276,7 @@
+     if (code == IOCTL_CONDRV_SET_MODE)
+     {
+         screen_buffer->vmm_mode_known = 0;
++        vmm_screen_buffer_publish( screen_buffer );  /* VMMate: patch 0089 (K4.5), before conhost has it */
+         screen_buffer->vmm_mode_gen++;
+         if (get_req_data_size() != sizeof(unsigned int)) return;  /* conhost refuses it */
+         memcpy( &ioctl->vmm_set, get_req_data(), sizeof(ioctl->vmm_set) );
+@@ -1246,13 +1298,19 @@
+         if (screen_buffer->vmm_mode_gen != ioctl->vmm_gen) return;  /* a later SET_MODE is queued */
+         if (status)
+         {
+-            if (ioctl->code == IOCTL_CONDRV_SET_MODE) screen_buffer->vmm_mode_known = 0;
++            if (ioctl->code == IOCTL_CONDRV_SET_MODE)
++            {
++                screen_buffer->vmm_mode_known = 0;
++                vmm_screen_buffer_publish( screen_buffer );  /* VMMate: patch 0089 */
++            }
+             return;
+         }
+         if (ioctl->code == IOCTL_CONDRV_SET_MODE) screen_buffer->vmm_mode = ioctl->vmm_set;
+         else if (size == sizeof(unsigned int)) memcpy( &screen_buffer->vmm_mode, data, size );
+         else return;
+         screen_buffer->vmm_mode_known = 1;
++        /* VMMate: patch 0089 (K4.5), processes answer GET_MODE from it now */
++        vmm_screen_buffer_publish( screen_buffer );
+         return;
+     }
+ }
+@@ -1315,7 +1373,10 @@
+             if (!(process = get_process_from_id( pid ))) return;
+ 
+             if (process->console)
++            {
+                 current->process->console = (struct console *)grab_object( process->console );
++                vmm_process_console( current->process );  /* VMMate: patch 0089 (K4.5) */
++            }
+             else set_error( STATUS_ACCESS_DENIED );
+             release_object( process );
+             return;
+@@ -1442,6 +1503,7 @@
+     if (console)
+     {
+         process->console = NULL;
++        vmm_process_console( process );  /* VMMate: patch 0089 (K4.5) */
+         release_object( console );
+     }
+     return 1;
+@@ -1545,6 +1607,8 @@
+         }
+         console_output->console = current->process->console;
+         list_add_head( &current->process->console->outputs, &console_output->entry );
++        /* VMMate: patch 0089 (K4.5), GET_MODE on it answers the caller's console's active buffer */
++        vmm_console_mode_publish( VMM_CON_OUTPUT, (unsigned long)console_output, 0, 1 );
+         return &console_output->obj;
+     }
+ 
+@@ -1694,6 +1758,7 @@
+     struct console_output *console_output = (struct console_output *)obj;
+ 
+     assert( obj->ops == &console_output_ops );
++    vmm_console_mode_publish( VMM_CON_OUTPUT, (unsigned long)console_output, 0, 0 );  /* VMMate: patch 0089 */
+     if (console_output->fd) release_object( console_output->fd );
+     if (console_output->console) list_remove( &console_output->entry );
+     if (console_output->sync) release_object( console_output->sync );

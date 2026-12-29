@@ -1,0 +1,647 @@
+# win-oracle probe record (scripts/win-oracle-run.ps1)
+# probe oprobe | source docs/specs/probes/no/oprobe.c | sha256 2f9d3864f20e170fa89d7fb6a0c78ccfd10a0a38555eedb70b415024c7fd5f06 | commit be80f67195afcbb345bf624e9beeb036190071df
+# answered-by WIN+WARP: runtime and ddraw.dll answers; device calls on this runner are answered by the software driver WARP (no GPU)
+# runner arm64 | arch x86_64 | windows Microsoft Windows 11 Enterprise build 26200.9725 (25H2) | display adapter Microsoft Hyper-V Video
+# System32\d3d9.dll 10.0.26100.9549 (WinBuild.160101.0800) | System32\ddraw.dll 10.0.26100.1 (WinBuild.160101.0800) | System32\d3d10warp.dll 10.0.26100.9711 (WinBuild.160101.0800)
+# complete NO: INCOMPLETE RECORD (the last line is not '# oprobe done'; exit timeout)
+# end header
+# oprobe 1 os=10.0.26200.9725 process=64-bit
+# d3d9.dll=6.2.26100.9549 path=C:\Windows\SYSTEM32\d3d9.dll
+# adapter driver="d3d10warp.dll" description="Microsoft Basic Render Driver" vendor=1414 device=008c version=10.0.26100.9711
+# adapters=1 mode=1024x768 format=X8R8G8B8 DevCaps2=0000007f Caps2=e0000000 TextureCaps=0001ecc5 MaxUserClipPlanes=6 MaxTextureWidth=16384
+F1 adapter=0 devtype=0 af=UNKNOWN usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=0 devtype=0 af=X8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=0 devtype=0 af=A8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=0 devtype=0 af=R5G6B5 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=0 devtype=0 af=DXT1 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=0 devtype=0 af=D24S8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=0 devtype=1 af=UNKNOWN usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=0 devtype=1 af=X8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=00000000 fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=1 af=A8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086a fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=1 af=R5G6B5 usage=0 rtype=3 fmt=A8R8G8B8 hr=00000000 fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=1 af=DXT1 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086a fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=1 af=D24S8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086a fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=2 af=UNKNOWN usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=0 devtype=2 af=X8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=00000000 fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=2 af=A8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086a fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=2 af=R5G6B5 usage=0 rtype=3 fmt=A8R8G8B8 hr=00000000 fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=2 af=DXT1 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086a fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=2 af=D24S8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086a fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=3 af=UNKNOWN usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=0 devtype=3 af=X8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086a fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=3 af=A8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086a fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=3 af=R5G6B5 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086a fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=3 af=DXT1 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086a fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=3 af=D24S8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086a fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=4 af=UNKNOWN usage=0 rtype=3 fmt=A8R8G8B8 hr=00000000 fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=4 af=X8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=00000000 fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=4 af=A8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=00000000 fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=4 af=R5G6B5 usage=0 rtype=3 fmt=A8R8G8B8 hr=00000000 fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=4 af=DXT1 usage=0 rtype=3 fmt=A8R8G8B8 hr=00000000 fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=4 af=D24S8 usage=0 rtype=3 fmt=A8R8G8B8 hr=00000000 fmt=XXXX hr=8876086a
+F1 adapter=0 devtype=5 af=UNKNOWN usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=0 devtype=5 af=X8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=0 devtype=5 af=A8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=0 devtype=5 af=R5G6B5 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=0 devtype=5 af=DXT1 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=0 devtype=5 af=D24S8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=1 devtype=0 af=UNKNOWN usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=1 devtype=0 af=X8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=1 devtype=1 af=UNKNOWN usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=1 devtype=1 af=X8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=1 devtype=2 af=UNKNOWN usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=1 devtype=2 af=X8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=1 devtype=3 af=UNKNOWN usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=1 devtype=3 af=X8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=1 devtype=4 af=UNKNOWN usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=1 devtype=4 af=X8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=1 devtype=5 af=UNKNOWN usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=1 devtype=5 af=X8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=8876086c fmt=XXXX hr=8876086c
+F1 adapter=0 devtype=1 af=X8R8G8B8 usage=0 rtype=0 fmt=A8R8G8B8 hr=8876086c
+F1 adapter=0 devtype=1 af=X8R8G8B8 usage=0 rtype=1 fmt=A8R8G8B8 hr=00000000
+F1 adapter=0 devtype=1 af=X8R8G8B8 usage=0 rtype=2 fmt=A8R8G8B8 hr=00000000
+F1 adapter=0 devtype=1 af=X8R8G8B8 usage=0 rtype=3 fmt=A8R8G8B8 hr=00000000
+F1 adapter=0 devtype=1 af=X8R8G8B8 usage=0 rtype=4 fmt=A8R8G8B8 hr=00000000
+F1 adapter=0 devtype=1 af=X8R8G8B8 usage=0 rtype=5 fmt=A8R8G8B8 hr=00000000
+F1 adapter=0 devtype=1 af=X8R8G8B8 usage=0 rtype=6 fmt=A8R8G8B8 hr=8876086c
+F1 adapter=0 devtype=1 af=X8R8G8B8 usage=0 rtype=7 fmt=A8R8G8B8 hr=8876086c
+F1 adapter=0 devtype=1 af=X8R8G8B8 usage=0 rtype=8 fmt=A8R8G8B8 hr=8876086c
+# F2 columns: usage 0, RENDERTARGET, DEPTHSTENCIL, AUTOGENMIPMAP, DYNAMIC, QUERY_SRGBREAD, QUERY_SRGBWRITE, QUERY_VERTEXTEXTURE, QUERY_FILTER, QUERY_POSTPIXELSHADER_BLENDING, DEPTHSTENCIL+AUTOGENMIPMAP, AUTOGENMIPMAP+DYNAMIC
+F2 fmt=R8G8B8 rtype=1 hr=8876086a,8876086a,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+F2 fmt=R8G8B8 rtype=3 hr=8876086a,8876086a,8876086c,8876086a,8876086a,8876086a,8876086a,8876086a,8876086a,8876086a,8876086c,8876086a
+F2 fmt=R8G8B8 rtype=5 hr=8876086a,8876086a,8876086c,8876086a,8876086a,8876086a,8876086a,8876086a,8876086a,8876086a,8876086c,8876086a
+F2 fmt=R8G8B8 rtype=4 hr=8876086a,8876086c,8876086c,8876086c,8876086a,8876086a,8876086a,8876086a,8876086a,8876086a,8876086c,8876086c
+F2 fmt=A8R8G8B8 rtype=1 hr=00000000,00000000,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+F2 fmt=A8R8G8B8 rtype=3 hr=00000000,00000000,8876086c,00000000,00000000,00000000,00000000,00000000,00000000,00000000,8876086c,00000000
+F2 fmt=A8R8G8B8 rtype=5 hr=00000000,00000000,8876086c,00000000,00000000,00000000,00000000,00000000,00000000,00000000,8876086c,00000000
+F2 fmt=A8R8G8B8 rtype=4 hr=00000000,8876086c,8876086c,8876086c,00000000,00000000,00000000,00000000,00000000,00000000,8876086c,8876086c
+F2 fmt=X8R8G8B8 rtype=1 hr=00000000,00000000,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+F2 fmt=X8R8G8B8 rtype=3 hr=00000000,00000000,8876086c,0876086f,00000000,00000000,00000000,00000000,00000000,00000000,8876086c,0876086f
+F2 fmt=X8R8G8B8 rtype=5 hr=00000000,00000000,8876086c,0876086f,00000000,00000000,00000000,00000000,00000000,00000000,8876086c,0876086f
+F2 fmt=X8R8G8B8 rtype=4 hr=00000000,8876086c,8876086c,8876086c,00000000,00000000,00000000,00000000,00000000,00000000,8876086c,8876086c
+F2 fmt=R5G6B5 rtype=1 hr=00000000,00000000,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+F2 fmt=R5G6B5 rtype=3 hr=00000000,00000000,8876086c,0876086f,00000000,8876086a,8876086a,00000000,00000000,00000000,8876086c,0876086f
+F2 fmt=R5G6B5 rtype=5 hr=00000000,00000000,8876086c,0876086f,00000000,8876086a,8876086a,00000000,00000000,00000000,8876086c,0876086f
+F2 fmt=R5G6B5 rtype=4 hr=00000000,8876086c,8876086c,8876086c,00000000,8876086a,8876086a,00000000,00000000,00000000,8876086c,8876086c
+F2 fmt=X1R5G5B5 rtype=1 hr=00000000,00000000,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+F2 fmt=X1R5G5B5 rtype=3 hr=00000000,00000000,8876086c,00000000,00000000,8876086a,8876086a,00000000,00000000,00000000,8876086c,00000000
+F2 fmt=X1R5G5B5 rtype=5 hr=00000000,00000000,8876086c,00000000,00000000,8876086a,8876086a,00000000,00000000,00000000,8876086c,00000000
+F2 fmt=X1R5G5B5 rtype=4 hr=00000000,8876086c,8876086c,8876086c,00000000,8876086a,8876086a,00000000,00000000,00000000,8876086c,8876086c
+F2 fmt=A1R5G5B5 rtype=1 hr=00000000,00000000,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+F2 fmt=A1R5G5B5 rtype=3 hr=00000000,00000000,8876086c,00000000,00000000,8876086a,8876086a,00000000,00000000,00000000,8876086c,00000000
+F2 fmt=A1R5G5B5 rtype=5 hr=00000000,00000000,8876086c,00000000,00000000,8876086a,8876086a,00000000,00000000,00000000,8876086c,00000000
+F2 fmt=A1R5G5B5 rtype=4 hr=00000000,8876086c,8876086c,8876086c,00000000,8876086a,8876086a,00000000,00000000,00000000,8876086c,8876086c
+F2 fmt=A4R4G4B4 rtype=1 hr=00000000,00000000,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+F2 fmt=A4R4G4B4 rtype=3 hr=00000000,00000000,8876086c,00000000,00000000,8876086a,8876086a,00000000,00000000,00000000,8876086c,00000000
+F2 fmt=A4R4G4B4 rtype=5 hr=00000000,00000000,8876086c,00000000,00000000,8876086a,8876086a,00000000,00000000,00000000,8876086c,00000000
+F2 fmt=A4R4G4B4 rtype=4 hr=00000000,8876086c,8876086c,8876086c,00000000,8876086a,8876086a,00000000,00000000,00000000,8876086c,8876086c
+F2 fmt=R3G3B2 rtype=1 hr=8876086a,8876086a,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+F2 fmt=R3G3B2 rtype=3 hr=8876086a,8876086a,8876086c,8876086a,8876086a,8876086a,8876086a,8876086a,8876086a,8876086a,8876086c,8876086a
+F2 fmt=R3G3B2 rtype=5 hr=8876086a,8876086a,8876086c,8876086a,8876086a,8876086a,8876086a,8876086a,8876086a,8876086a,8876086c,8876086a
+F2 fmt=R3G3B2 rtype=4 hr=8876086a,8876086c,8876086c,8876086c,8876086a,8876086a,8876086a,8876086a,8876086a,8876086a,8876086c,8876086c
+F2 fmt=A8 rtype=1 hr=00000000,00000000,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+F2 fmt=A8 rtype=3 hr=00000000,00000000,8876086c,00000000,00000000,8876086a,8876086a,00000000,00000000,00000000,8876086c,00000000
+F2 fmt=A8 rtype=5 hr=00000000,00000000,8876086c,00000000,00000000,8876086a,8876086a,00000000,00000000,00000000,8876086c,00000000
+F2 fmt=A8 rtype=4 hr=00000000,8876086c,8876086c,8876086c,00000000,8876086a,8876086a,00000000,00000000,00000000,8876086c,8876086c
+F2 fmt=A8R3G3B2 rtype=1 hr=8876086a,8876086a,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+F2 fmt=A8R3G3B2 rtype=3 hr=8876086a,8876086a,8876086c,8876086a,8876086a,8876086a,8876086a,8876086a,8876086a,8876086a,8876086c,8876086a
+F2 fmt=A8R3G3B2 rtype=5 hr=8876086a,8876086a,8876086c,8876086a,8876086a,8876086a,8876086a,8876086a,887608
+F2 hung (killed after 40 s)
+# oprobe restarted at case 2
+F3 fmt=X8R8G8B8 check=00000000 create=00000000 lock=00000000 draw=00000000 px=ff204060
+F3 fmt=R5G6B5 check=00000000 create=00000000 lock=00000000 draw=00000000 px=ffff0000
+F3 fmt=A8 check=00000000 create=00000000 lock=00000000 draw=00000000 px=80000000
+F3 fmt=L8 check=00000000 create=00000000 lock=00000000 draw=00000000 px=ff808080
+F3 fmt=A8L8 check=00000000 create=00000000 lock=00000000 draw=00000000 px=80404040
+F3 fmt=A4L4 check=8876086a create=8876086c
+F3 fmt=L16 check=00000000 create=00000000 lock=00000000 draw=00000000 px=ff808080
+F3 fmt=G16R16 check=00000000 create=00000000 lock=00000000 draw=00000000 px=ff4080ff
+F3 fmt=R16F check=00000000 create=00000000 lock=00000000 draw=00000000 px=ff40ffff
+F3 fmt=G16R16F check=00000000 create=00000000 lock=00000000 draw=00000000 px=ff4080ff
+F3 fmt=R32F check=00000000 create=00000000 lock=00000000 draw=00000000 px=ff40ffff
+F3 fmt=G32R32F check=00000000 create=00000000 lock=00000000 draw=00000000 px=ff0000ff
+F3 fmt=V8U8 check=00000000 create=00000000 lock=00000000 draw=00000000 px=ff8140ff
+F3 fmt=X8L8V8U8 check=8876086a create=8876086c
+F3 fmt=Q8W8V8U8 check=00000000 create=00000000 lock=00000000 draw=00000000 px=ff4081c1
+F3 fmt=ATI1 check=8876086a create=8876086c
+F3 fmt=ATI2 check=8876086a create=8876086c
+F3 fmt=INTZ check-ds-tex=8876086a create=8876086c
+F3 fmt=DF16 check-ds-tex=8876086a create=8876086c
+F3 fmt=DF24 check-ds-tex=8876086a create=8876086c
+F4 adapter=0 src=L8 dst=L8 hr=00000000
+F4 adapter=0 src=DXT1 dst=DXT1 hr=00000000
+F4 adapter=0 src=YUY2 dst=YUY2 hr=00000000
+F4 adapter=0 src=D24S8 dst=D24S8 hr=00000000
+F4 adapter=0 src=200 dst=200 hr=00000000
+F4 adapter=0 src=XXXX dst=XXXX hr=00000000
+F4 adapter=0 src=UNKNOWN dst=UNKNOWN hr=8876086c
+F4 adapter=0 src=X8R8G8B8 dst=X8R8G8B8 hr=00000000
+F4 adapter=0 src=X8R8G8B8 dst=A8R8G8B8 hr=00000000
+F4 adapter=0 src=A8R8G8B8 dst=X8R8G8B8 hr=00000000
+F4 adapter=0 src=R5G6B5 dst=X8R8G8B8 hr=00000000
+F4 adapter=0 src=X8R8G8B8 dst=R5G6B5 hr=00000000
+F4 adapter=0 src=L8 dst=X8R8G8B8 hr=8876086a
+F4 adapter=0 src=X8R8G8B8 dst=L8 hr=8876086a
+F4 adapter=0 src=R32F dst=R16F hr=8876086a
+F4 adapter=0 src=YUY2 dst=X8R8G8B8 hr=8876086a
+F4 adapter=0 src=UYVY dst=X8R8G8B8 hr=8876086a
+F4 adapter=0 src=DXT1 dst=X8R8G8B8 hr=8876086a
+F4 adapter=0 src=D24S8 dst=X8R8G8B8 hr=8876086a
+F4 adapter=0 src=X8R8G8B8 dst=A8B8G8R8 hr=00000000
+F4 adapter=0 src=A8R8G8B8 dst=A2R10G10B10 hr=00000000
+F4 adapter=0 src=A16B16G16R16F dst=X8R8G8B8 hr=00000000
+F4 adapter=0 src=X8R8G8B8 dst=A16B16G16R16F hr=00000000
+F4 adapter=0 src=NULL dst=X8R8G8B8 hr=8876086a
+F4 adapter=0 src=UNKNOWN dst=X8R8G8B8 hr=8876086c
+F4 adapter=0 src=X8R8G8B8 dst=UNKNOWN hr=8876086c
+F4 adapter=1 src=L8 dst=L8 hr=8876086c
+F4 adapter=1 src=DXT1 dst=DXT1 hr=8876086c
+F4 adapter=1 src=YUY2 dst=YUY2 hr=8876086c
+F4 adapter=1 src=D24S8 dst=D24S8 hr=8876086c
+F4 adapter=1 src=200 dst=200 hr=8876086c
+F4 adapter=1 src=XXXX dst=XXXX hr=8876086c
+F4 adapter=1 src=UNKNOWN dst=UNKNOWN hr=8876086c
+F4 adapter=1 src=X8R8G8B8 dst=X8R8G8B8 hr=8876086c
+F4 adapter=1 src=X8R8G8B8 dst=A8R8G8B8 hr=8876086c
+F4 adapter=1 src=A8R8G8B8 dst=X8R8G8B8 hr=8876086c
+F4 adapter=1 src=R5G6B5 dst=X8R8G8B8 hr=8876086c
+F4 adapter=1 src=X8R8G8B8 dst=R5G6B5 hr=8876086c
+F4 adapter=1 src=L8 dst=X8R8G8B8 hr=8876086c
+F4 adapter=1 src=X8R8G8B8 dst=L8 hr=8876086c
+F4 adapter=1 src=R32F dst=R16F hr=8876086c
+F4 adapter=1 src=YUY2 dst=X8R8G8B8 hr=8876086c
+F4 adapter=1 src=UYVY dst=X8R8G8B8 hr=8876086c
+F4 adapter=1 src=DXT1 dst=X8R8G8B8 hr=8876086c
+F4 adapter=1 src=D24S8 dst=X8R8G8B8 hr=8876086c
+F4 adapter=1 src=X8R8G8B8 dst=A8B8G8R8 hr=8876086c
+F4 adapter=1 src=A8R8G8B8 dst=A2R10G10B10 hr=8876086c
+F4 adapter=1 src=A16B16G16R16F dst=X8R8G8B8 hr=8876086c
+F4 adapter=1 src=X8R8G8B8 dst=A16B16G16R16F hr=8876086c
+F4 adapter=1 src=NULL dst=X8R8G8B8 hr=8876086c
+F4 adapter=1 src=UNKNOWN dst=X8R8G8B8 hr=8876086c
+F4 adapter=1 src=X8R8G8B8 dst=UNKNOWN hr=8876086c
+F4 adapter=0 devtype=3 src=X8R8G8B8 dst=A8R8G8B8 hr=8876086a
+C1 kind=tex pool=pool4 usage=00000000 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C1 kind=tex pool=poolbig usage=00000000 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C1 kind=tex pool=default usage=00000000 fmt=A8R8G8B8 size=0x16x4 levels=1 hr=8876086c
+C1 kind=tex pool=default usage=00000000 fmt=A8R8G8B8 size=16x0x4 levels=1 hr=8876086c
+C1 kind=tex pool=managed usage=00000000 fmt=A8R8G8B8 size=0x16x4 levels=1 hr=8876086c
+C1 kind=tex pool=managed usage=00000000 fmt=A8R8G8B8 size=16x0x4 levels=1 hr=8876086c
+C1 kind=tex pool=systemmem usage=00000000 fmt=A8R8G8B8 size=0x16x4 levels=1 hr=8876086c
+C1 kind=tex pool=systemmem usage=00000000 fmt=A8R8G8B8 size=16x0x4 levels=1 hr=8876086c
+C1 kind=tex pool=scratch usage=00000000 fmt=A8R8G8B8 size=0x16x4 levels=1 hr=8876086c
+C1 kind=tex pool=scratch usage=00000000 fmt=A8R8G8B8 size=16x0x4 levels=1 hr=8876086c
+C1 kind=cube pool=pool4 usage=00000000 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C1 kind=cube pool=poolbig usage=00000000 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C1 kind=cube pool=default usage=00000000 fmt=A8R8G8B8 size=0x16x4 levels=1 hr=8876086c
+C1 kind=cube pool=managed usage=00000000 fmt=A8R8G8B8 size=0x16x4 levels=1 hr=8876086c
+C1 kind=cube pool=systemmem usage=00000000 fmt=A8R8G8B8 size=0x16x4 levels=1 hr=8876086c
+C1 kind=cube pool=scratch usage=00000000 fmt=A8R8G8B8 size=0x16x4 levels=1 hr=8876086c
+C1 kind=vol pool=pool4 usage=00000000 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C1 kind=vol pool=poolbig usage=00000000 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C1 kind=vol pool=default usage=00000000 fmt=A8R8G8B8 size=0x16x4 levels=1 hr=8876086c
+C1 kind=vol pool=default usage=00000000 fmt=A8R8G8B8 size=16x0x4 levels=1 hr=8876086c
+C1 kind=vol pool=default usage=00000000 fmt=A8R8G8B8 size=16x16x0 levels=1 hr=8876086c
+C1 kind=vol pool=managed usage=00000000 fmt=A8R8G8B8 size=0x16x4 levels=1 hr=8876086c
+C1 kind=vol pool=managed usage=00000000 fmt=A8R8G8B8 size=16x0x4 levels=1 hr=8876086c
+C1 kind=vol pool=managed usage=00000000 fmt=A8R8G8B8 size=16x16x0 levels=1 hr=8876086c
+C1 kind=vol pool=systemmem usage=00000000 fmt=A8R8G8B8 size=0x16x4 levels=1 hr=8876086c
+C1 kind=vol pool=systemmem usage=00000000 fmt=A8R8G8B8 size=16x0x4 levels=1 hr=8876086c
+C1 kind=vol pool=systemmem usage=00000000 fmt=A8R8G8B8 size=16x16x0 levels=1 hr=8876086c
+C1 kind=vol pool=scratch usage=00000000 fmt=A8R8G8B8 size=0x16x4 levels=1 hr=8876086c
+C1 kind=vol pool=scratch usage=00000000 fmt=A8R8G8B8 size=16x0x4 levels=1 hr=8876086c
+C1 kind=vol pool=scratch usage=00000000 fmt=A8R8G8B8 size=16x16x0 levels=1 hr=8876086c
+C1 kind=off pool=pool4 usage=00000000 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C1 kind=off pool=poolbig usage=00000000 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C1 kind=off pool=default usage=00000000 fmt=A8R8G8B8 size=0x16x4 levels=1 hr=8876086c
+C1 kind=off pool=default usage=00000000 fmt=A8R8G8B8 size=16x0x4 levels=1 hr=8876086c
+C1 kind=off pool=systemmem usage=00000000 fmt=A8R8G8B8 size=0x16x4 levels=1 hr=8876086c
+C1 kind=off pool=systemmem usage=00000000 fmt=A8R8G8B8 size=16x0x4 levels=1 hr=8876086c
+C1 kind=off pool=scratch usage=00000000 fmt=A8R8G8B8 size=0x16x4 levels=1 hr=8876086c
+C1 kind=off pool=scratch usage=00000000 fmt=A8R8G8B8 size=16x0x4 levels=1 hr=8876086c
+C1 kind=rt pool=default usage=00000000 fmt=A8R8G8B8 size=0x16x1 levels=1 hr=8876086c
+C1 kind=ds pool=default usage=00000000 fmt=D24S8 size=0x16x1 levels=1 hr=8876086c
+C2 kind=tex pool=managed usage=00000008 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=tex pool=default usage=00000008 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=tex pool=default usage=00000400 fmt=A8R8G8B8 size=16x16x4 levels=0 hr=00000000
+C2 kind=tex pool=managed usage=00000400 fmt=A8R8G8B8 size=16x16x4 levels=0 hr=00000000
+C2 kind=tex pool=managed usage=00000400 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=00000000
+C2 kind=tex pool=managed usage=00000400 fmt=A8R8G8B8 size=16x16x4 levels=2 hr=8876086c
+C2 kind=tex pool=systemmem usage=00000400 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=tex pool=scratch usage=00000400 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=cube pool=managed usage=00000400 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=00000000
+C2 kind=vol pool=managed usage=00000400 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=vol pool=default usage=00000400 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=tex pool=default usage=00000402 fmt=D24S8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=tex pool=default usage=00000200 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=00000000
+C2 kind=tex pool=managed usage=00000200 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=tex pool=systemmem usage=00000200 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=00000000
+C2 kind=tex pool=scratch usage=00000200 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=vol pool=default usage=00000200 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=00000000
+C2 kind=vol pool=scratch usage=00000200 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=tex pool=default usage=00000001 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=00000000
+C2 kind=tex pool=managed usage=00000001 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=tex pool=systemmem usage=00000001 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=tex pool=scratch usage=00000001 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=tex pool=default usage=00000201 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=tex pool=default usage=00000002 fmt=D24S8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=tex pool=systemmem usage=00000002 fmt=D24S8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=tex pool=default usage=00000202 fmt=D24S8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=tex pool=default usage=00000003 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=vol pool=default usage=00000001 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=vol pool=default usage=00000002 fmt=D24S8 size=16x16x4 levels=1 hr=8876086c
+C2 kind=cube pool=default usage=00000001 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=00000000
+C2 kind=cube pool=scratch usage=00000200 fmt=A8R8G8B8 size=16x16x4 levels=1 hr=8876086c
+C3 fmt=A8R8G8B8 check-surface=00000000 check-texture=00000000 off: default=00000000 systemmem=00000000 scratch=00000000 tex: default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C3 fmt=L8 check-surface=00000000 check-texture=00000000 off: default=00000000 systemmem=00000000 scratch=00000000 tex: default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C3 fmt=R8G8B8 check-surface=8876086a check-texture=8876086a off: default=8876086c systemmem=8876086c scratch=00000000 tex: default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C3 fmt=YUY2 check-surface=00000000 check-texture=8876086a off: default=00000000 systemmem=00000000 scratch=00000000 tex: default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C3 fmt=UYVY check-surface=8876086a check-texture=8876086a off: default=8876086c systemmem=8876086c scratch=00000000 tex: default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C3 fmt=D24S8 check-surface=8876086a check-texture=8876086a off: default=8876086c systemmem=8876086c scratch=8876086c tex: default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C3 fmt=D16 check-surface=8876086a check-texture=8876086a off: default=8876086c systemmem=8876086c scratch=8876086c tex: default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C3 fmt=D15S1 check-surface=8876086a check-texture=8876086a off: default=8876086c systemmem=8876086c scratch=8876086c tex: default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C3 fmt=L6V5U5 check-surface=8876086a check-texture=8876086a off: default=8876086c systemmem=8876086c scratch=00000000 tex: default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C3 fmt=A2W10V10U10 check-surface=8876086a check-texture=8876086a off: default=8876086c systemmem=8876086c scratch=00000000 tex: default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C3 fmt=CxV8U8 check-surface=8876086a check-texture=8876086a off: default=8876086c systemmem=8876086c scratch=00000000 tex: default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C3 fmt=V16U16 check-surface=00000000 check-texture=00000000 off: default=00000000 systemmem=00000000 scratch=00000000 tex: default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C3 fmt=Q16W16V16U16 check-surface=00000000 check-texture=00000000 off: default=00000000 systemmem=00000000 scratch=00000000 tex: default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C3 fmt=G8R8_G8B8 check-surface=8876086a check-texture=8876086a off: default=8876086c systemmem=8876086c scratch=00000000 tex: default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C3 fmt=R8G8_B8G8 check-surface=8876086a check-texture=8876086a off: default=8876086c systemmem=8876086c scratch=00000000 tex: default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C3 fmt=MULTI2_ARGB8 check-surface=8876086a check-texture=8876086a off: default=8876086c systemmem=8876086c scratch=00000000 tex: default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C3 fmt=A1 check-surface=8876086a check-texture=8876086a off: default=8876086c systemmem=8876086c scratch=00000000 tex: default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C3 fmt=X8L8V8U8 check-surface=8876086a check-texture=8876086a off: default=8876086c systemmem=8876086c scratch=00000000 tex: default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C3 fmt=D32_LOCKABLE check-surface=8876086a check-texture=8876086a off: default=8876086c systemmem=8876086c scratch=00000000 tex: default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C3 fmt=S8_LOCKABLE check-surface=8876086a check-texture=8876086a off: default=8876086c systemmem=8876086c scratch=00000000 tex: default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C3 fmt=NULL check-surface=8876086a check-texture=8876086a off:
+C3 hung (killed after 40 s)
+# oprobe restarted at case 26
+# C4 grids: C created, I D3DERR_INVALIDCALL, N D3DERR_NOTAVAILABLE, ? other
+C4 fmt=DXT1 kind=tex pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT1 kind=tex pool=managed grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT1 kind=tex pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT1 kind=tex pool=scratch grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT1 kind=cube pool=default grid=IIICIIIC
+C4 fmt=DXT1 kind=cube pool=managed grid=IIICIIIC
+C4 fmt=DXT1 kind=cube pool=systemmem grid=IIICIIIC
+C4 fmt=DXT1 kind=cube pool=scratch grid=IIICIIIC
+C4 fmt=DXT1 kind=off pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=DXT1 kind=off pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=DXT1 kind=off pool=scratch grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT1 check-volumetexture=00000000
+C4 fmt=DXT1 kind=vol size=1x1x1 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=DXT1 kind=vol size=2x3x5 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=DXT1 kind=vol size=4x4x3 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C4 fmt=DXT1 kind=vol size=8x8x8 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C4 fmt=DXT1 kind=vol size=4x8x7 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C4 fmt=DXT1 kind=vol size=24x8x8 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+# C4 grids: C created, I D3DERR_INVALIDCALL, N D3DERR_NOTAVAILABLE, ? other
+C4 fmt=DXT2 kind=tex pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT2 kind=tex pool=managed grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT2 kind=tex pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT2 kind=tex pool=scratch grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT2 kind=cube pool=default grid=IIICIIIC
+C4 fmt=DXT2 kind=cube pool=managed grid=IIICIIIC
+C4 fmt=DXT2 kind=cube pool=systemmem grid=IIICIIIC
+C4 fmt=DXT2 kind=cube pool=scratch grid=IIICIIIC
+C4 fmt=DXT2 kind=off pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=DXT2 kind=off pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=DXT2 kind=off pool=scratch grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT2 check-volumetexture=00000000
+C4 fmt=DXT2 kind=vol size=1x1x1 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=DXT2 kind=vol size=2x3x5 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=DXT2 kind=vol size=4x4x3 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C4 fmt=DXT2 kind=vol size=8x8x8 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C4 fmt=DXT2 kind=vol size=4x8x7 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C4 fmt=DXT2 kind=vol size=24x8x8 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+# C4 grids: C created, I D3DERR_INVALIDCALL, N D3DERR_NOTAVAILABLE, ? other
+C4 fmt=DXT3 kind=tex pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT3 kind=tex pool=managed grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT3 kind=tex pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT3 kind=tex pool=scratch grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT3 kind=cube pool=default grid=IIICIIIC
+C4 fmt=DXT3 kind=cube pool=managed grid=IIICIIIC
+C4 fmt=DXT3 kind=cube pool=systemmem grid=IIICIIIC
+C4 fmt=DXT3 kind=cube pool=scratch grid=IIICIIIC
+C4 fmt=DXT3 kind=off pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=DXT3 kind=off pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=DXT3 kind=off pool=scratch grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT3 check-volumetexture=00000000
+C4 fmt=DXT3 kind=vol size=1x1x1 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=DXT3 kind=vol size=2x3x5 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=DXT3 kind=vol size=4x4x3 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C4 fmt=DXT3 kind=vol size=8x8x8 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C4 fmt=DXT3 kind=vol size=4x8x7 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C4 fmt=DXT3 kind=vol size=24x8x8 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+# C4 grids: C created, I D3DERR_INVALIDCALL, N D3DERR_NOTAVAILABLE, ? other
+C4 fmt=DXT4 kind=tex pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT4 kind=tex pool=managed grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT4 kind=tex pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT4 kind=tex pool=scratch grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT4 kind=cube pool=default grid=IIICIIIC
+C4 fmt=DXT4 kind=cube pool=managed grid=IIICIIIC
+C4 fmt=DXT4 kind=cube pool=systemmem grid=IIICIIIC
+C4 fmt=DXT4 kind=cube pool=scratch grid=IIICIIIC
+C4 fmt=DXT4 kind=off pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=DXT4 kind=off pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=DXT4 kind=off pool=scratch grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT4 check-volumetexture=00000000
+C4 fmt=DXT4 kind=vol size=1x1x1 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=DXT4 kind=vol size=2x3x5 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=DXT4 kind=vol size=4x4x3 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C4 fmt=DXT4 kind=vol size=8x8x8 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C4 fmt=DXT4 kind=vol size=4x8x7 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C4 fmt=DXT4 kind=vol size=24x8x8 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+# C4 grids: C created, I D3DERR_INVALIDCALL, N D3DERR_NOTAVAILABLE, ? other
+C4 fmt=DXT5 kind=tex pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT5 kind=tex pool=managed grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT5 kind=tex pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT5 kind=tex pool=scratch grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT5 kind=cube pool=default grid=IIICIIIC
+C4 fmt=DXT5 kind=cube pool=managed grid=IIICIIIC
+C4 fmt=DXT5 kind=cube pool=systemmem grid=IIICIIIC
+C4 fmt=DXT5 kind=cube pool=scratch grid=IIICIIIC
+C4 fmt=DXT5 kind=off pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=DXT5 kind=off pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=DXT5 kind=off pool=scratch grid=IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC/IIIIIIII/IIIIIIII/IIIIIIII/IIICIIIC
+C4 fmt=DXT5 check-volumetexture=00000000
+C4 fmt=DXT5 kind=vol size=1x1x1 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=DXT5 kind=vol size=2x3x5 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=DXT5 kind=vol size=4x4x3 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C4 fmt=DXT5 kind=vol size=8x8x8 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C4 fmt=DXT5 kind=vol size=4x8x7 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+C4 fmt=DXT5 kind=vol size=24x8x8 default=00000000 managed=00000000 systemmem=00000000 scratch=00000000
+# C4 grids: C created, I D3DERR_INVALIDCALL, N D3DERR_NOTAVAILABLE, ? other
+C4 fmt=YUY2 kind=tex pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=YUY2 kind=tex pool=managed grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=YUY2 kind=tex pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=YUY2 kind=tex pool=scratch grid=CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC
+C4 fmt=YUY2 kind=cube pool=default grid=IIIIIIII
+C4 fmt=YUY2 kind=cube pool=managed grid=IIIIIIII
+C4 fmt=YUY2 kind=cube pool=systemmem grid=IIIIIIII
+C4 fmt=YUY2 kind=cube pool=scratch grid=CCCCCCCC
+C4 fmt=YUY2 kind=off pool=default grid=CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC
+C4 fmt=YUY2 kind=off pool=systemmem grid=CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC
+C4 fmt=YUY2 kind=off pool=scratch grid=CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC
+C4 fmt=YUY2 check-volumetexture=8876086a
+C4 fmt=YUY2 kind=vol size=1x1x1 default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C4 fmt=YUY2 kind=vol size=2x3x5 default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C4 fmt=YUY2 kind=vol size=4x4x3 default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C4 fmt=YUY2 kind=vol size=8x8x8 default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C4 fmt=YUY2 kind=vol size=4x8x7 default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C4 fmt=YUY2 kind=vol size=24x8x8 default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+# C4 grids: C created, I D3DERR_INVALIDCALL, N D3DERR_NOTAVAILABLE, ? other
+C4 fmt=UYVY kind=tex pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=UYVY kind=tex pool=managed grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=UYVY kind=tex pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=UYVY kind=tex pool=scratch grid=CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC
+C4 fmt=UYVY kind=cube pool=default grid=IIIIIIII
+C4 fmt=UYVY kind=cube pool=managed grid=IIIIIIII
+C4 fmt=UYVY kind=cube pool=systemmem grid=IIIIIIII
+C4 fmt=UYVY kind=cube pool=scratch grid=CCCCCCCC
+C4 fmt=UYVY kind=off pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=UYVY kind=off pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=UYVY kind=off pool=scratch grid=CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC/CCCCCCCC
+C4 fmt=UYVY check-volumetexture=8876086a
+C4 fmt=UYVY kind=vol size=1x1x1 default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C4 fmt=UYVY kind=vol size=2x3x5 default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C4 fmt=UYVY kind=vol size=4x4x3 default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C4 fmt=UYVY kind=vol size=8x8x8 default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C4 fmt=UYVY kind=vol size=4x8x7 default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+C4 fmt=UYVY kind=vol size=24x8x8 default=8876086c managed=8876086c systemmem=8876086c scratch=00000000
+# C4 grids: C created, I D3DERR_INVALIDCALL, N D3DERR_NOTAVAILABLE, ? other
+C4 fmt=ATI1 kind=tex pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=ATI1 kind=tex pool=managed grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=ATI1 kind=tex pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=ATI1 kind=tex pool=scratch grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=ATI1 kind=cube pool=default grid=IIIIIIII
+C4 fmt=ATI1 kind=cube pool=managed grid=IIIIIIII
+C4 fmt=ATI1 kind=cube pool=systemmem grid=IIIIIIII
+C4 fmt=ATI1 kind=cube pool=scratch grid=IIIIIIII
+C4 fmt=ATI1 kind=off pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=ATI1 kind=off pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=ATI1 kind=off pool=scratch grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=ATI1 check-volumetexture=8876086a
+C4 fmt=ATI1 kind=vol size=1x1x1 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=ATI1 kind=vol size=2x3x5 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=ATI1 kind=vol size=4x4x3 default=8876086c managed=8876086c system
+C4 fmt=ATI1 hung (killed after 40 s)
+# oprobe restarted at case 34
+# C4 grids: C created, I D3DERR_INVALIDCALL, N D3DERR_NOTAVAILABLE, ? other
+C4 fmt=ATI2 kind=tex pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=ATI2 kind=tex pool=managed grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=ATI2 kind=tex pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=ATI2 kind=tex pool=scratch grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=ATI2 kind=cube pool=default grid=IIIIIIII
+C4 fmt=ATI2 kind=cube pool=managed grid=IIIIIIII
+C4 fmt=ATI2 kind=cube pool=systemmem grid=IIIIIIII
+C4 fmt=ATI2 kind=cube pool=scratch grid=IIIIIIII
+C4 fmt=ATI2 kind=off pool=default grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=ATI2 kind=off pool=systemmem grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=ATI2 kind=off pool=scratch grid=IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII/IIIIIIII
+C4 fmt=ATI2 check-volumetexture=8876086a
+C4 fmt=ATI2 kind=vol size=1x1x1 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=ATI2 kind=vol size=2x3x5 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=ATI2 kind=vol size=4x4x3 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=ATI2 kind=vol size=8x8x8 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=ATI2 kind=vol size=4x8x7 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+C4 fmt=ATI2 kind=vol size=24x8x8 default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c
+# C5 columns: usage 0, RENDERTARGET, DEPTHSTENCIL, DYNAMIC, DYNAMIC+RENDERTARGET, DYNAMIC+DEPTHSTENCIL
+C5 fmt=X8R8G8B8 check-texture=00000000 check-ds-texture=8876086c check-cube=00000000 check-surface=00000000
+C5 fmt=X8R8G8B8 kind=tex pool=default hr=00000000,00000000,8876086c,00000000,8876086c,8876086c
+C5 fmt=X8R8G8B8 kind=tex pool=managed hr=00000000,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=X8R8G8B8 kind=tex pool=systemmem hr=00000000,8876086c,8876086c,00000000,8876086c,8876086c
+C5 fmt=X8R8G8B8 kind=tex pool=scratch hr=00000000,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=X8R8G8B8 kind=cube pool=default hr=00000000,00000000,8876086c,00000000,8876086c,8876086c
+C5 fmt=X8R8G8B8 kind=cube pool=managed hr=00000000,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=X8R8G8B8 kind=cube pool=systemmem hr=00000000,8876086c,8876086c,00000000,8876086c,8876086c
+C5 fmt=X8R8G8B8 kind=cube pool=scratch hr=00000000,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=X8R8G8B8 kind=vol pool=default hr=00000000,8876086c,8876086c,00000000,8876086c,8876086c
+C5 fmt=X8R8G8B8 kind=vol pool=managed hr=00000000,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=X8R8G8B8 kind=vol pool=systemmem hr=00000000,8876086c,8876086c,00000000,8876086c,8876086c
+C5 fmt=X8R8G8B8 kind=vol pool=scratch hr=00000000,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=X8R8G8B8 off: default=00000000 managed=8876086c systemmem=00000000 scratch=00000000 rt=00000000 ds=8876086c
+C5 fmt=D24S8 check-texture=8876086a check-ds-texture=8876086a check-cube=8876086a check-surface=8876086a
+C5 fmt=D24S8 kind=tex pool=default hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24S8 kind=tex pool=managed hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24S8 kind=tex pool=systemmem hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24S8 kind=tex pool=scratch hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24S8 kind=cube pool=default hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24S8 kind=cube pool=managed hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24S8 kind=cube pool=systemmem hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24S8 kind=cube pool=scratch hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24S8 kind=vol pool=default hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24S8 kind=vol pool=managed hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24S8 kind=vol pool=systemmem hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24S8 kind=vol pool=scratch hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24S8 off: default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c rt=8876086c ds=00000000
+C5 fmt=D16 check-texture=8876086a check-ds-texture=8876086a check-cube=8876086a check-surface=8876086a
+C5 fmt=D16 kind=tex pool=default hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16 kind=tex pool=managed hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16 kind=tex pool=systemmem hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16 kind=tex pool=scratch hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16 kind=cube pool=default hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16 kind=cube pool=managed hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16 kind=cube pool=systemmem hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16 kind=cube pool=scratch hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16 kind=vol pool=default hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16 kind=vol pool=managed hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16 kind=vol pool=systemmem hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16 kind=vol pool=scratch hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16 off: default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c rt=8876086c ds=00000000
+C5 fmt=D16_LOCKABLE check-texture=8876086a check-ds-texture=8876086a check-cube=8876086a check-surface=8876086a
+C5 fmt=D16_LOCKABLE kind=tex pool=default hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16_LOCKABLE kind=tex pool=managed hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16_LOCKABLE kind=tex pool=systemmem hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16_LOCKABLE kind=tex pool=scratch hr=00000000,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16_LOCKABLE kind=cube pool=default hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16_LOCKABLE kind=cube pool=managed hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16_LOCKABLE kind=cube pool=systemmem hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16_LOCKABLE kind=cube pool=scratch hr=00000000,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16_LOCKABLE kind=vol pool=default hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16_LOCKABLE kind=vol pool=managed hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16_LOCKABLE kind=vol pool=systemmem hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16_LOCKABLE kind=vol pool=scratch hr=00000000,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D16_LOCKABLE off: default=8876086c managed=8876086c systemmem=8876086c scratch=00000000 rt=8876086c ds=00000000
+C5 fmt=D32 check-texture=8876086a check-ds-texture=8876086a check-cube=8876086a check-surface=8876086a
+C5 fmt=D32 kind=tex pool=default hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D32 kind=tex pool=managed hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D32 kind=tex pool=systemmem hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D32 kind=tex pool=scratch hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D32 kind=cube pool=default hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D32 kind=cube pool=managed hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D32 kind=cube pool=systemmem hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D32 kind=cube pool=scratch hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D32 kind=vol pool=default hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D32 kind=vol pool=managed hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D32 kind=vol pool=systemmem hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D32 kind=vol pool=scratch hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D32 off: default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c rt=8876086c ds=8876086c
+C5 fmt=D24X8 check-texture=8876086a check-ds-texture=8876086a check-cube=8876086a check-surface=8876086a
+C5 fmt=D24X8 kind=tex pool=default hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24X8 kind=tex pool=managed hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24X8 kind=tex pool=systemmem hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24X8 kind=tex pool=scratch hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24X8 kind=cube pool=default hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24X8 kind=cube pool=managed hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24X8 kind=cube pool=systemmem hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24X8 kind=cube pool=scratch hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24X8 kind=vol pool=default hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24X8 kind=vol pool=managed hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24X8 kind=vol pool=systemmem hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24X8 kind=vol pool=scratch hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C5 fmt=D24X8 off: default=8876086c managed=8876086c systemmem=8876086c scratch=8876086c rt=8876086c ds=00000000
+# C7 columns: usage 0, DYNAMIC, WRITEONLY, DYNAMIC+WRITEONLY, RENDERTARGET, DEPTHSTENCIL
+C7 kind=vb pool=default hr=00000000,00000000,00000000,00000000,8876086c,8876086c
+C7 kind=vb pool=managed hr=00000000,8876086c,00000000,8876086c,8876086c,8876086c
+C7 kind=vb pool=systemmem hr=00000000,00000000,00000000,00000000,8876086c,8876086c
+C7 kind=vb pool=scratch hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C7 kind=vb pool=pool4 hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C7 kind=ib pool=default hr=00000000,00000000,00000000,00000000,8876086c,8876086c
+C7 kind=ib pool=managed hr=00000000,8876086c,00000000,8876086c,8876086c,8876086c
+C7 kind=ib pool=systemmem hr=00000000,00000000,00000000,00000000,8876086c,8876086c
+C7 kind=ib pool=scratch hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C7 kind=ib pool=pool4 hr=8876086c,8876086c,8876086c,8876086c,8876086c,8876086c
+C8 kind=tex pool=default levels=1 hr=8876086c handle=null
+C8 kind=tex pool=default levels=0 hr=8876086c handle=null
+C8 kind=tex pool=default levels=2 hr=8876086c handle=null
+C8 kind=tex pool=managed levels=1 hr=8876086c handle=null
+C8 kind=tex pool=managed levels=0 hr=8876086c handle=null
+C8 kind=tex pool=managed levels=2 hr=8876086c handle=null
+C8 kind=tex pool=systemmem levels=1 hr=8876086c handle=null
+C8 kind=tex pool=systemmem levels=0 hr=8876086c handle=null
+C8 kind=tex pool=systemmem levels=2 hr=8876086c handle=null
+C8 kind=tex pool=scratch levels=1 hr=8876086c handle=null
+C8 kind=tex pool=scratch levels=0 hr=8876086c handle=null
+C8 kind=tex pool=scratch levels=2 hr=8876086c handle=null
+C8 kind=tex pool=pool4 levels=1 hr=8876086c handle=null
+C8 kind=tex pool=pool4 levels=0 hr=8876086c handle=null
+C8 kind=tex pool=pool4 levels=2 hr=8876086c handle=null
+C8 kind=tex pool=default width=0 hr=8876086c
+C8 kind=cube pool=default levels=1 hr=8876086c handle=null
+C8 kind=cube pool=default levels=0 hr=8876086c handle=null
+C8 kind=cube pool=default levels=2 hr=8876086c handle=null
+C8 kind=cube pool=managed levels=1 hr=8876086c handle=null
+C8 kind=cube pool=managed levels=0 hr=8876086c handle=null
+C8 kind=cube pool=managed levels=2 hr=8876086c handle=null
+C8 kind=cube pool=systemmem levels=1 hr=8876086c handle=null
+C8 kind=cube pool=systemmem levels=0 hr=8876086c handle=null
+C8 kind=cube pool=systemmem levels=2 hr=8876086c handle=null
+C8 kind=cube pool=scratch levels=1 hr=8876086c handle=null
+C8 kind=cube pool=scratch levels=0 hr=8876086c handle=null
+C8 kind=cube pool=scratch levels=2 hr=8876086c handle=null
+C8 kind=cube pool=pool4 levels=1 hr=8876086c handle=null
+C8 kind=cube pool=pool4 levels=0 hr=8876086c handle=null
+C8 kind=cube pool=pool4 levels=2 hr=8876086c handle=null
+C8 kind=vol pool=default levels=1 hr=8876086c handle=null
+C8 kind=vol pool=default levels=0 hr=8876086c handle=null
+C8 kind=vol pool=default levels=2 hr=8876086c handle=null
+C8 kind=vol pool=managed levels=1 hr=8876086c handle=null
+C8 kind=vol pool=managed levels=0 hr=8876086c handle=null
+C8 kind=vol pool=managed levels=2 hr=8876086c handle=null
+C8 kind=vol pool=systemmem levels=1 hr=8876086c handle=null
+C8 kind=vol pool=systemmem levels=0 hr=8876086c handle=null
+C8 kind=vol pool=systemmem levels=2 hr=8876086c handle=null
+C8 kind=vol pool=scratch levels=1 hr=8876086c handle=null
+C8 kind=vol pool=scratch levels=0 hr=8876086c handle=null
+C8 kind=vol pool=scratch levels=2 hr=8876086c handle=
+C8 kind=vol hung (killed after 40 s)
+# oprobe restarted at case 40
+C8 kind=off pool=default levels=1 hr=8876086c handle=null
+C8 kind=off pool=managed levels=1 hr=8876086c handle=null
+C8 kind=off pool=systemmem levels=1 hr=8876086c handle=null
+C8 kind=off pool=scratch levels=1 hr=8876086c handle=null
+C8 kind=off pool=pool4 levels=1 hr=8876086c handle=null
+C8 kind=rt pool=default levels=1 hr=8876086c handle=null
+C8 kind=ds pool=default levels=1 hr=8876086c handle=null
+C8 kind=vb pool=default levels=1 hr=8876086a handle=null
+C8 kind=vb pool=managed levels=1 hr=8876086a handle=null
+C8 kind=vb pool=systemmem levels=1 hr=8876086a handle=null
+C8 kind=vb pool=scratch levels=1 hr=8876086c handle=null
+C8 kind=vb pool=pool4 levels=1 hr=8876086c handle=null
+C8 kind=ib pool=default levels=1 hr=8876086a handle=null
+C8 kind=ib pool=managed levels=1 hr=8876086a handle=null
+C8 kind=ib pool=systemmem levels=1 hr=8876086a handle=null
+C8 kind=ib pool=scratch levels=1 hr=8876086c handle=null
+C8 kind=ib pool=pool4 levels=1 hr=8876086c handle=null
+L1 obj=tex-level pool=managed via=texture unlock=00000000 lock=00000000 lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=tex-level1 pool=managed via=texture unlock=00000000 lock=00000000 lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=tex-level pool=managed via=surface unlock=00000000 lock=00000000 lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=cube-face pool=managed via=cube unlock=00000000 lock=00000000 lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=cube-face pool=managed via=surface unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=volume-level pool=managed via=volumetexture unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=volume-level pool=managed via=volume unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=tex-level pool=systemmem via=texture unlock=00000000 lock=00000000 lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=tex-level1 pool=systemmem via=texture unlock=00000000 lock=00000000 lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=tex-level pool=systemmem via=surface unlock=00000000 lock=00000000 lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=cube-face pool=systemmem via=cube unlock=00000000 lock=00000000 lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=cube-face pool=systemmem via=surface unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=volume-level pool=systemmem via=volumetexture unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=volume-level pool=systemmem via=volume unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=off pool=systemmem via=surface unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=tex-level pool=scratch via=texture unlock=00000000 lock=00000000 lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=tex-level1 pool=scratch via=texture unlock=00000000 lock=00000000 lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=tex-level pool=scratch via=surface unlock=00000000 lock=00000000 lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=cube-face pool=scratch via=cube unlock=00000000 lock=00000000 lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=cube-face pool=scratch via=surface unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=volume-level pool=scratch via=volumetexture unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=volume-level pool=scratch via=volume unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=off pool=scratch via=surface unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=tex-level pool=default-dynamic via=texture unlock=00000000 lock=00000000 lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=tex-level1 pool=default-dynamic via=texture unlock=00000000 lock=00000000 lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=tex-level pool=default-dynamic via=surface unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=cube-face pool=default-dynamic via=cube unlock=00000000 lock=00000000 lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=cube-face pool=default-dynamic via=surface unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=volume-level pool=default-dynamic via=volumetexture unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=volume-level pool=default-dynamic via=volume unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=tex-level pool=default via=texture unlock=00000000 lock=8876086c lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=tex-level1 pool=default via=texture unlock=00000000 lock=8876086c lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=tex-level pool=default via=surface unlock=8876086c lock=8876086c lock=8876086c unlock=8876086c unlock=8876086c unlock=8876086c
+L1 obj=cube-face pool=default via=cube unlock=00000000 lock=8876086c lock=8876086c unlock=00000000 unlock=00000000 unlock=00000000
+L1 obj=cube-face pool=default via=surface unlock=8876086c lock=8876086c lock=8876086c unlock=8876086c unlock=8876086c unlock=8876086c
+L1 obj=volume-level pool=default via=volumetexture unlock=8876086c lock=8876086c lock=8876086c unlock=8876086c unlock=8876086c unlock=8876086c
+L1 obj=volume-level pool=default via=volume unlock=8876086c lock=8876086c lock=8876086c unlock=8876086c unlock=8876086c unlock=8876086c
+L1 obj=off pool=default via=surface unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=rt-lockable pool=default via=surface unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086c unlock=8876086c
+L1 obj=rt pool=default via=surface unlock=8876086c lock=8876086c lock=8876086c unlock=8876086c unlock=8876086c unlock=8876086c
+L1 obj=ds-D16_LOCKABLE pool=default via=surface unlock=8876086c lock=00000000 lock=8876086c unlock=00000000 unlock=8876086
+exit timeout 180.1

@@ -1,0 +1,32 @@
+[package]
+name = "vmmate-cosec"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's client security blanket for COM proxies (IClientSecurity SetBlanket/QueryBlanket/CopyProxy), asked by combase glue with VMMATE_COSEC=1: Wine's ProxyCliSec methods are E_NOTIMPL stubs and Omaha-based updaters (Edge) treat that as fatal (docs/designs/proxy-client-security.md); and the registration wait of an out-of-process COM activation (comreg, combase glue patch 0275, docs/designs/opt-launch-com-regevent.md)"
+publish = false
+
+[lib]
+name = "vmmate_cosec"
+# rlib for the host tests; the DLL is built per face by scripts/build-module.py vmmate_cosec (cargo rustc
+# --crate-type cdylib): an ARM64X vmmate_cosec.dll in system32 and an i386 one in syswow64, installed by the
+# controller (crates/vmmate/src/comcompat.rs)
+crate-type = ["rlib"]
+
+[dependencies]
+vmmate-modrt = { path = "../vmmate-modrt" }
+
+[package.metadata.vmmate-module]
+module = "vmmate_cosec"
+# Wine has no such module: the export table is the crate's own (build-module.py --no-fallback)
+fallback = false
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "rpcdce.h constants; Microsoft IClientSecurity documentation; comreg: the activation contract of Wine's combase (the 30 s bound, a server exiting in its first second ends the wait), kept as behaviour, no Wine code"
+evidence = "src/lib.rs:1-16: blanket kept per proxy pointer as Windows documents; no Wine struct layouts (no repr(C) in src), Wine's proxy manager treated as opaque. src/comreg.rs: own event-wait loop behind a Host trait; combase's RpcSs ask and server start are the glue's callbacks, loaded by name."

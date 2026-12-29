@@ -1,0 +1,46 @@
+[package]
+name = "vmmate-x86"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "VMMate's x86-64 emulator for Apple Silicon: decoder, interpreter and arm64 JIT for Windows app code (design: docs/designs/x86-emulator.md)"
+publish = false
+
+[dependencies]
+libc = "=0.2.177"
+vmmate-pe = { path = "../vmmate-pe" }
+# function entries and extents for unit seeding (TIER3 WP-F, jit/funcseed.rs; own, links only
+# vmmate-pe)
+vmmate-x86-funcdisc = { path = "../vmmate-x86-funcdisc" }
+# the P/E topology's CPUID leaves (LGPL-2.1-or-later shared crate, which own GPL crates may link)
+vmmate-cputopo = { path = "../vmmate-cputopo" }
+# host CPU features (the JIT's FEAT_LSE/LSE2/LRCPC2 check), M1..M6
+vmmate-hostcaps = { path = "../vmmate-hostcaps" }
+# the boundary counters (CEN1: dispatcher exits, SharedJit lock waits; LGPL-2.1-or-later shared
+# crate; VMMATE_BOUNDARY_STATS=1, counted only in the copy xtajit opens)
+vmmate-bstats = { path = "../vmmate-bstats" }
+
+# the translation cache's HMAC where CommonCrypto is missing (the Linux test build, lane
+# x86-linux-jit); LGPL-2.1-or-later shared crate
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+vmmate-crypto = { path = "../vmmate-crypto" }
+
+[features]
+# test-only hooks (smc::set_wine_prot_for_tests); turned on for this crate's own tests through the
+# dev-dependency below, never in release builds of the emulator
+test-hooks = []
+
+[dev-dependencies]
+vmmate-x86 = { path = ".", features = ["test-hooks"] }
+# reference decoder for the differential decoder fuzz (tests/decoder_diff.rs); test-only, MIT
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "iced-x86 1.21 (MIT), dev-dependency only (tests/decoder_diff.rs); FEX-Emu and Box64 (MIT) as references, see NOTICE section 6; calls libgcc/compiler-rt __clear_cache (src/jit/host.rs:230)"
+evidence = "btcpu.rs:13-15 Wine 11 xtajit64.spec/signal_arm64ec.c/wow64 syscall.c read for interface shapes only (Windows CONTEXT layouts); interp.rs:729 FPCR rounding map 'as Wine's mxcsr_to_fpcsr' is a one-line architectural fact (compared with dlls/ntdll/unwind.h:77); tests use Wine test tables as oracles. Linked statically only into xtajit.so/vmmate_x64.so."

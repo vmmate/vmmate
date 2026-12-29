@@ -1,0 +1,59 @@
+[package]
+name = "vmmate-d3dcompiler-fuzz"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-d3dcompiler = { path = ".." }
+
+# standalone: run with cargo +nightly fuzz run -a <target> (debug assertions on)
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "reflect"
+path = "fuzz_targets/reflect.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parts"
+path = "fuzz_targets/parts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "compress"
+path = "fuzz_targets/compress.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "preprocess"
+path = "fuzz_targets/preprocess.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cache"
+path = "fuzz_targets/cache.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "disasm"
+path = "fuzz_targets/disasm.rs"
+test = false
+doc = false
+bench = false

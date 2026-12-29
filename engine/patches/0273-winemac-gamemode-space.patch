@@ -1,0 +1,197 @@
+From: vmmate (Game Mode, docs/designs/gm1-game-mode.md)
+Subject: winemac: report window fullscreen state to vmmate's Game Mode policy with VMMATE_GAMEMODE=1
+
+macOS turns Game Mode on for a games-category app while one of its windows is in a native fullscreen
+Space. winemac gives a borderless window that covers the screen a raised level (or captured displays),
+never a Space, and adjustFullScreenBehavior pulls a non-resizable window out of one. With
+VMMATE_GAMEMODE=1 only (the controller sets it with the switch of the same name), winemac loads the
+display core beside it (libvmmate_display.dylib, the library winemagic.so already loads) and:
+- reports each window's state from updateFullscreen (covers: the Windows-side frame whatever the
+  native fullscreen state, nonFullscreenFrame inside a Space; eligible: visible, not minimized, not
+  floating, owned or no-foreground; app active; displays captured) to vmm_gm_report, which decides
+  (crates/vmmate-gamemode space.rs: enter only while covering, shown, active and not captured;
+  leave when no longer covering or when the displays are captured; never again after the person left until the window stops covering;
+  one change per second) and applies it on the next run-loop turn (FullScreenPrimary,
+  toggleFullScreen:);
+- reports AppKit's answers (entered, exited, failed to enter, closing) to vmm_gm_event;
+- posts VMMateDisplayCaptureDidChange (cocoa_app.m, from updateFullscreenWindows and
+  adjustWindowLevels:) when areDisplaysCaptured changes, so every window reports again: a captured
+  display's shield covers a window in a Space, so the policy takes it out and back in on release;
+- keeps a window the policy holds in a Space fullscreen-primary in adjustFullScreenBehavior
+  (vmm_gm_holds), and restores winemac's own behaviour once it is out.
+Without the variable gm_on() is FALSE on its first call and nothing else changes: no dlopen, no
+call into the core, no notification. Routing glue only; the policy is Rust. LGPL-2.1-or-later,
+like the file it changes.
+
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -25,7 +25,25 @@
+ #import "cocoa_icon_utils.h"
+ 
+ #pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
++
++#include <stdlib.h> /* VMMate: gm_capture_changed */
++#include <string.h>
++
++/* VMMate (vmmate-gamemode): with VMMATE_GAMEMODE=1, a change in display capture is
++ * posted, and vmmate-gamemode has every window report again: a captured display's shield covers a
++ * window in a fullscreen Space, so the window leaves the Space until the displays are released.
++ * Main thread. */
++static void gm_capture_changed(BOOL captured)
++{
++    static int on = -1, last = 0;
++    const char *v;
+ 
++    if (on < 0) on = (v = getenv("VMMATE_GAMEMODE")) && !strcmp(v, "1");
++    if (!on || last == !!captured) return;
++    last = !!captured;
++    [[NSNotificationCenter defaultCenter] postNotificationName:@"VMMateDisplayCaptureDidChange" object:nil];
++}
++
+ 
+ static NSString* const WineAppWaitQueryResponseMode = @"WineAppWaitQueryResponseMode";
+ static NSString* const WineWillShowPermissionDialogNotification = @"WineWillShowPermissionDialogNotification";
+@@ -709,6 +727,7 @@
+         __block WineWindow* prev = nil;
+         WineWindow* window;
+ 
++        gm_capture_changed([self areDisplaysCaptured]); /* VMMate */
+         if ([NSApp isHidden]) return;
+ 
+         windowNumbers = [NSWindow windowNumbersWithOptions:0];
+@@ -851,6 +870,7 @@
+                     displaysCapturedForFullscreen = FALSE;
+             }
+         }
++        gm_capture_changed([self areDisplaysCaptured]); /* VMMate */
+     }
+ 
+     - (void) activeSpaceDidChange
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -25,6 +25,9 @@
+ #import <Metal/Metal.h>
+ #import <QuartzCore/QuartzCore.h>
+ #include <dlfcn.h>
++#include <stdio.h>   /* VMMate: gm_on */
++#include <stdlib.h>
++#include <string.h>
+ 
+ #import "cocoa_window.h"
+ 
+@@ -87,6 +90,38 @@
+             return screen;
+     }
+     return nil;
++}
++
++
++/* VMMate (docs/designs/gm1-game-mode.md): Game Mode's fullscreen Spaces. Only with
++ * VMMATE_GAMEMODE=1, the display core beside this library (libvmmate_display.dylib) is loaded and
++ * its vmm_gm_* entry points decide (crates/vmmate-gamemode): this file only reports window state
++ * and AppKit's answers, and keeps a window the core holds in a Space fullscreen-primary. */
++static void (*gm_report)(void *win, int32_t covers, int32_t shown, int32_t active, int32_t captured);
++static void (*gm_event)(void *win, int32_t code);
++static int32_t (*gm_holds)(void *win);
++
++static BOOL gm_on(void)
++{
++    static int state = -1;
++    const char *v;
++    Dl_info info;
++    char path[1024], *slash;
++    void *h;
++
++    if (state >= 0) return state;
++    state = 0;
++    if (!(v = getenv("VMMATE_GAMEMODE")) || strcmp(v, "1")) return FALSE;
++    if (!dladdr((void *)gm_on, &info) || !info.dli_fname) return FALSE;
++    snprintf(path, sizeof(path), "%s", info.dli_fname);
++    if (!(slash = strrchr(path, '/'))) return FALSE;
++    snprintf(slash + 1, sizeof(path) - (size_t)(slash + 1 - path), "libvmmate_display.dylib");
++    if (!(h = dlopen(path, RTLD_NOW | RTLD_LOCAL))) return FALSE;
++    gm_report = dlsym(h, "vmm_gm_report");
++    gm_event = dlsym(h, "vmm_gm_event");
++    gm_holds = dlsym(h, "vmm_gm_holds");
++    state = gm_report && gm_event && gm_holds;
++    return state;
+ }
+ 
+ 
+@@ -1159,6 +1194,15 @@
+     {
+         NSUInteger style = [self styleMask];
+ 
++        if (gm_on() && gm_holds(self))  /* VMMate: kept in its Space */
++        {
++            behavior |= NSWindowCollectionBehaviorFullScreenPrimary;
++            behavior &= ~NSWindowCollectionBehaviorFullScreenAuxiliary;
++            if (behavior != [self collectionBehavior])
++                [self setCollectionBehavior:behavior];
++            return;
++        }
++
+         if (behavior & NSWindowCollectionBehaviorParticipatesInCycle &&
+             style & NSWindowStyleMaskResizable && !(style & NSWindowStyleMaskUtilityWindow) && !maximized &&
+             !(self.parentWindow || self.latentParentWindow))
+@@ -1929,6 +1973,20 @@
+ 
+             [controller adjustWindowLevels];
+         }
++
++        /* VMMate: the Windows-side frame, whatever the native fullscreen state (in a
++           Space that is nonFullscreenFrame: AppKit may place the window below a camera housing);
++           only top-level windows that take the foreground (no floating, owned or tool windows) */
++        if (gm_on())
++        {
++            NSRect winFrame = ([self styleMask] & NSWindowStyleMaskFullScreen) ? nonFullscreenFrame
++                                                                               : self.wine_fractionalFrame;
++            BOOL eligible = [self isVisible] && ![self isMiniaturized] && !self.floating &&
++                            !self.noForeground && !self.parentWindow && !self.latentParentWindow;
++            gm_report(self, screen_covered_by_rect([self contentRectForFrameRect:winFrame], [NSScreen screens]) != nil,
++                      eligible, [NSApp isActive],
++                      [[WineApplicationController sharedController] areDisplaysCaptured]);
++        }
+     }
+ 
+     - (void) setFrameAndWineFrame:(NSRect)frame
+@@ -3095,6 +3153,7 @@
+     {
+         enteringFullScreen = FALSE;
+         enteredFullScreenTime = [[NSProcessInfo processInfo] systemUptime];
++        if (gm_on()) gm_event(self, 1);  /* VMMate */
+         if (pendingOrderOut)
+             [self doOrderOut];
+     }
+@@ -3104,6 +3163,11 @@
+         exitingFullScreen = FALSE;
+         [self setFrameAndWineFrame:nonFullscreenFrame];
+         [self windowDidResize:nil];
++        if (gm_on())  /* VMMate: out of its Space, back to winemac's own behaviour */
++        {
++            gm_event(self, 2);
++            [self adjustFullScreenBehavior:[self collectionBehavior]];
++        }
+         if (pendingOrderOut)
+             [self doOrderOut];
+     }
+@@ -3112,6 +3176,11 @@
+     {
+         enteringFullScreen = FALSE;
+         enteredFullScreenTime = 0;
++        if (gm_on())  /* VMMate */
++        {
++            gm_event(self, 3);
++            [self adjustFullScreenBehavior:[self collectionBehavior]];
++        }
+         if (pendingOrderOut)
+             [self doOrderOut];
+     }
+@@ -3495,6 +3564,7 @@
+ 
+     OnMainThread(^{
+         window.closing = TRUE;
++        if (gm_on()) gm_event(window, 4);  /* VMMate: forget it */
+         [window doOrderOut];
+         [window close];
+     });

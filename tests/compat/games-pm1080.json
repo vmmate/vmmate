@@ -1,0 +1,191 @@
+{
+ "_doc": "opt-pm1080 (scripts/pm1080.sh): Unigine Heaven at 1080p output. heaven-w<width> are windowed Heaven at that client size: w1920 the native 1080p window (both runtimes), w1286/w1133/w960 the render sizes of the three presets. On vmmate with performance mode spatial at the matching preset, win32u maps that window to 1920x1080 screen pixels (render below, output 1080p); without performance mode the same window is the lower in-game resolution (render = output). Play scripts tests/compat/games-v2/input/heaven-w*.json only save screenshots (image quality on time-matched frames of the flythrough).",
+ "games": [
+  {
+   "id": "heaven",
+   "motion": "built-in benchmark flythrough (26 scenes, PHORONIX define): moves without input; no play script (a benchmark takes no input)",
+   "name": "Unigine Heaven 4.0 (D3D11, 32-bit)",
+   "engine": "Unigine 1",
+   "api": "D3D11",
+   "arch": "x86",
+   "sources": [
+    {
+     "url": "https://assets.unigine.com/d/Unigine_Heaven-4.0.exe",
+     "sha256": "497865a09af205a7d2e8812bfc2dd54870216cc1e95541b63cef89a4433b0e5f",
+     "kind": "inno"
+    }
+   ],
+   "exe": "app\\bin\\Heaven.exe",
+   "args": [
+    "-project_name",
+    "Heaven",
+    "-data_path",
+    "../",
+    "-engine_config",
+    "../data/heaven_4.0.cfg",
+    "-system_script",
+    "heaven/unigine.cpp",
+    "-sound_app",
+    "null",
+    "-video_app",
+    "direct3d11",
+    "-video_multisample",
+    "0",
+    "-video_fullscreen",
+    "0",
+    "-video_mode",
+    "-1",
+    "-video_width",
+    "1920",
+    "-video_height",
+    "1080",
+    "-extern_define",
+    "PHORONIX,RELEASE,LANGUAGE_EN,QUALITY_HIGH,TESSELLATION_DISABLED"
+   ],
+   "vmmate": {
+    "d3d11": "vmmate"
+   },
+   "settings": "1920x1080 window, High, tessellation off (vmmate has no hull/domain shaders yet), no AA",
+   "scene": {
+    "what": "the benchmark's 26-scene flythrough (PHORONIX define), ends by itself",
+    "warmup_s": 45,
+    "segment_s": 330,
+    "exits": true
+   },
+   "result_scan": true,
+   "hold_s": 590,
+   "runtimes": [
+    "vmmate",
+    "crossover"
+   ],
+   "licence": {
+    "kind": "Unigine Heaven Basic EULA (licences.md 2026-10-14)",
+    "publish": "internal"
+   }
+  },
+  {
+   "id": "heaven-w1920",
+   "variant_of": "heaven",
+   "args": [
+    "-project_name",
+    "Heaven",
+    "-data_path",
+    "../",
+    "-engine_config",
+    "../data/heaven_4.0.cfg",
+    "-system_script",
+    "heaven/unigine.cpp",
+    "-sound_app",
+    "null",
+    "-video_app",
+    "direct3d11",
+    "-video_multisample",
+    "0",
+    "-video_fullscreen",
+    "0",
+    "-video_mode",
+    "-1",
+    "-video_width",
+    "1920",
+    "-video_height",
+    "1080",
+    "-extern_define",
+    "PHORONIX,RELEASE,LANGUAGE_EN,QUALITY_HIGH,TESSELLATION_DISABLED"
+   ],
+   "settings": "1920x1080 window, High, tessellation off, no AA (opt-pm1080)"
+  },
+  {
+   "id": "heaven-w1286",
+   "variant_of": "heaven",
+   "args": [
+    "-project_name",
+    "Heaven",
+    "-data_path",
+    "../",
+    "-engine_config",
+    "../data/heaven_4.0.cfg",
+    "-system_script",
+    "heaven/unigine.cpp",
+    "-sound_app",
+    "null",
+    "-video_app",
+    "direct3d11",
+    "-video_multisample",
+    "0",
+    "-video_fullscreen",
+    "0",
+    "-video_mode",
+    "-1",
+    "-video_width",
+    "1286",
+    "-video_height",
+    "724",
+    "-extern_define",
+    "PHORONIX,RELEASE,LANGUAGE_EN,QUALITY_HIGH,TESSELLATION_DISABLED"
+   ],
+   "settings": "1286x724 window, High, tessellation off, no AA (opt-pm1080)"
+  },
+  {
+   "id": "heaven-w1133",
+   "variant_of": "heaven",
+   "args": [
+    "-project_name",
+    "Heaven",
+    "-data_path",
+    "../",
+    "-engine_config",
+    "../data/heaven_4.0.cfg",
+    "-system_script",
+    "heaven/unigine.cpp",
+    "-sound_app",
+    "null",
+    "-video_app",
+    "direct3d11",
+    "-video_multisample",
+    "0",
+    "-video_fullscreen",
+    "0",
+    "-video_mode",
+    "-1",
+    "-video_width",
+    "1133",
+    "-video_height",
+    "637",
+    "-extern_define",
+    "PHORONIX,RELEASE,LANGUAGE_EN,QUALITY_HIGH,TESSELLATION_DISABLED"
+   ],
+   "settings": "1133x637 window, High, tessellation off, no AA (opt-pm1080)"
+  },
+  {
+   "id": "heaven-w960",
+   "variant_of": "heaven",
+   "args": [
+    "-project_name",
+    "Heaven",
+    "-data_path",
+    "../",
+    "-engine_config",
+    "../data/heaven_4.0.cfg",
+    "-system_script",
+    "heaven/unigine.cpp",
+    "-sound_app",
+    "null",
+    "-video_app",
+    "direct3d11",
+    "-video_multisample",
+    "0",
+    "-video_fullscreen",
+    "0",
+    "-video_mode",
+    "-1",
+    "-video_width",
+    "960",
+    "-video_height",
+    "540",
+    "-extern_define",
+    "PHORONIX,RELEASE,LANGUAGE_EN,QUALITY_HIGH,TESSELLATION_DISABLED"
+   ],
+   "settings": "960x540 window, High, tessellation off, no AA (opt-pm1080)"
+  }
+ ]
+}

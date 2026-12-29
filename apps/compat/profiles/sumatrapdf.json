@@ -1,0 +1,8 @@
+{
+  "id": "title:sumatrapdf",
+  "entry": "sumatrapdf",
+  "match": {"product": "SumatraPDF"},
+  "switches": ["dwm:off"],
+  "why": "SumatraPDF puts its tabs into the title bar and leaves the background and the window buttons to DWM. Wine's dwmapi reports composition as on but draws no frame, so the bar stays black and has no buttons; with composition reported as off SumatraPDF draws both itself",
+  "evidence": "ProductName SumatraPDF in the version resource of the 3.6.1 installer (the portable program is named SumatraPDF-<version>-64.exe); SumatraPDF 3.6.1 src/Caption.cpp RelayoutCaption and CustomCaptionFrameProc (dwm::IsCompositionEnabled branches); WineHQ bug 49602; Wine 11.0 dlls/dwmapi/dwmapi_main.c: DwmExtendFrameIntoClientArea and DwmDefWindowProc are stubs"
+}

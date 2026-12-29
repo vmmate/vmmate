@@ -1,0 +1,23 @@
+diff -urN a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -6679,7 +6679,8 @@
+ #ifndef _WIN64
+     if (!is_old_wow64() && zero_bits >= 32) return STATUS_INVALID_PARAMETER_3;
+ #endif
+-    if (type & ~type_mask) return STATUS_INVALID_PARAMETER;
++    if (type & ~(type_mask | MEM_LARGE_PAGES)) return STATUS_INVALID_PARAMETER;
++    if (type & MEM_LARGE_PAGES) return STATUS_PRIVILEGE_NOT_HELD;
+ 
+     if (process != NtCurrentProcess())
+     {
+@@ -6823,7 +6824,8 @@
+                                   &align, &attributes, &machine );
+     if (status) return status;
+ 
+-    if (type & ~type_mask) return STATUS_INVALID_PARAMETER;
++    if (type & ~(type_mask | MEM_LARGE_PAGES)) return STATUS_INVALID_PARAMETER;
++    if (type & MEM_LARGE_PAGES) return STATUS_PRIVILEGE_NOT_HELD;
+     if (*ret && (align || limit_low || limit_high)) return STATUS_INVALID_PARAMETER;
+     if (!*size_ptr) return STATUS_INVALID_PARAMETER;
+ 

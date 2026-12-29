@@ -1,0 +1,127 @@
+From: vmmate
+Subject: winemac: hold the App Nap activity vmmate-nt's policy names (agent mode, fullscreen, hidden)
+
+Routing glue only: which NSActivity the process holds on top of Wine's own is decided by vmmate-nt's
+vmm_appnap_options (crates/vmmate-nt/src/appnap.rs), resolved from ntdll.so with dlsym as patch 0204
+does. winemac reports its state (agent mode, a window covering a screen, hidden, EnableAppNap) from
+transformProcessToForeground, updateFullscreenWindows and the hide/unhide notifications, and only begins
+or ends the activity when the answer changes.
+
+The policy: vmmate's agent runs (VMMATE_AGENT=1) stay Accessory and never took Wine's App Nap opt-out,
+so a covered or minimised game was eligible for timer coalescing, a lower priority and I/O throttling;
+they now hold NSActivityUserInitiatedAllowingIdleSystemSleep. While a window covers a screen the process
+also holds NSActivityLatencyCritical (no timer coalescing, as timeBeginPeriod(1) waits expect) until the
+app hides. EnableAppNap still wins. updateFullscreenWindows now computes the fullscreen
+state whether or not displays are captured.
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -26,6 +26,7 @@
+ 
+ #pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
+ 
++#include <dlfcn.h> /* VMMate OPT-PLAT-SYS: vmm_appnap_options */
+ #include <stdlib.h> /* VMMate: gm_capture_changed */
+ #include <string.h>
+ 
+@@ -144,6 +145,41 @@
+ 
+ @end
+ 
++
++/* VMMate OPT-PLAT-SYS (MISMATCH-OS M1): the App Nap activity this process holds on top of Wine's own is
++ * vmmate-nt's policy (crates/vmmate-nt appnap.rs, vmm_appnap_options in ntdll.so): agent runs opt out of
++ * App Nap, a window covering a screen takes NSActivityLatencyCritical until the app hides, EnableAppNap wins.
++ * This keeps the state and the begin/end calls. Main thread only. */
++static BOOL vmm_agent, vmm_fullscreen;
++
++static void vmm_update_activity(void)
++{
++    static uint64_t (*options_fn)(uint32_t);
++    static BOOL resolved;
++    static id<NSObject> activity;
++    static uint64_t held;
++    uint64_t want;
++
++    if (!resolved)
++    {
++        options_fn = dlsym(RTLD_DEFAULT, "vmm_appnap_options");
++        resolved = TRUE;
++    }
++    if (!options_fn) return;
++    want = options_fn((vmm_agent ? 1 : 0) | (vmm_fullscreen ? 2 : 0) | ([NSApp isHidden] ? 4 : 0) |
++                      (enable_app_nap ? 8 : 0));
++    if (want == held) return;
++    if (activity)
++    {
++        [[NSProcessInfo processInfo] endActivity:activity];
++        [activity release];
++        activity = nil;
++    }
++    if (want)
++        activity = [[[NSProcessInfo processInfo] beginActivityWithOptions:want
++                                                                   reason:@"Running Windows program"] retain];
++    held = want;
++}
+ 
+ @implementation WineApplicationController
+ 
+@@ -318,6 +354,8 @@
+         {
+             if ([NSApp activationPolicy] != NSApplicationActivationPolicyAccessory)
+                 [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
++            vmm_agent = TRUE;  /* VMMate OPT-PLAT-SYS: the App Nap opt-out below, in agent mode too */
++            vmm_update_activity();
+             return;
+         }
+ 
+@@ -845,20 +883,22 @@
+ 
+     - (void) updateFullscreenWindows
+     {
+-        if (capture_displays_for_fullscreen && [NSApp isActive])
++        BOOL anyFullscreen = FALSE;
++        NSNumber* windowNumber;
++        for (windowNumber in [NSWindow windowNumbersWithOptions:0])
+         {
+-            BOOL anyFullscreen = FALSE;
+-            NSNumber* windowNumber;
+-            for (windowNumber in [NSWindow windowNumbersWithOptions:0])
++            WineWindow* window = (WineWindow*)[NSApp windowWithWindowNumber:[windowNumber integerValue]];
++            if ([window isKindOfClass:[WineWindow class]] && window.fullscreen)
+             {
+-                WineWindow* window = (WineWindow*)[NSApp windowWithWindowNumber:[windowNumber integerValue]];
+-                if ([window isKindOfClass:[WineWindow class]] && window.fullscreen)
+-                {
+-                    anyFullscreen = TRUE;
+-                    break;
+-                }
++                anyFullscreen = TRUE;
++                break;
+             }
++        }
++        vmm_fullscreen = anyFullscreen; /* VMMate OPT-PLAT-SYS */
++        vmm_update_activity();
+ 
++        if (capture_displays_for_fullscreen && [NSApp isActive])
++        {
+             if (anyFullscreen)
+             {
+                 if ([self areDisplaysCaptured] || CGCaptureAllDisplays() == CGDisplayNoErr)
+@@ -2530,11 +2570,17 @@
+         }
+ 
+         [self releaseMouseCapture];
++    }
++
++    - (void) applicationDidHide:(NSNotification*)aNotification
++    {
++        vmm_update_activity(); /* VMMate OPT-PLAT-SYS: a hidden app gives up LatencyCritical */
+     }
+ 
+     - (void) applicationDidUnhide:(NSNotification*)aNotification
+     {
+         [self adjustWindowLevels];
++        vmm_update_activity(); /* VMMate OPT-PLAT-SYS */
+     }
+ 
+     - (BOOL) applicationShouldHandleReopen:(NSApplication*)theApplication hasVisibleWindows:(BOOL)flag

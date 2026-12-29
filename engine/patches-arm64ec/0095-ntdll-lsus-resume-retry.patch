@@ -1,0 +1,29 @@
+From: vmmate
+Subject: ntdll: return STATUS_RETRY when vmm_lsus_resume sees a transient handle or mask failure
+
+Follow-up to local SuspendThread/ResumeThread (docs/designs/k6-threads-signals.md §13):
+vmm_lsus_resume returns 2 when the covered handle mirror entry stayed transient (odd/torn
+seqlock) or changed generation while settling, or when the caller signal mask guard could
+not be acquired on a cached hit. Map 2 to STATUS_RETRY instead of falling through to the
+server (where a locally held thread with server count 0 would stay parked); keep 1 ->
+STATUS_SUCCESS and 0 -> Wine's server path.
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -2660,9 +2660,15 @@
+         }
+     }
+
+-    /* VMMate OPT-PLAT-RT: a hold of the local path is released here */
+-    if (vmm_lsus_on() && vmm_lsus_resume( HandleToULong( handle ), (uint32_t *)count ) == 1) return STATUS_SUCCESS;
++    /* VMMate OPT-PLAT-RT: a hold of the local path is released here (2 = retryable transient/mask failure) */
++    if (vmm_lsus_on())
++    {
++        int local = vmm_lsus_resume( HandleToULong( handle ), (uint32_t *)count );
++
++        if (local == 1) return STATUS_SUCCESS;
++        if (local == 2) return STATUS_RETRY;
++    }
+
+     SERVER_START_REQ( resume_thread )
+     {
+         req->handle = wine_server_obj_handle( handle );

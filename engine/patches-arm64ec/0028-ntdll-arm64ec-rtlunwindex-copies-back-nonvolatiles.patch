@@ -1,0 +1,64 @@
+From: vmmate
+Subject: ntdll: ARM64EC RtlUnwindEx copies back only the unwound registers
+
+After each frame RtlUnwindEx copied the whole 0x4d0-byte new_context back into the caller's CONTEXT.
+new_context starts as a copy of that CONTEXT, so the copy put back every byte as it was when
+RtlUnwindEx began, including bytes that a handler called during the unwind had written since. A
+caller's CONTEXT may overlap live stack: Free Pascal's fpc_local_unwind keeps it at rsp+0x30 of a
+0x4a8-byte frame, 0x50 bytes into the frames above. Windows copies back only the unwound
+registers (Rip, Rsp, the nonvolatile integer registers, Xmm6-15, segments, EFlags, MxCsr). Do the same,
+plus the two ARM64EC fields context_x64_to_arm reads (FltSave.MxCsr, Lr) and ContextFlags
+(CONTEXT_UNWOUND_TO_CALL, read again when a collided unwind restarts from the CONTEXT). Probe fpcunwind, second case
+(tests/engine/fpcunwind.c): an intermediate frame's unwind handler writes into the overlapped bytes.
+
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -1734,8 +1734,39 @@
+     TRACE( "returning to %p stack %p\n", (void *)context->Rip, (void *)context->Rsp );
+     NtContinue( context, FALSE );
+ }
++
+ 
++/* RtlUnwindEx: after each frame, copy back to the caller's CONTEXT only the unwound registers, as Windows does
++ * (the x64 nonvolatile registers, Rip, Rsp, segments, EFlags, MxCsr) plus the ARM64EC Lr, and no other
++ * byte. A caller's CONTEXT may overlap live stack (Free Pascal's fpc_local_unwind keeps it 0x50 bytes past
++ * its own frame), and a handler called during the unwind may write there; a whole-context copy from
++ * new_context would put back the bytes captured before it ran (vmmate). */
++static void copy_unwound_context( CONTEXT *dst, const ARM64EC_NT_CONTEXT *src )
++{
++    const CONTEXT *ctx = &src->AMD64_Context;
+ 
++    dst->ContextFlags = ctx->ContextFlags;  /* CONTEXT_UNWOUND_TO_CALL, for a collided unwind's restart */
++    dst->Rip    = ctx->Rip;
++    dst->Rbx    = ctx->Rbx;
++    dst->Rsp    = ctx->Rsp;
++    dst->Rbp    = ctx->Rbp;
++    dst->Rsi    = ctx->Rsi;
++    dst->Rdi    = ctx->Rdi;
++    dst->R12    = ctx->R12;
++    dst->R13    = ctx->R13;
++    dst->R14    = ctx->R14;
++    dst->R15    = ctx->R15;
++    memcpy( &dst->Xmm6, &ctx->Xmm6, 10 * sizeof(M128A) );  /* Xmm6..Xmm15 (V6..V15) */
++    dst->SegCs  = ctx->SegCs;
++    dst->SegSs  = ctx->SegSs;
++    dst->EFlags = ctx->EFlags;
++    dst->MxCsr  = ctx->MxCsr;
++    /* context_x64_to_arm reads these two: the ARM64 FPCR/FPSR and the link register */
++    dst->FltSave.MxCsr = ctx->FltSave.MxCsr;
++    ((ARM64EC_NT_CONTEXT *)dst)->Lr = src->Lr;
++}
++
++
+ /*******************************************************************
+  *		RtlUnwindEx (NTDLL.@)
+  */
+@@ -1867,7 +1898,7 @@
+             if (!RtlIsEcCode( dispatch.ControlPc )) break;
+             /* we just crossed into x64 code, unwind one more frame */
+         }
+-        *context = new_context.AMD64_Context;
++        copy_unwound_context( context, &new_context );
+     }
+ 
+     if (rec->ExceptionCode != STATUS_UNWIND_CONSOLIDATE)

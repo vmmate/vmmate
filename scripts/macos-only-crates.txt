@@ -1,0 +1,9 @@
+# Workspace crates that do not build on a non-macOS host.
+# Format: <crate><TAB><reason>
+vmmate	links Apple frameworks (E0455: link kind framework); check.sh tests it on the Mac
+vmmate-display	links Apple frameworks (E0455: link kind framework); check.sh tests it on the Mac
+vmmate-present	links Apple frameworks (E0455: link kind framework); check.sh tests it on the Mac
+vmmate-statusbar	uses std::os::darwin (E0433); check.sh tests it on the Mac
+vmmate-metal	its example dxil_board needs vmmate_metal::Device (E0433); its lib and integration tests build but hold no test outside cfg(target_os = "macos"); check.sh's GPU section tests it
+vmmate-x86	no super::xcopy::recover on an x86_64 host (E0425); the x86 stream runs its tests under qemu-aarch64
+vmmate-xtajit	depends on vmmate-x86 (E0425 on an x86_64 host); check.sh tests it on the Mac

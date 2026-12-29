@@ -1,0 +1,570 @@
+vmmate engine lane patch (board-fix4, 2026-10-21): server, ntdll: IP-layer behaviour of loopback-namespace sockets:
+option values, control messages, IPV6_V6ONLY, broadcast.
+
+With VMMATE_NETNS=1 (the product default) an IP socket is an AF_UNIX socket (engine patch 0034), which has no
+IP, IPv6 or TCP layer.
+- Option values. Darwin refuses every IPPROTO_IP/IPPROTO_IPV6/IPPROTO_TCP option on such a socket, and ntdll
+  answered them with success and zeros: TCP_NODELAY, the keep-alive times, IP_TTL, IP_TOS, IP_DONTFRAGMENT,
+  IP_PKTINFO, IPV6_V6ONLY... read back 0 whatever was set, and options the socket's type refuses (TCP options on
+  UDP, IPv4 options on IPv6 sockets, out-of-range values) were accepted. The wineserver now keeps each namespace
+  socket's values (struct sock vmm_opts; IOCTL_AFD_WINE_VMM_GETOPT / IOCTL_AFD_WINE_VMM_SETOPT), with the defaults
+  init_socket sets on an IP socket (IPV6_V6ONLY on IPv6 sockets, don't-fragment on stream sockets); an accepted
+  socket starts with its listener's. ntdll's do_getsockopt/do_setsockopt (and the IP_DONTFRAGMENT,
+  IPV6_DONTFRAG and IPV6_V6ONLY ioctls) give them an IP socket's semantics through vmmate-nt
+  (net/sockopt.rs vmm_sock_ns_getopt/setopt: the options Darwin accepts on an IP socket of the same family and
+  type, its defaults and range checks, then Windows' value conversions); options that are not ints keep
+  ntdll's answer. IPV6_V6ONLY cannot change once the socket is bound, and an unbound IPv4 socket accepts it, as
+  before.
+- IPV6_V6ONLY. A wildcard IPv6 bind used to take the IPv4 name too (a dual-mode alias) whatever the option said;
+  Windows' default is IPV6_V6ONLY on, so IPv4 peers reached an IPv6-only socket. The server now passes the
+  option to the namespace's bind (vmmate-ntmem netns.rs, flag bit 2): the alias is taken only with it off.
+- Control messages. An AF_UNIX datagram carries none, so WSARecvMsg on a namespace UDP socket never returned
+  IP_PKTINFO, IP_TTL, IP_TOS (IPv6: IPV6_PKTINFO, IPV6_HOPLIMIT, IPV6_TCLASS) although the socket asked for them.
+  ntdll now makes them, in the host's form convert_control_headers() turns into Windows', when the receive asks
+  for control data and the server says which ones the socket enabled (IOCTL_AFD_WINE_VMM_RECVINFO): the
+  destination is the socket's own address (loopback when it is bound to the wildcard: only this environment
+  reaches it) on its interface (loopback 1, the virtual adapter 2 for its own addresses), the hop limit 64 (the
+  host's default), the traffic class 0.
+- Broadcast. A datagram to 255.255.255.255 without SO_BROADCAST now fails with WSAEACCES as on an IP socket (it
+  was silently dropped), and a UDP socket may connect to the limited broadcast address (it goes to the
+  namespace's sink like an off-link destination, patch 0140).
+- A gone peer. A send on a namespace stream whose peer closed fails at once with EPIPE (WSAECONNRESET); TCP takes
+  the first such send and the peer answers it with a reset. That first send now succeeds and the server delivers
+  ECONNRESET as the socket's error afterwards (IOCTL_AFD_WINE_VMM_PEER_GONE, the lane 0003 mechanism); later
+  sends fail.
+- Scope ids. An IPv6 bind with a scope id that does not name the address's interface (::1: 1, the virtual
+  adapter's link-local address: 2) is refused with WSAEADDRNOTAVAIL as on Windows (netns.rs), and a link-local
+  address bound with scope id 0 reads back with its interface's.
+Sockets outside the namespace are unchanged. ws2_32:sock x86_64 with lane patches 0001-0004: 198 failing checks on
+the 2026-10-21 baseline -> 50 (namespace off on the same engine: 72). LGPL-2.1-or-later, like the files it changes.
+
+--- a/include/wine/afd.h
++++ b/include/wine/afd.h
+@@ -294,6 +294,12 @@
+ /* vmmate: urgent data on loopback-namespace streams, kept by the wineserver */
+ #define IOCTL_AFD_WINE_VMM_SEND_OOB                     WINE_AFD_IOC(390)
+ #define IOCTL_AFD_WINE_VMM_RECV_OOB                     WINE_AFD_IOC(391)
++/* vmmate: IP/IPv6/TCP option values of loopback-namespace sockets, kept by the wineserver */
++#define IOCTL_AFD_WINE_VMM_GETOPT                       WINE_AFD_IOC(392)
++#define IOCTL_AFD_WINE_VMM_SETOPT                       WINE_AFD_IOC(393)
++#define IOCTL_AFD_WINE_VMM_RECVINFO                     WINE_AFD_IOC(394)
++/* vmmate: a namespace stream whose peer is gone (see server/sock.c) */
++#define IOCTL_AFD_WINE_VMM_PEER_GONE                    WINE_AFD_IOC(395)
+ 
+ struct afd_iovec
+ {
+--- a/dlls/ntdll/unix/socket.c
++++ b/dlls/ntdll/unix/socket.c
+@@ -838,7 +838,86 @@
+     *size = 1;
+     return STATUS_SUCCESS;
+ }
++
++/* vmmate: a loopback-namespace datagram socket (an AF_UNIX one) */
++static BOOL vmm_lo_dgram( int fd )
++{
++    int type;
++    socklen_t len = sizeof(type);
++
++    return vmm_netns_enabled() && vmm_netns_is_ns_fd( fd )
++           && !getsockopt( fd, SOL_SOCKET, SO_TYPE, &type, &len ) && type == SOCK_DGRAM;
++}
++
++/* vmmate: the control messages a UDP socket's IP_PKTINFO, IP_RECVTTL, IP_RECVTOS (IPv6:
++ * IPV6_RECVPKTINFO, IPV6_RECVHOPLIMIT, IPV6_RECVTCLASS) ask for. An AF_UNIX datagram carries none, so they are
++ * made here, in the host's form convert_control_headers() turns into Windows': the destination is the socket's
++ * own address (loopback when it is bound to the wildcard: only this environment reaches it) on its interface
++ * (loopback, 1, or the virtual adapter's for its addresses), the hop limit the host's default (64), the traffic class 0. The wineserver keeps which
++ * ones the socket asked for (server/sock.c, IOCTL_AFD_WINE_VMM_RECVINFO). */
++static void vmm_lo_cmsgs( HANDLE handle, struct msghdr *hdr, size_t cap )
++{
++    struct { unsigned int flags, v6, ifindex; unsigned char addr[16]; } info;
++    struct cmsghdr *c;
++    size_t used = hdr->msg_controllen;
++    int ttl = 64, tclass = 0;
++
++    if (sync_ioctl( handle, IOCTL_AFD_WINE_VMM_RECVINFO, NULL, 0, &info, sizeof(info) ) || !info.flags) return;
++    if (!hdr->msg_control || used > cap) return;
++#define VMM_CMSG(level_, type_, data_, len_) \
++    do { \
++        if (used + CMSG_SPACE(len_) > cap) break; \
++        c = (struct cmsghdr *)((char *)hdr->msg_control + used); \
++        memset( c, 0, CMSG_SPACE(len_) ); \
++        c->cmsg_len = CMSG_LEN(len_); \
++        c->cmsg_level = (level_); \
++        c->cmsg_type = (type_); \
++        memcpy( CMSG_DATA(c), (data_), (len_) ); \
++        used += CMSG_SPACE(len_); \
++    } while (0)
++    if (!info.v6)
++    {
++        if (info.flags & 1)
++        {
++            struct in_pktinfo pi;
+ 
++            memset( &pi, 0, sizeof(pi) );
++            pi.ipi_ifindex = info.ifindex;
++            memcpy( &pi.ipi_addr, info.addr, 4 );
++            memcpy( &pi.ipi_spec_dst, info.addr, 4 );
++            VMM_CMSG( IPPROTO_IP, IP_PKTINFO, &pi, sizeof(pi) );
++        }
++        if (info.flags & 2) VMM_CMSG( IPPROTO_IP, IP_TTL, &ttl, sizeof(ttl) );
++        if (info.flags & 4)
++        {
++            unsigned char tos = 0;
++            VMM_CMSG( IPPROTO_IP, IP_TOS, &tos, sizeof(tos) );
++        }
++    }
++    else
++    {
++#if defined(IPV6_PKTINFO) && defined(HAVE_STRUCT_IN6_PKTINFO_IPI6_ADDR)
++        if (info.flags & 1)
++        {
++            struct in6_pktinfo pi;
++
++            memset( &pi, 0, sizeof(pi) );
++            pi.ipi6_ifindex = info.ifindex;
++            memcpy( &pi.ipi6_addr, info.addr, 16 );
++            VMM_CMSG( IPPROTO_IPV6, IPV6_PKTINFO, &pi, sizeof(pi) );
++        }
++#endif
++#ifdef IPV6_HOPLIMIT
++        if (info.flags & 2) VMM_CMSG( IPPROTO_IPV6, IPV6_HOPLIMIT, &ttl, sizeof(ttl) );
++#endif
++#ifdef IPV6_TCLASS
++        if (info.flags & 4) VMM_CMSG( IPPROTO_IPV6, IPV6_TCLASS, &tclass, sizeof(tclass) );
++#endif
++    }
++#undef VMM_CMSG
++    hdr->msg_controllen = used;
++}
++
+ static NTSTATUS try_recv( int fd, struct async_recv_ioctl *async, ULONG_PTR *size )
+ {
+     char control_buffer[512];
+@@ -875,6 +954,8 @@
+     }
+ 
+     status = (hdr.msg_flags & MSG_TRUNC) ? STATUS_BUFFER_OVERFLOW : STATUS_SUCCESS;
++    if (async->control && vmm_lo_dgram( fd ))  /* vmmate */
++        vmm_lo_cmsgs( async->io.handle, &hdr, sizeof(control_buffer) );
+     if (async->icmp_over_dgram)
+         ret = fixup_icmp_over_dgram( &hdr, &unix_addr, async->io.handle, ret, &status );
+ 
+@@ -1183,6 +1264,16 @@
+         int ns_len = vmm_netns_dest( (const uint8_t *)async->addr, async->addr_len, 1 | 2,
+                                      (uint8_t *)&unix_addr, sizeof(unix_addr) );
+         if (ns_len == -EAFNOSUPPORT) return STATUS_INVALID_PARAMETER;
++        /* vmmate: a datagram to the limited broadcast address needs SO_BROADCAST, as on an IP
++         * socket (WSAEACCES without it; the namespace then drops it as any datagram nobody receives) */
++        if (async->addr_len >= sizeof(struct WS_sockaddr_in) && async->addr->sa_family == WS_AF_INET
++            && ((const struct WS_sockaddr_in *)async->addr)->sin_addr.WS_s_addr == htonl( INADDR_BROADCAST ))
++        {
++            int bcast = 0;
++            socklen_t blen = sizeof(bcast);
++
++            if (getsockopt( fd, SOL_SOCKET, SO_BROADCAST, &bcast, &blen ) || !bcast) return STATUS_ACCESS_DENIED;
++        }
+         if (ns_len < 0) return vmm_lo_drop( async );
+         hdr.msg_name = &unix_addr;
+         hdr.msg_namelen = ns_len;
+@@ -1242,6 +1333,16 @@
+             vmm_netns_fanout( fd, &hdr, (const uint8_t *)async->addr, async->addr_len, 0 );  /* VMMate 0102 */
+             return vmm_lo_drop( async );
+         }
++        else if (errno == EPIPE && sock_type == SOCK_STREAM && vmm_netns_enabled() && vmm_netns_is_ns_fd( fd ))
++        {
++            /* vmmate: the peer of a namespace stream is gone. TCP takes the first send after the
++             * peer closed (the peer answers it with a reset); the server records the reset and says whether this
++             * is that first send */
++            NTSTATUS st = sync_ioctl( async->io.handle, IOCTL_AFD_WINE_VMM_PEER_GONE, NULL, 0, NULL, 0 );
++
++            if (st) return st;
++            return vmm_lo_drop( async );
++        }
+         else if (errno != EINTR)
+         {
+             if (errno != EWOULDBLOCK) WARN( "sendmsg: %s\n", strerror( errno ) );
+@@ -1695,9 +1796,58 @@
+ 
+     if (wait_handle) status = wait_async( wait_handle, options & FILE_SYNCHRONOUS_IO_ALERT );
+     return status;
++}
++
++
++/* vmmate: an IP/IPv6/TCP option of a loopback-namespace socket, whose values the wineserver
++ * keeps (server/sock.c vmm_opt_set) with an IP socket's semantics (vmmate-nt net/sockopt.rs); STATUS_NOT_SUPPORTED
++ * when the option is not an int one (the caller keeps its own answer) */
++static NTSTATUS vmm_ns_getsockopt( HANDLE handle, IO_STATUS_BLOCK *io, int level, int option, void *out_buffer,
++                                   ULONG out_size )
++{
++    int in[2] = { level, option }, info[5];
++    uint32_t len;
++    int r;
++
++    if (sync_ioctl( handle, IOCTL_AFD_WINE_VMM_GETOPT, in, sizeof(in), info, sizeof(info) ))
++        return STATUS_NOT_SUPPORTED;
++    r = vmm_sock_ns_getopt( info[2], info[3], level, option, info[0], info[1], out_buffer, out_size, &len );
++    if (r == VMM_SOCK_NOT_HANDLED) return STATUS_NOT_SUPPORTED;
++    if (r) return sock_errno_to_status( r );
++    if (io)
++    {
++        io->Status = STATUS_SUCCESS;
++        io->Information = len;
++    }
++    return STATUS_SUCCESS;
+ }
+ 
++static NTSTATUS vmm_ns_setsockopt( HANDLE handle, IO_STATUS_BLOCK *io, int level, int option, const void *optval,
++                                   socklen_t optlen )
++{
++    int in[3] = { level, option, 0 }, info[5];
++    uint32_t store;
++    NTSTATUS status;
++    int r;
+ 
++    if (sync_ioctl( handle, IOCTL_AFD_WINE_VMM_GETOPT, in, 2 * sizeof(int), info, sizeof(info) ))
++        return STATUS_NOT_SUPPORTED;
++    r = vmm_sock_ns_setopt( info[2], info[3], level, option, optval, optlen, &store );
++    if (r == VMM_SOCK_NOT_HANDLED) return STATUS_NOT_SUPPORTED;
++    if (r) return sock_errno_to_status( r );
++    in[2] = store;
++    if ((status = sync_ioctl( handle, IOCTL_AFD_WINE_VMM_SETOPT, in, sizeof(in), NULL, 0 ))) return status;
++    if (io) io->Status = STATUS_SUCCESS;
++    return STATUS_SUCCESS;
++}
++
++/* vmmate: an IP, IPv6 or TCP option on a loopback-namespace socket */
++static BOOL vmm_ns_ip_level( int fd, int level )
++{
++    return (level == IPPROTO_IP || level == IPPROTO_IPV6 || level == IPPROTO_TCP)
++           && vmm_netns_enabled() && vmm_netns_is_ns_fd( fd );
++}
++
+ static NTSTATUS do_getsockopt( HANDLE handle, IO_STATUS_BLOCK *io, int level,
+                                int option, void *out_buffer, ULONG out_size )
+ {
+@@ -1709,6 +1859,14 @@
+     if ((status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, NULL )))
+         return status;
+ 
++    if (vmm_ns_ip_level( fd, level ))  /* vmmate */
++    {
++        if (needs_close) close( fd );
++        status = vmm_ns_getsockopt( handle, io, level, option, out_buffer, out_size );
++        if (status != STATUS_NOT_SUPPORTED) return status;
++        if ((status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, NULL ))) return status;
++    }
++
+     /* vmmate: patch 0113 ("winsock"), Windows' option values on Darwin sockets (crates/vmmate-nt net/sockopt.rs) */
+     {
+         uint32_t vmm_len;
+@@ -1745,6 +1903,14 @@
+ 
+     if ((status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, NULL )))
+         return status;
++
++    if (vmm_ns_ip_level( fd, level ))  /* vmmate */
++    {
++        if (needs_close) close( fd );
++        status = vmm_ns_setsockopt( handle, io, level, option, optval, optlen );
++        if (status != STATUS_NOT_SUPPORTED) return status;
++        if ((status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, NULL ))) return status;
++    }
+ 
+     /* vmmate: patch 0113 ("winsock"), Windows' option values on Darwin sockets (crates/vmmate-nt net/sockopt.rs) */
+     {
+@@ -2362,6 +2528,11 @@
+                 return status;
+ 
+ #ifdef IP_DONTFRAG
++            if (vmm_ns_ip_level( fd, IPPROTO_IP ))  /* vmmate: the server keeps it */
++            {
++                if (needs_close) close( fd );
++                return do_getsockopt( handle, io, IPPROTO_IP, IP_DONTFRAG, out_buffer, out_size );
++            }
+             ret = getsockopt( fd, IPPROTO_IP, IP_DONTFRAG, out_buffer, &len );
+ #elif defined(IP_MTU_DISCOVER) && defined(IP_PMTUDISC_DONT)
+             {
+@@ -2593,6 +2764,11 @@
+                 return status;
+ 
+ #ifdef IPV6_DONTFRAG
++            if (vmm_ns_ip_level( fd, IPPROTO_IPV6 ))  /* vmmate: the server keeps it */
++            {
++                if (needs_close) close( fd );
++                return do_getsockopt( handle, io, IPPROTO_IPV6, IPV6_DONTFRAG, out_buffer, out_size );
++            }
+             ret = getsockopt( fd, IPPROTO_IPV6, IPV6_DONTFRAG, out_buffer, &len );
+ #elif defined(IPV6_MTU_DISCOVER) && defined(IPV6_PMTUDISC_DONT)
+             {
+@@ -2776,6 +2952,17 @@
+             if ((status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, NULL )))
+                 return status;
+ 
++            if (vmm_ns_ip_level( fd, IPPROTO_IPV6 ))  /* vmmate: the server keeps it */
++            {
++                int in[2] = { IPPROTO_IPV6, IPV6_V6ONLY }, info[5];
++
++                if (needs_close) close( fd );
++                if (sync_ioctl( handle, IOCTL_AFD_WINE_VMM_GETOPT, in, sizeof(in), info, sizeof(info) ))
++                    return STATUS_INVALID_PARAMETER;
++                if (!info[2] && !info[4]) return STATUS_SUCCESS;  /* an unbound IPv4 socket, as below */
++                return do_setsockopt( handle, io, IPPROTO_IPV6, IPV6_V6ONLY, in_buffer, in_size );
++            }
++
+             if (!getsockname( fd, &addr.addr, &len ) && addr.addr.sa_family == AF_INET && !addr.in.sin_port)
+             {
+                 /* changing IPV6_V6ONLY succeeds on an unbound IPv4 socket */
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -328,6 +328,8 @@
+     unsigned char       vmm_oob[16];      /* Those bytes (VMM_OOB_MAX) */
+     int                 vmm_error;        /* A TCP error the kernel cannot give (sock_error) */
+     struct timeout_user *vmm_error_timeout; /* Delivers vmm_error (vmm_lo_post_error) */
++    struct { int level, option; unsigned int value; } vmm_opts[32]; /* See vmm_opt_set */
++    unsigned int        vmm_opt_count;
+ };
+ 
+ /* Urgent (out-of-band) data on loopback-namespace TCP. A namespace stream is an AF_UNIX
+@@ -340,6 +342,9 @@
+  * sends); when they are full the oldest is dropped. Both ends of a namespace connection live in this server. */
+ #define VMM_OOB_MAX ARRAY_SIZE(((struct sock *)0)->vmm_oob)
+ static struct list vmm_lo_streams = LIST_INIT( vmm_lo_streams );
++static int vmm_lo_v6only( struct sock *sock );
++/* Darwin's IPV6_DONTFRAG (<netinet6/in6.h> declares it only with __APPLE_USE_RFC_3542, as ntdll is built) */
++#define VMM_IPV6_DONTFRAG 62
+ 
+ static int is_tcp_socket( struct sock *sock )
+ {
+@@ -778,8 +783,10 @@
+ {
+     unsigned int port = 0;
+     /* VMMate 0102: bit 1 lets an SO_REUSEADDR datagram socket share a taken port (multicast) */
++    /* Bit 2, an IPV6_V6ONLY socket takes no IPv4 alias name */
+     int err = vmm_netns_bind( unix_fd, (const uint8_t *)addr, addr_len,
+-                              (sock->type == WS_SOCK_DGRAM) | (sock->reuseaddr ? 2 : 0), &port );
++                              (sock->type == WS_SOCK_DGRAM) | (sock->reuseaddr ? 2 : 0) |
++                              (sock->family == WS_AF_INET6 && vmm_lo_v6only( sock ) ? 4 : 0), &port );
+ 
+     if (err)
+     {
+@@ -792,7 +799,15 @@
+     sock->addr_len = min( addr_len, (int)sizeof(sock->addr) );
+     memcpy( &sock->addr, addr, sock->addr_len );
+     if (sock->addr.addr.sa_family == WS_AF_INET) sock->addr.in.sin_port = htons( port );
+-    else sock->addr.in6.sin6_port = htons( port );
++    else
++    {
++        sock->addr.in6.sin6_port = htons( port );
++        /* A link-local address bound with scope id 0 reads back with its interface's
++         * (the virtual adapter's; vmm_netns_bind refused any other) */
++        if (sock->addr_len >= sizeof(sock->addr.in6) && !sock->addr.in6.sin6_scope_id
++            && IN6_IS_ADDR_LINKLOCAL( (struct in6_addr *)&sock->addr.in6.sin6_addr ))
++            sock->addr.in6.sin6_scope_id = vmm_netns_virtual_index();
++    }
+     return 0;
+ }
+ 
+@@ -1516,6 +1531,41 @@
+     if (getsockopt( fd, SOL_SOCKET, SO_LINGER, &linger, &len ) || !linger.l_onoff || linger.l_linger) return;
+     if ((peer = vmm_lo_peer( sock )) && peer->state == SOCK_CONNECTED && !peer->reset)
+         vmm_lo_post_error( peer, ECONNRESET );
++}
++
++/* The IP, IPv6 and TCP option values of a namespace socket. An AF_UNIX socket has none of
++ * those layers (Darwin refuses the options), so the server keeps the values (Darwin's level and option
++ * numbers, as ntdll passes them) and ntdll gives them the semantics of an IP socket of the socket's family
++ * and type (vmmate-nt net/sockopt.rs vmm_sock_ns_getopt/setopt). */
++static int vmm_opt_find( struct sock *sock, int level, int option )
++{
++    unsigned int i;
++
++    for (i = 0; i < sock->vmm_opt_count; i++)
++        if (sock->vmm_opts[i].level == level && sock->vmm_opts[i].option == option) return i;
++    return -1;
++}
++
++static int vmm_opt_set( struct sock *sock, int level, int option, unsigned int value )
++{
++    int i = vmm_opt_find( sock, level, option );
++
++    if (i == -1)
++    {
++        if (sock->vmm_opt_count == ARRAY_SIZE(sock->vmm_opts)) return 0;
++        i = sock->vmm_opt_count++;
++        sock->vmm_opts[i].level = level;
++        sock->vmm_opts[i].option = option;
++    }
++    sock->vmm_opts[i].value = value;
++    return 1;
++}
++
++/* the namespace socket's IPV6_V6ONLY: Windows' default (Wine sets it on every IPv6 socket, init_socket) */
++static int vmm_lo_v6only( struct sock *sock )
++{
++    int i = vmm_opt_find( sock, IPPROTO_IPV6, IPV6_V6ONLY );
++    return i == -1 || sock->vmm_opts[i].value;
+ }
+ 
+ static int get_poll_flags( struct sock *sock, int event )
+@@ -2191,6 +2241,7 @@
+     sock->vmm_oob_pending = 0;
+     sock->vmm_error = 0;
+     sock->vmm_error_timeout = NULL;
++    sock->vmm_opt_count = 0;
+     list_add_tail( &vmm_lo_streams, &sock->vmm_lo_entry );
+     sock->state   = SOCK_UNCONNECTED;
+     sock->mask    = 0;
+@@ -2390,6 +2441,11 @@
+         {
+             sock->vmm_lo = 1;
+             unix_family = AF_UNIX;
++            /* What init_socket sets below on an IP socket (vmm_opt_set) */
++            if (family == WS_AF_INET6) vmm_opt_set( sock, IPPROTO_IPV6, IPV6_V6ONLY, 1 );
++            if (unix_type == SOCK_STREAM)
++                vmm_opt_set( sock, family == WS_AF_INET6 ? IPPROTO_IPV6 : IPPROTO_IP,
++                             family == WS_AF_INET6 ? VMM_IPV6_DONTFRAG : IP_DONTFRAG, 1 );
+             if (unix_type == SOCK_STREAM)  /* See VMM_LO_PEER_WINDOW */
+             {
+                 int sndbuf = VMM_LO_TCP_SNDBUF + VMM_LO_PEER_WINDOW;
+@@ -2592,6 +2648,8 @@
+         acceptsock->vmm_fd_cached = 1;  /* VMMate */
+         allow_fd_caching( acceptsock->fd );
+         acceptsock->vmm_lo = sock->vmm_lo;
++        memcpy( acceptsock->vmm_opts, sock->vmm_opts, sizeof(sock->vmm_opts) );
++        acceptsock->vmm_opt_count = sock->vmm_opt_count;
+         unix_len = sizeof(unix_addr);
+         if (!getsockname( acceptfd, &unix_addr.addr, &unix_len ))
+         {
+@@ -3263,7 +3321,11 @@
+              * local address the adapter's 192.0.2.2. IPv4 unicast only: multicast and broadcast keep
+              * their own rules, and the view has no IPv6 default route */
+             if (len == -ENETUNREACH && sock->type == WS_SOCK_DGRAM
+-                && vmm_netns_offlink_v4( (const uint8_t *)addr, params->addr_len )
++                && (vmm_netns_offlink_v4( (const uint8_t *)addr, params->addr_len )
++                    /* And the limited broadcast address, which Windows connects a UDP
++                     * socket to (its sends then go nowhere here, as datagrams nobody receives) */
++                    || (addr->sa_family == WS_AF_INET && params->addr_len >= sizeof(struct WS_sockaddr_in)
++                        && ((const struct WS_sockaddr_in *)addr)->sin_addr.WS_s_addr == htonl( INADDR_BROADCAST )))
+                 && sockaddr_to_unix( addr, params->addr_len, &peer_addr ))
+             {
+                 int err;
+@@ -4118,9 +4180,117 @@
+         }
+         peer->vmm_oob[peer->vmm_oob_pending++] = byte;
+         sock_poll_event( peer->fd, POLLPRI );
++        return;
++    }
++
++    case IOCTL_AFD_WINE_VMM_GETOPT:  /* See vmm_opt_set */
++    {
++        const int *in = get_req_data();
++        int out[5], i;
++
++        if (get_req_data_size() != 2 * sizeof(int) || !sock->vmm_lo)
++        {
++            set_error( STATUS_INVALID_PARAMETER );
++            return;
++        }
++        if (get_reply_max_size() < sizeof(out))
++        {
++            set_error( STATUS_BUFFER_TOO_SMALL );
++            return;
++        }
++        i = vmm_opt_find( sock, in[0], in[1] );
++        out[0] = i != -1;
++        out[1] = i != -1 ? sock->vmm_opts[i].value : 0;
++        out[2] = sock->family == WS_AF_INET6;
++        out[3] = sock->type == WS_SOCK_STREAM;
++        out[4] = sock->bound;
++        set_reply_data( out, sizeof(out) );
+         return;
+     }
+ 
++    case IOCTL_AFD_WINE_VMM_PEER_GONE:
++        /* A send on a namespace stream whose peer is gone failed with EPIPE. TCP takes the first
++         * such send (the peer answers it with a reset): success once, the reset delivered as the socket's error
++         * (vmm_lo_post_error); a reset already seen or on its way fails the send */
++        if (!sock->vmm_lo || sock->type != WS_SOCK_STREAM)
++        {
++            set_error( STATUS_INVALID_PARAMETER );
++            return;
++        }
++        if (sock->reset || sock->vmm_error)
++        {
++            set_error( STATUS_CONNECTION_RESET );
++            return;
++        }
++        vmm_lo_post_error( sock, ECONNRESET );
++        return;
++
++    case IOCTL_AFD_WINE_VMM_RECVINFO:  /* The control messages a namespace UDP socket asked for */
++    {
++        /* Darwin's IP_PKTINFO, IP_RECVTTL, IP_RECVTOS; IPV6_RECVPKTINFO, IPV6_RECVHOPLIMIT, IPV6_RECVTCLASS (RFC 3542 numbers) */
++        static const int opts4[] = { 26, 24, 27 }, opts6[] = { 61, 37, 35 };
++        struct { unsigned int flags, v6, ifindex; unsigned char addr[16]; } info;
++        unsigned char virt4[4];
++        unsigned int i;
++        int k;
++
++        if (!sock->vmm_lo || sock->type != WS_SOCK_DGRAM)
++        {
++            set_error( STATUS_INVALID_PARAMETER );
++            return;
++        }
++        if (get_reply_max_size() < sizeof(info))
++        {
++            set_error( STATUS_BUFFER_TOO_SMALL );
++            return;
++        }
++        memset( &info, 0, sizeof(info) );
++        info.v6 = sock->family == WS_AF_INET6;
++        for (i = 0; i < 3; i++)
++            if ((k = vmm_opt_find( sock, info.v6 ? IPPROTO_IPV6 : IPPROTO_IP, info.v6 ? opts6[i] : opts4[i] )) != -1
++                && sock->vmm_opts[k].value)
++                info.flags |= 1 << i;
++        /* the destination: the socket's own address, loopback when it is bound to the wildcard */
++        if (!info.v6)
++        {
++            unsigned int a = htonl( INADDR_LOOPBACK );
++            if (sock->addr.addr.sa_family == WS_AF_INET && sock->addr.in.sin_addr.WS_s_addr)
++                a = sock->addr.in.sin_addr.WS_s_addr;
++            memcpy( info.addr, &a, 4 );
++        }
++        else if (sock->addr.addr.sa_family == WS_AF_INET6
++                 && !IN6_IS_ADDR_UNSPECIFIED( (struct in6_addr *)&sock->addr.in6.sin6_addr ))
++            memcpy( info.addr, &sock->addr.in6.sin6_addr, 16 );
++        else
++            memcpy( info.addr, &in6addr_loopback, 16 );
++        /* the interface: the virtual adapter's for its own addresses (192.0.2.2, its link-local one), else loopback */
++        info.ifindex = 1;
++        if (info.v6 ? IN6_IS_ADDR_LINKLOCAL( (struct in6_addr *)info.addr )
++                    : (vmm_netns_virtual_v4( virt4 ) && !memcmp( info.addr, virt4, 4 )))
++            info.ifindex = vmm_netns_virtual_index();
++        set_reply_data( &info, sizeof(info) );
++        return;
++    }
++
++    case IOCTL_AFD_WINE_VMM_SETOPT:
++    {
++        const int *in = get_req_data();
++
++        if (get_req_data_size() != 3 * sizeof(int) || !sock->vmm_lo)
++        {
++            set_error( STATUS_INVALID_PARAMETER );
++            return;
++        }
++        /* as on an IP socket: the family is fixed once the socket is bound */
++        if (in[0] == IPPROTO_IPV6 && in[1] == IPV6_V6ONLY && sock->bound)
++        {
++            set_error( STATUS_INVALID_PARAMETER );
++            return;
++        }
++        if (!vmm_opt_set( sock, in[0], in[1], in[2] )) set_error( STATUS_NO_MEMORY );
++        return;
++    }
++
+     case IOCTL_AFD_WINE_VMM_RECV_OOB:  /* 0 take the urgent byte, 1 peek at it, 2 at the mark */
+     {
+         unsigned int mode;

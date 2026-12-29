@@ -1,0 +1,86 @@
+vmmate engine lane patch 0001 (cinebench lane, 2026-10-20): d3d12: export D3D12GetInterface.
+
+Cinebench 2026 x64 imports d3d12.dll.D3D12GetInterface (Windows 10 1903+), which Wine's d3d12.spec does not
+export, so the loader binds a stub and the first call aborts the process ("wine: Call from ... to unimplemented
+function d3d12.dll.D3D12GetInterface, aborting"). The header already declares it (include/d3d12.idl). This
+engine has no D3D12 debug layer, no Agility SDK configuration (CLSID_D3D12SDKConfiguration) and no device
+factory (CLSID_D3D12DeviceFactory), so the export sets *out to NULL and fails cleanly:
+DXGI_ERROR_SDK_COMPONENT_MISSING for CLSID_D3D12Debug (as D3D12GetDebugInterface), E_NOINTERFACE for every
+other class. Callers then use D3D12GetDebugInterface / D3D12CreateDevice. A d3d12 test checks that the export
+fails for a non-class GUID (and clears the out pointer; Windows may leave it). LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/d3d12/d3d12.spec
++++ b/dlls/d3d12/d3d12.spec
+@@ -7,5 +7,6 @@
+ @ stdcall D3D12CreateRootSignatureDeserializer(ptr long ptr ptr)
+ @ stdcall D3D12CreateVersionedRootSignatureDeserializer(ptr long ptr ptr)
+ @ stdcall D3D12EnableExperimentalFeatures(long ptr ptr ptr)
++@ stdcall D3D12GetInterface(ptr ptr ptr)
+ @ stdcall D3D12SerializeRootSignature(ptr long ptr ptr)
+ @ stdcall D3D12SerializeVersionedRootSignature(ptr ptr ptr)
+--- a/dlls/d3d12/d3d12_main.c
++++ b/dlls/d3d12/d3d12_main.c
+@@ -75,6 +75,27 @@
+     return E_NOINTERFACE;
+ }
+ 
++/* vmmate: D3D12GetInterface (Windows 10 1903+). There is no debug layer, no Agility SDK
++ * configuration and no device factory here, so every class fails cleanly and callers fall
++ * back to D3D12GetDebugInterface / D3D12CreateDevice. */
++HRESULT WINAPI D3D12GetInterface(REFCLSID clsid, REFIID iid, void **out)
++{
++    TRACE("clsid %s, iid %s, out %p.\n", debugstr_guid(clsid), debugstr_guid(iid), out);
++
++    if (out)
++        *out = NULL;
++
++    if (clsid && IsEqualGUID(clsid, &CLSID_D3D12Debug))
++    {
++        WARN("Returning DXGI_ERROR_SDK_COMPONENT_MISSING.\n");
++        return DXGI_ERROR_SDK_COMPONENT_MISSING;
++    }
++
++    FIXME("clsid %s, iid %s not supported, returning E_NOINTERFACE.\n",
++            debugstr_guid(clsid), debugstr_guid(iid));
++    return E_NOINTERFACE;
++}
++
+ static HRESULT d3d12_signal_event(HANDLE event)
+ {
+     return SetEvent(event) ? S_OK : E_FAIL;
+--- a/dlls/d3d12/tests/d3d12.c
++++ b/dlls/d3d12/tests/d3d12.c
+@@ -796,6 +796,25 @@
+     ok(pfn_101 == pfn_D3D12CreateDevice, "Got %p, expected %p.\n", pfn_101, pfn_D3D12CreateDevice);
+ }
+ 
++static void test_get_interface(void)
++{
++    PFN_D3D12_GET_INTERFACE pfn_D3D12GetInterface;
++    void *iface = (void *)0xdeadbeef;
++    HRESULT hr;
++
++    pfn_D3D12GetInterface = (void *)GetProcAddress(GetModuleHandleA("d3d12.dll"), "D3D12GetInterface");
++    if (!pfn_D3D12GetInterface)
++    {
++        win_skip("D3D12GetInterface() is not available.\n");
++        return;
++    }
++
++    /* An interface IID is not a class. */
++    hr = pfn_D3D12GetInterface(&IID_ID3D12Device, &IID_ID3D12Device, &iface);
++    ok(FAILED(hr), "Got hr %#lx.\n", hr);
++    ok(!iface || broken(iface == (void *)0xdeadbeef), "Got %p.\n", iface);
++}
++
+ static void test_interfaces(void)
+ {
+     D3D12_COMMAND_QUEUE_DESC desc;
+@@ -1572,6 +1591,7 @@
+     print_adapter_info();
+ 
+     test_ordinals();
++    test_get_interface();
+     test_interfaces();
+     test_create_device();
+     test_draw();

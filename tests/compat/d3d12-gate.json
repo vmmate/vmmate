@@ -1,0 +1,59 @@
+{
+ "_doc": "D3D12 default gate set (scripts/d3d12-gate.py, docs/designs/d3d12.md section 13). trees: what is staged under C:\\games\\<tree> in base d3d12-gate (sources sha256-pinned; local paths under the gate's work dir). titles: exe (relative to C:\\games), args, alt_args (the title's own non-D3D12 API, run as mode 'alt' under d3d12 none), fps (game: fps_re over the engine log; fpslog: the DGS instrumentation's fps.log beside the exe; else frame_stats, then Wine's +fps), warmup_s/segment_s, golden (docs/compat/golden/d3d12/<name>.png, compared with the DGS capture.bmp at frame 90), d3d12_only (no other API: under 'none' the title cannot run today).",
+ "trees": {
+  "dgs": {
+   "licence": "MIT (DirectX-Graphics-Samples)",
+   "sources": [
+    {"what": "DirectX-Graphics-Samples sources at e5975f9b0744fc5096dd593ed72bf8f5c004164f, each file checked against its git blob sha1", "url": "https://github.com/microsoft/DirectX-Graphics-Samples/tree/e5975f9b0744fc5096dd593ed72bf8f5c004164f/Samples/Desktop"},
+    {"what": "built with llvm-mingw 20261006 (d3d12-spike build.sh + prep.py instrumentation), shaders with the native dxc v1.9.2609 (DXIL, the vcxproj's Release|x64 dxc lines)"}
+   ]
+  },
+  "godot": {
+   "licence": "MIT (Godot Engine, godot-demo-projects)",
+   "sources": [
+    {"url": "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip", "sha256": "731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953", "exe_sha256": "ab1824f85bfd8e0e4128182c000c4003a3e042245b2967848d089b2a04b22424"},
+    {"url": "https://github.com/godotengine/godot-demo-projects/releases/download/4.7-6ad6167/3d_platformer.zip", "sha256": "c374250b1e3494b8aabcfb81d3927fd9c1a7e790a1a51400e4bb44dfa0629442"},
+    {"url": "https://github.com/godotengine/godot-demo-projects/releases/download/4.7-6ad6167/3d_global_illumination.zip", "sha256": "13c05a05fc84becca76ee9d3b81a6b6a417ac516ff2402f969fe30c7ded49a06"}
+   ]
+  },
+  "wicked": {
+   "licence": "MIT (Wicked Engine)",
+   "sources": [
+    {"url": "https://github.com/turanszkij/WickedEngine/releases/download/v0.72.120/Wicked.Engine.zip", "sha256": "2c6c31852dd1409602e0a9ceb21feb2eaca84d9a5401af7907384713455c3a87"}
+   ]
+  },
+  "retroarch": {
+   "licence": "GPL-3.0 (RetroArch)",
+   "sources": [
+    {"url": "https://buildbot.libretro.com/stable/1.22.2/windows/x86_64/RetroArch.7z", "sha256": "b2139b1d0f9d4526dc6b5ce23cbb3efdc766096fa6f2c3df016818b486ac6372"}
+   ]
+  }
+ },
+ "titles": [
+  {"id": "dgs-hellotexture", "name": "DGS HelloTexture", "tree": "dgs", "exe": "dgs\\HelloTexture\\D3D12HelloTexture.exe", "args": ["novsync"], "fps": "fpslog", "golden": "HelloTexture", "d3d12_only": true, "warmup_s": 5, "segment_s": 15},
+  {"id": "dgs-multithreading", "name": "DGS Multithreading (SquidRoom)", "tree": "dgs", "exe": "dgs\\Multithreading\\D3D12Multithreading.exe", "args": ["novsync"], "fps": "fpslog", "d3d12_only": true, "warmup_s": 8, "segment_s": 20},
+  {"id": "dgs-bundles", "name": "DGS Bundles (occcity)", "tree": "dgs", "exe": "dgs\\D3D12Bundles\\D3D12Bundles.exe", "args": ["novsync"], "fps": "fpslog", "d3d12_only": true, "warmup_s": 8, "segment_s": 20},
+  {"id": "dgs-dynamicindexing", "name": "DGS DynamicIndexing (SM 5.1/6 descriptor indexing)", "tree": "dgs", "exe": "dgs\\D3D12DynamicIndexing\\D3D12DynamicIndexing.exe", "args": ["novsync"], "fps": "fpslog", "d3d12_only": true, "warmup_s": 8, "segment_s": 20},
+  {"id": "dgs-executeindirect", "name": "DGS ExecuteIndirect (compute culling)", "tree": "dgs", "exe": "dgs\\D3D12ExecuteIndirect\\D3D12ExecuteIndirect.exe", "args": ["novsync"], "fps": "fpslog", "d3d12_only": true, "warmup_s": 8, "segment_s": 20},
+  {"id": "dgs-nbody", "name": "DGS nBodyGravity (async compute, geometry shader)", "tree": "dgs", "exe": "dgs\\D3D12nBodyGravity\\D3D12nBodyGravity.exe", "args": ["novsync"], "fps": "fpslog", "d3d12_only": true, "warmup_s": 8, "segment_s": 20},
+  {"id": "dgs-predication", "name": "DGS PredicationQueries (occlusion predication)", "tree": "dgs", "exe": "dgs\\D3D12PredicationQueries\\D3D12PredicationQueries.exe", "args": ["novsync"], "fps": "fpslog", "d3d12_only": true, "warmup_s": 5, "segment_s": 15},
+  {"id": "dgs-reserved-resources", "name": "DGS ReservedResources (tiled textures, mip streaming; needs VMMATE_D3D12_TILED=1)", "tree": "dgs", "exe": "dgs\\D3D12ReservedResources\\D3D12ReservedResources.exe", "args": ["novsync"], "fps": "fpslog", "d3d12_only": true, "warmup_s": 5, "segment_s": 15},
+  {"id": "godot-platformer", "name": "Godot 4.7.2 Platformer 3D (Forward+)", "tree": "godot", "exe": "godot\\Godot_v4.7.2-stable_win64.exe",
+   "args": ["--path", "C:\\games\\godot\\platformer", "--rendering-driver", "d3d12", "--resolution", "1280x720", "--print-fps", "--disable-vsync"],
+   "alt_args": ["--path", "C:\\games\\godot\\platformer", "--rendering-driver", "vulkan", "--resolution", "1280x720", "--print-fps", "--disable-vsync"],
+   "fps": "game", "fps_re": "Project FPS: ([0-9]+)", "warmup_s": 30, "segment_s": 30},
+  {"id": "godot-gi", "name": "Godot 4.7.2 Global Illumination demo (VoxelGI/SDFGI compute)", "tree": "godot", "exe": "godot\\Godot_v4.7.2-stable_win64.exe",
+   "args": ["--path", "C:\\games\\godot\\gi\\global_illumination", "--rendering-driver", "d3d12", "--resolution", "1280x720", "--print-fps", "--disable-vsync"],
+   "alt_args": ["--path", "C:\\games\\godot\\gi\\global_illumination", "--rendering-driver", "vulkan", "--resolution", "1280x720", "--print-fps", "--disable-vsync"],
+   "fps": "game", "fps_re": "Project FPS: ([0-9]+)", "warmup_s": 30, "segment_s": 30},
+  {"id": "wicked", "name": "Wicked Engine 0.72.120 Editor (bloom_test scene)", "tree": "wicked", "exe": "wicked\\Editor_Windows.exe", "args": [], "alt_args": ["vulkan"], "warmup_s": 25, "segment_s": 30},
+  {"id": "retroarch", "name": "RetroArch 1.22.2 (XMB menu, shader ribbon)", "tree": "retroarch", "exe": "retroarch\\retroarch.exe",
+   "args": ["--config", "C:\\games\\retroarch\\gate-d3d12.cfg"], "alt_args": ["--config", "C:\\games\\retroarch\\gate-d3d11.cfg"], "warmup_s": 10, "segment_s": 20}
+ ],
+ "pending": [
+  {"name": "Black Myth: Wukong Benchmark Tool (UE5, Steam app 3132990)", "why": "free on Steam but needs a free licence added to the test account first (the d3d12-spike's appmanifest download stayed at StateFlags 1026); once added to the library, it joins as a Steam title (UE5 -dx12 / -dx11)"},
+  {"name": "3DMark Demo (Steam app 231350)", "why": "same: free licence needed on the account"},
+  {"name": "a Unity title (-force-d3d12 / -force-d3d11)", "why": "no login-free, vendor-hosted Unity Windows build found yet; building one with Unity Personal would cover it"},
+  {"name": "DGS D3D12MeshShaders: MeshletRender, MeshletInstancing, MeshletCull, DynamicLOD (MIT)", "why": "VMMATE_D3D12_MESH=1: not built into the staged dgs tree yet, and they need their meshlet model assets; they join as titles with goldens once a Mac run draws them and MINOR_MESH is numbered (until then mesh PSOs are refused as today)"}
+ ]
+}

@@ -1,0 +1,54 @@
+From: vmmate lane A (arm64 Wine phase 7)
+Subject: ntdll: VirtualLock on native macOS follows Windows for guard and no-access pages
+
+In a 4 KiB-page process (patches-arm64/0012) guard and no-access pages are real PROT_NONE pages,
+and macOS's mlock() cannot wire them, so VirtualLock failed with STATUS_ACCESS_DENIED where
+Windows succeeds (Wine's kernel32:virtual 2619). When mlock fails, walk the range: a page that is
+not committed keeps the failure; guard pages lose their guard and the call fails with
+STATUS_GUARD_PAGE_VIOLATION, as on Windows (the next call succeeds); otherwise the committed range
+counts as locked (VirtualLock only asks for residency; RLIMIT_MEMLOCK makes big locks fail on
+macOS too). Native aarch64 hosts only. kernel32:virtual (i386, 4 KiB): 2619 passes, and the
+guard-page VirtualLock sequence at 2553-2581 now behaves as Windows (four todo_wine blocks pass).
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -6588,6 +6588,39 @@
+ 
+     if (mlock( ROUND_ADDR( *addr, host_page_mask ), ROUND_SIZE( *addr, *size, host_page_mask ) ))
+         status = STATUS_ACCESS_DENIED;
++#if defined(__APPLE__) && defined(__aarch64__)
++    /* VMMate: macOS cannot wire pages that have no access (PAGE_GUARD/PAGE_NOACCESS pages are
++     * real PROT_NONE pages in a 4 KiB-page process) or beyond RLIMIT_MEMLOCK. Windows: guard pages
++     * in the range make it fail with STATUS_GUARD_PAGE_VIOLATION and lose their guard (the next
++     * call succeeds); otherwise a committed range is locked (VirtualLock only asks for residency) */
++    if (status)
++    {
++        char *p = *addr, *end = p + *size;
++        MEMORY_BASIC_INFORMATION mbi;
++        BOOL guard = FALSE;
++
++        status = STATUS_SUCCESS;
++        while (p < end)
++        {
++            if (NtQueryVirtualMemory( NtCurrentProcess(), p, MemoryBasicInformation, &mbi, sizeof(mbi), NULL ) ||
++                mbi.State != MEM_COMMIT || !mbi.RegionSize)
++            {
++                status = STATUS_ACCESS_DENIED;
++                break;
++            }
++            if (mbi.Protect & PAGE_GUARD)
++            {
++                void *base = p;
++                SIZE_T len = min( (SIZE_T)((char *)mbi.BaseAddress + mbi.RegionSize - p), (SIZE_T)(end - p) );
++                ULONG old;
++                NtProtectVirtualMemory( NtCurrentProcess(), &base, &len, mbi.Protect & ~PAGE_GUARD, &old );
++                guard = TRUE;
++            }
++            p = (char *)mbi.BaseAddress + mbi.RegionSize;
++        }
++        if (!status && guard) status = STATUS_GUARD_PAGE_VIOLATION;
++    }
++#endif
+     return status;
+ }
+ 

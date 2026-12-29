@@ -1,0 +1,148 @@
+vmmate engine patch 0240 (LGPL-2.1-or-later, like the file it changes):
+win32u's load_file_system_fonts handed load_directory_fonts each HKCU\Software\Wine\Fonts "Path" directory as
+get_nt_path's exact-size heap copy, and load_directory_fonts appends "\<file name>" to its argument in place: every
+file in such a directory overran that heap block (by 2 + 2 * strlen(file name) bytes). In the desktop process the
+overrun landed, depending on heap layout, on a live Objective-C object (NSProcessInfo's singleton, seen 3 times);
+MoltenVK's first call ([NSProcessInfo processInfo] from vkGetInstanceProcAddr, under get_vulkan_gpus inside
+lock_display_devices) then faulted, the fault returned from the nested NtGdiOpenDCW with STATUS_ACCESS_VIOLATION
+and abandoned the unix frames that held display_lock, and explorer's next lock_display_devices (NtUserCreateWindowEx
+-> get_window_surface -> monitor_dpi_from_rect) waited on itself: the app hung in get_desktop_window.
+The custom directory now goes into the caller's MAX_PATH buffer (skipped when longer), and load_directory_fonts
+skips a file whose full path would not fit in MAX_PATH.
+Also: get_fonts_win_dir_path / get_fonts_data_dir_path appended an AddFontResource or registry file
+name to a MAX_PATH stack buffer unbounded; they now return FALSE when it does not fit, and add/remove_system_font_resource
+fail with ERROR_INVALID_PARAMETER. Every skip logs WARN "skipping %s: path too long".
+
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -486,20 +486,37 @@
+ #define GET_BE_DWORD(x) RtlUlongByteSwap(x)
+ #endif
+ 
+-static void get_fonts_data_dir_path( const WCHAR *file, WCHAR *path )
++/* path: a MAX_PATH buffer; FALSE (path empty) when the directory and file do not fit
++ * (VMMate: file comes from AddFontResource and the registry, it was appended unbounded) */
++static BOOL get_fonts_data_dir_path( const WCHAR *file, WCHAR *path )
+ {
+     const WCHAR *dir = ntdll_get_build_dir();
+ 
+     if (!dir) dir = ntdll_get_data_dir();
++    path[0] = 0;
++    if (wcslen( dir ) + 7 + (file ? wcslen( file ) : 0) >= MAX_PATH)
++    {
++        WARN( "skipping %s: path too long\n", debugstr_w(file) );
++        return FALSE;
++    }
+     wcscpy( path, dir );
+     asciiz_to_unicode( path + wcslen(path), "\\fonts\\" );
+     if (file) lstrcatW( path, file );
++    return TRUE;
+ }
+ 
+-static void get_fonts_win_dir_path( const WCHAR *file, WCHAR *path )
++static BOOL get_fonts_win_dir_path( const WCHAR *file, WCHAR *path )
+ {
+     asciiz_to_unicode( path, "\\??\\C:\\windows\\fonts\\" );
+-    if (file) lstrcatW( path, file );
++    if (!file) return TRUE;
++    if (wcslen( path ) + wcslen( file ) >= MAX_PATH)
++    {
++        WARN( "skipping %s: path too long\n", debugstr_w(file) );
++        path[0] = 0;
++        return FALSE;
++    }
++    lstrcatW( path, file );
++    return TRUE;
+ }
+ 
+ static WCHAR *get_nt_path( const WCHAR *path )
+@@ -6616,14 +6633,17 @@
+     int ret;
+ 
+     /* try in %WINDIR%/fonts, needed for Fotobuch Designer */
+-    get_fonts_win_dir_path( file, path );
++    if (!get_fonts_win_dir_path( file, path ))
++    {
++        RtlSetLastWin32Error( ERROR_INVALID_PARAMETER );
++        return 0;
++    }
+     pthread_mutex_lock( &font_lock );
+     ret = font_funcs->add_font( path, flags );
+     pthread_mutex_unlock( &font_lock );
+     /* try in datadir/fonts (or builddir/fonts), needed for Magic the Gathering Online */
+-    if (!ret)
++    if (!ret && get_fonts_data_dir_path( file, path ))
+     {
+-        get_fonts_data_dir_path( file, path );
+         pthread_mutex_lock( &font_lock );
+         ret = font_funcs->add_font( path, flags );
+         pthread_mutex_unlock( &font_lock );
+@@ -6636,12 +6656,13 @@
+     WCHAR path[MAX_PATH];
+     int ret;
+ 
+-    get_fonts_win_dir_path( file, path );
+-    if (!(ret = remove_font( path, flags )))
++    if (!get_fonts_win_dir_path( file, path ))
+     {
+-        get_fonts_data_dir_path( file, path );
+-        ret = remove_font( path, flags );
++        RtlSetLastWin32Error( ERROR_INVALID_PARAMETER );
++        return FALSE;
+     }
++    if (!(ret = remove_font( path, flags )) && get_fonts_data_dir_path( file, path ))
++        ret = remove_font( path, flags );
+     return ret;
+ }
+ 
+@@ -6698,6 +6719,8 @@
+     NtClose( hkey );
+ }
+ 
++/* path: a MAX_PATH buffer; each file's name is appended to it in place
++ * (VMMate: bounded; it ran past the end of a custom "Path" directory's exact-size copy) */
+ static void load_directory_fonts( WCHAR *path, UINT flags )
+ {
+     IO_STATUS_BLOCK io = {{0}};
+@@ -6725,6 +6748,12 @@
+                     FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_FOR_BACKUP_INTENT ))
+         return;
+ 
++    if (len + 1 >= MAX_PATH)
++    {
++        WARN( "skipping %s: path too long\n", debugstr_wn(path, len) );
++        NtClose( handle );
++        return;
++    }
+     path[len++] = '\\';
+ 
+     while (!NtQueryDirectoryFile( handle, 0, NULL, NULL, &io, buf, sizeof(buf),
+@@ -6734,7 +6763,11 @@
+         FILE_BOTH_DIR_INFORMATION *info = (FILE_BOTH_DIR_INFORMATION *)buf;
+         for (;;)
+         {
+-            if (!(info->FileAttributes & FILE_ATTRIBUTE_DIRECTORY))
++            if (!(info->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
++                len + info->FileNameLength / sizeof(WCHAR) >= MAX_PATH)
++                WARN( "skipping %s: path too long\n",
++                      debugstr_wn(info->FileName, info->FileNameLength / sizeof(WCHAR)) );
++            else if (!(info->FileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+             {
+                 memcpy( path + len, info->FileName, info->FileNameLength );
+                 path[len + info->FileNameLength / sizeof(WCHAR)] = 0;
+@@ -6772,7 +6805,14 @@
+             if ((next = wcschr( ptr, ';' ))) *next++ = 0;
+             if (next && next - ptr < 2) continue;
+             dir = get_nt_path( ptr );
+-            load_directory_fonts( dir, ADDFONT_EXTERNAL_FONT );
++            /* VMMate: load_directory_fonts appends each file's name to the directory, so it gets a
++             * MAX_PATH buffer, not the directory's exact-size copy (the append overran that heap block) */
++            if (dir && wcslen( dir ) < MAX_PATH)
++            {
++                wcscpy( path, dir );
++                load_directory_fonts( path, ADDFONT_EXTERNAL_FONT );
++            }
++            else if (dir) WARN( "skipping %s: path too long\n", debugstr_w(dir) );
+             free( dir );
+         }
+     }

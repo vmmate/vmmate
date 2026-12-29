@@ -1,0 +1,123 @@
+From: VMMate
+Subject: server: avoid signalling a process that is exiting
+
+send_thread_signal sends nothing once the server knows the target process is leaving:
+- its connection closed (process_poll_event). kill_process still runs the server-side clean-up
+  and the existing sigkill timer still ends whatever is left;
+- it made its final TerminateProcess call on itself. ExitProcess's first call (handle 0) does not
+  count: that process still runs its DLL detach code and needs its system APCs.
+Just before a signal goes out it also asks macOS whether the target process is exiting
+(proc_pidinfo, one call), for a process that ends before the server has seen its connection close.
+A caller sees what it sees for a thread that is already gone: no signal was sent.
+The server's debug output (-d) names each signal it skipped.
+
+A thread that ends itself is still signalled: NtTerminateThread may run server_select after its
+request, where a suspend needs the thread's context and cancelled I/O completes on it.
+
+A process ended by another one while it runs still gets SIGQUIT per thread. The threads hold it
+back while they change memory other processes use (conring.rs, images.rs, open.rs, share.rs,
+kusertick.rs), so SIGKILL there could leave that memory half changed.
+--- a/server/mach.c
++++ b/server/mach.c
+@@ -49,6 +49,7 @@
+ #include <mach/thread_act.h>
+ #include <mach/mach_vm.h>
+ #include <servers/bootstrap.h>
++#include <libproc.h>
+ 
+ static mach_port_t server_mach_port;
+ 
+@@ -364,12 +365,35 @@
+ }
+ 
+ extern int __pthread_kill( mach_port_t, int );
++
++/* VMMate: whether a process is on its way out or gone; an error that does not say so counts as running */
++static int vmm_process_exiting( int unix_pid )
++{
++    struct proc_bsdshortinfo info;
++
++    if (proc_pidinfo( unix_pid, PROC_PIDT_SHORTBSDINFO, 0, &info, sizeof(info) ) == sizeof(info))
++        return (info.pbsi_flags & PROC_FLAG_INEXIT) != 0;
++    return errno == ESRCH;
++}
++
++/* what the server's debug output shows for a signal it did not send (probe exitsignal looks for it) */
++static void vmm_signal_skipped( struct thread *thread, int sig )
++{
++    if (debug_level) fprintf( stderr, "%04x: *signal skipped, process exiting* signal=%d\n", thread->id, sig );
++}
+ 
+ int send_thread_signal( struct thread *thread, int sig )
+ {
+     int ret = -1;
+     mach_port_t process_port = get_process_port( thread->process );
+ 
++    /* VMMate: avoid signalling a process that is exiting */
++    if (thread->process->vmm_leaving)
++    {
++        vmm_signal_skipped( thread, sig );
++        return 0;
++    }
++
+     if (thread->unix_pid != -1 && process_port)
+     {
+         mach_msg_type_name_t type;
+@@ -378,7 +402,13 @@
+         if (!mach_port_extract_right( process_port, thread->unix_tid,
+                                       MACH_MSG_TYPE_COPY_SEND, &port, &type ))
+         {
+-            ret = __pthread_kill( port, sig );
++            /* VMMate: avoid signalling a process that is exiting */
++            if (!vmm_process_exiting( thread->unix_pid )) ret = __pthread_kill( port, sig );
++            else
++            {
++                vmm_signal_skipped( thread, sig );
++                errno = 0;  /* the closing connection ends its threads here */
++            }
+             mach_port_deallocate( mach_task_self(), port );
+         }
+         else errno = ESRCH;
+--- a/server/process.c
++++ b/server/process.c
+@@ -871,6 +871,7 @@
+     process->is_system       = 0;
+     process->debug_children  = 1;
+     process->is_terminating  = 0;
++    process->vmm_leaving     = 0;  /* VMMate: avoid signalling a process that is exiting */
+     process->set_foreground  = 0;
+     process->imagelen        = 0;
+     process->image           = NULL;
+@@ -1080,7 +1081,12 @@
+     struct process *process = get_fd_user( fd );
+     assert( process->obj.ops == &process_ops );
+ 
+-    if (event & (POLLERR | POLLHUP)) kill_process( process, !process->is_terminating );
++    if (event & (POLLERR | POLLHUP))
++    {
++        /* VMMate: avoid signalling a process that is exiting */
++        process->vmm_leaving = 1;
++        kill_process( process, !process->is_terminating );
++    }
+     else if (event & POLLIN) receive_fd( process );
+ }
+ 
+@@ -1781,6 +1787,8 @@
+     reply->self = (current->process == process);
+     vmm_life_forget( (unsigned long)process );  /* VMMate K8a */
+     terminate_process( process, current, req->exit_code );
++    /* VMMate: avoid signalling a process that is exiting */
++    if (reply->self && req->handle) process->vmm_leaving = 1;
+     release_object( process );
+ }
+ 
+--- a/server/process.h
++++ b/server/process.h
+@@ -63,6 +63,7 @@
+     unsigned int         is_system:1;     /* is it a system process? */
+     unsigned int         debug_children:1;/* also debug all child processes */
+     unsigned int         is_terminating:1;/* is process terminating? */
++    unsigned int         vmm_leaving:1;   /* VMMate: avoid signalling a process that is exiting */
+     unsigned int         set_foreground:1;/* has process called set_foreground_window */
+     data_size_t          imagelen;        /* length of image path in bytes */
+     WCHAR               *image;           /* main exe image full path */

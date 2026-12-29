@@ -1,0 +1,8 @@
+{
+  "id": "title:steam-client",
+  "match": {"exe": ["steam.exe"]},
+  "launcher": true,
+  "mod_loaders": false,
+  "why": "Steam is a store launcher: its children (steamwebhelper, the games) take their DLL choices from AppDefaults, and no proxy DLL dropped beside steam.exe may load native into it",
+  "evidence": "docs/designs/no-bottles.md §3.6 A1; block review 2026-11-03 (C1)"
+}

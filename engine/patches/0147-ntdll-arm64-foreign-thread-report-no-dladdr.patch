@@ -1,0 +1,71 @@
+vmmate engine patch 0147 (follow-ups of engine patch 0117): the report of a
+fault on a thread Wine never created no longer calls dladdr inside the signal handler (dyld's lock may be held by the
+faulting thread: a hang instead of a crash); it prints pc and lr as addresses and the macOS crash report names their
+images. A write to executable write-watched memory (process write exceptions on) from such a thread is let through
+like an allowed write and recorded by the write watch, instead of becoming a fatal exception with no Windows handler.
+Trade-off: a process that turns write exceptions on itself (an ARM64EC/WoW64 emulator DLL such as Microsoft's
+xtajit or FEX) is not told of that write, and the host page's write watch is consumed, so its translated code for
+that page can go stale instead of the process crashing. vmmate's own x86 JIT does not use write exceptions (it
+detects self-modifying code with its own page protection and fault hook, before Wine sees the fault).
+
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -33,7 +33,6 @@
+ #include <stdarg.h>
+ #include <stdio.h>
+ #include <string.h>
+-#include <dlfcn.h>
+ #include <sys/types.h>
+ #include <unistd.h>
+ #ifdef HAVE_SYS_PARAM_H
+@@ -751,7 +750,8 @@
+  * process does: restore the default actions, report the fault, and raise the signal again; it
+  * is delivered when the handler returns (a synchronous fault would also fault again) and the
+  * process terminates with a crash report. The defaults go first, so a fault while reporting ends
+- * the process too; only async-signal-safe calls, except dladdr for the image names. */
++ * the process too; only async-signal-safe calls (no dladdr: it takes dyld's lock, which the
++ * faulting thread may hold; the crash report names the images of pc and lr). */
+ static void foreign_thread_append( char **p, char *end, const char *s )
+ {
+     while (*s && *p < end) *(*p)++ = *s++;
+@@ -771,25 +771,7 @@
+ 
+ static void foreign_thread_where( char **p, char *end, ULONG_PTR addr )
+ {
+-    Dl_info info;
+-
+     foreign_thread_hex( p, end, addr );
+-    if (!dladdr( (void *)addr, &info ) || !info.dli_fname) return;
+-    foreign_thread_append( p, end, " (" );
+-    foreign_thread_append( p, end, strrchr( info.dli_fname, '/' ) ? strrchr( info.dli_fname, '/' ) + 1 : info.dli_fname );
+-    if (info.dli_sname)
+-    {
+-        foreign_thread_append( p, end, "`" );
+-        foreign_thread_append( p, end, info.dli_sname );
+-        foreign_thread_append( p, end, "+" );
+-        foreign_thread_hex( p, end, addr - (ULONG_PTR)info.dli_saddr );
+-    }
+-    else
+-    {
+-        foreign_thread_append( p, end, "+" );
+-        foreign_thread_hex( p, end, addr - (ULONG_PTR)info.dli_fbase );
+-    }
+-    foreign_thread_append( p, end, ")" );
+ }
+ 
+ /* the host signal behind an exception code (the signal raised again after the report) */
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -5408,8 +5408,11 @@
+     {
+         if (vprot & VPROT_WRITEWATCH)
+         {
++            /* vmmate (patch 0147): a thread Wine never created (GCD, Metal; no TEB) has no Windows handler to
++             * take the exception (it would be fatal there): its write is let through like an
++             * allowed one, and the write watch below still records it */
+             if (enable_write_exceptions && is_vprot_exec_write( vprot ) &&
+-                (!NtCurrentTeb() || !ntdll_get_thread_data()->allow_writes))  /* vmmate: no TEB on a foreign thread */
++                NtCurrentTeb() && !ntdll_get_thread_data()->allow_writes)
+             {
+                 rec->NumberParameters = 3;
+                 rec->ExceptionInformation[2] = STATUS_EXECUTABLE_MEMORY_WRITE;

@@ -1,0 +1,32 @@
+[package]
+name = "vmmate-marta"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's MARTA registry rule for advapi32's SetSecurityInfo: a key opened without WRITE_DAC/WRITE_OWNER is reopened from its handle with the access the security information needs, so the server checks the key's descriptor against the caller, as Windows' ntmarta does (docs/designs/com-install-compat.md)"
+publish = false
+
+[lib]
+name = "vmmate_marta"
+# rlib for the host tests; the DLL is built per face by scripts/build-module.py vmmate_marta (cargo rustc
+# --crate-type cdylib): an ARM64X vmmate_marta.dll in system32 and an i386 one in syswow64, installed by the
+# controller (crates/vmmate/src/comcompat.rs)
+crate-type = ["rlib"]
+
+[dependencies]
+vmmate-modrt = { path = "../vmmate-modrt" }
+
+[package.metadata.vmmate-module]
+module = "vmmate_marta"
+# Wine has no such module: the export table is the crate's own (build-module.py --no-fallback)
+fallback = false
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "winnt.h constants; Microsoft's SetSecurityAccessMask documentation"
+evidence = "src/lib.rs:1-40: Windows' ntmarta reopen rule from Microsoft docs; ABI takes an HKEY and SECURITY_INFORMATION only."

@@ -1,0 +1,14 @@
+[package]
+name = "msi-probe"
+license = "GPL-3.0-or-later"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+msi = "0.8"
+cab = { path = "cabp" }
+
+[profile.release]
+debug = false
+
+[workspace]

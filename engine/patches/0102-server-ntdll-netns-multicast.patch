@@ -1,0 +1,59 @@
+vmmate engine patch 0102: multicast inside the environment's loopback namespace
+(crates/vmmate-ntmem src/netns.rs). A datagram to a multicast group and port (WS-Discovery 239.255.255.250:3702,
+SSDP 239.255.255.250:1900, mDNS-style ff02:: groups) was dropped like any non-loopback destination, so a local
+WS-Discovery Hello/Bye/Probe never reached a listener of the same machine (wsdapi:discovery 23 failures per arch).
+The namespace now delivers it to every namespace socket bound to that port, the copy a host's loopback gives its
+local members. server/sock.c: the bind tells the namespace whether the socket has SO_REUSEADDR (bit 1 of the
+dgram argument), so a second datagram socket on a taken port gets a shared name instead of WSAEACCES.
+dlls/ntdll/unix/socket.c try_send: the namespace destination of a datagram send says it is a send (bit 1 of
+vmm_netns_dest's dgram argument), so a group is a destination there but not for a UDP connect; after a namespace datagram send (or when the port's first name is gone),
+vmm_netns_fanout sends copies to the port's shared names when the destination is a multicast group (and, when the
+port's first name was gone, a unicast datagram to its first sharer; delivered=0 on that path only).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -727,7 +727,9 @@
+ static int vmm_lo_bind( struct sock *sock, int unix_fd, const struct WS_sockaddr *addr, int addr_len )
+ {
+     unsigned int port = 0;
+-    int err = vmm_netns_bind( unix_fd, (const uint8_t *)addr, addr_len, sock->type == WS_SOCK_DGRAM, &port );
++    /* VMMate 0102: bit 1 lets an SO_REUSEADDR datagram socket share a taken port (multicast) */
++    int err = vmm_netns_bind( unix_fd, (const uint8_t *)addr, addr_len,
++                              (sock->type == WS_SOCK_DGRAM) | (sock->reuseaddr ? 2 : 0), &port );
+ 
+     if (err)
+     {
+--- a/dlls/ntdll/unix/socket.c
++++ b/dlls/ntdll/unix/socket.c
+@@ -1066,7 +1066,8 @@
+     memset( &hdr, 0, sizeof(hdr) );
+     if (async->addr && sock_type == SOCK_DGRAM && vmm_netns_enabled() && vmm_netns_is_ns_fd( fd ))
+     {
+-        int ns_len = vmm_netns_dest( (const uint8_t *)async->addr, async->addr_len, 1,
++        /* VMMate 0102: 1 datagram | 2 a send, which may name a multicast group */
++        int ns_len = vmm_netns_dest( (const uint8_t *)async->addr, async->addr_len, 1 | 2,
+                                      (uint8_t *)&unix_addr, sizeof(unix_addr) );
+         if (ns_len == -EAFNOSUPPORT) return STATUS_INVALID_PARAMETER;
+         if (ns_len < 0) return vmm_lo_drop( async );
+@@ -1121,7 +1122,11 @@
+             hdr.msg_namelen = 0;
+         }
+         else if (vmm_lo && (errno == ENOENT || errno == ECONNREFUSED))
+-            return vmm_lo_drop( async );  /* no socket has that port */
++        {
++            /* no socket has that port's first name; a multicast group's shared names may */
++            vmm_netns_fanout( fd, &hdr, (const uint8_t *)async->addr, async->addr_len, 0 );  /* VMMate 0102 */
++            return vmm_lo_drop( async );
++        }
+         else if (errno != EINTR)
+         {
+             if (errno != EWOULDBLOCK) WARN( "sendmsg: %s\n", strerror( errno ) );
+@@ -1140,6 +1145,7 @@
+         }
+     }
+ 
++    if (vmm_lo) vmm_netns_fanout( fd, &hdr, (const uint8_t *)async->addr, async->addr_len, 1 );  /* VMMate 0102: multicast copies */
+     async->sent_len += ret;
+ 
+     while (async->iov_cursor < async->count && ret >= async->iov[async->iov_cursor].iov_len)

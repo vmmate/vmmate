@@ -1,0 +1,199 @@
+vmmate engine patch 0115 (lane patch 0104 before the merge; docs/designs/server-idle-tick.md): the wineserver
+parks its 16 ms KUSER_SHARED_DATA clock while no client thread runs. An idle wineserver woke 57 times a second only to
+write SystemTime/InterruptTime/TickCount (server/fd.c user_shared_data_timeout). Every thread has a running word in
+the user mirror's read-write slot (patch 0049, crates/vmmate-server user.rs RW_RUNNING): set here when the thread is
+created, cleared when it terminates (a handle may keep the object) and when it is destroyed; the client clears it
+around its blocking waits (patch 0116). Scans run once per 16 ms while ticking and every loop while parked. When every word has been clear at each scan for 200 ms, the server
+stores the parked flag (H_TICK_PARKED), scans again (Dekker with the client's leave), and waits up to 1 s per loop
+(or for a timer) instead of 16 ms. A thread that wakes while parked sets its word and sends a request: that loop's
+scan sees it and unparks after set_current_time wrote the time, before the request is handled. Events and timers
+alone do not unpark. The poll loop main_loop falls back to (a kqueue failure) runs the same update, so a
+server that parked before the fallback still unparks. Announced to clients as VMM_USER_FEAT_IDLE_TICK (ORed into the features). VMMATE_IDLE_TICK=0 (or its VMMATE_ twin, or
+VMMATE_USERMIRROR=0) in the server's environment keeps the 16 ms tick; VMMATE_IDLE_TICK_DEBUG=1 lists the threads
+that keep it on, once a second.
+Glue (the state lives in vmmate-server's user mirror).
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -102,6 +102,7 @@
+ #include "process.h"
+ #include "request.h"
+ #include "vmmate_nt.h"
++#include "vmmate_server.h"
+ 
+ #include "winternl.h"
+ #include "winioctl.h"
+@@ -357,7 +358,88 @@
+ 
+ struct _KUSER_SHARED_DATA *user_shared_data = NULL;
+ static const timeout_t user_shared_data_timeout = 16 * 10000;
++
++/* vmmate: idle tick (docs/designs/server-idle-tick.md). The 16 ms KUSER_SHARED_DATA clock is
++ * parked while no client thread runs: every thread's running word (vmmate-user-rw, patch 0049)
++ * has been clear at every scan for 200 ms (a thread that wakes for a 530 ms caret timer is seen
++ * running at the scans its own requests cause, so a 1 s window never closed for an idle notepad;
++ * parking early costs one extra request when such a thread next wakes). Parked, the loop wakes once a second (or for a timer) to
++ * look again. A client thread that wakes while parked sets its word and sends a request before it
++ * runs Windows code (ntdll vmm_idle_leave): the scan of that loop iteration sees the word and
++ * unparks, after set_current_time wrote the time and before the request is handled. Events and
++ * timers alone do not unpark: no thread reads the clock until it runs (a caret timer every
++ * 530 ms kept an idle notepad unparked). Off with VMMATE_IDLE_TICK=0 (or its VMMATE_ twin) or
++ * VMMATE_USERMIRROR=0. */
++static int vmm_tick_on;          /* parking enabled */
++static int vmm_tick_parked;
++static int vmm_tick_debug;       /* VMMATE_IDLE_TICK_DEBUG=1: list the running threads, 1/s */
++static timeout_t vmm_tick_quiet_since, vmm_tick_last_dump, vmm_tick_last_scan;
++#define VMM_TICK_PARK_DELAY (200 * 10000)  /* 200 ms without a running thread at a scan */
++extern int vmm_any_thread_running( int dump );
++
++/* VMMATE_<name>, else its VMMATE_<name> twin */
++static const char *vmm_getenv( const char *name )
++{
++    char buf[64];
++    const char *v;
++
++    snprintf( buf, sizeof(buf), "VMMATE_%s", name );
++    if ((v = getenv( buf ))) return v;
++    snprintf( buf, sizeof(buf), "VMMATE_%s", name );
++    return getenv( buf );
++}
++
++static void vmm_tick_init(void)
++{
++    const char *env = vmm_getenv( "IDLE_TICK" );
++
++    vmm_tick_on = !(env && !strcmp( env, "0" )) && vmm_userm_active();
++    env = vmm_getenv( "IDLE_TICK_DEBUG" );
++    vmm_tick_debug = env && !strcmp( env, "1" );
++    if (vmm_tick_on) vmm_userm_add_features( VMM_USER_FEAT_IDLE_TICK );
++    vmm_tick_quiet_since = monotonic_time;
++}
++
++static void vmm_tick_unpark(void)
++{
++    vmm_tick_quiet_since = monotonic_time;
++    if (!vmm_tick_parked) return;
++    vmm_tick_parked = 0;
++    vmm_userm_set_parked( 0 );  /* release: after set_current_time wrote the time */
++}
+ 
++/* each loop iteration, after set_current_time and before the events are handled */
++static void vmm_tick_update(void)
++{
++    if (!vmm_tick_on) return;
++    /* ticking, a scan per 16 ms is enough (busy servers loop far more often; the scan walks every
++     * thread); parked, every iteration scans: a woken thread's request must unpark at once */
++    if (!vmm_tick_parked && monotonic_time - vmm_tick_last_scan < user_shared_data_timeout) return;
++    vmm_tick_last_scan = monotonic_time;
++    if (vmm_any_thread_running( 0 ))
++    {
++        vmm_tick_unpark();
++        if (vmm_tick_debug && monotonic_time - vmm_tick_last_dump >= TICKS_PER_SEC)
++        {
++            vmm_tick_last_dump = monotonic_time;
++            vmm_any_thread_running( 1 );
++        }
++        return;
++    }
++    if (vmm_tick_parked || monotonic_time - vmm_tick_quiet_since < VMM_TICK_PARK_DELAY) return;
++    /* park: the time was written in this iteration; a thread that turns running after the
++     * re-scan sees the flag and sends a request */
++    vmm_userm_set_parked( 1 );
++    if (vmm_any_thread_running( 0 ))
++    {
++        vmm_userm_set_parked( 0 );
++        vmm_tick_quiet_since = monotonic_time;
++        return;
++    }
++    vmm_tick_parked = 1;
++    if (vmm_tick_debug) fprintf( stderr, "idle-tick: parked\n" );
++}
++
+ static void atomic_store_ulong(volatile ULONG *ptr, ULONG value)
+ {
+     /* on x86 there should be total store order guarantees, so volatile is
+@@ -729,6 +811,7 @@
+         ret = kevent( kqueue_fd, NULL, 0, events, ARRAY_SIZE( events ), timeout == -1 ? NULL : &ts );
+ 
+         set_current_time();
++        vmm_tick_update();  /* vmmate: idle tick */
+ 
+         /* put the events into the pollfd array first, like poll does */
+         for (i = 0; i < ret; i++)
+@@ -917,7 +1000,8 @@
+  * and full nanosecond precision in the timespec parameter if given */
+ static int get_next_timeout( struct timespec *ts )
+ {
+-    timeout_t ret = user_shared_data ? user_shared_data_timeout : -1;
++    /* vmmate: idle tick, parked: look again once a second */
++    timeout_t ret = user_shared_data ? (vmm_tick_parked ? TICKS_PER_SEC : user_shared_data_timeout) : -1;
+ 
+     if (!list_empty( &abs_timeout_list ) || !list_empty( &rel_timeout_list ))
+     {
+@@ -1001,6 +1085,7 @@
+     init_registry_mirror();  /* VMMate: patch 0040 */
+     init_user_mirror();      /* VMMate: patch 0049 */
+     init_handle_mirror();    /* VMMate: patch 0065 */
++    vmm_tick_init();         /* vmmate: idle tick */
+ 
+     main_loop_epoll();
+     /* fall through to normal poll loop */
+@@ -1013,6 +1098,7 @@
+ 
+         ret = poll( pollfd, nb_users, timeout );
+         set_current_time();
++        vmm_tick_update();  /* vmmate: idle tick (also after a kqueue failure fell back here parked) */
+ 
+         if (ret > 0)
+         {
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -235,6 +235,25 @@
+ };
+ 
+ static struct list thread_list = LIST_INIT(thread_list);
++
++/* vmmate: idle tick (docs/designs/server-idle-tick.md). Does any client thread run (its
++ * running word in vmmate-user-rw is set: created and not blocked in an instrumented wait)?
++ * With `dump`, list them on stderr (VMMATE_IDLE_TICK_DEBUG=1: which waits keep the tick on). */
++int vmm_any_thread_running( int dump )
++{
++    struct thread *thread;
++    int any = 0;
++
++    LIST_FOR_EACH_ENTRY( thread, &thread_list, struct thread, entry )
++    {
++        if (thread->state == TERMINATED || !vmm_userm_thread_is_running( thread->id )) continue;
++        if (!dump) return 1;
++        any = 1;
++        fprintf( stderr, "idle-tick: running tid %04x pid %04x unix %d\n", thread->id,
++                 thread->process ? thread->process->id : 0, thread->unix_tid );
++    }
++    return any;
++}
+ 
+ #if defined(__linux__) && defined(RLIMIT_NICE)
+ static int nice_limit;
+@@ -566,6 +585,7 @@
+         return NULL;
+     }
+     vmm_userm_thread_reset( thread->id );  /* VMMate: patch 0049, a fresh hook slot */
++    vmm_userm_thread_running( thread->id, 1 );  /* vmmate: idle tick, a new thread runs */
+     if (!(thread->request_fd = create_anonymous_fd( &thread_fd_ops, fd, &thread->obj, 0 ))) goto error;
+     if (!(thread->sync = create_internal_sync( 1, 0 ))) goto error;
+     if (get_inproc_device_fd() >= 0 && !(thread->alert_sync = create_inproc_internal_sync( 1, 0 ))) goto error;
+@@ -663,6 +683,7 @@
+     cleanup_thread( thread );
+     release_object( thread->process );
+     if (thread->id) vmm_userm_thread_reset( thread->id );  /* VMMate: patch 0049 */
++    if (thread->id) vmm_userm_thread_running( thread->id, 0 );  /* vmmate: idle tick, gone */
+     if (thread->id) free_ptid( thread->id );
+     if (thread->token) release_object( thread->token );
+     if (thread->alert_sync) release_object( thread->alert_sync );
+@@ -1659,6 +1680,7 @@
+     if (thread->state == TERMINATED) return;  /* already killed */
+     thread->state = TERMINATED;
+     thread->exit_time = current_time;
++    if (thread->id) vmm_userm_thread_running( thread->id, 0 );  /* vmmate: idle tick, it runs no more (a handle may keep the object) */
+     if (current == thread) current = NULL;
+     if (debug_level)
+         fprintf( stderr,"%04x: *killed* exit_code=%d\n",

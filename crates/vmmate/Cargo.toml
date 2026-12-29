@@ -1,0 +1,108 @@
+[package]
+name = "vmmate"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Agent-first Windows app runtime for Apple Silicon"
+
+[dependencies]
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.145"
+libc = "=0.2.177"
+toml = { version = "=1.1.8", default-features = false, features = ["std", "serde", "parse"] }
+vmmate-display = { path = "../vmmate-display" }
+# Performance mode words and labels (VMMATE_PERFMODE, apply_perfmode, frame_stats; docs/designs/perfmode.md).
+vmmate-upscale = { path = "../vmmate-upscale" }
+# Pipeline manifests (shadercache.rs): parsed and merged by the controller.
+vmmate-gpucmd = { path = "../vmmate-gpucmd" }
+vmmate-7z = { path = "../vmmate-7z" }
+vmmate-pe = { path = "../vmmate-pe" }
+# "Will it run?": the offline compat database and the static installer/program check (compat_verdict).
+vmmate-compatdb = { path = "../vmmate-compatdb" }
+# Crash signatures in run results and diagnostics (crash.rs, diag.rs; VMMATE_CRASH_SIG=1).
+vmmate-crashsig = { path = "../vmmate-crashsig" }
+# compat database updates (signed with the release keys, verified by vmmate-update's compatdb module)
+vmmate-update = { path = "../vmmate-update" }
+# Licence keys and trial state (trial.rs; behind VMMATE_LICENCE=1, default off).
+vmmate-key = { path = "../vmmate-key" }
+# Product name, VMMATE_ prefix and the data home.
+vmmate-brand = { path = "../vmmate-brand" }
+# Single runtime switch registry (docs/designs/switch-registry.md).
+vmmate-switches = { path = "../vmmate-switches" }
+# Secret variables (CAPY_API_KEY, *_TOKEN, ...) never reach the controller's children.
+vmmate-envscrub = { path = "../vmmate-envscrub" }
+# the boundary counters' shared memory name, which the sandbox self-check probes (PT2)
+vmmate-bstats = { path = "../vmmate-bstats" }
+# Program icons as macOS 26 app icons (presented programs' Dock icons, docs/designs/dock-names.md).
+vmmate-dockicon = { path = "../vmmate-dockicon" }
+# comreg::front_value only (module sets' InprocServer32 repair, rustmods.rs); the crate is
+# LGPL-2.1-or-later (own-shared, which own GPL crates may link) and has no dependencies
+vmmate-modrt = { path = "../vmmate-modrt" }
+# The URL broker's core (urlbroker.rs, docs/designs/url-broker.md; behind VMMATE_URL_BROKER=1).
+vmmate-urlbroker = { path = "../vmmate-urlbroker" }
+# Store games' Mac launchers and "Add to Mac Steam" (macsteam.rs; VMMATE_STORE_MACSTEAM=1, block LS2)
+vmmate-macsteam = { path = "../vmmate-macsteam" }
+# Store recipes and the "Add Steam" flow (store.rs, docs/designs/store-steam1.md; behind
+# VMMATE_STORE_STEAM1=1).
+vmmate-store = { path = "../vmmate-store" }
+# A pinned installer the publisher replaced is checked by its Authenticode signature on the host
+# (never Wine's WinVerifyTrust).
+vmmate-authenticode = { path = "../vmmate-authenticode" }
+# Store guard's decisions, judge and rollback (storeguard.rs, docs/designs/store-guard.md; behind
+# VMMATE_STORE_GUARD, default off).
+vmmate-storeguard = { path = "../vmmate-storeguard" }
+# The file dialog protocol (filedialogs/): records, caps and, on the Mac, the
+# framed socketpair to the panel helper; own (GPL-3.0-or-later), libc only
+vmmate-filewire = { path = "../vmmate-filewire" }
+# HMAC-SHA256 for the D3D12 pipeline library key (policy.rs d3d12_psolib_key); shared crate
+# (LGPL-2.1-or-later, which own GPL crates may link)
+vmmate-crypto = { path = "../vmmate-crypto" }
+# The streamed copy behind clone_fd when a clone cannot cross volumes (EXDEV) or the volume cannot
+# clone (ENOTSUP): installs from the download and unpack caches on the external disk
+vmmate-fscopy = { path = "../vmmate-fscopy" }
+# The host an Omaha offline installer needs (Chrome's enterprise MSI on an ARM64 host;
+# VMMATE_OMAHA_HOST_X64=1, runtime.rs apply_host_machine); no dependencies
+vmmate-omaha = { path = "../vmmate-omaha" }
+vmmate-gamemode = { path = "../vmmate-gamemode" }
+# The Steam designation's scan of the prefix's registry files (steamlogin.rs guest_env_overrides;
+# docs/specs/registry-text-scan.md)
+vmmate-regscan = { path = "../vmmate-regscan" }
+# The runtime and COM class registration rules (winclasses.rs;
+# docs/specs/controller-winrt-classes.md)
+vmmate-winclasses = { path = "../vmmate-winclasses" }
+# The host font face cache and font index, and the font metrics helper's client (hostfaces.rs,
+# fontindex.rs; docs/specs/controller-font-index.md, font-metrics-helper.md)
+vmmate-fontidx = { path = "../vmmate-fontidx" }
+
+[features]
+# Developer builds only: the `steam_login` MCP tool and `vmmate steam-designate` (docs/designs/steam.md),
+# which use the developer's own Steam account. Off by default; scripts/package.sh never turns it on,
+# so a release controller has neither (rc6 QA M1). Build with `--features steam-login` to use them.
+steam-login = []
+# Engine tests only: the file dialog broker answers from the script VMMATE_FILE_DIALOGS_SCRIPT names
+# instead of showing the Mac panel (filedialogs/panel.rs). scripts/package.sh never turns it on.
+file-dialogs-script = []
+
+# Own lints table (disallowed_methods, clippy.toml): the workspace lints of the root Cargo.toml are repeated here.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(crossover_compare)"] }
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+disallowed_methods = "deny"
+undocumented_unsafe_blocks = "deny"
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+todo = "deny"
+
+[dev-dependencies]
+vmmate-gpulock = { path = "../vmmate-gpulock" }
+vmmate-display = { path = "../vmmate-display", features = ["test-support"] }
+vmmate-fontidx = { path = "../vmmate-fontidx", features = ["test-support"] }
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "MoltenVK (Apache-2.0): src/gpuid.rs device id/UUID derivation (populateDeviceIDProperties, mvkGetLocationID). The FreeType arithmetic of the old font code left this crate with that code (now the GPL-3.0-or-later helper vmmate-fontmetrics, a separate process)."
+evidence = "Rewritten from our specifications: the registry text scan of src/steamlogin.rs is the own crate vmmate-regscan (docs/specs/registry-text-scan.md), and the font face cache and index of src/hostfaces.rs and src/fontindex.rs are the own crate vmmate-fontidx (controller-font-index.md sections 3 to 6.1, font-metrics-helper.md index side); the three files keep only glue. The metric code that followed win32u moved unchanged into the helper program vmmate-fontmetrics (font-metrics-helper.md, route 3; originally LGPL, GPL-3.0-or-later since 2026-12-23), which the controller runs as a separate process. Settled: src/steamlogin.rs native_order (REG-33 load-order syntax confirmed by docs/specs/probes/ordprobe on Wine 9.0 and the reference engine, 130 cases each, identical, none missed; cites REG-33); src/winclasses.rs glue over vmmate-winclasses (docs/specs/controller-winrt-classes.md). Closed (verified, docs/licensing/provenance-2026-12.md): src/apps/import.rs unescape updated in-place to observed docs/specs/registry-text-scan.md REG-7..11 (5e1dd0c48b, a0bbc24e8a; Wine server/unicode.c dump_strW is a writer, not our parser); wine_short test translation and its four calls deleted (a6d21bfed9), leaving observed constants SN-1..3 (controller-short-names.md runs 1 and 2). Host-side macOS binary; nothing linked into Wine."

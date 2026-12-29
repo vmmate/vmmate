@@ -1,0 +1,51 @@
+From: vmmate Rust VM lane (docs/designs/rust-vm.md, increment b)
+Subject: ntdll: map_view's free-area search from the Rust address-space map, without probe loops
+
+map_free_area walked the gaps between views and, inside a gap, tried a fixed mapping one
+allocation granule at a time; host memory outside Wine's views (dyld, dylibs, the shared cache,
+malloc zones, the emulator's code cache) made that thousands of failed mach_vm_map calls per
+allocation on arm64 macOS (patches-arm64/0004 added a skip). With the Rust VM on, map_view calls
+vmm_vm_map_free_area (crates/vmmate-ntmem vmplace.rs): views come from the address-space map,
+host memory from a per-process cache of host regions filled by mach_vm_region on a miss, and the
+fixed mapping is only attempted where both are free. A stale cache entry can only waste address
+space (and entries overlapping a released view are dropped); a search that finds nothing is retried
+with an empty cache. Placement is unchanged (first fit bottom up, last fit top down, aligned).
+Searches, kernel lookups, failed mappings and retries are counted (vmm_vm_stats,
+VMMATE_RUST_VM_STATS=1). VMMATE_RUST_VM=0 or verify keeps Wine's search. Allocations inside Wine's
+reserved areas (map_reserved_area) are not changed by this patch.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -1598,6 +1598,23 @@
+ }
+ 
+ 
++/* VMMate (patch 0062, docs/designs/rust-vm.md increment b): the free-area search from the Rust
++ * address-space map: a fixed mapping that collides with host memory outside the views asks the
++ * kernel once where that region ends instead of stepping through it one granule at a time */
++static void *vmm_map_free_area( void *base, void *end, size_t size, int top_down, int unix_prot, size_t align_mask )
++{
++#if defined(_WIN64) && defined(__APPLE__)
++    if (vmm_vm_mode == VMM_VM_ON)
++    {
++        void *ptr = (void *)vmm_vm_map_free_area( (size_t)base, (size_t)end, size, top_down, unix_prot, align_mask );
++        if (!ptr) ERR( "couldn't map free area in range %p-%p, size %p\n", base, end, (void *)size );
++        return ptr;
++    }
++#endif
++    return map_free_area( base, end, size, top_down, unix_prot, align_mask );
++}
++
++
+ /***********************************************************************
+  *           find_reserved_free_area
+  *
+@@ -2315,7 +2332,7 @@
+ 
+         if (start > address_space_start || end < host_addr_space_limit || top_down)
+         {
+-            if (!(ptr = map_free_area( start, end, host_size, top_down, unix_prot, align_mask )))
++            if (!(ptr = vmm_map_free_area( start, end, host_size, top_down, unix_prot, align_mask )))
+                 return STATUS_NO_MEMORY;
+             TRACE( "got mem with map_free_area %p-%p\n", ptr, (char *)ptr + size );
+             goto done;

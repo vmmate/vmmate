@@ -1,0 +1,136 @@
+CO1 lane patch (docs/designs/com-install-compat.md; engine/patches/0266 since integ-train53; a module length past the buffer is refused): rpcrt4's
+typelib marshaller (ndr_typelib.c) asks vmmate-ndrtl (crates/vmmate-ndrtl, Rust, vmmate_ndrtl.dll in system32 /
+syswow64) about the string parameters it claims (VT_LPWSTR, VT_LPSTR) before its own code, only for a parameter
+itself: get_param_info and get_param_pointer_info (attributes and server size, with the parameter's direction),
+write_param_fs's top-level type format string, and write_pointer_tfs's target and FC_POINTER_DEREF when that pointer
+is the parameter (toplevel). Struct members, array elements and type_memsize never ask, so their format strings stay
+Wine's byte for byte (vmmate-ndrtl's Wine test compares them with the switch off and on). Wine had
+no rule for string parameters (`unhandled type 31`, E_NOTIMPL), so no proxy or stub could be built for an interface
+with one: Google Updater's IUpdaterSystem {ACAB122B}, and with it Chrome's enterprise MSI (exit 91). Switch
+VMMATE_NDRTL=1 (default off); a type the module does not claim, or no switch or module, takes Wine's path unchanged.
+C ABI version 2. Glue only.
+Licence: LGPL-2.1-or-later (Wine's rpcrt4; the patch is Wine code; the Rust module is reached by GetProcAddress only).
+
+--- a/dlls/rpcrt4/ndr_typelib.c
++++ b/dlls/rpcrt4/ndr_typelib.c
+@@ -45,6 +45,78 @@
+     do { if ((str)) *((int *)((str) + (len))) = (val); (len) += 4; } while (0)
+ #define ROUND_SIZE(size, alignment) (((size) + ((alignment) - 1)) & ~((alignment) - 1))
+ 
++/* vmmate (engine patch): the typelib rules for the string parameters this file does not handle (VT_LPWSTR,
++ * VT_LPSTR) come from vmmate-ndrtl (crates/vmmate-ndrtl, Rust) with VMMATE_NDRTL=1: a parameter's type format
++ * string, its pointer's dereference flag, and its attributes and server size. Asked only for a parameter
++ * itself (write_param_fs, get_param_info, get_param_pointer_info, and write_pointer_tfs for the parameter's own
++ * pointer), never for a struct member or an array element. A type the module does not claim, or no switch or
++ * module, takes this file's own path unchanged. */
++struct vmm_ndrtl_param { unsigned short flags, server_size; };
++static struct
++{
++    int (CDECL *tfs)(unsigned short vt, int toplevel, unsigned char *buf, unsigned int cap, unsigned int *len);
++    int (CDECL *deref)(unsigned short vt);
++    int (CDECL *param)(unsigned short vt, int by_pointer, unsigned int dir, unsigned int ptr_size,
++                       struct vmm_ndrtl_param *out);
++} vmm_ndrtl;
++
++static BOOL WINAPI vmm_ndrtl_init(INIT_ONCE *once, void *param, void **context)
++{
++    WCHAR value[8];
++    DWORD len = GetEnvironmentVariableW(L"VMMATE_NDRTL", value, ARRAY_SIZE(value));
++    unsigned int (CDECL *version)(void);
++    HMODULE module;
++
++    if (len != 1 || value[0] != '1') return TRUE;
++    if (!(module = LoadLibraryExW(L"vmmate_ndrtl.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32))) return TRUE;
++    version = (void *)GetProcAddress(module, "vmmate_ndrtl_version");
++    if (version && version() == 2)
++    {
++        vmm_ndrtl.tfs = (void *)GetProcAddress(module, "vmmate_ndrtl_tfs");
++        vmm_ndrtl.deref = (void *)GetProcAddress(module, "vmmate_ndrtl_deref");
++        vmm_ndrtl.param = (void *)GetProcAddress(module, "vmmate_ndrtl_param");
++    }
++    if (!vmm_ndrtl.tfs || !vmm_ndrtl.deref || !vmm_ndrtl.param)
++    {
++        memset(&vmm_ndrtl, 0, sizeof(vmm_ndrtl));
++        FreeLibrary(module);
++    }
++    return TRUE;
++}
++
++static BOOL vmm_ndrtl_ready(void)
++{
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++
++    InitOnceExecuteOnce(&once, vmm_ndrtl_init, NULL, NULL);
++    return vmm_ndrtl.param != NULL;
++}
++
++static BOOL vmm_ndrtl_param_info(TYPEDESC *tdesc, int by_pointer, int is_in, int is_out,
++        unsigned short *server_size, unsigned short *flags)
++{
++    struct vmm_ndrtl_param p;
++
++    if (!vmm_ndrtl_ready() || !vmm_ndrtl.param(tdesc->vt, by_pointer, (is_in ? 1 : 0) | (is_out ? 2 : 0),
++            sizeof(void *), &p))
++        return FALSE;
++    *flags |= p.flags;
++    *server_size = p.server_size;
++    return TRUE;
++}
++
++static BOOL vmm_ndrtl_write_tfs(TYPEDESC *desc, BOOL toplevel, unsigned char *str, size_t *len, size_t *off)
++{
++    unsigned char fmt[16];
++    unsigned int fmt_len, i;
++
++    if (!vmm_ndrtl_ready() || !vmm_ndrtl.tfs(desc->vt, toplevel, fmt, sizeof(fmt), &fmt_len)) return FALSE;
++    if (fmt_len > sizeof(fmt)) return FALSE;
++    *off = *len;
++    for (i = 0; i < fmt_len; i++) WRITE_CHAR(str, *len, fmt[i]);
++    return TRUE;
++}
++
+ extern const ExtendedProxyFileInfo ndr_types_ProxyFileInfo;
+ 
+ static const MIDL_STUBLESS_PROXY_INFO *get_ndr_types_proxy_info(void)
+@@ -771,10 +843,12 @@
+     }
+     else
+     {
+-        ref = write_type_tfs(typeinfo, str, len, desc, FALSE, FALSE);
++        if (!(toplevel && vmm_ndrtl_write_tfs(desc, FALSE, str, len, &ref)))
++            ref = write_type_tfs(typeinfo, str, len, desc, FALSE, FALSE);
+ 
+         if (onstack) flags |= FC_ALLOCED_ON_STACK;
+-        if (desc->vt == VT_PTR || desc->vt == VT_UNKNOWN || desc->vt == VT_DISPATCH)
++        if (desc->vt == VT_PTR || desc->vt == VT_UNKNOWN || desc->vt == VT_DISPATCH
++                || (toplevel && vmm_ndrtl_ready() && vmm_ndrtl.deref(desc->vt)))
+             flags |= FC_POINTER_DEREF;
+ 
+         off = *len;
+@@ -916,6 +990,8 @@
+     HRESULT hr = S_OK;
+     TYPEATTR *attr;
+ 
++    if (vmm_ndrtl_param_info(tdesc, 1, is_in, is_out, server_size, flags)) return S_OK;
++
+     switch (tdesc->vt)
+     {
+     case VT_UNKNOWN:
+@@ -1005,6 +1081,8 @@
+ 
+     TRACE("vt %u\n", tdesc->vt);
+ 
++    if (vmm_ndrtl_param_info(tdesc, 0, is_in, is_out, server_size, flags)) return S_OK;
++
+     switch (tdesc->vt)
+     {
+     case VT_VARIANT:
+@@ -1098,7 +1176,7 @@
+     if (server_size >= 8) server_size = 0;
+     flags |= server_size << 13;
+ 
+-    if (!basetype)
++    if (!basetype && !vmm_ndrtl_write_tfs(tfs_tdesc, TRUE, type, typelen, &off))
+         off = write_type_tfs(typeinfo, type, typelen, tfs_tdesc, TRUE, server_size != 0);
+ 
+     if (SUCCEEDED(hr))

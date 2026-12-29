@@ -1,0 +1,25 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+GnuTLS 3.8.12, lib/accelerated/aarch64/aarch64-common.c (applied by engine/crypto/build.sh): on macOS
+discover_caps() finds no CPU features, because GnuTLS detects them only through getauxval (Linux),
+elf_aux_info (FreeBSD) or the OpenBSD sysctl, so the ARMv8 AES-GCM/CCM/CBC, SHA-1/-256/-512 and HMAC
+code it compiles in (lib/accelerated/aarch64/macosx/*.s) is never registered and every cipher and
+digest falls back to nettle's. The macOS floor (engine/macos-floor.sh) runs only on Apple silicon,
+and every Apple silicon CPU from M1 implements these features, so the patch sets them unconditionally.
+GNUTLS_CPUID_OVERRIDE still overrides them (1 = none). Upstream master has the same gap (2026-11-11).
+
+--- a/lib/accelerated/aarch64/aarch64-common.c
++++ b/lib/accelerated/aarch64/aarch64-common.c
+@@ -119,6 +119,13 @@
+ 		*caps |= ARMV8_SHA256;
+ 	if (ID_AA64ISAR0_SHA2(isar0) >= ID_AA64ISAR0_SHA2_512)
+ 		*caps |= ARMV8_SHA512;
++#elif defined(__APPLE__)
++	/* Changed by vmmate on 2026-11-11 (engine/crypto/build.sh): macOS
++	 * has neither getauxval nor elf_aux_info, so nothing above runs and
++	 * GnuTLS registers none of its ARMv8 code. Every arm64 Mac (M1 on)
++	 * has FEAT_AES, FEAT_PMULL, FEAT_SHA1, FEAT_SHA256, FEAT_SHA512. */
++	*caps |= ARMV7_NEON | ARMV8_AES | ARMV8_PMULL | ARMV8_SHA1 |
++		 ARMV8_SHA256 | ARMV8_SHA512;
+ #endif
+ }
+ 

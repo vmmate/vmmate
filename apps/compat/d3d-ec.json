@@ -1,0 +1,6 @@
+{
+  "_comment": "Per-app x64 Direct3D face on native arm64 engines: d3d_ec false gives the program the x86-64 vmmate_d3d.dll (run by the x86 emulator) instead of the ARM64EC build; d3d_ec true forces the ARM64EC build. A launch's or run's own d3d_ec wins. List a program when an overlay, injector or anti-cheat it ships with patches Direct3D code other than the hookable entry points (crates/vmmate-d3d/src/com/hotpatch.rs) and fails on ARM64EC code; say why in `why`.",
+  "apps": [
+    {"exe": "EpicGamesLauncher.exe", "d3d_ec": false, "why": "Epic Games Launcher 20.3.7: with the ARM64EC Direct3D backend its window never shows and one thread stays busy (3 of 3 runs, 2026-11-04); with the x86-64 build it reaches its sign-in page (1 run). Remove once the launcher shows its window with the ARM64EC build."}
+  ]
+}

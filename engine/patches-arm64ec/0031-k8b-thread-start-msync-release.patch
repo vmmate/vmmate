@@ -1,0 +1,1021 @@
+From: vmmate (own runtime, thread and process lifetime)
+Subject: server + ntdll: thread start without init_thread, local first resume, per-process msync release
+
+K8b (docs/designs/k8b-lifetime.md). Everything here is inert with the switch off (lifetime is on by default
+unless VMMATE_NT_OFF=lifetime) except the no-TEB return in the suspend handler (a crash fix). (A) Folded thread start, client side
+with lifetime on (server feature FEAT_START in the handle mirror): NtCreateThreadEx makes
+the new thread's request, reply and wait pipes, TEB and stack, starts the host thread with SIGQUIT blocked
+(it unblocks it after set_thread_teb: a kill before that stays pending; review F2) and sends new_thread with
+a trailing struct vmm_fold (reply fd, wait fd, Mach thread port name, TEB, entry) after an object_attributes
+without SD or name. The server does init_thread's work in new_thread (vmm_fold_init; not with a debugger
+attached: the thread is told VMM_GATE_CLASSIC and does init_thread) and opens the gate with a wake record
+(cookie VMM_GATE_COOKIE, signaled = start suspended, pad = thread id): at once when not suspended, else when
+the suspend count reaches 0 (resume_thread, resume_process) or when stop_thread needs its context (it starts
+suspended and gives its initial context in wait_suspend). kill_thread of a held thread writes cookie 0.
+new_thread's reply data gains a fourth word (the folded thread's creation generation, 0 = not folded). A
+thread created suspended is noted by its object (vmm_start_held_note, with the process's first-resume epoch
+read before new_thread); its first NtResumeThread through any handle (vmm_start_held_take: epoch unchanged)
+is posted by (thread id, generation) with VMM_REQ_NOREPLY (the server runs resume_thread and writes no
+reply; honoured for resume_thread only, for a thread of the same process, first resume open, same
+generation) and returns 1. NtSuspendThread drops the thread's notes. The server bumps the process's epoch
+(mirror word, life.rs EPOCH_OFF) whenever a suspend, another resume or a kill reaches a thread whose first
+resume is open (review F1: any handle, any process). Per thread life: 1 round trip + 1 one-way message (was
+3 round trips). (B) msync references a dead process held, with lifetime on in the wineserver's
+environment (or VMMATE_MSYNC_LEDGER=1): get_obj_inproc_sync sends a grant (unix pid, index) to the msync
+pump's own port (non-blocking, dropped on a full queue: review F4), process_killed sends a sweep; the pump
+receives with audit trailers, accepts grants/sweeps only from its own pid and attributes clients' (unchanged,
+header-only) releases by audit token (review F3); its ledger (crates/vmmate-nt msledger.rs, vmm_msl_*)
+drops what the process still held. VMMATE_MSYNC_STATS=1 prints live records.
+Needs vmmate_nt.h and libvmmate_ntmem.a from the same commit. Applies on top of patches-arm64ec/0030 (lane patch 0001 before the merge).
+Bridge; Rust destination: vmmate-nt's thread/process objects (K8).
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -4244,8 +4244,52 @@
+     }
+     SERVER_END_REQ;
+     close( reply_pipe );
++}
++
++/***********************************************************************
++ *           vmm_start_folded
++ *
++ * VMMate K8b (docs/designs/k8b-lifetime.md A): start of a thread whose creator sent its init with
++ * new_thread. It waits on its wait pipe (server signals blocked, SIGQUIT open: a kill before the start
++ * ends it) for the server's gate record: cookie VMM_GATE_COOKIE = run (signaled = start suspended, pad =
++ * thread id), 0 = killed / never created (signaled = exit code), VMM_GATE_CLASSIC = the server did not
++ * take the init: drop the creator's pipes and do init_thread.
++ */
++void vmm_start_folded( void *entry_point, BOOL *suspend )
++{
++    struct ntdll_thread_data *thread_data = ntdll_get_thread_data();
++    struct wake_up_reply gate;
++    stack_t ss;
++    ssize_t ret;
++
++    ss.ss_sp    = get_signal_stack();
++    ss.ss_size  = signal_stack_size;
++    ss.ss_flags = 0;
++    sigaltstack( &ss, NULL );
++
++    for (;;)
++    {
++        ret = read( thread_data->wait_fd[0], &gate, sizeof(gate) );
++        if (ret == sizeof(gate)) break;
++        if (ret == -1 && errno == EINTR) continue;
++        abort_thread( 0 );  /* the pipe is gone: nobody will start this thread */
++    }
++    if (!gate.cookie) abort_thread( gate.signaled );
++    if (gate.cookie == VMM_GATE_CLASSIC)
++    {
++        thread_data->vmm_fold = 0;
++        close( thread_data->reply_fd );
++        close( thread_data->wait_fd[0] );
++        close( thread_data->wait_fd[1] );
++        thread_data->reply_fd = thread_data->wait_fd[0] = thread_data->wait_fd[1] = -1;
++        server_init_thread( entry_point, suspend );
++        return;
++    }
++    if (gate.__pad) set_thread_id( NtCurrentTeb(), HandleToULong( NtCurrentTeb()->ClientId.UniqueProcess ), gate.__pad );
++    *suspend = gate.signaled;
+ }
+ 
++
+ NTSTATUS WINAPI NtAllocateReserveObject( HANDLE *handle, const OBJECT_ATTRIBUTES *attr,
+                                          MEMORY_RESERVE_OBJECT_TYPE type )
+ {
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1863,6 +1863,10 @@
+     struct susp_cx cx = { signal, siginfo, sigcontext };
+     struct vmm_suspend_trace trace;
+     unsigned int mode = vmm_suspend_mode();
++
++    /* VMMate K8b: a thread before set_thread_teb (folded start: the server knows its unix tid from the
++     * creator) has nothing to suspend or end here; its gate does that */
++    if (!NtCurrentTeb()) return;
+ 
+     if (mode == 1)
+     {
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -1229,7 +1229,19 @@
+     thread_data->syscall_trace = TRACE_ON(syscall) | vmm_nt_hooks();  /* VMMate patch 0059 */
+     thread_data->pthread_id = pthread_self();
+     set_thread_teb( teb );
+-    server_init_thread( thread_data->start, &suspend );
++    if (thread_data->vmm_fold)  /* VMMate K8b */
++    {
++        sigset_t quit;
++
++        /* the creator started this thread with SIGQUIT blocked: a kill before set_thread_teb (the server
++         * knows the unix tid from new_thread) stayed pending and ends the thread here, with a TEB */
++        sigemptyset( &quit );
++        sigaddset( &quit, SIGQUIT );
++        /* no malloc from this unblock to signal_start_thread: a kill landing in one leaves its lock held (R60-REGRESS) */
++        pthread_sigmask( SIG_UNBLOCK, &quit, NULL );
++        vmm_start_folded( thread_data->start, &suspend );
++    }
++    else server_init_thread( thread_data->start, &suspend );
+     signal_start_thread( thread_data->start, thread_data->param, suspend, teb );
+ }
+ 
+@@ -1424,7 +1436,186 @@
+     return STATUS_NOT_IMPLEMENTED;
+ }
+ 
++/* VMMate K8b: the creator's message to a folded thread whose new_thread failed or was not folded */
++static void vmm_gate_tell( int wait_write, client_ptr_t cookie, int signaled )
++{
++    struct wake_up_reply gate;
++
++    memset( &gate, 0, sizeof(gate) );
++    gate.cookie = cookie;
++    gate.signaled = signaled;
++    while (write( wait_write, &gate, sizeof(gate) ) == -1 && errno == EINTR) {}
++}
++
+ /***********************************************************************
++ *           vmm_create_thread_folded
++ *
++ * VMMate K8b (docs/designs/k8b-lifetime.md A): NtCreateThreadEx in this process with init_thread's work
++ * done by new_thread. The creator makes the thread's three pipes, its TEB and stack, starts the host thread
++ * (it waits on its wait pipe: vmm_start_folded) and sends new_thread with the fold block. The server opens
++ * the gate; a thread created suspended is noted for a local first resume (NtResumeThread).
++ */
++static NTSTATUS vmm_create_thread_folded( HANDLE *handle, ACCESS_MASK access, struct object_attributes *objattr,
++                                          data_size_t len, HANDLE process, PRTL_THREAD_START_ROUTINE start,
++                                          void *param, ULONG flags, ULONG_PTR zero_bits, SIZE_T stack_commit,
++                                          SIZE_T stack_reserve, TEB **ret_teb )
++{
++    struct object_attributes empty;
++    struct vmm_fold fold;
++    struct ntdll_thread_data *thread_data;
++    unsigned int push[4] = { 0, 0, 0, 0 };
++    int request_pipe[2], reply_pipe[2], wait_pipe[2];
++    pthread_t pthread_id;
++    pthread_attr_t pthread_attr;
++    sigset_t sigset, quit;
++    WOW_TEB *wow_teb;
++    TEB *teb;
++    void *native_teb;
++    NTSTATUS status;
++    int ret;
++    DWORD tid = 0;
++    unsigned int epoch = vmm_start_epoch();  /* review F1: before new_thread (a suspend from elsewhere after it counts) */
++
++    if (!objattr)
++    {
++        memset( &empty, 0, sizeof(empty) );
++        objattr = &empty;
++        len = sizeof(empty);
++    }
++    if (!access) access = THREAD_ALL_ACCESS;
++
++    if (vmm_abort_stall_us < 0)  /* VMMate K8a: probe lifestall's stand-in for a slow pthread_exit */
++    {
++        const char *e = getenv( "VMMATE_TEST_ABORT_STALL_MS" );
++        vmm_abort_stall_us = e ? atoi( e ) * 1000 : 0;
++    }
++    vmm_reap_dead_tebs();
++    pthread_sigmask( SIG_BLOCK, &server_block_set, &sigset );
++
++    if ((status = virtual_alloc_teb( &teb ))) goto done;
++    if ((status = init_thread_stack( teb, get_zero_bits_limit( zero_bits ), stack_reserve, stack_commit )))
++    {
++        virtual_free_teb( teb );
++        goto done;
++    }
++    if (server_pipe( request_pipe ) == -1) goto no_fds;
++    if (server_pipe( reply_pipe ) == -1)
++    {
++        close( request_pipe[0] );
++        close( request_pipe[1] );
++        goto no_fds;
++    }
++    if (server_pipe( wait_pipe ) == -1)
++    {
++        close( request_pipe[0] );
++        close( request_pipe[1] );
++        close( reply_pipe[0] );
++        close( reply_pipe[1] );
++        goto no_fds;
++    }
++
++    set_thread_id( teb, GetCurrentProcessId(), 0 );
++    teb->SkipThreadAttach = !!(flags & THREAD_CREATE_FLAGS_SKIP_THREAD_ATTACH);
++    teb->SkipLoaderInit = !!(flags & THREAD_CREATE_FLAGS_SKIP_LOADER_INIT);
++    wow_teb = get_wow_teb( teb );
++    if (wow_teb)
++    {
++        wow_teb->SkipThreadAttach = teb->SkipThreadAttach;
++        wow_teb->SkipLoaderInit = teb->SkipLoaderInit;
++    }
++    thread_data = (struct ntdll_thread_data *)&teb->GdiTebBatch;
++    thread_data->request_fd = request_pipe[1];
++    thread_data->reply_fd   = reply_pipe[0];
++    thread_data->wait_fd[0] = wait_pipe[0];
++    thread_data->wait_fd[1] = wait_pipe[1];
++    thread_data->start = start;
++    thread_data->param = param;
++    thread_data->vmm_fold = 1;
++
++    pthread_attr_init( &pthread_attr );
++    pthread_attr_setstack( &pthread_attr, thread_data->kernel_stack, kernel_stack_size );
++    pthread_attr_setguardsize( &pthread_attr, 0 );
++    pthread_attr_setscope( &pthread_attr, PTHREAD_SCOPE_SYSTEM ); /* force creating a kernel thread */
++    InterlockedIncrement( &nb_threads );
++    /* review F2: the new thread starts with SIGQUIT blocked (unblocked after its set_thread_teb): the server
++     * may kill it before it has a TEB, the signal stays pending instead of being lost in the handler */
++    sigemptyset( &quit );
++    sigaddset( &quit, SIGQUIT );
++    pthread_sigmask( SIG_BLOCK, &quit, NULL );
++    ret = pthread_create( &pthread_id, &pthread_attr, (void * (*)(void *))start_thread, teb );
++    pthread_sigmask( SIG_UNBLOCK, &quit, NULL );
++    if (ret)
++    {
++        InterlockedDecrement( &nb_threads );
++        pthread_attr_destroy( &pthread_attr );
++        close( request_pipe[0] );
++        close( request_pipe[1] );
++        close( reply_pipe[0] );
++        close( reply_pipe[1] );
++        close( wait_pipe[0] );
++        close( wait_pipe[1] );
++        virtual_free_teb( teb );
++        status = STATUS_NO_MEMORY;
++        goto done;
++    }
++    pthread_attr_destroy( &pthread_attr );
++    /* from here the thread owns its TEB: it ends through abort_thread (K8a reaper) on any failure */
++
++    wine_server_send_fd( request_pipe[0] );
++    wine_server_send_fd( reply_pipe[1] );
++    wine_server_send_fd( wait_pipe[1] );
++    native_teb = teb;  /* the native TEB, as server_init_thread sends (this ntdll.so is 64-bit) */
++    memset( &fold, 0, sizeof(fold) );
++    fold.teb      = wine_server_client_ptr( native_teb );
++    fold.entry    = wine_server_client_ptr( start );
++    fold.reply_fd = reply_pipe[1];
++    fold.wait_fd  = wait_pipe[1];
++    fold.unix_tid = pthread_mach_thread_np( pthread_id );
++    fold.magic    = VMM_FOLD_MAGIC;
++
++    SERVER_START_REQ( new_thread )
++    {
++        req->process    = wine_server_obj_handle( process );
++        req->access     = access;
++        req->flags      = flags;
++        req->request_fd = request_pipe[0];
++        wine_server_add_data( req, objattr, len );
++        wine_server_add_data( req, &fold, sizeof(fold) );
++        wine_server_set_reply( req, push, sizeof(push) );
++        if (!(status = wine_server_call( req )))
++        {
++            *handle = wine_server_ptr_handle( reply->handle );
++            tid = reply->tid;
++            if (wine_server_reply_size( reply ) < sizeof(push)) push[3] = 0;
++            if (wine_server_reply_size( reply ) >= 3 * sizeof(unsigned int) && push[0])
++                vmm_inproc_sync_prime( *handle, push[0], (int)push[1], push[2] );
++        }
++    }
++    SERVER_END_REQ;
++    close( request_pipe[0] );
++    close( reply_pipe[1] );
++
++    if (status)
++    {
++        vmm_gate_tell( wait_pipe[1], 0, status );  /* the thread ends (abort_thread) */
++        goto done;
++    }
++    set_thread_id( teb, GetCurrentProcessId(), tid );
++    if (!push[3]) vmm_gate_tell( wait_pipe[1], VMM_GATE_CLASSIC, 0 );  /* not folded: init_thread */
++    else if (flags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED)
++        vmm_start_held_note( HandleToULong( *handle ), tid, push[3], epoch );  /* push[3]: creation generation */
++    *ret_teb = teb;
++    goto done;
++
++no_fds:
++    virtual_free_teb( teb );
++    status = STATUS_TOO_MANY_OPENED_FILES;
++done:
++    pthread_sigmask( SIG_SETMASK, &sigset, NULL );
++    return status;
++}
++
++/***********************************************************************
+  *              NtCreateThreadEx   (NTDLL.@)
+  */
+ NTSTATUS WINAPI GPT_IMPORT(NtCreateThreadEx)( HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr,
+@@ -1485,6 +1676,16 @@
+     }
+ 
+     if ((status = alloc_object_attributes( attr, &objattr, &len ))) return status;
++
++    /* VMMate K8b: the init travels with new_thread (no SD or name: the fold block follows the attributes) */
++    if (vmm_start_fold() && (!objattr || (!objattr->sd_len && !objattr->name_len)))
++    {
++        status = vmm_create_thread_folded( handle, access, objattr, len, process, start, param, flags,
++                                           zero_bits, stack_commit, stack_reserve, &teb );
++        free( objattr );
++        if (!status && attr_list) status = update_attr_list( attr_list, *handle, &teb->ClientId, teb );
++        return status;
++    }
+ 
+     if (server_pipe( request_pipe ) == -1)
+     {
+@@ -2026,6 +2227,9 @@
+ {
+     unsigned int ret;
+ 
++    /* VMMate K8b: the thread's first resume must return the real count after this: no local resume */
++    vmm_start_held_drop( HandleToULong( handle ) );
++
+     SERVER_START_REQ( suspend_thread )
+     {
+         req->handle = wine_server_obj_handle( handle );
+@@ -2045,6 +2249,34 @@
+ NTSTATUS WINAPI NtResumeThread( HANDLE handle, ULONG *count )
+ {
+     unsigned int ret;
++    unsigned int held_tid, held_gen = 0;
++
++    /* VMMate K8b: the first resume of a thread this process created suspended (kernelbase resumes every
++     * new thread at once): the server runs it without a reply, the thread starts when it does */
++    if ((held_tid = vmm_start_held_take( HandleToULong( handle ), &held_gen )))
++    {
++        sigset_t sigset;
++
++        pthread_sigmask( SIG_BLOCK, &server_block_set, &sigset );
++        SERVER_START_REQ( resume_thread )
++        {
++            /* by thread id: a CloseHandle right after (through the native server's channel) may reach the
++             * server before this request, the handle value then names something else or nothing */
++            req->handle = held_tid;
++            /* review item 6: and its creation generation (a reused thread id is not this thread), in the
++             * request's unused word after the handle (the fixed request part is 64 bytes, zeroed) */
++            memcpy( (char *)req + 16, &held_gen, sizeof(held_gen) );
++            req->__header.req |= VMM_REQ_NOREPLY;
++            ret = vmm_server_post( req );
++        }
++        SERVER_END_REQ;
++        pthread_sigmask( SIG_SETMASK, &sigset, NULL );
++        if (!ret)
++        {
++            if (count) *count = 1;
++            return STATUS_SUCCESS;
++        }
++    }
+ 
+     SERVER_START_REQ( resume_thread )
+     {
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -136,6 +136,7 @@
+     int                       vmm_idle_depth; /* vmmate idle tick: nesting of blocking waits */
+     int                       vmm_gone;      /* VMMate K8a: exit_thread/abort_thread began (nested abort: no requeue) */
+     ULONG_PTR                 affinity;      /* affinity mask the thread set on itself (0: none) */
++    int                       vmm_fold;      /* VMMate K8b: started folded (new_thread did init_thread's work) */
+ };
+ 
+ C_ASSERT( sizeof(struct ntdll_thread_data) <= sizeof(((TEB *)0)->GdiTebBatch) );
+@@ -297,6 +298,7 @@
+ extern size_t server_init_process(void);
+ extern void server_init_process_done(void);
+ extern void server_init_thread( void *entry_point, BOOL *suspend );
++extern void vmm_start_folded( void *entry_point, BOOL *suspend );  /* VMMate K8b */
+ extern int server_pipe( int fd[2] );
+ 
+ extern void fpux_to_fpu( I386_FLOATING_SAVE_AREA *fpu, const XSAVE_FORMAT *fpux );
+--- a/server/inproc_sync.c
++++ b/server/inproc_sync.c
+@@ -32,6 +32,7 @@
+ #include "handle.h"
+ #include "request.h"
+ #include "thread.h"
++#include "process.h"  /* VMMate K8b: process->id */
+ #include "user.h"
+ #include "msync.h"
+ 
+@@ -224,7 +225,7 @@
+         ioctl( mutex->fd, NTSYNC_IOC_MUTEX_KILL, &tid );
+ }
+ 
+-static int get_obj_inproc_sync( struct object *obj, int *type )
++static int get_obj_inproc_sync( struct process *process, struct object *obj, int *type )
+ {
+     struct object *sync;
+     int fd = -1;
+@@ -409,7 +410,7 @@
+     if (do_msync()) msync_abandon_mutexes( tid );
+ }
+ 
+-static int get_obj_inproc_sync( struct object *obj, int *type )
++static int get_obj_inproc_sync( struct process *process, struct object *obj, int *type )
+ {
+     struct object *sync;
+     int shm_idx = -1;
+@@ -420,6 +421,7 @@
+     {
+         struct inproc_sync *inproc = (struct inproc_sync *)sync;
+         msync_grab_object( inproc->msync );
++        msync_grant( process->unix_pid, inproc->msync->shm_idx );  /* VMMate K8b: released if process dies holding it */
+         *type = inproc->type;
+         shm_idx = (int)inproc->msync->shm_idx;
+     }
+@@ -472,7 +474,7 @@
+ {
+ }
+ 
+-static int get_obj_inproc_sync( struct object *obj, int *type )
++static int get_obj_inproc_sync( struct process *process, struct object *obj, int *type )
+ {
+     return -1;
+ }
+@@ -495,7 +497,7 @@
+         return -1;
+     }
+     *access = get_handle_access( process, handle );
+-    fd = get_obj_inproc_sync( obj, type );
++    fd = get_obj_inproc_sync( process, obj, type );
+     release_object( obj );
+     if (fd < 0)
+     {
+@@ -515,7 +517,7 @@
+ 
+     reply->access = get_handle_access( current->process, req->handle );
+ 
+-    if ((fd = get_obj_inproc_sync( obj, &reply->type )) < 0) set_error( STATUS_NOT_IMPLEMENTED );
++    if ((fd = get_obj_inproc_sync( current->process, obj, &reply->type )) < 0) set_error( STATUS_NOT_IMPLEMENTED );
+     else
+     {
+         if (do_msync()) reply->shm_idx = (unsigned int)fd;
+--- a/server/msync.c
++++ b/server/msync.c
+@@ -58,6 +58,7 @@
+ 
+ #include "handle.h"
+ #include "request.h"
++#include "vmmate_nt.h"  /* VMMate K8b: vmm_msl_* (per-process release of client references) */
+ #include "msync.h"
+ 
+ #define UL_COMPARE_AND_WAIT_SHARED  0x3
+@@ -271,7 +272,7 @@
+ {
+     mach_msg_header_t header;
+     unsigned int shm_idx[MAXIMUM_WAIT_OBJECTS + 1];
+-    mach_msg_trailer_t trailer;
++    mach_msg_audit_trailer_t trailer;  /* VMMate K8b: room for the audit trailer (ledger on) */
+ } mach_register_message_t;
+ 
+ typedef struct
+@@ -397,6 +398,14 @@
+ 
+ static unsigned int last_allocated_idx = 1;
+ static unsigned int last_destroyed_idx = UINT32_MAX;
++/* VMMate K8b: records in use (allocated, refcount not back at 0), VMMATE_MSYNC_STATS=1 prints it */
++static long msync_live;
++static int msync_stats;
++/* VMMate K8b: the ledger (below) runs with lifetime on (default; VMMATE_NT_OFF=lifetime) in the server or
++ * VMMATE_MSYNC_LEDGER=1 (=0 forces it off): off, the pump does exactly what it did before K8b */
++static int msync_ledger_on;
++static unsigned long long msync_ledger_dropped;  /* grants/sweeps not sent: the pump's queue was full */
++static int msync_server_pid;  /* getpid() of the pump's process (after the server's daemon fork), audit token checks */
+ 
+ static inline void destroy_all_internal( unsigned int shm_idx )
+ {
+@@ -413,7 +422,128 @@
+ 
+     refcount = __atomic_sub_fetch( &obj->refcount, 1, __ATOMIC_SEQ_CST );
+ 
+-    if (!refcount) last_destroyed_idx = shm_idx;
++    if (!refcount)
++    {
++        last_destroyed_idx = shm_idx;
++        __atomic_sub_fetch( &msync_live, 1, __ATOMIC_RELAXED );  /* VMMate K8b */
++    }
++}
++
++/* VMMate K8b (docs/designs/k8b-lifetime.md B): the pump's ledger of client references, keyed by unix pid.
++ * The server's main thread sends a grant for every reference get_obj_inproc_sync gives a client and a sweep
++ * when a process is gone; a client's release is Wine's header-only destroy message, attributed by its audit
++ * token (review F3: never by anything the client writes; grants and sweeps are accepted from the server's
++ * own pid only). All go through receive_port, so the pump (the ledger's one owner) sees a dead process's
++ * releases before its sweep and a grant before its release. A unix pid is reused only after the process it
++ * named is gone, so its late releases (after the sweep) are queued before the new process's first grant. */
++struct vmm_msl_message
++{
++    mach_msg_header_t header;
++    unsigned int body[3];
++};
++
++static void vmm_msl_drop( unsigned int shm_idx )
++{
++    destroy_all_internal( shm_idx );
++}
++
++/* review F4: the main loop never blocks on the pump's queue (50 deep): a send that finds it full is retried
++ * a few times without waiting, then dropped. A dropped grant leaves the ledger below the real count (the
++ * reference leaks if its process dies holding it, as before K8b); a dropped sweep leaves the dead process's
++ * references in the ledger (dropped by the sweep of the next process with that unix pid, or never); neither
++ * can drop a reference twice, so there is nothing to resync. */
++static void vmm_msl_send( unsigned int op, unsigned int pid, unsigned int idx )
++{
++    struct vmm_msl_message msg;
++    mach_msg_return_t mr;
++    int tries;
++
++    for (tries = 0; tries < 4; tries++)
++    {
++        msg.header.msgh_bits = MACH_MSGH_BITS_REMOTE(MACH_MSG_TYPE_COPY_SEND);
++        msg.header.msgh_id = 0;
++        msg.header.msgh_size = sizeof(msg);
++        msg.header.msgh_remote_port = receive_port;
++        msg.header.msgh_local_port = MACH_PORT_NULL;
++        msg.header.msgh_voucher_port = MACH_PORT_NULL;
++        msg.body[0] = op;
++        msg.body[1] = pid;
++        msg.body[2] = idx;
++        mr = mach_msg2( &msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, msg.header.msgh_size, 0, MACH_PORT_NULL, 0, 0 );
++        if (mr != MACH_SEND_TIMED_OUT) return;
++        sched_yield();
++    }
++    if (!(msync_ledger_dropped++ % 1024))
++        fprintf( stderr, "msync: ledger %s not sent (pump queue full), %llu so far\n",
++                 op == VMM_MSL_SWEEP ? "sweep" : "grant", msync_ledger_dropped );
++}
++
++void msync_grant( int unix_pid, unsigned int shm_idx )
++{
++    if (!msync_ledger_on || unix_pid <= 0) return;
++    vmm_msl_send( VMM_MSL_GRANT, unix_pid, shm_idx );
++}
++
++void msync_sweep( int unix_pid )
++{
++    if (!do_msync() || !msync_ledger_on || unix_pid <= 0) return;
++    vmm_msl_send( VMM_MSL_SWEEP, unix_pid, 0 );
++}
++
++/* the sender's unix pid from the audit trailer the pump asks for while the ledger is on (-1: none) */
++static int vmm_msl_sender( const mach_register_message_t *m )
++{
++    const mach_msg_audit_trailer_t *t = (const mach_msg_audit_trailer_t *)
++        ((const char *)m + round_msg( m->header.msgh_size ));
++
++    if (round_msg( m->header.msgh_size ) + sizeof(*t) > sizeof(*m)) return -1;
++    if (t->msgh_trailer_type != MACH_MSG_TRAILER_FORMAT_0 || t->msgh_trailer_size < sizeof(*t)) return -1;
++    return (int)t->msgh_audit.val[5];  /* audit_token_to_pid() */
++}
++
++/* 1 = handled here (a ledger message, or a release the ledger decided), 0 = the pump's usual path */
++static int vmm_msl_receive( mach_register_message_t *m )
++{
++    unsigned int *body = m->shm_idx, op;
++    int sender;
++
++    if (!msync_ledger_on) return 0;
++    /* not in msync_init_shm: the wineserver forks into the background after it (k8b3 run 1: every grant and
++     * sweep was refused as not from the server) */
++    if (!msync_server_pid) msync_server_pid = getpid();
++    if (m->header.msgh_size == sizeof(mach_msg_header_t))
++    {
++        unsigned int idx = m->header.msgh_id & ~(1u << 28);
++
++        /* a destroy (release) from a client: the ledger says whether its process was swept already */
++        if (!(m->header.msgh_id & (1u << 28))) return 0;  /* signal_all */
++        sender = vmm_msl_sender( m );
++        if (sender <= 0 || sender == msync_server_pid) return 0;  /* the server's own destroys: no ledger */
++        if (vmm_msl_release( sender, idx )) destroy_all_internal( idx );
++        return 1;
++    }
++    if (m->header.msgh_size < sizeof(mach_msg_header_t) + 2 * sizeof(unsigned int)) return 0;
++    op = body[0];
++    if (op != VMM_MSL_GRANT && op != VMM_MSL_SWEEP) return 0;
++    if (vmm_msl_sender( m ) != msync_server_pid) return 1;  /* review F3: only the server grants and sweeps */
++    if (op == VMM_MSL_GRANT)
++    {
++        if (m->header.msgh_size >= sizeof(struct vmm_msl_message)) vmm_msl_grant( body[1], body[2] );
++        return 1;
++    }
++    {
++        static unsigned int sweeps;
++        vmm_msl_sweep( body[1], vmm_msl_drop );
++        if (msync_stats && !(++sweeps % 256))
++        {
++            unsigned long long st[6];
++            vmm_msl_stats( st );
++            fprintf( stderr, "msync-stats live=%ld grants=%llu releases=%llu ignored=%llu sweeps=%llu swept=%llu held=%llu dropped=%llu\n",
++                     __atomic_load_n( &msync_live, __ATOMIC_RELAXED ), st[0], st[1], st[2], st[3], st[4], st[5],
++                     msync_ledger_dropped );
++        }
++    }
++    return 1;
+ }
+ 
+ /*
+@@ -452,8 +582,10 @@
+ 
+ static inline mach_msg_return_t receive_mach_msg( mach_register_message_t *buffer )
+ {
+-    return mach_msg2( (mach_msg_header_t *)buffer, MACH_RCV_MSG, 0,
+-            sizeof(*buffer), receive_port, MACH_MSG_TIMEOUT_NONE, 0 );
++    /* VMMate K8b: with the ledger on, every message carries its sender's audit token (review F3) */
++    return mach_msg2( (mach_msg_header_t *)buffer, MACH_RCV_MSG | (msync_ledger_on ?
++            MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) | MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT) : 0),
++            0, sizeof(*buffer), receive_port, MACH_MSG_TIMEOUT_NONE, 0 );
+ }
+ 
+ static inline void decode_msgh_id( unsigned int msgh_id, unsigned int *tid, unsigned int *count )
+@@ -506,6 +638,8 @@
+          * (The shared memory index is only a 28-bit integer at max)
+          * See signal_all( unsigned int shm_idx ) and destroy_all( unsigned int shm_idx )above.
+          */
++        if (vmm_msl_receive( &receive_message )) continue;  /* VMMate K8b */
++
+         if (receive_message.header.msgh_size == sizeof(mach_msg_header_t))
+         {
+             if (check_bit( 28, (unsigned int *)&receive_message.header.msgh_id ))
+@@ -624,6 +758,9 @@
+     if (shm_addrs == MAP_FAILED) fatal_error( "could not map the msync page table\n" );
+     if (getenv( "VMMATE_MSYNC_FAIL_MAP" )) msync_fail_map = atoi( getenv( "VMMATE_MSYNC_FAIL_MAP" ) );
+     msync_poison_stack = getenv( "VMMATE_MSYNC_POISON_STACK" ) != NULL;
++    msync_stats = getenv( "VMMATE_MSYNC_STATS" ) != NULL;  /* VMMate K8b */
++    if (getenv( "VMMATE_MSYNC_LEDGER" )) msync_ledger_on = atoi( getenv( "VMMATE_MSYNC_LEDGER" ) ) != 0;
++    else msync_ledger_on = (vmm_life_switches() & 1) != 0;  /* VMM_LIFE_ON: lifetime, on by default */
+     /* VMMate K8a: probe msyncmap allocates records from this index (past the clients' old 131,072 cap) */
+     if (getenv( "VMMATE_MSYNC_START_IDX" ))
+         last_allocated_idx = min( (unsigned int)strtoul( getenv( "VMMATE_MSYNC_START_IDX" ), NULL, 10 ), 1u << 27 );
+@@ -856,6 +993,7 @@
+     shm->msync_type = type;
+     shm->multiple_waiters = 0;
+     __atomic_store_n( &shm->refcount, 1, __ATOMIC_SEQ_CST );
++    __atomic_add_fetch( &msync_live, 1, __ATOMIC_RELAXED );  /* VMMate K8b */
+ 
+     return shm_idx;
+ }
+--- a/server/msync.h
++++ b/server/msync.h
+@@ -48,5 +48,7 @@
+ extern void msync_reset_event( struct msync *msync );
+ extern void msync_abandon_mutexes( thread_id_t tid );
+ extern void msync_wake_thread( thread_id_t tid );  /* VMMate: patch 0067 */
++extern void msync_grant( int unix_pid, unsigned int shm_idx );  /* VMMate K8b */
++extern void msync_sweep( int unix_pid );  /* VMMate K8b */
+ 
+ #endif /* __APPLE__ */
+--- a/server/process.c
++++ b/server/process.c
+@@ -1143,7 +1143,10 @@
+ /* a process has been killed (i.e. its last thread died) */
+ static void process_killed( struct process *process )
+ {
++    extern void msync_sweep( int unix_pid );
++
+     assert( list_empty( &process->thread_list ));
++    msync_sweep( process->unix_pid );  /* VMMate K8b: msync references the process still held */
+     process->end_time = current_time;
+     close_process_desktop( process );
+     process->winstation = 0;
+@@ -1256,7 +1259,11 @@
+         LIST_FOR_EACH_SAFE( ptr, next, &process->thread_list )
+         {
+             struct thread *thread = LIST_ENTRY( ptr, struct thread, proc_entry );
+-            if (!thread->bypass_proc_suspend && !thread->suspend) wake_thread( thread );
++            if (!thread->bypass_proc_suspend && !thread->suspend)
++            {
++                wake_thread( thread );
++                vmm_start_gate( thread );  /* VMMate K8b */
++            }
+         }
+     }
+ }
+--- a/server/request.c
++++ b/server/request.c
+@@ -382,6 +382,7 @@
+ extern void vmm_userm_set_thread( unsigned int tid );  /* VMMate: patch 0061, vmmate_server.h */
+ 
+ int vmm_req_nowait;  /* VMMate: patch 0070, the current request carries VMM_REQ_NOWAIT */
++int vmm_req_posted;  /* VMMate K8b: the current request is a posted resume_thread (VMM_REQ_NOREPLY) */
+ int vmm_req_secinfo;  /* VMMate: patch 0071, the current request carries VMM_REQ_SECINFO */
+ int vmm_req_iodone;  /* VMMate: K4b, the current read/write/ioctl may finish in its own handler (VMM_REQ_IODONE) */
+ 
+@@ -390,6 +391,7 @@
+     union generic_reply reply;
+     enum request req = thread->req.request_header.req;
+     int vmm_push = 0;
++    int vmm_noreply;
+ 
+     vmm_files_epoch( 1 );  /* VMMate: patch 0089, a handler runs: files opened in process meanwhile wait for it */
+     vmm_views_apply();  /* VMMate: patch 0071, views registered in process come first (their handles still open) */
+@@ -398,6 +400,14 @@
+     vmm_req_nowait = 0;
+     vmm_req_secinfo = 0;
+     vmm_req_iodone = 0;
++    if (req & VMM_REQ_NOREPLY)  /* VMMate K8b: a posted request (resume_thread only): no reply is written */
++    {
++        req &= ~VMM_REQ_NOREPLY;
++        thread->req.request_header.req = req;
++        vmm_noreply = (req == REQ_resume_thread);
++    }
++    else vmm_noreply = 0;
++    vmm_req_posted = vmm_noreply;
+     if (req & VMM_REQ_IODONE)  /* VMMate: K4b, stripped first: the checks below compare request codes */
+     {
+         req &= ~VMM_REQ_IODONE;
+@@ -448,7 +458,12 @@
+     vmm_update_flush();  /* VMMate: patch 0061, the records this request dropped */
+     vmm_userm_set_thread( 0 );
+ 
+-    if (current)
++    if (current && vmm_noreply)  /* VMMate K8b: the client does not read a reply */
++    {
++        free( current->reply_data );
++        current->reply_data = NULL;
++    }
++    else if (current)
+     {
+         if (current->reply_fd)
+         {
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -426,6 +426,9 @@
+     thread->alert_sync      = NULL;
+     thread->unix_pid        = -1;  /* not known yet */
+     thread->unix_tid        = -1;  /* not known yet */
++    thread->vmm_held        = 0;   /* VMMate K8b */
++    thread->vmm_first       = 0;
++    thread->vmm_gen         = 0;
+     thread->context         = NULL;
+     thread->teb             = 0;
+     thread->entry_point     = 0;
+@@ -1020,10 +1023,55 @@
+ }
+ 
+ /* stop a thread (at the Unix level) */
++/* VMMate K8b (docs/designs/k8b-lifetime.md A): a folded thread waits on its wait pipe before it runs
++ * anything; the server starts it with a wake record (cookie VMM_GATE_COOKIE, signaled = start suspended,
++ * the pad word = its thread id, which the creator may not have stored in its TEB yet) or ends it (cookie 0).
++ * A failed write means the thread is gone: its pipes' hang-up cleans it up. */
++static void vmm_gate_write( struct thread *thread, client_ptr_t cookie, int signaled )
++{
++    struct wake_up_reply reply;
++
++    memset( &reply, 0, sizeof(reply) );
++    reply.cookie   = cookie;
++    reply.signaled = signaled;
++    reply.__pad    = get_thread_id( thread );
++    if (thread->wait_fd && write( get_unix_fd( thread->wait_fd ), &reply, sizeof(reply) ) != sizeof(reply) &&
++        debug_level)
++        fprintf( stderr, "%04x: gate write: %s\n", thread->id, strerror( errno ));
++}
++
++static void vmm_gate_open( struct thread *thread, int suspended )
++{
++    thread->vmm_held = 0;
++    vmm_gate_write( thread, VMM_GATE_COOKIE, suspended );
++}
++
++/* a held thread whose suspend count reached 0 starts */
++void vmm_start_gate( struct thread *thread )
++{
++    if (thread->vmm_held && !is_thread_suspended( thread )) vmm_gate_open( thread, 0 );
++}
++
++/* VMMate K8b review F1: a suspend, a resume other than the posted first one, or a kill reached a thread whose
++ * first resume is still open: the creator's note (taken before) must not be used, its resume makes the round
++ * trip and gets the real count (the process's first-resume epoch in the mirror, crates/vmmate-nt life.rs) */
++static void vmm_first_touched( struct thread *thread )
++{
++    if (thread->vmm_first)
++        vmm_life_epoch_bump( vmm_ht_process_region( thread->process ), thread->process->id );
++}
++
+ void stop_thread( struct thread *thread )
+ {
+     if (thread->context) return;  /* already suspended, no need for a signal */
+     if (!(thread->context = create_thread_context( thread ))) return;
++    /* VMMate K8b: a held thread has no context yet: it starts suspended and gives its initial one in
++     * wait_suspend, as a created-suspended thread does */
++    if (thread->vmm_held)
++    {
++        vmm_gate_open( thread, 1 );
++        return;
++    }
+     /* can't stop a thread while initialisation is in progress */
+     if (is_process_init_done(thread->process)) send_thread_signal( thread, SIGUSR1 );
+ }
+@@ -1034,6 +1082,7 @@
+     int old_count = thread->suspend;
+     if (thread->suspend < MAXIMUM_SUSPEND_COUNT)
+     {
++        vmm_first_touched( thread );  /* VMMate K8b */
+         if (!is_thread_suspended( thread )) stop_thread( thread );
+         thread->suspend++;
+     }
+@@ -1045,10 +1094,12 @@
+ int resume_thread( struct thread *thread )
+ {
+     int old_count = thread->suspend;
++    vmm_first_touched( thread );  /* VMMate K8b: the posted first resume clears vmm_first before */
+     if (thread->suspend > 0)
+     {
+         if (!(--thread->suspend)) resume_delayed_debug_events( thread );
+         if (!is_thread_suspended( thread )) wake_thread( thread );
++        vmm_start_gate( thread );  /* VMMate K8b */
+     }
+     return old_count;
+ }
+@@ -1877,6 +1928,16 @@
+     }
+     kill_console_processes( thread, 0 );
+     abandon_mutexes( thread );
++    vmm_first_touched( thread );  /* VMMate K8b */
++    thread->vmm_first = 0;
++    if (thread->vmm_held)  /* VMMate K8b: a held thread reads its gate: cookie 0 ends it */
++    {
++        thread->vmm_held = 0;
++        vmm_gate_write( thread, 0, thread->exit_code );
++        /* no SIGQUIT: the creator knew the thread's unix tid before the thread set its TEB, a signal there
++         * found no TEB (crash in the suspend handler, probe lifeterm) */
++        violent_death = 0;
++    }
+     vmm_life_put_thread( thread );  /* VMMate K8a: before the waiters wake */
+     signal_sync( thread->sync );
+     if (violent_death) send_thread_signal( thread, SIGQUIT );
+@@ -1906,6 +1967,51 @@
+         return thread->token;
+     else
+         return thread->process->token;
++}
++
++/* VMMate K8b (docs/designs/k8b-lifetime.md A): the fold block at the end of new_thread's data, after an
++ * object_attributes without security descriptor or name; 1 = found (copied to fold) */
++static int vmm_req_fold( const struct object_attributes *objattr, struct vmm_fold *fold )
++{
++    data_size_t size = get_req_data_size(), used;
++
++    if (!objattr || size < sizeof(*objattr) + sizeof(*fold)) return 0;
++    used = sizeof(*objattr) + objattr->sd_len + objattr->name_len;
++    if (size != used + sizeof(*fold)) return 0;
++    memcpy( fold, (const char *)get_req_data() + used, sizeof(*fold) );
++    return fold->magic == VMM_FOLD_MAGIC;
++}
++
++/* VMMate K8b: does new_thread's init of a folded thread (what init_thread would do), 1 = done. Takes the
++ * descriptors (closed on failure: the thread then does init_thread itself). */
++static int vmm_fold_init( struct thread *thread, const struct vmm_fold *fold, int reply_fd, int wait_fd )
++{
++    if (thread->process->debug_obj || !is_valid_address( fold->teb ) ||  /* a debugger: its events as before */
++        fcntl( reply_fd, F_SETFL, O_NONBLOCK ) == -1)
++    {
++        close( reply_fd );
++        close( wait_fd );
++        return 0;
++    }
++    if (!(thread->reply_fd = create_anonymous_fd( &thread_fd_ops, reply_fd, &thread->obj, 0 )))
++    {
++        close( wait_fd );
++        return 0;
++    }
++    if (!(thread->wait_fd = create_anonymous_fd( &thread_fd_ops, wait_fd, &thread->obj, 0 )))
++    {
++        release_object( thread->reply_fd );
++        thread->reply_fd = NULL;
++        return 0;
++    }
++    thread->unix_pid = thread->process->unix_pid;
++    thread->unix_tid = fold->unix_tid;
++    thread->teb      = fold->teb;
++    thread->entry_point = fold->entry;
++    init_thread_context( thread );
++    set_thread_base_priority( thread, thread->base_priority );
++    set_thread_affinity( thread, thread->affinity );
++    return 1;
+ }
+ 
+ /* create a new thread */
+@@ -1917,10 +2023,20 @@
+     const struct security_descriptor *sd;
+     const struct object_attributes *objattr = get_req_object_attributes( &sd, &name, NULL );
+     int request_fd = thread_get_inflight_fd( current, req->request_fd );
++    struct vmm_fold fold;  /* VMMate K8b */
++    int fold_reply = -1, fold_wait = -1, folded = 0;
+ 
++    if (vmm_req_fold( objattr, &fold ))
++    {
++        fold_reply = thread_get_inflight_fd( current, fold.reply_fd );
++        fold_wait = thread_get_inflight_fd( current, fold.wait_fd );
++    }
++
+     if (!(process = get_process_from_handle( req->process, 0 )))
+     {
+         if (request_fd != -1) close( request_fd );
++        if (fold_reply != -1) close( fold_reply );
++        if (fold_wait != -1) close( fold_wait );
+         return;
+     }
+ 
+@@ -1961,23 +2077,44 @@
+         if ((reply->handle = alloc_handle_no_access_check( current->process, thread,
+                                                            req->access, objattr->attributes )))
+         {
+-            /* VMMate K8a: the creator's first wait on the handle needs no get_inproc_sync_fd */
+-            if (get_reply_max_size() >= 3 * sizeof(unsigned int))
++            /* VMMate K8b: the creator sent the new thread's init: no init_thread from it */
++            if (fold_reply != -1 && fold_wait != -1 && process == current->process)
+             {
+-                unsigned int push[3];
+-                int type;
+-                if (!vmm_handle_inproc_sync( current->process, reply->handle, &push[0], &type, &push[2] ))
++                folded = vmm_fold_init( thread, &fold, fold_reply, fold_wait );
++                fold_reply = fold_wait = -1;
++                if (folded)
+                 {
+-                    push[1] = type;
+-                    set_reply_data( push, sizeof(push) );
++                    static unsigned int vmm_gens;  /* review item 6: the posted resume names (id, generation) */
++                    if (!++vmm_gens) ++vmm_gens;
++                    thread->vmm_gen = vmm_gens;
++                    thread->vmm_first = !!(req->flags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED);
++                    if (is_thread_suspended( thread )) thread->vmm_held = 1;
++                    else vmm_gate_open( thread, 0 );
+                 }
+             }
++            /* VMMate K8a: the creator's first wait on the handle needs no get_inproc_sync_fd; K8b: a fourth
++             * word is the folded thread's creation generation (0: not folded) */
++            if (get_reply_max_size() >= 3 * sizeof(unsigned int))
++            {
++                unsigned int push[4] = { 0, 0, 0, folded ? thread->vmm_gen : 0 };
++                int type;
++                if (!vmm_handle_inproc_sync( current->process, reply->handle, &push[0], &type, &push[2] ))
++                    push[1] = type;
++                else
++                    push[0] = push[1] = push[2] = 0;
++                if (push[0] || get_reply_max_size() >= sizeof(push))
++                    set_reply_data( push, min( sizeof(push), get_reply_max_size() ));
++            }
++            if (fold_reply != -1) close( fold_reply );
++            if (fold_wait != -1) close( fold_wait );
+             /* thread object will be released when the thread gets killed */
+             goto done;
+         }
+         kill_thread( thread, 1 );
+     }
+ done:
++    if (fold_reply != -1) close( fold_reply );  /* VMMate K8b: not folded (an error, another process) */
++    if (fold_wait != -1) close( fold_wait );
+     release_object( process );
+ }
+ 
+@@ -2191,9 +2328,30 @@
+ {
+     struct thread *thread;
+ 
++    /* VMMate K8b: a posted first resume names the thread by id (its handle may be closed already, through
++     * the native server's channel): only a thread this process created suspended that had no resume yet (it
++     * may have left the gate already: Get/SetThreadContext on it opens the gate suspended) */
++    if (vmm_req_posted)
++    {
++        unsigned int gen;
++
++        /* review item 6: the thread's creation generation follows the handle word (a reused id is another thread) */
++        memcpy( &gen, (const char *)req + 16, sizeof(gen) );
++        if ((thread = get_thread_from_id( req->handle )))
++        {
++            if (thread->process == current->process && thread->vmm_first && gen && thread->vmm_gen == gen)
++            {
++                thread->vmm_first = 0;
++                resume_thread( thread );
++            }
++            release_object( thread );
++        }
++        return;
++    }
+     if ((thread = get_thread_from_handle( req->handle, THREAD_SUSPEND_RESUME )))
+     {
+         reply->count = resume_thread( thread );
++        thread->vmm_first = 0;  /* VMMate K8b: after resume_thread (it bumps the creator's epoch) */
+         release_object( thread );
+     }
+ }
+--- a/server/thread.h
++++ b/server/thread.h
+@@ -100,6 +100,9 @@
+     data_size_t            desc_len;      /* thread description length in bytes */
+     WCHAR                 *desc;          /* thread description string */
+     struct completion_wait *completion_wait; /* completion port wait object the thread is associated with */
++    int                    vmm_held;      /* VMMate K8b: folded start, gate closed until resumed (k8b-lifetime.md A) */
++    int                    vmm_first;     /* VMMate K8b: created suspended and folded, first resume not seen yet */
++    unsigned int           vmm_gen;       /* VMMate K8b: folded thread's creation generation (posted resume check) */
+ };
+ 
+ extern struct thread *current;
+@@ -136,6 +139,8 @@
+ extern int set_thread_affinity( struct thread *thread, affinity_t affinity );
+ extern int suspend_thread( struct thread *thread );
+ extern int resume_thread( struct thread *thread );
++extern void vmm_start_gate( struct thread *thread );  /* VMMate K8b */
++extern int vmm_req_posted;  /* VMMate K8b: request.c, the current request is a posted resume_thread */
+ 
+ /* ptrace functions */
+ 

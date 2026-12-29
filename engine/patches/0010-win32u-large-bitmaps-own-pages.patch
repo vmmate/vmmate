@@ -1,0 +1,71 @@
+--- a/dlls/win32u/bitmap.c
++++ b/dlls/win32u/bitmap.c
+@@ -26,6 +26,7 @@
+ #include <stdarg.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <sys/mman.h>
+ 
+ #include "windef.h"
+ #include "winbase.h"
+@@ -35,6 +36,33 @@
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(bitmap);
++
++/* VMMate: bitmaps of LARGE_BITMAP_BITS bytes or more (the display DC's virtual-screen
++ * bitmap every GUI process creates: 8 MB at 1920x1080) get their own anonymous zero pages,
++ * which cost nothing until drawn to. From calloc they came out of malloc's medium zone,
++ * which zeroes a recycled block by writing it, so the same idle process was 8 MB larger on
++ * some runs than on others. malloc already maps blocks above 8 MB like
++ * this. Rust destination: vmmate-display owns GDI surfaces (native track). */
++#define LARGE_BITMAP_BITS (4u << 20)
++
++static void *alloc_bitmap_bits( SIZE_T size )
++{
++    void *bits;
++    if (size < LARGE_BITMAP_BITS) return calloc( 1, size );
++    bits = mmap( NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0 );
++    return bits == MAP_FAILED ? NULL : bits;
++}
++
++static void free_bitmap_bits( void *bits, SIZE_T size )
++{
++    if (size < LARGE_BITMAP_BITS) free( bits );
++    else if (bits) munmap( bits, size );
++}
++
++static SIZE_T bitmap_bits_size( const BITMAPOBJ *bmp )
++{
++    return (SIZE_T)get_dib_stride( bmp->dib.dsBm.bmWidth, bmp->dib.dsBm.bmBitsPixel ) * bmp->dib.dsBm.bmHeight;
++}
+ 
+ 
+ static INT BITMAP_GetObject( HGDIOBJ handle, INT count, LPVOID buffer );
+@@ -160,7 +188,7 @@
+     bmpobj->dib.dsBm.bmWidthBytes = get_bitmap_stride( width, bpp );
+     bmpobj->dib.dsBm.bmPlanes     = planes;
+     bmpobj->dib.dsBm.bmBitsPixel  = bpp;
+-    bmpobj->dib.dsBm.bmBits       = calloc( 1, size );
++    bmpobj->dib.dsBm.bmBits       = alloc_bitmap_bits( size );
+     if (!bmpobj->dib.dsBm.bmBits)
+     {
+         free( bmpobj );
+@@ -170,7 +198,7 @@
+ 
+     if (!(hbitmap = alloc_gdi_handle( &bmpobj->obj, NTGDI_OBJ_BITMAP, &bitmap_funcs )))
+     {
+-        free( bmpobj->dib.dsBm.bmBits );
++        free_bitmap_bits( bmpobj->dib.dsBm.bmBits, size );
+         free( bmpobj );
+         return 0;
+     }
+@@ -451,7 +479,7 @@
+     BITMAPOBJ *bmp = free_gdi_handle( handle );
+ 
+     if (!bmp) return FALSE;
+-    free( bmp->dib.dsBm.bmBits );
++    free_bitmap_bits( bmp->dib.dsBm.bmBits, bitmap_bits_size( bmp ) );
+     free( bmp );
+     return TRUE;
+ }

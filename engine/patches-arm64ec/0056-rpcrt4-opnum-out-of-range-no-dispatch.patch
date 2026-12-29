@@ -1,0 +1,33 @@
+vmmate patch (RPC2, FLK-RPC2): security fix, glue only.
+process_request_packet handled an out-of-range opnum unsafely. For a non-OLE interface it built and sent an
+NCA_S_OP_RNG_ERROR fault when ProcNum was past DispatchTableCount, but did not return: it then evaluated
+func = DispatchTable[ProcNum], an out-of-bounds read of the dispatch table at a client-controlled index, and
+called through it. A request whose opnum exceeds the registered interface's method count is thus a wild read
+and an indirect call on the server thread (DoS, and a control-flow hazard if the out-of-bounds slot holds an
+attacker-influenceable value). Now the out-of-range branch, after sending the fault, releases the server
+interface and returns RPC_S_OK, so the dispatch table is never indexed out of bounds. The request buffer is
+still msg->Buffer on this path (the dispatch that would reallocate it has not run), so RPCRT4_process_packet
+frees it on return as it does for every other return from this function; the normal exit's
+"if (msg->Buffer == buf) buf = NULL; I_RpcFree(buf);" would free NULL here, so it is not repeated. The same
+code is in CrossOver 26.3 and upstream Wine master; nothing was sent upstream. Rust destination: the same Rust
+RPC server module as FLK-RPC1 (an RPC runtime in Rust would bound-check the dispatch table and retire this
+patch). Evidence (a short opnum-overflow client against the rebuilt Wine 9.0 rpcrt4, before and after):
+engine/README.md, section "Lane patch RPC2".
+
+--- a/dlls/rpcrt4/rpc_server.c
++++ b/dlls/rpcrt4/rpc_server.c
+@@ -418,6 +418,14 @@
+ 
+       RPCRT4_Send(conn, response, NULL, 0);
+       free(response);
++      /* vmmate: lane patch (RPC2, FLK-RPC2). An out-of-range opnum must not index the dispatch table:
++       * DispatchTable[ProcNum] is a wild read and call through a client-controlled index. The fault is
++       * sent above; release the interface as the end of the function does and return. The request
++       * buffer is still msg->Buffer here (dispatch has not run), and RPCRT4_process_packet frees it
++       * as it does for every return from this function. */
++      msg->RpcInterfaceInformation = NULL;
++      RPCRT4_release_server_interface(sif);
++      return RPC_S_OK;
+     }
+     func = sif->If->DispatchTable->DispatchTable[msg->ProcNum];
+   }

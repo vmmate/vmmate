@@ -1,0 +1,619 @@
+vmmate: the registry mirror (vmmate-server phase 1, docs/designs/vmmate-server.md).
+
+wineserver publishes the registry keys clients open into a per-environment shared mapping
+(<server dir>/vmmate-registry, crates/vmmate-server writer.rs) and shadows every key handle
+with its access (server/handle.c); every change to a key drops its record and its parent's
+before the reply to the changing request, loading a hive drops all. ntdll answers get_key_value,
+enum_key and enum_key_value from it in the client process (reader.rs: the server's handlers
+ported to the protocol level), with no round trip and no system call; anything it cannot answer
+exactly goes to the server unchanged. VMMATE_REGFAST=0 (process) / VMMATE_REGMIRROR=0
+(server) turn it off; VMMATE_REGFAST_STATS=1 prints per-process counters at exit.
+Needs engine/server/vmmate_server.h in server/ and dlls/ntdll/, and the vmmate-ntmem staticlib
+(which carries vmmate-server) in build64v2/server/ as well as build64v2/dlls/ntdll/.
+Bridge; Rust destination: vmmate-server (native arm64), which takes over the registry family.
+
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -976,6 +976,7 @@
+ 
+     set_current_time();
+     server_start_time = current_time;
++    init_registry_mirror();  /* VMMate: patch 0040 */
+ 
+     main_loop_epoll();
+     /* fall through to normal poll loop */
+--- a/server/handle.c
++++ b/server/handle.c
+@@ -38,6 +38,7 @@
+ #include "thread.h"
+ #include "security.h"
+ #include "request.h"
++#include "vmmate_server.h"
+ 
+ struct handle_entry
+ {
+@@ -95,6 +96,21 @@
+ static inline obj_handle_t handle_global_to_local( obj_handle_t handle )
+ {
+     return handle ^ HANDLE_OBFUSCATOR;
++}
++
++/* VMMate: the registry mirror's handle shadow (patch 0040, server/registry.c): which
++ * handle index of which process refers to which key, with its access, so ntdll checks a
++ * handle exactly as get_hkey_obj does before answering a read from the mirror. Entries
++ * change only here: stored (alloc, inherit, copy), access changed in place (duplicate with
++ * DUPLICATE_CLOSE_SOURCE), removed (close), and all of a process's at once (table destroy).
++ * Rust destination: vmmate-server's handle table (native arm64). */
++static void vmm_shadow_entry( struct handle_table *table, int index )
++{
++    struct handle_entry *entry = table->entries + index;
++    unsigned long long serial;
++
++    if (!table->process || !entry->ptr || !(serial = vmm_key_serial( entry->ptr ))) return;
++    vmm_regm_shadow( table->process->id, index, serial, entry->access );
+ }
+ 
+ /* grab an object and increment its handle count */
+@@ -175,6 +191,7 @@
+ 
+     assert( obj->ops == &handle_table_ops );
+ 
++    if (table->process) vmm_regm_proc_gone( table->process->id );
+     for (i = 0, entry = table->entries; i <= table->last; i++, entry++)
+     {
+         struct object *obj = entry->ptr;
+@@ -249,6 +266,7 @@
+     table->free = i + 1;
+     entry->ptr    = grab_object_for_handle( obj );
+     entry->access = access;
++    vmm_shadow_entry( table, i );
+     return index_to_handle(i);
+ }
+ 
+@@ -372,6 +390,7 @@
+     grab_object_for_handle( src->ptr );
+     dst[index] = *src;
+     table->last = max( table->last, index );
++    vmm_shadow_entry( table, index );
+ }
+ 
+ /* copy the handle table of the parent process */
+@@ -415,6 +434,7 @@
+                 if (!ptr->ptr) continue;
+                 if (ptr->access & RESERVED_INHERIT) grab_object_for_handle( ptr->ptr );
+                 else ptr->ptr = NULL; /* don't inherit this entry */
++                vmm_shadow_entry( table, i );
+             }
+         }
+     }
+@@ -437,6 +457,7 @@
+     if (!obj->ops->close_handle( obj, process, handle )) return STATUS_HANDLE_NOT_CLOSABLE;
+ 
+     table = handle_is_global(handle) ? global_table : process->handles;
++    if (table->process && vmm_key_serial( obj )) vmm_regm_shadow( table->process->id, index, 0, 0 );
+     table->entries[index].ptr = NULL;
+     if (index < table->free) table->free = index;
+     if (index == table->last) shrink_handle_table( table );
+@@ -616,6 +637,7 @@
+             if (attr & OBJ_INHERIT) access |= RESERVED_INHERIT;
+             entry->access = access;
+             res = src_handle;
++            if (!handle_is_global( src_handle )) vmm_shadow_entry( src->handles, handle_to_index( src_handle ));
+         }
+         else
+             res = alloc_handle_entry( dst, obj, access, attr );
+--- a/server/object.h
++++ b/server/object.h
+@@ -277,6 +277,8 @@
+ extern int wow64_using_32bit_prefix;
+ extern void init_registry(void);
+ extern void flush_registry(void);
++extern void init_registry_mirror(void);
++extern unsigned long long vmm_key_serial( struct object *obj );
+ 
+ static inline int is_machine_32bit( unsigned short machine )
+ {
+--- a/server/registry.c
++++ b/server/registry.c
+@@ -48,6 +48,7 @@
+ #include "security.h"
+ 
+ #include "winternl.h"
++#include "vmmate_server.h"
+ 
+ struct notify
+ {
+@@ -90,6 +91,7 @@
+     unsigned int      flags;       /* flags */
+     timeout_t         modif;       /* last modification time */
+     struct list       notify_list; /* list of notifications */
++    unsigned long long vmm_serial; /* VMMate: identity in the registry mirror (patch 0040) */
+ };
+ 
+ /* key flags */
+@@ -217,6 +219,121 @@
+ 
+     if (!parent || parent->ops != &key_ops) return NULL;
+     return (struct key *)parent;
++}
++
++/* VMMate: the registry mirror (patch 0040; crates/vmmate-server, docs/designs/vmmate-server.md).
++ * Keys that clients open are published into a per-environment shared mapping
++ * (<server dir>/vmmate-registry) from which ntdll answers get_key_value, enum_key and
++ * enum_key_value without a round trip. The rules that keep it exact:
++ * - a record is published only from the live key, here, while a request is handled;
++ * - any change to a key (values, subkeys, class, name, time, deletion) drops its record and
++ *   its parent's (whose subkey list and KeyFullInformation maxima depend on it) before the
++ *   reply to the changing request is sent; loading a hive drops every record;
++ * - the handle table shadows which handle of which process is which key, with its access
++ *   (server/handle.c), so the client checks exactly what get_hkey_obj checks.
++ * This file stays the authority: writes, notifications, security and saving are unchanged.
++ * Rust destination: vmmate-server's registry family (native arm64, docs/designs). */
++static unsigned long long vmm_next_serial;
++static const char vmm_mirror_name[] = "vmmate-registry";
++
++unsigned long long vmm_key_serial( struct object *obj )
++{
++    return obj->ops == &key_ops ? ((struct key *)obj)->vmm_serial : 0;
++}
++
++/* a key changed: drop its record and its parent's */
++static void vmm_changed( struct key *key )
++{
++    struct key *parent;
++
++    if (!vmm_regm_active()) return;
++    vmm_regm_invalidate( key->vmm_serial );
++    if (key->obj.name && (parent = get_parent( key ))) vmm_regm_invalidate( parent->vmm_serial );
++}
++
++/* publish a key read by a client (with its values and subkeys when content) */
++static void vmm_publish( struct key *key, int content )
++{
++    struct vmm_regm_key k;
++    struct vmm_regm_child *subs = NULL;
++    struct vmm_regm_value *vals = NULL;
++    data_size_t pathlen = 0;
++    WCHAR *path;
++    int i, nsub = key->last_subkey + 1, nval = key->last_value + 1;
++
++    if (!vmm_regm_active() || !key->obj.name) return;
++    if (key->flags & (KEY_DELETED | KEY_PREDEF)) return;
++    if (vmm_regm_has( key->vmm_serial, content )) return;
++    if (!(path = key_get_full_name( &key->obj, ~0u, &pathlen ))) return;
++    if ((nsub && !(subs = malloc( nsub * sizeof(*subs) ))) || (nval && !(vals = malloc( nval * sizeof(*vals) ))))
++    {
++        free( subs );
++        free( path );
++        return;
++    }
++    for (i = 0; i < nsub; i++)
++    {
++        subs[i].serial   = key->subkeys[i]->vmm_serial;
++        subs[i].namelen  = key->subkeys[i]->obj.name->len;
++        subs[i].classlen = key->subkeys[i]->classlen;
++    }
++    for (i = 0; i < nval; i++)
++    {
++        vals[i].name    = key->values[i].name;
++        vals[i].data    = key->values[i].data;
++        vals[i].namelen = key->values[i].namelen;
++        vals[i].type    = key->values[i].type;
++        vals[i].len     = key->values[i].len;
++        vals[i].pad     = 0;
++    }
++    k.serial   = key->vmm_serial;
++    k.modif    = key->modif;
++    k.name     = key->obj.name->name;
++    k.class    = key->class;
++    k.subs     = subs;
++    k.vals     = vals;
++    k.namelen  = key->obj.name->len;
++    k.classlen = key->classlen;
++    k.nsub     = nsub;
++    k.nval     = nval;
++    k.content  = content;
++    k.pathlen  = pathlen;
++    k.path     = path;
++    vmm_regm_publish( &k );
++    free( subs );
++    free( vals );
++    free( path );
++    /* the subkeys' own information too, so that a first enumeration hits (small keys only:
++     * a key like Classes\CLSID would cost thousands of records for one open) */
++    if (content && nsub <= 64)
++        for (i = 0; i < nsub; i++) vmm_publish( key->subkeys[i], 0 );
++}
++
++/* publish a key just opened through a handle that can read it */
++static void vmm_publish_opened( struct key *key, obj_handle_t handle )
++{
++    if (handle && (get_handle_access( current->process, handle ) & (KEY_QUERY_VALUE | KEY_ENUMERATE_SUB_KEYS)))
++        vmm_publish( key, 1 );
++}
++
++static void vmm_mirror_remove(void)
++{
++    unlinkat( server_dir_fd, vmm_mirror_name, 0 );
++}
++
++/* create the mirror (fd.c main_loop, once server_start_time is known); off with
++ * VMMATE_REGMIRROR=0 in the server's environment */
++void init_registry_mirror(void)
++{
++    const char *env = getenv( "VMMATE_REGMIRROR" );
++    const unsigned short *map;
++    unsigned int len;
++
++    vmm_mirror_remove();
++    if (env && !strcmp( env, "0" )) return;
++    if (!(map = get_casemap( &len ))) return;
++    if (vmm_regm_create( vmm_mirror_name, server_start_time, map, len ))
++        atexit( vmm_mirror_remove );
+ }
+ 
+ /*
+@@ -616,6 +733,7 @@
+         !is_wow6432node( parent_key->obj.name->name, parent_key->obj.name->len ))
+         parent_key->wow6432node = key;
+     name->parent = parent;
++    vmm_changed( parent_key );
+     return 1;
+ }
+ 
+@@ -638,6 +756,8 @@
+     for ( ; i < parent->last_subkey; i++) parent->subkeys[i] = parent->subkeys[i + 1];
+     parent->last_subkey--;
+     name->parent = NULL;
++    vmm_changed( parent );
++    vmm_regm_invalidate( key->vmm_serial );
+     if (parent->wow6432node == key) parent->wow6432node = NULL;
+     release_object( key );
+ 
+@@ -670,6 +790,7 @@
+     struct key *key = (struct key *)obj;
+     assert( obj->ops == &key_ops );
+ 
++    vmm_regm_invalidate( key->vmm_serial );
+     free( key->class );
+     for (i = 0; i <= key->last_value; i++)
+     {
+@@ -716,6 +837,7 @@
+             key->last_value  = -1;
+             key->values      = NULL;
+             key->modif       = modif;
++            key->vmm_serial  = ++vmm_next_serial;
+             list_init( &key->notify_list );
+ 
+             if (options & REG_OPTION_CREATE_LINK) key->flags |= KEY_SYMLINK;
+@@ -776,6 +898,7 @@
+ static void set_key_modif( struct key *key )
+ {
+     key->modif = current_time > key->modif ? current_time : key->modif + 1;
++    vmm_changed( key );  /* VMMate: every content change of a key moves its time (touch_key) */
+ }
+ 
+ /* update key modification time */
+@@ -1102,6 +1225,7 @@
+ 
+     free( key->obj.name );
+     key->obj.name = new_name_ptr;
++    vmm_regm_reset();  /* VMMate: every descendant's full name changed */
+ 
+     if (debug_level > 1) dump_operation( key, NULL, "Rename" );
+     touch_key( key, REG_NOTIFY_CHANGE_NAME );
+@@ -1138,6 +1262,7 @@
+ 
+     if (debug_level > 1) dump_operation( key, NULL, "Delete" );
+     key->flags |= KEY_DELETED;
++    vmm_regm_invalidate( key->vmm_serial );
+     unlink_named_object( &key->obj );
+     touch_key_child_volatile( parent, key );
+     return 1;
+@@ -1852,6 +1977,7 @@
+         {
+             load_keys( key, NULL, f, -1 );
+             fclose( f );
++            vmm_regm_reset();  /* VMMate: load_keys changes keys without touching them */
+         }
+         else file_set_error();
+     }
+@@ -2364,12 +2490,14 @@
+         {
+             key->classlen = (key->classlen / sizeof(WCHAR)) * sizeof(WCHAR);
+             if (!(key->class = memdup( class, key->classlen ))) key->classlen = 0;
++            vmm_changed( key );
+         }
+         if (get_error() == STATUS_OBJECT_NAME_EXISTS)
+             reply->hkey = alloc_handle( current->process, key, access, objattr->attributes );
+         else
+             reply->hkey = alloc_handle_no_access_check( current->process, key,
+                                                         access, objattr->attributes );
++        vmm_publish_opened( key, reply->hkey );
+         release_object( key );
+     }
+     if (parent) release_object( parent );
+@@ -2389,6 +2517,7 @@
+     if ((key = open_key( parent, &name, access, req->attributes )))
+     {
+         reply->hkey = alloc_handle( current->process, key, access, req->attributes );
++        vmm_publish_opened( key, reply->hkey );
+         release_object( key );
+     }
+     if (parent) release_object( parent );
+@@ -2425,6 +2554,9 @@
+     if ((key = get_hkey_obj( req->hkey, req->index == -1 ? 0 : KEY_ENUMERATE_SUB_KEYS )))
+     {
+         enum_key( key, req->index, req->info_class, reply );
++        /* VMMate: a read the mirror could not answer: publish what the next one needs */
++        vmm_publish( key, 1 );
++        if (req->index >= 0 && req->index <= key->last_subkey) vmm_publish( key->subkeys[req->index], 0 );
+         release_object( key );
+     }
+ }
+@@ -2463,6 +2595,7 @@
+     if ((key = get_hkey_obj( req->hkey, KEY_QUERY_VALUE )))
+     {
+         get_value( key, &name, &reply->type, &reply->total );
++        vmm_publish( key, 1 );  /* VMMate: for the next read */
+         release_object( key );
+     }
+ }
+@@ -2475,6 +2608,7 @@
+     if ((key = get_hkey_obj( req->hkey, KEY_QUERY_VALUE )))
+     {
+         enum_value( key, req->index, req->info_class, reply );
++        vmm_publish( key, 1 );  /* VMMate: for the next read */
+         release_object( key );
+     }
+ }
+--- a/server/unicode.c
++++ b/server/unicode.c
+@@ -59,6 +59,7 @@
+ static const unsigned int utf8_minval[4] = { 0x0, 0x80, 0x800, 0x10000 };
+ 
+ static unsigned short *casemap;
++static unsigned int casemap_size;  /* VMMate: entries, for the registry mirror (patch 0040) */
+ 
+ static inline char to_hex( char ch )
+ {
+@@ -69,6 +70,14 @@
+ static inline WCHAR to_lower( WCHAR ch )
+ {
+     return ch + casemap[casemap[casemap[ch >> 8] + ((ch >> 4) & 0x0f)] + (ch & 0x0f)];
++}
++
++/* VMMate: the lower-case table memicmp_strW uses, so that the registry mirror's readers
++ * compare names exactly as this server does (patch 0040) */
++const unsigned short *get_casemap( unsigned int *size )
++{
++    *size = casemap_size;
++    return casemap;
+ }
+ 
+ int memicmp_strW( const WCHAR *str1, const WCHAR *str2, data_size_t len )
+@@ -363,6 +372,7 @@
+     /* read lowercase table */
+     if (!(casemap = malloc( size * 2 ))) goto failed;
+     if (pread( unix_fd, casemap, size * 2, offset * 2 ) != size * 2) goto failed;
++    casemap_size = size;
+     free( path );
+     return fd;
+ 
+--- a/server/unicode.h
++++ b/server/unicode.h
+@@ -32,5 +32,6 @@
+ extern int parse_strW( WCHAR *buffer, data_size_t *len, const char *src, char endchar );
+ extern int dump_strW( const WCHAR *str, data_size_t len, FILE *f, const char escape[2] );
+ extern struct fd *load_intl_file(void);
++extern const unsigned short *get_casemap( unsigned int *size );
+ 
+ #endif  /* __WINE_SERVER_UNICODE_H */
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -80,10 +80,12 @@
+ #include "wine/debug.h"
+ #include "unix_private.h"
+ #include "vmmate_ntmem.h"
++#include "vmmate_server.h"
+ #include "ddk/wdm.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(server);
+ WINE_DECLARE_DEBUG_CHANNEL(syscall);
++WINE_DECLARE_DEBUG_CHANNEL(regfast);
+ 
+ #ifndef MSG_CMSG_CLOEXEC
+ #define MSG_CMSG_CLOEXEC 0
+@@ -294,7 +296,145 @@
+     if ((ret = send_request( req ))) return ret;
+     return wait_reply( req );
+ }
++
++
++/* VMMate: registry reads answered from the wineserver's registry mirror (patch 0040;
++ * crates/vmmate-server, docs/designs/vmmate-server.md). get_key_value, enum_key and
++ * enum_key_value are answered in this process, without a round trip or a system call, when
++ * the mirror holds the key and the handle (with the access the server checks); the reply is
++ * the one the server would send. Anything else goes to the server unchanged.
++ * VMMATE_REGFAST=0 in a process's environment keeps every request on the server.
++ * Bridge; Rust destination: vmmate-server's client transport. */
++static int regfast_state;  /* 0 not tried, 1 on, -1 off */
++
++/* VMMATE_REGFAST_STATS=1: at exit, this process's registry requests (sent to the server, by
++ * type) and the reads the mirror answered, on stderr (engine probe regread); or appended to
++ * <prefix>/.vmmate-regfast-stats when that file exists (measurements of launched apps) */
++static int regfast_stats;
++static char *regfast_stats_file;
++static unsigned int regfast_sent[REQ_NB_REQUESTS];
++
++static void regfast_dump(void)
++{
++    static const enum request reqs[] = { REQ_open_key, REQ_create_key, REQ_get_key_value, REQ_enum_key,
++        REQ_enum_key_value, REQ_set_key_value, REQ_delete_key_value, REQ_delete_key, REQ_set_registry_notification };
++    static const char *names[] = { "open_key", "create_key", "get_key_value", "enum_key", "enum_key_value",
++        "set_key_value", "delete_key_value", "delete_key", "set_registry_notification" };
++    unsigned long long st[6] = { 0 };
++    char line[512];
++    int i, n = 0;
++
++    vmm_regfast_stats( st, 6 );
++    n += snprintf( line + n, sizeof(line) - n, "regfast-stats pid=%04x served=%llu,%llu,%llu missed=%llu,%llu,%llu sent",
++                   (unsigned int)GetCurrentProcessId(), st[0], st[1], st[2], st[3], st[4], st[5] );
++    for (i = 0; i < ARRAY_SIZE(reqs) && n < sizeof(line) - 40; i++)
++        n += snprintf( line + n, sizeof(line) - n, " %s=%u", names[i], regfast_sent[reqs[i]] );
++    n += snprintf( line + n, sizeof(line) - n, "\n" );
++    if (regfast_stats_file)
++    {
++        int fd = open( regfast_stats_file, O_WRONLY | O_APPEND | O_CLOEXEC );
++        if (fd != -1)
++        {
++            write( fd, line, n );
++            close( fd );
++        }
++    }
++    else write( 2, line, n );
++}
++
++static const char *init_server_dir( dev_t dev, ino_t ino );
++
++static int regfast_init(void)
++{
++    const char *env = getenv( "VMMATE_REGFAST" );
++    const char *dir = server_dir;
++    struct stat st;
++    char *path;
++
++    if (env && !strcmp( env, "0" )) return regfast_state = -1;
++    /* a process started by another Wine process inherits the server socket and never looks
++     * the server directory up: find it as server_connect does, from the prefix */
++    if (!dir && config_dir && !stat( config_dir, &st )) dir = init_server_dir( st.st_dev, st.st_ino );
++    if (!dir || asprintf( &path, "%s/vmmate-registry", dir ) == -1) return regfast_state = -1;
++    regfast_state = vmm_regfast_open( path, server_start_time ) ? 1 : -1;
++    free( path );
++    if (dir != server_dir) free( (char *)dir );
++    return regfast_state;
++}
++
++static int regfast_call( struct __server_request_info *req, unsigned int *ret )
++{
++    struct vmm_reg_call c;
++
++    memset( &c, 0, sizeof(c) );
++    switch (req->u.req.request_header.req)
++    {
++    case REQ_get_key_value:
++        if (req->data_count > 1) return 0;
++        c.op = VMM_REG_GET_KEY_VALUE;
++        c.hkey = req->u.req.get_key_value_request.hkey;
++        if (req->data_count)
++        {
++            c.name = req->data[0].ptr;
++            c.namelen = req->data[0].size;
++        }
++        break;
++    case REQ_enum_key:
++        if (req->data_count) return 0;
++        c.op = VMM_REG_ENUM_KEY;
++        c.hkey = req->u.req.enum_key_request.hkey;
++        c.index = req->u.req.enum_key_request.index;
++        c.info_class = req->u.req.enum_key_request.info_class;
++        break;
++    case REQ_enum_key_value:
++        if (req->data_count) return 0;
++        c.op = VMM_REG_ENUM_KEY_VALUE;
++        c.hkey = req->u.req.enum_key_value_request.hkey;
++        c.index = req->u.req.enum_key_value_request.index;
++        c.info_class = req->u.req.enum_key_value_request.info_class;
++        break;
++    default:
++        return 0;
++    }
++    if (regfast_state <= 0 && (regfast_state < 0 || regfast_init() < 0)) return 0;
++    c.pid = GetCurrentProcessId();
++    c.reply = req->reply_data;
++    c.reply_max = req->u.req.request_header.reply_size;
++    if (!vmm_regfast_call( &c ))
++    {
++        TRACE_(regfast)( "miss op %u hkey %04x index %d class %d max %u\n", c.op, c.hkey, c.index, c.info_class, c.reply_max );
++        return 0;
++    }
+ 
++    memset( &req->u.reply, 0, sizeof(req->u.reply) );
++    req->u.reply.reply_header.error = c.error;
++    req->u.reply.reply_header.reply_size = c.reply_size;
++    switch (c.op)
++    {
++    case VMM_REG_GET_KEY_VALUE:
++        req->u.reply.get_key_value_reply.type = c.type;
++        req->u.reply.get_key_value_reply.total = c.total;
++        break;
++    case VMM_REG_ENUM_KEY:
++        req->u.reply.enum_key_reply.subkeys = c.subkeys;
++        req->u.reply.enum_key_reply.max_subkey = c.max_subkey;
++        req->u.reply.enum_key_reply.max_class = c.max_class;
++        req->u.reply.enum_key_reply.values = c.values;
++        req->u.reply.enum_key_reply.max_value = c.max_value;
++        req->u.reply.enum_key_reply.max_data = c.max_data;
++        req->u.reply.enum_key_reply.modif = c.modif;
++        req->u.reply.enum_key_reply.total = c.total;
++        req->u.reply.enum_key_reply.namelen = c.namelen_out;
++        break;
++    case VMM_REG_ENUM_KEY_VALUE:
++        req->u.reply.enum_key_value_reply.type = c.type;
++        req->u.reply.enum_key_value_reply.total = c.total;
++        req->u.reply.enum_key_value_reply.namelen = c.namelen_out;
++        break;
++    }
++    *ret = c.error;
++    return 1;
++}
+ 
+ /***********************************************************************
+  *           wine_server_call
+@@ -306,6 +446,12 @@
+     sigset_t old_set;
+     unsigned int ret;
+ 
++    if (regfast_state >= 0 && regfast_call( req_ptr, &ret )) return ret;
++    if (regfast_stats)
++    {
++        unsigned int code = ((struct __server_request_info *)req_ptr)->u.req.request_header.req;
++        if (code < REQ_NB_REQUESTS) __atomic_fetch_add( &regfast_sent[code], 1, __ATOMIC_RELAXED );
++    }
+     pthread_sigmask( SIG_BLOCK, &server_block_set, &old_set );
+     ret = server_call_unlocked( req_ptr );
+     pthread_sigmask( SIG_SETMASK, &old_set, NULL );
+@@ -1213,6 +1359,25 @@
+ /***********************************************************************
+  *           wine_server_fd_to_handle
+  */
++/* VMMate: patch 0040 stats switch (see regfast_dump) */
++static void regfast_stats_init(void)
++{
++    const char *env = getenv( "VMMATE_REGFAST_STATS" );
++
++    if (!env || strcmp( env, "1" ))
++    {
++        if (!config_dir || asprintf( &regfast_stats_file, "%s/.vmmate-regfast-stats", config_dir ) == -1) return;
++        if (access( regfast_stats_file, W_OK ))
++        {
++            free( regfast_stats_file );
++            regfast_stats_file = NULL;
++            return;
++        }
++    }
++    regfast_stats = 1;
++    atexit( regfast_dump );
++}
++
+ NTSTATUS CDECL wine_server_fd_to_handle( int fd, unsigned int access, unsigned int attributes, HANDLE *handle )
+ {
+     unsigned int ret;
+@@ -1683,6 +1848,7 @@
+             peb->SessionId    = reply->session_id;
+             info_size         = reply->info_size;
+             server_start_time = reply->server_start;
++            regfast_stats_init();
+             supported_machines_count = wine_server_reply_size( reply ) / sizeof(*supported_machines);
+             if (reply->inproc_device)
+             {

@@ -1,0 +1,33 @@
+[package]
+name = "vmmate-faudio"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's FAudio kernel module for 32-bit XAudio2 (OPT-PLAT-RT item 7, docs/designs/faudio-native-i386.md): Wine's i386 FAudio glue (engine patch, VMMATE_FAUDIO_NATIVE=1) hands its convert, resample, mix and amplify calls to vmmate_faudio_kernel, which VMMate's x86 emulator runs natively (vmmate-dsmix faudio)"
+publish = false
+
+[lib]
+name = "vmmate_faudio"
+# rlib for the host tests; the DLL is built per face by scripts/build-module.py vmmate_faudio (cargo rustc
+# --crate-type cdylib): an ARM64X vmmate_faudio.dll in system32 and an i386 one in syswow64, installed by the
+# controller (crates/vmmate/src/comcompat.rs). Only the i386 one is ever loaded (the glue is i386 only).
+crate-type = ["rlib"]
+
+[dependencies]
+vmmate-modrt = { path = "../vmmate-modrt" }
+vmmate-dsmix = { path = "../vmmate-dsmix" }
+
+[package.metadata.vmmate-module]
+module = "vmmate_faudio"
+# Wine has no such module: the export table is the crate's own (build-module.py --no-fallback)
+fallback = false
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "vmmate-dsmix (own-shared, LGPL-2.1-or-later); its faudio kernels port FAudio's scalar code (zlib)"
+evidence = "src/lib.rs: two exports, the ABI version and the job entry; the kernels are vmmate-dsmix src/faudio.rs (FAudio's zlib notice kept there). Reached from Wine's LGPL FAudio by GetProcAddress only (engine patch, lane 0004)."

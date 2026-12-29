@@ -1,0 +1,33 @@
+# cargo-fuzz targets for vmmate-dsmix (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). The effects window's geometry (buffer frames,
+# block align, kind, channels, step, position, loop flag) comes from the app's buffer and its
+# SetFrequency/SetCurrentPosition calls, and the DLL is panic=abort: a panic or hang here is a crash
+# in the user's game. LGPL-2.1-or-later like the crate (it links no other crate of ours).
+#   cd crates/vmmate-dsmix/fuzz && cargo +nightly fuzz run -a fx -- -rss_limit_mb=2048 -timeout=10
+# Targets: fx (the window path against the plain kernel, tests/fuzz_bodies/fx.rs, which
+# tests/fx.rs and, on i686 under wine32, tests/fuzz32.rs also run).
+[package]
+name = "vmmate-dsmix-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "LGPL-2.1-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-dsmix = { path = ".." }
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "fx"
+path = "fuzz_targets/fx.rs"
+test = false
+doc = false
+bench = false

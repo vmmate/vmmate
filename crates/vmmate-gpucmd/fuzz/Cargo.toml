@@ -1,0 +1,56 @@
+# cargo-fuzz targets for vmmate-gpucmd (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses).
+#   cd crates/vmmate-gpucmd/fuzz && cargo +nightly fuzz run -a upload -- -max_total_time=300
+#   cargo +nightly fuzz run -a -s none occlusion -- -max_total_time=300      (debug assertions on)
+[package]
+name = "vmmate-gpucmd-fuzz"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-gpucmd = { path = ".." }
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "occlusion"
+path = "fuzz_targets/occlusion.rs"
+[[bin]]
+name = "resume"
+path = "fuzz_targets/resume.rs"
+test = false
+doc = false
+bench = false
+[[bin]]
+name = "upload"
+path = "fuzz_targets/upload.rs"
+test = false
+doc = false
+bench = false
+[[bin]]
+name = "copyq"
+path = "fuzz_targets/copyq.rs"
+test = false
+doc = false
+bench = false
+[[bin]]
+name = "hazard"
+path = "fuzz_targets/hazard.rs"
+test = false
+doc = false
+bench = false
+[[bin]]
+name = "cmd12"
+path = "fuzz_targets/cmd12.rs"
+test = false
+doc = false
+bench = false

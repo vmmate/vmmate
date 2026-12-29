@@ -1,0 +1,36 @@
+# cargo-fuzz target for vmmate-7z (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). The controller opens and unpacks installer
+# archives a stranger downloaded with this crate (runtime.rs install, inno.rs) and is built
+# panic=abort: any panic, OOM or hang found here ends the controller.
+#   ./run-fuzz.sh --cloud [secs]     Linux: debug assertions (-a), seeds/sevenz first
+#   ./run-fuzz.sh [secs]             Mac: the release build in target/aarch64-apple-darwin
+# Target: sevenz (SFX discovery and config, start and encoded headers, every coder pipeline, CRCs;
+# a1-fuzz-farm's target with the controller's limits and an extraction containment check added).
+# Body: ../tests/fuzz_bodies/sevenz.rs (shared with tests/sevenz_seeds.rs, which runs every seed
+# through it on stable). Seeds: seeds/sevenz (a1-fuzz-farm ddae157d, 9 archives, 7-Zip 23.01).
+# Host-only code: x86_64 and aarch64 hosts, no i686 pass (the controller ships 64-bit only).
+[package]
+name = "vmmate-7z-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-or-later"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-7z = { path = ".." }
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "sevenz"
+path = "fuzz_targets/sevenz.rs"
+test = false
+doc = false
+bench = false

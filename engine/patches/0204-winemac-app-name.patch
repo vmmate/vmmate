@@ -1,0 +1,212 @@
+Engine patch 0204 (brand-v1 lane patch 0001): every guest program on the native engine was named
+"CrossOver-Hosted Application" in its application menu ("Hide ...", "Quit ...") and "wine" in the Dock, app
+switcher and Activity Monitor. The first came from the loader's embedded Info.plist (__TEXT,__info_plist,
+CrossOver Hack 10913): the loader's rewrite of it (apple_override_bundle_name, Hack 13438) asks vm_protect for
+read+write+execute, which arm64 macOS refuses (KERN_PROTECTION_FAILURE), so it never applied. LaunchServices took
+"wine" from the loader's bundle on disk (wine.app). Now winemac.drv names each process after its program before
+Cocoa starts: the main image's version resource FileDescription, else ProductName, else the executable's file name
+without extension (ntdll.so's vmm_app_display_name, crates/vmmate-nt appname.rs, reads through the kernel), put
+into the cached main-bundle info dictionary (CFBundleName) once before NSApp exists, and, once, when the process
+first becomes a regular app, LaunchServices' display name (private _LSSetApplicationInformationItem through dlsym;
+release checklist B12). A spare process reaches macdrv_init only after its claim, so it is named after the program
+it became. The embedded Info.plist's default name is "VMMate" and its CrossOver comments are gone.
+LGPL-2.1-or-later, like the files.
+
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -335,6 +335,7 @@
+             }
+ 
+             [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
++            macdrv_set_app_display_name();  /* VMMate: once, the first time */
+ 
+             if (activateIfTransformed)
+                 [self tryToActivateIgnoringOtherApps:YES];
+--- a/dlls/winemac.drv/cocoa_main.m
++++ b/dlls/winemac.drv/cocoa_main.m
+@@ -21,6 +21,7 @@
+ #import <AppKit/AppKit.h>
+ #include <mach/mach.h>
+ #include <mach/mach_time.h>
++#include <dlfcn.h>
+ 
+ #include "macdrv_cocoa.h"
+ #import "cocoa_app.h"
+@@ -45,7 +46,79 @@
+ };
+ 
+ 
++static NSString* app_display_name(void)
++{
++    NSString* name;
++    if (!macdrv_app_name[0] || !(name = [NSString stringWithUTF8String:macdrv_app_name]) || ![name length])
++        return nil;
++    return name;
++}
++
++
+ /***********************************************************************
++ *              macdrv_set_bundle_name
++ *
++ * VMMate: the main bundle's CFBundleName names the application menu ("Hide <name>", "Quit <name>")
++ * and the menu bar. The loader's embedded Info.plist only carries a neutral default ("VMMate"), and
++ * CoreFoundation may have read it already (a spare process warms CoreFoundation up before its
++ * claim), so the cached info dictionary (mutable, __NSDictionaryM) is updated in place, once, on
++ * the main thread before NSApp exists. Race: another thread reading the info dictionary at this
++ * moment would see the old or the new name; the Wine thread that started Cocoa is waiting for it,
++ * and no other thread of winemac reads the bundle name this early.
++ */
++static void macdrv_set_bundle_name(void)
++{
++    NSString* name = app_display_name();
++    NSDictionary* info;
++
++    if (!name) return;
++    info = [[NSBundle mainBundle] infoDictionary];
++    if ([info isKindOfClass:[NSMutableDictionary class]] &&
++        ![name isEqualToString:[info objectForKey:(NSString*)kCFBundleNameKey]])
++    {
++        @try
++        {
++            [(NSMutableDictionary*)info setObject:name forKey:(NSString*)kCFBundleNameKey];
++        }
++        @catch (id e)
++        {
++            /* an immutable dictionary: keep its name */
++        }
++    }
++}
++
++
++/***********************************************************************
++ *              macdrv_set_app_display_name
++ *
++ * VMMate: LaunchServices' display name (Dock, app switcher, Force Quit, Activity Monitor) comes
++ * from the loader's bundle on disk ("wine"). It is set once, after NSApp checked in, when the
++ * process first becomes a regular (Dock) app, through PRIVATE LaunchServices API (the call Chromium
++ * uses for its helper processes; docs/release checklist): resolved with
++ * dlsym, so a macOS without it only keeps "wine".
++ */
++void macdrv_set_app_display_name(void)
++{
++    typedef CFTypeRef (*get_asn_fn)(void);
++    typedef OSStatus (*set_item_fn)(int, CFTypeRef, CFStringRef, CFTypeRef, CFDictionaryRef*);
++    static BOOL done;
++    get_asn_fn get_asn;
++    set_item_fn set_item;
++    CFStringRef *display_name_key;
++    NSString* name;
++    CFTypeRef asn;
++
++    if (done || !(name = app_display_name())) return;
++    done = TRUE;
++    get_asn = (get_asn_fn)dlsym(RTLD_DEFAULT, "_LSGetCurrentApplicationASN");
++    set_item = (set_item_fn)dlsym(RTLD_DEFAULT, "_LSSetApplicationInformationItem");
++    display_name_key = dlsym(RTLD_DEFAULT, "_kLSDisplayNameKey");
++    if (get_asn && set_item && display_name_key && *display_name_key && (asn = get_asn()))
++        set_item(-2 /* kLSDefaultSessionID */, asn, *display_name_key, (CFStringRef)name, NULL);
++}
++
++
++/***********************************************************************
+  *              run_cocoa_app
+  *
+  * Transforms the main thread from merely idling in its run loop to
+@@ -68,6 +141,7 @@
+ 
+     @autoreleasepool
+     {
++        macdrv_set_bundle_name();  /* VMMate: before NSApp reads the bundle name */
+         if (!NSApp)
+         {
+             [WineApplication sharedApplication];
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -146,6 +146,7 @@
+ extern bool retina_enabled;  /* Whether Retina mode is enabled via registry setting. */
+ extern bool retina_on;       /* Whether Retina mode is currently active (enabled and display is in default mode). */
+ extern bool enable_app_nap;
++extern char macdrv_app_name[256];  /* VMMate: UTF-8, empty when unknown */
+ 
+ static inline CGRect cgrect_mac_from_win(CGRect rect)
+ {
+@@ -218,6 +219,7 @@
+ }
+ 
+ extern int macdrv_start_cocoa_app(unsigned long long tickcount);
++extern void macdrv_set_app_display_name(void);
+ extern void macdrv_window_rejected_focus(const struct macdrv_event *event);
+ extern void macdrv_beep(void);
+ extern void macdrv_set_application_icon(CFArrayRef images, CFURLRef url /* CrossOver Hack 13440 */);
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -28,6 +28,7 @@
+ 
+ #include <Security/AuthSession.h>
+ #include <IOKit/pwr_mgt/IOPMLib.h>
++#include <dlfcn.h>
+ 
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+@@ -60,6 +61,7 @@
+ int gl_surface_mode = GL_SURFACE_IN_FRONT_OPAQUE;
+ bool retina_enabled = false;
+ bool enable_app_nap = false;
++char macdrv_app_name[256];  /* VMMate: the program's name on the Mac */
+ 
+ UINT64 app_icon_callback = 0;
+ UINT64 app_quit_request_callback = 0;
+@@ -438,6 +440,29 @@
+ 
+ 
+ /***********************************************************************
++ *              init_app_name
++ *
++ * VMMate: the name this process shows in the Dock, the menu bar, the app switcher and Activity
++ * Monitor: the main executable's version resource FileDescription, else ProductName, else its file
++ * name without extension (ntdll.so's vmm_app_display_name, crates/vmmate-nt appname.rs). Before,
++ * every program was named by the loader's embedded Info.plist. Computed here, after the program's
++ * image is mapped (a pre-started spare process reaches this only after its claim).
++ */
++static void init_app_name(void)
++{
++    uint32_t (*display_name)(size_t, const uint16_t *, uint32_t, uint8_t *, uint32_t);
++    PEB *peb = NtCurrentTeb()->Peb;
++    const UNICODE_STRING *path = peb->ProcessParameters ? &peb->ProcessParameters->ImagePathName : NULL;
++
++    macdrv_app_name[0] = 0;
++    if (!(display_name = dlsym(RTLD_DEFAULT, "vmm_app_display_name"))) return;
++    display_name((size_t)peb->ImageBaseAddress, path ? (const uint16_t *)path->Buffer : NULL,
++                 path ? path->Length / sizeof(WCHAR) : 0, (uint8_t *)macdrv_app_name, sizeof(macdrv_app_name));
++    TRACE("app name %s\n", debugstr_a(macdrv_app_name));
++}
++
++
++/***********************************************************************
+  *              macdrv_init
+  */
+ static NTSTATUS macdrv_init(void *arg)
+@@ -459,6 +484,7 @@
+     init_win_context();
+     setup_options();
+     load_strings(params->strings);
++    init_app_name();
+ 
+     macdrv_err_on = ERR_ON(macdrv);
+     if (macdrv_start_cocoa_app(NtGetTickCount()))
+--- a/loader/wine_info.plist.in
++++ b/loader/wine_info.plist.in
+@@ -7,11 +7,11 @@
+     <key>CFBundleDevelopmentRegion</key>
+     <string>English</string>
+     <key>CFBundleExecutable</key>
+-    <string>wineloader</string><!-- CrossOver Hack 10913 -->
++    <string>wineloader</string>
+     <key>CFBundleInfoDictionaryVersion</key>
+     <string>6.0</string>
+     <key>CFBundleName</key>
+-    <string>CrossOver-Hosted Application</string><!-- CrossOver Hack 10913 -->
++    <string>VMMate</string><!-- bundle name padding -->
+     <key>CFBundlePackageType</key>
+     <string>APPL</string>
+     <key>CFBundleShortVersionString</key>

@@ -1,0 +1,76 @@
+vmmate engine patch 0121 (engine-next10 lane patch 0118 before the merge): the Windows user profile is "vmmate".
+CodeWeavers' hack 12735 fixes the profile name, whatever the Mac user is called: GetUserName returned "crossover"
+(unless CX_REPORT_REAL_USERNAME) and shell32 expanded %USERPROFILE% to <profiles>\crossover. "crossover" has 9
+characters, not a valid 8.3 name, which on Windows would make TEMP/TMP short paths (setupapi:devinst's 3 checks per
+arch). Both now give "vmmate"; shell32 takes the name from GetUserNameW, so one decision (advapi32's, cached per process)
+names the profile everywhere (userenv follows GetUserNameW too). A prefix made before the rename keeps "crossover" (it has users\crossover and no
+users\vmmate): its profile folder, the absolute paths in its registry (Shell Folders, TEMP/TMP, ProfileList) and the
+apps' own data name it, so existing environments and bases keep working unchanged; bases made after this patch get
+vmmate. Glue.
+
+--- a/dlls/advapi32/advapi.c
++++ b/dlls/advapi32/advapi.c
+@@ -39,6 +39,22 @@
+ #include "advapi32_misc.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(advapi);
++
++/* vmmate: patch 0121. The Windows user profile is "vmmate" (decision 2026-10-18; CodeWeavers'
++ * hack 12735 used "crossover", 9 characters, which is not a valid 8.3 name). A prefix made before the
++ * rename keeps "crossover": its profile folder, registry paths and app data name it. */
++static BOOL profile_is_crossover(void)
++{
++    static int crossover = -1;
++
++    if (crossover < 0)
++    {
++        DWORD old = GetFileAttributesW( L"C:\\users\\crossover" );
++        crossover = old != INVALID_FILE_ATTRIBUTES && (old & FILE_ATTRIBUTE_DIRECTORY) &&
++                    GetFileAttributesW( L"C:\\users\\vmmate" ) == INVALID_FILE_ATTRIBUTES;
++    }
++    return crossover;
++}
+ 
+ /******************************************************************************
+  * GetUserNameA [ADVAPI32.@]
+@@ -51,8 +67,9 @@
+     /* CrossOver Hack 12735: Use a consistent username */
+     if (!getenv( "CX_REPORT_REAL_USERNAME" ))
+     {
+-        len = sizeof("crossover");
+-        if ((ret = (len <= *size))) strcpy( name, "crossover" );
++        const char *profile = profile_is_crossover() ? "crossover" : "vmmate";  /* vmmate: patch 0121 */
++        len = strlen( profile ) + 1;
++        if ((ret = (len <= *size))) strcpy( name, profile );
+         else SetLastError( ERROR_INSUFFICIENT_BUFFER );
+         *size = len;
+         return ret;
+@@ -76,8 +93,9 @@
+     /* CrossOver Hack 12735: Use a consistent username */
+     if (!getenv( "CX_REPORT_REAL_USERNAME" ))
+     {
+-        len = ARRAY_SIZE( L"crossover" );
+-        if ((ret = (len <= *size))) wcscpy( name, L"crossover" );
++        const WCHAR *profile = profile_is_crossover() ? L"crossover" : L"vmmate";  /* vmmate: patch 0121 */
++        len = wcslen( profile ) + 1;
++        if ((ret = (len <= *size))) wcscpy( name, profile );
+         else SetLastError( ERROR_INSUFFICIENT_BUFFER );
+         *size = len;
+         return ret;
+--- a/dlls/shell32/shellpath.c
++++ b/dlls/shell32/shellpath.c
+@@ -2632,9 +2632,12 @@
+         }
+         else if (!wcsnicmp(szTemp, L"%USERPROFILE%", lstrlenW(L"%USERPROFILE%")))
+         {
+-            /* CrossOver Hack 12735 */
+-            static const WCHAR userName[] = {'c','r','o','s','s','o','v','e','r',0};
++            /* CrossOver Hack 12735; vmmate: patch 0121, the profile is the name GetUserName gives
++             * (advapi32 decides "vmmate", or "crossover" in a prefix made before the rename) */
++            WCHAR userName[256 + 1];
++            DWORD userLen = ARRAY_SIZE(userName);
+ 
++            if (!GetUserNameW(userName, &userLen)) lstrcpyW(userName, L"vmmate");
+             lstrcpyW(szDest, szProfilesPrefix);
+             PathAppendW(szDest, userName);
+             PathAppendW(szDest, szTemp + lstrlenW(L"%USERPROFILE%"));

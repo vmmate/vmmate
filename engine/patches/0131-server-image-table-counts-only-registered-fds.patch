@@ -1,0 +1,78 @@
+vmmate engine patch 0131 (wow-apc32 lane patch 0001 before the merge; debugger attach under the K5.4 image table): server/fd.c keys an fd in the shared
+image table (patch 0081, crates/vmmate-nt/src/section/images.rs) only when vmm_fd_image_new counted it. The key used
+to be the fd's access bit FILE_MAPPING_IMAGE, which is also GENERIC_READ's bit (0x80000000): the debugger's file
+handles for its create-process and load-dll events (get_view_file with raw GENERIC_READ) are such fds. Each one's
+destruction took a count off the file's entry, so the entry, and with it the file's map address, went while image
+mappings of the file lived, and the next process mapped ntdll (and other DLLs) at a different address than the
+debugger's. kernel32:debugger x86_64 then saw the first DLL "not ntdll", a remote break-in thread started at the
+debugger's DbgUiRemoteBreakin address (c0000005) and K5.4e "the server's answer differs" lines.
+Still open (as before this patch): when the table is full or its lock cannot be had, vmm_img_fd_new counts nothing but
+the fd is marked counted; the table is then broken and the server moves to its private copy.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -160,6 +160,7 @@
+     unsigned int         vmm_nodefer :1; /* VMMate: patch 0065, had a lock or an async (handle.c) */
+     unsigned int         vmm_except :1;  /* vmmate: patch 0113 ("winsock"), an EVFILT_EXCEPT filter is registered */
+     unsigned int         vmm_img_out :1; /* VMMate: patch 0081, kept out of the shared image table */
++    unsigned int         vmm_img_in  :1; /* vmmate: patch 0131: counted in the shared image table */
+     int                  poll_index;  /* index of fd in poll array */
+     struct async_queue   read_q;      /* async readers of this fd */
+     struct async_queue   write_q;     /* async writers of this fd */
+@@ -2006,6 +2007,7 @@
+     fd->vmm_nodefer = 0;
+     fd->vmm_except = 0;
+     fd->vmm_img_out = 0;  /* VMMate: patch 0081 */
++    fd->vmm_img_in = 0;   /* vmmate: patch 0131 */
+     fd->fs_locks   = 1;
+     fd->poll_index = -1;
+     fd->completion = NULL;
+@@ -2051,6 +2053,7 @@
+     fd->vmm_nodefer = 0;
+     fd->vmm_except = 0;
+     fd->vmm_img_out = 0;  /* VMMate: patch 0081 */
++    fd->vmm_img_in = 0;   /* vmmate: patch 0131 */
+     fd->fs_locks   = 0;
+     fd->poll_index = -1;
+     fd->completion = NULL;
+@@ -2083,6 +2086,7 @@
+     fd->vmm_nodefer = 0;
+     fd->vmm_except = 0;
+     fd->vmm_img_out = 0;  /* VMMate: patch 0081 */
++    fd->vmm_img_in = 0;   /* vmmate: patch 0131 */
+ 
+     if (orig->unix_name)
+     {
+@@ -2624,9 +2628,10 @@
+  * (crates/vmmate-nt/src/section/images.rs): an image-mapping fd is registered by its file's device
+  * and inode, takes the address its file already has there (a process may have given it one for a
+  * section it created itself), assigns from the shared ranges, and frees into them when it goes. */
++/* vmmate: patch 0131: only an fd vmm_fd_image_new counted (FILE_MAPPING_IMAGE is also GENERIC_READ's bit) */
+ static int vmm_fd_image_key( struct fd *fd, unsigned long long *dev, unsigned long long *ino )
+ {
+-    if (!fd->inode || !(fd->access & FILE_MAPPING_IMAGE) || fd->vmm_img_out || !vmm_img_active()) return 0;
++    if (!fd->vmm_img_in || !fd->inode || !vmm_img_active()) return 0;
+     *dev = fd->inode->device->dev;
+     *ino = fd->inode->ino;
+     return 1;
+@@ -2637,7 +2642,10 @@
+     unsigned long long dev, ino, asize;
+     client_ptr_t addr;
+ 
+-    if (!vmm_fd_image_key( fd, &dev, &ino )) return;
++    if (!fd->inode || !(fd->access & FILE_MAPPING_IMAGE) || fd->vmm_img_out || fd->vmm_img_in ||
++        !vmm_img_active()) return;
++    dev = fd->inode->device->dev;
++    ino = fd->inode->ino;
+     addr = vmm_img_fd_new( dev, ino, (const unsigned char *)fd->nt_name, fd->nt_namelen, &asize );
+     if (asize == VMM_IMG_NOT_SHARED)
+     {
+@@ -2646,6 +2654,7 @@
+         fd->vmm_img_out = 1;
+         return;
+     }
++    fd->vmm_img_in = 1;
+     if (addr && !fd->map_addr)
+     {
+         fd->map_addr = addr;

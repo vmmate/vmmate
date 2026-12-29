@@ -1,0 +1,74 @@
+VMMate engine patch: the visible rect never cuts into a window's client area.
+Licence: LGPL-2.1-or-later, as Wine.
+For a window with a caption that the host draws, win32u cuts the caption and frame from the visible rect by the window's
+style. Firefox, Chrome, VSCodium, SumatraPDF and others answer WM_NCCALCSIZE with a client area that starts at the
+window's top and draw their tabs there: the cut hid them, and the presenter put a Mac title bar in their place. The
+visible rect now grows back over the client area. The cut
+is also taken for the dpi the caption was laid out for: win32u lays out the system dpi's (96) for programs that follow
+their monitor's (192), so a cut of 56 pixels hid the menu row below a caption of 30 (KeePassXC, PuTTY). Other windows
+are unchanged. The rules are in vmm_visible.h, which engine/winemagic/test-visible.sh takes out of this patch and tests.
+
+diff -urN a/dlls/win32u/vmm_visible.h b/dlls/win32u/vmm_visible.h
+--- a/dlls/win32u/vmm_visible.h	1970-01-01 01:00:00
++++ b/dlls/win32u/vmm_visible.h	2026-12-26 05:27:00
+@@ -0,0 +1,31 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/* VMMate: the visible rect of a window whose caption and frame the host draws. The host's parts are cut from
++ * the window rect by style alone, but a program can take them over in WM_NCCALCSIZE (Firefox, VSCodium,
++ * SumatraPDF put tabs or menus in the title area). The cut then hid the top of its client area, so the visible
++ * rect grows back over the client area, never beyond the window. No Wine calls: engine/winemagic/test-visible.sh
++ * tests this file as it stands in the engine patch. The includer defines RECT. */
++#ifndef __WINE_VMM_VISIBLE_H
++#define __WINE_VMM_VISIBLE_H
++
++static inline void vmm_visible_keep_client( const RECT *window, const RECT *client, RECT *visible )
++{
++    if (client->left >= client->right || client->top >= client->bottom) return;
++    if (client->left < visible->left)
++        visible->left = client->left > window->left ? client->left : window->left;
++    if (client->top < visible->top)
++        visible->top = client->top > window->top ? client->top : window->top;
++    if (client->right > visible->right)
++        visible->right = client->right < window->right ? client->right : window->right;
++    if (client->bottom > visible->bottom)
++        visible->bottom = client->bottom < window->bottom ? client->bottom : window->bottom;
++}
++
++/* The dpi of the caption and frame win32u laid out: handle_nc_calc_size takes the system dpi, also for a
++ * window that follows its monitor's (KeePassXC, PuTTY: a caption of 30 pixels at 96 dpi, not 56, on a 192 dpi
++ * screen, with the menu bar right below it). */
++static inline unsigned int vmm_visible_dpi( unsigned int window_dpi, unsigned int system_dpi, int monitor_aware )
++{
++    return monitor_aware ? system_dpi : window_dpi;
++}
++
++#endif
+diff -urN a/dlls/win32u/window.c b/dlls/win32u/window.c
+--- a/dlls/win32u/window.c	2026-12-26 05:27:00
++++ b/dlls/win32u/window.c	2026-12-26 05:27:00
+@@ -2119,13 +2119,17 @@
+     if (shape) NtGdiDeleteObjectApp( shape );
+     release_win_ptr( win );
+ }
++
+ 
++#include "vmm_visible.h"
+ 
+ static RECT get_visible_rect( HWND hwnd, BOOL shaped, UINT style, UINT ex_style, const struct window_rects *rects )
+ {
+     UINT dpi = get_dpi_for_window( hwnd ), style_mask, ex_style_mask;
+     RECT visible_rect, rect = {0};
+ 
++    dpi = vmm_visible_dpi( dpi, get_system_dpi(),  /* VMMate: patch 0283 */
++                           NTUSER_DPI_CONTEXT_IS_MONITOR_AWARE( get_window_dpi_awareness_context( hwnd ) ) );
+     if (get_present_rect( hwnd, &rect, get_thread_dpi() )) return rect;
+     if (IsRectEmpty( &rects->window ) || EqualRect( &rects->window, &rects->client ) || shaped || !decorated_mode) return rects->window;
+     if (!user_driver->pGetWindowStyleMasks( hwnd, style, ex_style, &style_mask, &ex_style_mask )) return rects->window;
+@@ -2136,6 +2140,7 @@
+     visible_rect.right  -= rect.right;
+     visible_rect.top    -= rect.top;
+     visible_rect.bottom -= rect.bottom;
++    vmm_visible_keep_client( &rects->window, &rects->client, &visible_rect );  /* VMMate: patch 0283 */
+     if (visible_rect.top >= visible_rect.bottom) visible_rect.bottom = visible_rect.top + 1;
+     if (visible_rect.left >= visible_rect.right) visible_rect.right = visible_rect.left + 1;
+ 

@@ -1,0 +1,38 @@
+VMMate engine patch: a program can be told that desktop composition is off.
+Licence: LGPL-2.1-or-later, as Wine.
+DwmIsCompositionEnabled answers TRUE on Windows 8.1 and later, as Windows does, but DwmExtendFrameIntoClientArea and
+DwmDefWindowProc are stubs. A program that leaves its title bar to the glass frame (Paint.NET, SumatraPDF; WineHQ bug
+49602) shows it black, without a title or window buttons. Both have their own title bar for a desktop without
+composition. VMMATE_DWM=0 in the program's environment makes DwmIsCompositionEnabled answer FALSE, and with it
+DwmGetWindowAttribute E_HANDLE. The controller sets it only for a program whose profile has the switch dwm:off; unset
+or any other value: as before, the last error included.
+
+diff -urN a/dlls/dwmapi/dwmapi_main.c b/dlls/dwmapi/dwmapi_main.c
+--- a/dlls/dwmapi/dwmapi_main.c	2026-12-25 18:27:29
++++ b/dlls/dwmapi/dwmapi_main.c	2026-12-25 18:27:29
+@@ -32,7 +32,17 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(dwmapi);
+ 
++/* VMMATE_DWM=0: this program is told that composition is off. */
++static BOOL composition_off(void)
++{
++    DWORD error = GetLastError();
++    WCHAR value[2];
++    BOOL off = GetEnvironmentVariableW( L"VMMATE_DWM", value, ARRAY_SIZE(value) ) == 1 && value[0] == '0';
+ 
++    SetLastError( error );
++    return off;
++}
++
+ /**********************************************************************
+  *           DwmIsCompositionEnabled         (DWMAPI.@)
+  */
+@@ -46,6 +56,7 @@
+         return E_INVALIDARG;
+ 
+     *enabled = FALSE;
++    if (composition_off()) return S_OK;
+     version.dwOSVersionInfoSize = sizeof(version);
+     if (!RtlGetVersion(&version))
+         *enabled = (version.dwMajorVersion > 6 || (version.dwMajorVersion == 6 && version.dwMinorVersion >= 3));

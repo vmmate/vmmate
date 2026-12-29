@@ -1,0 +1,55 @@
+From: vmmate Rust VM lane (docs/designs/rust-vm.md, increment b, part 2)
+Subject: ntdll: placement inside the reserved areas from the Rust address-space map
+
+map_reserved_area found space for a new view inside Wine's reserved areas (the preloader's areas
+on Rosetta, the low 4 GB of the entitled low layout on arm64: zero_bits and 32-bit allocations)
+through free_ranges, a list kept next to the view tree. With the Rust VM on, the same search runs
+over the address-space map (vmm_vm_reserved_free_area, crates/vmmate-ntmem vmplace.rs): the
+reserved areas as Wine lists them, the limits, the preloader's own reservation, first fit bottom up
+or last fit top down, aligned; Wine still maps the answer. VMMATE_RUST_VM=verify runs both and
+reports a different answer on stderr; =0 keeps Wine's search.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -2164,6 +2164,30 @@
+ {
+     void *ptr = NULL;
+     struct reserved_area *area;
++#ifdef _WIN64
++    /* VMMate (patch 0063, docs/designs/rust-vm.md): the search from the Rust address-space map;
++     * verify mode compares it with Wine's free ranges below */
++    uint64_t areas[2 * 64];
++    struct vmm_reserved_req req = { areas, 0, (size_t)limit_low, (size_t)limit_high, size, top_down,
++                                    align_mask, host_page_mask, (size_t)preload_reserve_start,
++                                    (size_t)preload_reserve_end };
++
++    if (vmm_vm_mode)
++    {
++        LIST_FOR_EACH_ENTRY( area, &reserved_areas, struct reserved_area, entry )
++        {
++            if (req.count == 64) break;
++            areas[2 * req.count] = (UINT_PTR)area->base;
++            areas[2 * req.count + 1] = area->size;
++            req.count++;
++        }
++        if (req.count < 64 && vmm_vm_mode == VMM_VM_ON)
++        {
++            ptr = (void *)vmm_vm_reserved_free_area( &req );
++            goto mapped;
++        }
++    }
++#endif
+ 
+     if (top_down)
+     {
+@@ -2195,6 +2219,10 @@
+             if (ptr) break;
+         }
+     }
++#ifdef _WIN64
++    if (vmm_vm_mode == VMM_VM_VERIFY && req.count < 64) vmm_vm_reserved_verify( &req, (size_t)ptr );
++mapped:
++#endif
+     if (ptr && anon_mmap_fixed( ptr, size, unix_prot, 0 ) != ptr) ptr = NULL;
+     return ptr;
+ }

@@ -1,0 +1,48 @@
+vmmate wwblock: at 4 KiB pages, while the process takes more than
+2 k write-watch faults a second (crates/vmmate-nt fault/wwblock.rs), a write-watch fault clears the watch of
+every armed writable page of its 16 KiB block. VMMATE_NT_ON=wwblock with VMMATE_NT_FAULT=1; off by default.
+
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 2e1041e..8a05dc3 100644
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -5610,6 +5610,27 @@ static unsigned int wine_mem_verdict( BYTE vprot, ULONG_PTR err, unsigned int in
+     return VMM_FAULT_WATCH;
+ }
+ 
++/* vmmate wwblock (OPT-PLAT-RT, VMMATE_NT_ON=wwblock; rules in crates/vmmate-nt fault/wwblock.rs): a write-watch
++ * fault at 4 KiB pages while the process takes them fast (vmm_ww_block) also clears the pages of its 16 KiB block
++ * that vmm_ww_block_mask picks from their VPROT_* (pages outside the faulting view count as 0). virtual_mutex held. */
++static void vmm_ww_fault_block( char *page )
++{
++    struct file_view *view = find_view( page, 0 );
++    char *start = ROUND_ADDR( page, 0x3fff ), *p;
++    UINT32 vps = 0, mask;
++    int i;
++
++    for (i = 0, p = start; view && i < 4; i++, p += 0x1000)
++        if (p >= (char *)view->base && p < (char *)view->base + view->size) vps |= (UINT32)get_page_vprot( p ) << (8 * i);
++    mask = vmm_ww_block_mask( vps, (page - start) >> 12 );
++    for (i = 0, p = start; i < 4; i++, p += 0x1000)
++    {
++        if (!(mask & (1u << i))) continue;
++        set_page_vprot_bits( p, 0x1000, 0, VPROT_WRITEWATCH );
++        mprotect_range( p, 0x1000, 0, 0 );
++    }
++}
++
+ static NTSTATUS vmm_fault_execute( EXCEPTION_RECORD *rec, void *addr, char *page, BYTE vprot, ULONG_PTR err,
+                                    unsigned int verdict )
+ {
+@@ -5659,6 +5680,11 @@ static NTSTATUS vmm_fault_execute( EXCEPTION_RECORD *rec, void *addr, char *page
+             ret = STATUS_SUCCESS;
+         break;
+     case VMM_FAULT_WATCH:
++        if (host_page_size == 0x1000 && vmm_ww_block())
++        {
++            vmm_ww_fault_block( page );
++            break;
++        }
+         set_page_vprot_bits( page, host_page_size, 0, VPROT_WRITEWATCH );
+         mprotect_range( page, host_page_size, 0, 0 );
+         break;

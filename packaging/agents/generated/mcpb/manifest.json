@@ -1,0 +1,29 @@
+{
+  "manifest_version": "0.3",
+  "name": "vmmate",
+  "display_name": "VMMate",
+  "version": "0.1.0",
+  "description": "VMMate runs Windows apps on this Mac inside a deny-by-default sandbox",
+  "author": {
+    "name": "VMMate"
+  },
+  "homepage": "https://vmmate.invalid/download",
+  "license": "GPL-3.0-or-later",
+  "privacy_policies": [
+    "https://vmmate.invalid/privacy"
+  ],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/vmmate-mcplaunch",
+    "mcp_config": {
+      "command": "${__dirname}/server/vmmate-mcplaunch",
+      "args": []
+    }
+  },
+  "tools_generated": true,
+  "compatibility": {
+    "platforms": [
+      "darwin"
+    ]
+  }
+}

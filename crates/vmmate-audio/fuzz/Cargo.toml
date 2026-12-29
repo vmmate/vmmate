@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later (licenses/COPYING.LGPLv2.1)
+# cargo-fuzz targets for vmmate-audio (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). LGPL-2.1 like the crate; it depends on
+# nothing own (GPL). winecoreaudio.so runs in every app with sound, so a panic is the app's crash.
+#   cd crates/vmmate-audio/fuzz && cargo +nightly fuzz run -a audio_format -- -max_len=8192 -timeout=10
+# Targets (bodies in ../tests/fuzz_bodies, also run on fixed seeds by `cargo test --test fuzz_bodies`):
+# audio_format (format::parse on any WAVEFORMATEX/EXTENSIBLE bytes; what it accepts decodes into
+# frames x channels floats and maps through channel_matrix), audio_resample (Resampler sequences:
+# set_ratio, set_ratio_with, input_needed, push, produce_add, clear with app and device rates).
+# Host code (the engine's arm64 unix module): x86_64 only here.
+[package]
+name = "vmmate-audio-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "LGPL-2.1-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-audio = { path = ".." }
+
+[workspace]
+
+[[bin]]
+name = "audio_format"
+path = "fuzz_targets/audio_format.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audio_resample"
+path = "fuzz_targets/audio_resample.rs"
+test = false
+doc = false
+bench = false

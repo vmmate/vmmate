@@ -1,0 +1,24 @@
+[package]
+name = "vmmate-crt"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "vmmate's C runtime core (docs/designs/wine-exit.md §9): the Windows CRTs' memory, string, case-insensitive comparison and bsearch functions in portable Rust (NEON loops on aarch64/ARM64EC), served as ucrtbase.dll and msvcrt.dll by the face crates vmmate-ucrtbase and vmmate-msvcrt through the module harness"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+vmmate-modrt = { path = "../vmmate-modrt" }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "wine-port"
+wine-sources = ["dlls/msvcrt/printf.h", "dlls/msvcrt/bnum.h", "dlls/msvcrt/wcs.c", "dlls/msvcrt/scanf.h", "dlls/msvcrt/string.c", "dlls/msvcrt/misc.c", "dlls/msvcrt/time.c", "dlls/msvcrt/locale.c", "dlls/msvcrt/math.c", "libs/musl/src/math/*.c (Wine's copy)", "dlls/ntdll/time.c (RtlTimeToTimeFields/RtlTimeFieldsToTime)", "nls/sortdefault.nls (data)", "dlls/msvcrt/tests/*.c, dlls/ucrtbase/tests/*.c (test tables)"]
+other-ancestry = "musl 1.2.3 libm (MIT, via Wine libs/musl): src/math.rs, src/math/{explog,trig,other,data}.rs; ARM optimized-routines (MIT): src/math/explog.rs, src/math/data.rs; FreeBSD msun / Sun fdlibm (permissive notice): src/math/trig.rs, other.rs, explog.rs log10; ReactOS (Rex Jolliff 2002, relicensed to Wine by author permission; ReactOS is GPL-family, FLAG): src/time.rs time_fields formulas via Wine dlls/ntdll/time.c"
+evidence = "Self-declared and structural ports: fmt.rs:3-14 'follow Wine's dlls/msvcrt/printf.h ... step for step' with Wine copyright lines, scan.rs:4 'ported from Wine 11.0's dlls/msvcrt/scanf.h step for step', time.rs:4 'ported step for step from ... time.c', num.rs:3, math.rs:2-3 'ported step for step'; sort.rs is a line-by-line translation of misc.c quick_sort/small_sort (compared); crt2.rs:91 / lib.rs:1140 hard-code Wine's threadlocinfo layout; casemap.rs is generated from Wine's nls/sortdefault.nls; src/*/tests carry Wine test tables; Wine copyright notices are kept in LICENSE (not repeated in scan.rs/time.rs/num.rs/sort.rs)."

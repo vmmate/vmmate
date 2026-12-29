@@ -1,0 +1,232 @@
+{
+  "about": "Test keys for VMMate licence key format 1. Throwaway signing keys; the private halves were never saved. No real key.",
+  "trusted": {
+    "everyday": "048305ff98d5f8491d811868d966b149e29889d5c7b8b5902cd5364269d91e15f03a236ea1ea09f975b10a12648aaaff526db149f5a990336bffb0e7a3b1b853a6",
+    "reserve": "047befb7a5d2cc7c147cee57cb993a0a9dc0f12e561450b7332a8af9c48804b188d7020b02b6c96a75b483e733f261662b7b18949aaa0e246166dc2cb39e8fca10"
+  },
+  "session_id": "cs_test_a1VMMateExampleOnly000000000000000000000000000000000000001",
+  "order_hex": "397d7b9594ff50135aea",
+  "payload_hex": {
+    "dated": "0101397d7b9594ff50135aea519b5309",
+    "lifetime": "0102397d7b9594ff50135aea519b0000"
+  },
+  "good": [
+    {
+      "name": "12 months",
+      "key": "VMMATE-040KJZBVJPAFYM0KBBN536TK14FRMCMJPKX2VJW3MY7EG8CKDWQMF2WZSBRH4JTZFN3CG71297H974PKQC491KB2E95B9D0SP2VK311TFAQ4EQEADBT8CNBPQG1PPZPB",
+      "want": {
+        "kind": "dated",
+        "order": "75YQ-Q5CM-ZX81-6PQA",
+        "bought": "2027-03-14",
+        "until": "2028-03-14"
+      }
+    },
+    {
+      "name": "lifetime",
+      "key": "VMMATE-0413JZBVJPAFYM0KBBN536R003QDRJBR0MFYPFT2E0Z3STG23GS2WS5MC02521G5GF1AP56D2GQX4CNKNDN2V2HD6WHAB9PTW0MQCAQRH3SSRVQ475897RG89X1VXRXC",
+      "want": {
+        "kind": "lifetime",
+        "order": "75YQ-Q5CM-ZX81-6PQA",
+        "bought": "2027-03-14",
+        "until": null
+      }
+    },
+    {
+      "name": "bought on 29 February",
+      "key": "VMMATE-040KJZBVJPAFYM0KBBN55YTMD06TTV5KMZ4RMSWQ666VAY2KRPTPD59E4RES2J6QRX5BK5RWY38XX9NQ1T4GQPT447CX29S82062PF16F2H7R7M1P463141SEQH7NXMB",
+      "want": {
+        "kind": "dated",
+        "order": "75YQ-Q5CM-ZX81-6PQA",
+        "bought": "2028-02-29",
+        "until": "2029-02-28"
+      }
+    },
+    {
+      "name": "until equals purchase day",
+      "key": "VMMATE-040KJZBVJPAFYM0KBBN536THKD2K2W4YKRKCGD2X1CB7MFQ4JDDRMX571EWQ6JN5KPFQV8HNQ10855NDERZPF7XJV96HW0EQ16PCB9F8BQQSVEZXJAAQKA8HXPTXXGP6",
+      "want": {
+        "kind": "dated",
+        "order": "75YQ-Q5CM-ZX81-6PQA",
+        "bought": "2027-03-14",
+        "until": "2027-03-14"
+      }
+    },
+    {
+      "name": "signed with the reserve key",
+      "key": "VMMATE-0413JZBVJPAFYM0KBBN536R001HGZ78TDZGCX2RHRMXKK0QJNX9PNNCVJN48RJ746ANM6BYZFWGZFTH04GGV4A2WQZQCZBMWYV6GETK71VNS0EEGKK1WH0Z4TADWRQ2V",
+      "want": {
+        "kind": "lifetime",
+        "order": "75YQ-Q5CM-ZX81-6PQA",
+        "bought": "2027-03-14",
+        "until": null
+      }
+    },
+    {
+      "name": "same order signed twice, other characters",
+      "key": "VMMATE-040KJZBVJPAFYM0KBBN536TK15JYZYHETNVDMR3469DPE1HCARM68SBB6PDRMEQ2CZ3CYD6VRQBBW5VE0P02GC94H8VRT2XBB0JXTH3XGRT3WTVNYGKYW4JT2K82KARS",
+      "want": {
+        "kind": "dated",
+        "order": "75YQ-Q5CM-ZX81-6PQA",
+        "bought": "2027-03-14",
+        "until": "2028-03-14"
+      }
+    },
+    {
+      "name": "small letters",
+      "key": "vmmate-040kjzbvjpafym0kbbn536tk14frmcmjpkx2vjw3my7eg8ckdwqmf2wzsbrh4jtzfn3cg71297h974pkqc491kb2e95b9d0sp2vk311tfaq4eqeadbt8cnbpqg1ppzpb",
+      "want": {
+        "kind": "dated",
+        "order": "75YQ-Q5CM-ZX81-6PQA",
+        "bought": "2027-03-14",
+        "until": "2028-03-14"
+      }
+    },
+    {
+      "name": "without the prefix",
+      "key": "0413JZBVJPAFYM0KBBN536R003QDRJBR0MFYPFT2E0Z3STG23GS2WS5MC02521G5GF1AP56D2GQX4CNKNDN2V2HD6WHAB9PTW0MQCAQRH3SSRVQ475897RG89X1VXRXC",
+      "want": {
+        "kind": "lifetime",
+        "order": "75YQ-Q5CM-ZX81-6PQA",
+        "bought": "2027-03-14",
+        "until": null
+      }
+    },
+    {
+      "name": "wrapped by a mail program, with quote marks",
+      "key": "VMMATE-\r\n > 0413JZBVJPAFYM0KBBN536R003QDRJBR0MFYPFT2\r\n > E0Z3STG23GS2WS5MC02521G5GF1AP56D2GQX4CNK\r\n > NDN2V2HD6WHAB9PTW0MQCAQRH3SSRVQ475897RG8\r\n > 9X1VXRXC",
+      "want": {
+        "kind": "lifetime",
+        "order": "75YQ-Q5CM-ZX81-6PQA",
+        "bought": "2027-03-14",
+        "until": null
+      }
+    },
+    {
+      "name": "grouped, spaces and other dashes",
+      "key": " “VMMATE–040KJZBV‑JPAFYM0K‑BBN536TK‑14FRMCMJ‑PKX2VJW3‑MY7EG8CK‑DWQMF2WZ‑SBRH4JTZ‑FN3CG712‑97H974PK‑QC491KB2‑E95B9D0S‑P2VK311T‑FAQ4EQEA‑DBT8CNBP‑QG1PPZPB”\n",
+      "want": {
+        "kind": "dated",
+        "order": "75YQ-Q5CM-ZX81-6PQA",
+        "bought": "2027-03-14",
+        "until": "2028-03-14"
+      }
+    },
+    {
+      "name": "read aloud: O for 0, I and l for 1",
+      "key": "VMMATE-O4OKJZBVJPAFYMOKBBN536TKI4FRMCMJPKX2VJW3MY7EG8CKDWQMF2WZSBRH4JTZFN3CG7I297H974PKQC49IKB2E95B9DOSP2VK3lITFAQ4EQEADBT8CNBPQGIPPZPB",
+      "want": {
+        "kind": "dated",
+        "order": "75YQ-Q5CM-ZX81-6PQA",
+        "bought": "2027-03-14",
+        "until": "2028-03-14"
+      }
+    },
+    {
+      "name": "zero width space inside",
+      "key": "VMMATE-0413JZBVJPAFYM0KBBN536R003QDRJBR0MFYPFT2E0Z3STG23GS2W​S5MC02521G5GF1AP56D2GQX4CNKNDN2V2HD6WHAB9PTW0MQCAQRH3SSRVQ475897RG89X1VXRXC",
+      "want": {
+        "kind": "lifetime",
+        "order": "75YQ-Q5CM-ZX81-6PQA",
+        "bought": "2027-03-14",
+        "until": null
+      }
+    }
+  ],
+  "bad": [
+    {
+      "name": "empty",
+      "key": "",
+      "error": "incomplete"
+    },
+    {
+      "name": "only the prefix",
+      "key": "VMMATE-",
+      "error": "incomplete"
+    },
+    {
+      "name": "last character missing",
+      "key": "VMMATE-040KJZBVJPAFYM0KBBN536TK14FRMCMJPKX2VJW3MY7EG8CKDWQMF2WZSBRH4JTZFN3CG71297H974PKQC491KB2E95B9D0SP2VK311TFAQ4EQEADBT8CNBPQG1PPZP",
+      "error": "incomplete"
+    },
+    {
+      "name": "one character too many",
+      "key": "VMMATE-040KJZBVJPAFYM0KBBN536TK14FRMCMJPKX2VJW3MY7EG8CKDWQMF2WZSBRH4JTZFN3CG71297H974PKQC491KB2E95B9D0SP2VK311TFAQ4EQEADBT8CNBPQG1PPZPB0",
+      "error": "incomplete"
+    },
+    {
+      "name": "two keys pasted together",
+      "key": "VMMATE-040KJZBVJPAFYM0KBBN536TK14FRMCMJPKX2VJW3MY7EG8CKDWQMF2WZSBRH4JTZFN3CG71297H974PKQC491KB2E95B9D0SP2VK311TFAQ4EQEADBT8CNBPQG1PPZPB VMMATE-0413JZBVJPAFYM0KBBN536R003QDRJBR0MFYPFT2E0Z3STG23GS2WS5MC02521G5GF1AP56D2GQX4CNKNDN2V2HD6WHAB9PTW0MQCAQRH3SSRVQ475897RG89X1VXRXC",
+      "error": "incomplete"
+    },
+    {
+      "name": "the letter U is not in the alphabet",
+      "key": "VMMATE-040KJZBVJPAFYM0KBBN536TK14FRMCMJPKX2VJW3MY7UG8CKDWQMF2WZSBRH4JTZFN3CG71297H974PKQC491KB2E95B9D0SP2VK311TFAQ4EQEADBT8CNBPQG1PPZPB",
+      "error": "incomplete"
+    },
+    {
+      "name": "one character changed in the order",
+      "key": "VMMATE-040KJZBV7PAFYM0KBBN536TK14FRMCMJPKX2VJW3MY7EG8CKDWQMF2WZSBRH4JTZFN3CG71297H974PKQC491KB2E95B9D0SP2VK311TFAQ4EQEADBT8CNBPQG1PPZPB",
+      "error": "not_genuine"
+    },
+    {
+      "name": "one character changed in the signature",
+      "key": "VMMATE-040KJZBVJPAFYM0KBBN536TK14FRMCMJPKX2VJW3MY7EG8CKDWQMF2WZSBRH4JTZFN3CG71297H974PKQC471KB2E95B9D0SP2VK311TFAQ4EQEADBT8CNBPQG1PPZPB",
+      "error": "not_genuine"
+    },
+    {
+      "name": "12 months rewritten as lifetime, old signature",
+      "key": "VMMATE-0413JZBVJPAFYM0KBBN536R000FRMCMJPKX2VJW3MY7EG8CKDWQMF2WZSBRH4JTZFN3CG71297H974PKQC491KB2E95B9D0SP2VK311TFAQ4EQEADBT8CNBPQG1PPZPB",
+      "error": "not_genuine"
+    },
+    {
+      "name": "later end date, old signature",
+      "key": "VMMATE-040KJZBVJPAFYM0KBBN536V19CFRMCMJPKX2VJW3MY7EG8CKDWQMF2WZSBRH4JTZFN3CG71297H974PKQC491KB2E95B9D0SP2VK311TFAQ4EQEADBT8CNBPQG1PPZPB",
+      "error": "not_genuine"
+    },
+    {
+      "name": "signed by a key the app doesn't trust",
+      "key": "VMMATE-0413JZBVJPAFYM0KBBN536R0033TJV3DZ5YBS00264QEJW7XWPTEHB0V4QW0EGSB0SGE94B60K6CRC38YJCXXD1X3WSAS3PZNG66R6G75YN934YN5R797GS1BRT1E709",
+      "error": "not_genuine"
+    },
+    {
+      "name": "signed with the update feed's purpose text",
+      "key": "VMMATE-0413JZBVJPAFYM0KBBN536R003EJJTYWS4ASHS927N5CQZ7JHBMGQWDTYWBDF1PNQ196V60X3X9P1EJBSE2DSH878H3TTB9ZXT2QPGB21XWSEC7PS06GNRDVF14R0E64",
+      "error": "not_genuine"
+    },
+    {
+      "name": "signed without a purpose text",
+      "key": "VMMATE-0413JZBVJPAFYM0KBBN536R00024X3DH8Q8137ES6GJBXFJP15MVMQ45SGPYGXF26ER5ZFVG30NHPJTFAAPDGDTCBSYW2MTA1Y2H4B0M6KPGVQ16ZQMBD1SQ3YE07BQ3",
+      "error": "not_genuine"
+    },
+    {
+      "name": "signature all zero",
+      "key": "VMMATE-0413JZBVJPAFYM0KBBN536R000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "error": "not_genuine"
+    },
+    {
+      "name": "version 2, genuine signature",
+      "key": "VMMATE-0813JZBVJPAFYM0KBBN536R00172PAY1MYQKJ1DV9H99W4SEH30E0VVHHJWSPHJ2SQ0TJF8AFDCJG0BB7W0JMJ9H42FMTVHK66RZSZZ1RYVJMQ7VGJN815RAQZHH5NWP",
+      "error": "newer_version"
+    },
+    {
+      "name": "version 0, genuine signature",
+      "key": "VMMATE-0013JZBVJPAFYM0KBBN536R0036YKCAN3B1MK4DK5RMTWN0AQBASWP7WD0EGJJPS55GYS77X2V78JRV8GHH8XHZBD24Z7CF9EZHS710Q2QSG8JNA6PPAQ3G9E3556A67",
+      "error": "not_genuine"
+    },
+    {
+      "name": "unknown kind 3, genuine signature",
+      "key": "VMMATE-041KJZBVJPAFYM0KBBN536R002XGT530RKWTQF3ZFBCVX4XPMJ8AVEP6W6F9ZT4JM5D31YDZCHQREPEKY8VP8EM79TY1FXF3CD3RKF5VK9JV9JBS1SP8ZBAQCTW7BPFM",
+      "error": "newer_version"
+    },
+    {
+      "name": "lifetime with an end date, genuine signature",
+      "key": "VMMATE-0413JZBVJPAFYM0KBBN536TK17RYK4CV7JFDHBFXDG1FXKS94VEX5Z8C3KSW30FVN5NH89WPCBMRAJA5Z0NJGG4WMEC9SA4479RW503EAQGFPCE6695FAN254ZFYKBZ9",
+      "error": "newer_version"
+    },
+    {
+      "name": "end date before purchase, genuine signature",
+      "key": "VMMATE-040KJZBVJPAFYM0KBBN536THK9MKYYR7AT49ZXX0HPENNS96XYQGP029HCSQTEDME2BKB583RZMFYW9XEVEM5GFZTKWSFD6H0A9A5V561EXSC4V3KV14CEET8N9E9VGT",
+      "error": "newer_version"
+    }
+  ]
+}

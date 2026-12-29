@@ -1,0 +1,897 @@
+vmmate patch 0041 (native font service phase 1, docs/perf/hotspots.md row 7;
+Rust: crates/vmmate/src/fontindex.rs): win32u uses the controller's font index, a read-only
+mapped table computed natively once per engine and host font set (VMMATE_FONT_INDEX), for the
+face list and for enumeration, instead of parsing fonts and realizing faces in every process.
+Bridge; Rust destination: VMMate's font service.
+- Enumeration (font.c): get_face_enum_data realized every enumerated face through FreeType to
+  read its text metrics (a process's first EnumFontFamiliesExW: ~200 ms under Rosetta). Faces
+  added from the index carry their NEWTEXTMETRICW as get_face_enum_data computes it (FreeType's
+  FT_MulDiv/FT_MulFix scaling and Wine's muldiv reproduced bit for bit in Rust); names, font
+  signature and NTM flags come from the face as before; symbol fonts' tmLastChar follows the
+  process's locale as in freetype_set_outline_text_metrics. A face without index metrics (or
+  whose realization would recompute something the index cannot know) is realized as before
+  (trace channel +fontidx names it).
+- Face list (freetype.c): the engine's data fonts (share/wine/fonts, looked up by name under
+  the data directory get_fonts_data_dir_path names, checked against the index's real path once)
+  and the host's fonts (instead of patch 0018's cache when both are given) are added from the
+  index with the same add_gdi_face calls in the same order: sfnt faces win32u's OpenType reader
+  takes through unix_face_create on a minimal sfnt (as 0018); faces that reader refuses and
+  FreeType loads (embedded bitmaps: Tahoma, Courier New, PT Sans, ...) from the fields
+  unix_face_create's FreeType branch computes, with the names picked by locale here from the
+  face's name records with Wine's own match_name_table_language/copy_name_table_string; Wine's
+  bitmap .fon faces from the fields FreeType's Windows FNT driver gives (added only with
+  ADDFONT_ALLOW_BITMAP, as new_ft_face); files FreeType refuses (no OS/2) add nothing. Files the
+  index marks in-process, and files it does not list, go through Wine's code.
+- The index is validated as a whole (bounds, every sfnt blob through the OpenType reader, every
+  record) before any of it is used; anything wrong and Wine's code runs. Mapped MAP_SHARED
+  read-only for the process's life (one copy in memory for every process of every environment).
+- With the index, FreeType is loaded when a font is first realized or a file needs its parser
+  (pthread_once), not at font init; VMMATE_FREETYPE_EAGER=1 loads it at init as before.
+- Trace channel +fontidx: font init phase times, every NtGdiEnumFonts call's time, faces realized
+  for their metrics.
+--- a/dlls/win32u/ntgdi_private.h
++++ b/dlls/win32u/ntgdi_private.h
+@@ -348,6 +348,25 @@
+ extern UINT font_init(void);
+ extern const struct font_backend_funcs *init_freetype_lib(void);
+ 
++/* VMMate: the font index (patch 0041; Rust: crates/vmmate/src/fontindex.rs).
++ * Per face, what get_face_enum_data computes (little-endian, 80 bytes); the font signature,
++ * NTM flags and names come from the face. */
++struct vmm_font_metrics
++{
++    INT    height, ascent, descent, internal_leading, external_leading, ave_char_width,
++           max_char_width, weight, overhang, aspect_x, aspect_y;
++    USHORT first_char, last_char, default_char, break_char;
++    BYTE   italic, underlined, struck_out, pitch_and_family, charset, pad[3];
++    UINT   size_em, cell_height, avg_width, flags, fs0;
++};
++C_ASSERT( sizeof(struct vmm_font_metrics) == 80 );
++#define VMM_METRICS_SYMBOL   1  /* tmLastChar depends on the system locale */
++#define VMM_METRICS_SFNT     2  /* TMPF_TRUETYPE or TMPF_DEVICE from the face's NTM_PS_OPENTYPE */
++#define VMM_METRICS_SCALABLE 4
++#define VMM_METRICS_FS0      8  /* an empty fsCsb[0] of the face becomes fs0 when realized */
++/* set by freetype.c around the add_gdi_face calls of a face from the index */
++extern const struct vmm_font_metrics *vmm_index_metrics;
++
+ /* opentype.c */
+ 
+ struct ttc_sfnt_v1;
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -30,6 +30,7 @@
+ #include <string.h>
+ #include <assert.h>
+ #include <pthread.h>
++#include <time.h>
+ 
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+@@ -47,6 +48,7 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(font);
+ WINE_DECLARE_DEBUG_CHANNEL(fontsnap);
++WINE_DECLARE_DEBUG_CHANNEL(fontidx);
+ 
+ static HKEY wine_fonts_key;
+ static HKEY wine_fonts_cache_key;
+@@ -94,7 +96,19 @@
+     struct gdi_font_family    *family;
+     struct gdi_font_enum_data *cached_enum_data;
+     struct wine_rb_entry       full_name_entry;
++    const struct vmm_font_metrics *vmm_metrics;  /* VMMate font index (patch 0041) */
+ };
++
++/* VMMate: set by freetype.c while it adds a face from the font index */
++const struct vmm_font_metrics *vmm_index_metrics = NULL;
++
++/* VMMate: font init and enumeration times (trace channel fontidx) */
++static double vmm_time_ms( void )
++{
++    struct timespec ts;
++    clock_gettime( CLOCK_MONOTONIC, &ts );
++    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
++}
+ 
+ static const struct font_backend_funcs *font_funcs;
+ 
+@@ -1286,6 +1300,7 @@
+     face->flags      = flags;
+     face->data_ptr   = data_ptr;
+     face->data_size  = data_size;
++    face->vmm_metrics = vmm_index_metrics;
+     if (file) face->file = get_nt_path( file );
+     if (size) face->size = *size;
+     else face->scalable = TRUE;
+@@ -3445,6 +3460,98 @@
+     lstrcpynW( elf->elfStyle, (WCHAR *)font->otm.otmpStyleName, LF_FACESIZE );
+ 
+     free_gdi_font( font );
++    return TRUE;
++}
++
++/* VMMate: the font index (patch 0041). get_face_enum_data realizes the face
++ * through FreeType to read its text metrics (~0.3 ms per face under Rosetta; a process's first
++ * EnumFontFamiliesEx realized every family's first face, ~200 ms). The controller computes the
++ * same values natively once per font set (crates/vmmate/src/fontindex.rs, the Rust destination
++ * of this glue: VMMate's font service); here they are combined with the face's own names,
++ * signature and flags exactly as get_face_enum_data does. Faces without index metrics, or whose
++ * realization would recompute something the index cannot know, go through FreeType as before. */
++static LCID vmm_system_lcid( void )
++{
++    static LCID lcid = ~0u;
++    if (lcid == ~0u && NtQueryDefaultLocale( FALSE, &lcid )) lcid = 0;
++    return lcid;
++}
++
++static BOOL vmm_face_enum_data( const struct gdi_font_face *face, ENUMLOGFONTEXW *elf, NEWTEXTMETRICEXW *ntm )
++{
++    const struct vmm_font_metrics *m = face->vmm_metrics;
++    TEXTMETRICW *tm = (TEXTMETRICW *)&ntm->ntmTm;
++    BOOL scalable = !!(m->flags & VMM_METRICS_SCALABLE);
++
++    if (scalable != !!face->scalable) return FALSE;
++    /* freetype_load_font fills an empty signature (and empty NTM flags) from FreeType's
++       charmaps: the index knows the result only with VMM_METRICS_FS0 */
++    if (scalable && !face->fs.fsCsb[0] && !(m->flags & VMM_METRICS_FS0)) return FALSE;
++    if (!face->ntmFlags || !face->style_name || !face->full_name) return FALSE;
++
++    tm->tmHeight = m->height;
++    tm->tmAscent = m->ascent;
++    tm->tmDescent = m->descent;
++    tm->tmInternalLeading = m->internal_leading;
++    tm->tmExternalLeading = m->external_leading;
++    tm->tmAveCharWidth = m->ave_char_width;
++    tm->tmMaxCharWidth = m->max_char_width;
++    tm->tmWeight = m->weight;
++    tm->tmOverhang = m->overhang;
++    tm->tmDigitizedAspectX = m->aspect_x;
++    tm->tmDigitizedAspectY = m->aspect_y;
++    tm->tmFirstChar = m->first_char;
++    tm->tmLastChar = m->last_char;
++    tm->tmDefaultChar = m->default_char;
++    tm->tmBreakChar = m->break_char;
++    tm->tmItalic = m->italic;
++    tm->tmUnderlined = m->underlined;
++    tm->tmStruckOut = m->struck_out;
++    tm->tmPitchAndFamily = m->pitch_and_family;
++    tm->tmCharSet = m->charset;
++    if (m->flags & VMM_METRICS_SFNT)
++        tm->tmPitchAndFamily |= (face->ntmFlags & NTM_PS_OPENTYPE) ? TMPF_DEVICE : TMPF_TRUETYPE;
++    if (m->flags & VMM_METRICS_SYMBOL)
++    {
++        /* freetype_set_outline_text_metrics */
++        switch (PRIMARYLANGID( vmm_system_lcid() ))
++        {
++        case LANG_HEBREW:
++            tm->tmLastChar = 0xf896;
++            break;
++        case LANG_ESTONIAN:
++        case LANG_LATVIAN:
++        case LANG_LITHUANIAN:
++            tm->tmLastChar = 0xf8fd;
++            break;
++        default:
++            tm->tmLastChar = 0xf0ff;
++        }
++    }
++    ntm->ntmTm.ntmSizeEM = m->size_em;
++    ntm->ntmTm.ntmCellHeight = m->cell_height;
++    ntm->ntmTm.ntmAvgWidth = m->avg_width;
++    ntm->ntmTm.ntmFlags = face->ntmFlags;
++    ntm->ntmFontSig = face->fs;
++    if (scalable && !face->fs.fsCsb[0]) ntm->ntmFontSig.fsCsb[0] = m->fs0;
++
++    /* the rest as get_face_enum_data, with the names create_gdi_font gives the font */
++    elf->elfLogFont.lfEscapement = 0;
++    elf->elfLogFont.lfOrientation = 0;
++    elf->elfLogFont.lfHeight = ntm->ntmTm.tmHeight;
++    elf->elfLogFont.lfWidth = ntm->ntmTm.tmAveCharWidth;
++    elf->elfLogFont.lfWeight = ntm->ntmTm.tmWeight;
++    elf->elfLogFont.lfItalic = ntm->ntmTm.tmItalic;
++    elf->elfLogFont.lfUnderline = ntm->ntmTm.tmUnderlined;
++    elf->elfLogFont.lfStrikeOut = ntm->ntmTm.tmStruckOut;
++    elf->elfLogFont.lfCharSet = ntm->ntmTm.tmCharSet;
++    elf->elfLogFont.lfOutPrecision = OUT_STROKE_PRECIS;
++    elf->elfLogFont.lfClipPrecision = CLIP_STROKE_PRECIS;
++    elf->elfLogFont.lfQuality = DRAFT_QUALITY;
++    elf->elfLogFont.lfPitchAndFamily = (ntm->ntmTm.tmPitchAndFamily & 0xf1) + 1;
++    lstrcpynW( elf->elfLogFont.lfFaceName, face->family->family_name, LF_FACESIZE );
++    lstrcpynW( elf->elfFullName, face->full_name, LF_FULLFACESIZE );
++    lstrcpynW( elf->elfStyle, face->style_name, LF_FACESIZE );
+     return TRUE;
+ }
+ 
+@@ -3476,11 +3583,16 @@
+     {
+         struct gdi_font_enum_data *data;
+ 
+-        if (!(data = calloc( 1, sizeof(*data) )) ||
+-            !get_face_enum_data( face, &data->elf, &data->ntm ))
++        if (!(data = calloc( 1, sizeof(*data) ))) return TRUE;
++        if (!face->vmm_metrics || !vmm_face_enum_data( face, &data->elf, &data->ntm ))
+         {
+-            free( data );
+-            return TRUE;
++            TRACE_(fontidx)( "realizing %s %s (%s) for its metrics\n", debugstr_w(face->family->family_name),
++                             debugstr_w(face->full_name), debugstr_w(face->file) );
++            if (!get_face_enum_data( face, &data->elf, &data->ntm ))
++            {
++                free( data );
++                return TRUE;
++            }
+         }
+         face->cached_enum_data = data;
+     }
+@@ -5256,7 +5368,14 @@
+     fe.charset = charset;
+ 
+     physdev = GET_DC_PHYSDEV( dc, pEnumFonts );
+-    ret = physdev->funcs->pEnumFonts( physdev, &lf, enum_fonts, (LPARAM)&fe );
++    if (TRACE_ON(fontidx))
++    {
++        double t0 = vmm_time_ms();
++        ret = physdev->funcs->pEnumFonts( physdev, &lf, enum_fonts, (LPARAM)&fe );
++        TRACE_(fontidx)( "enum %s charset %u: %u entries, %.3f ms\n", debugstr_w(lf.lfFaceName),
++                         (UINT)charset, (UINT)fe.count, vmm_time_ms() - t0 );
++    }
++    else ret = physdev->funcs->pEnumFonts( physdev, &lf, enum_fonts, (LPARAM)&fe );
+     if (ret && buf) ret = fe.count <= fe.size;
+     *count = fe.count * sizeof(*fe.buf);
+ 
+@@ -7157,6 +7276,7 @@
+     HANDLE mutex;
+     DWORD disposition;
+     UINT dpi = 0;
++    double t[6] = { 0 };
+ 
+     static WCHAR wine_font_mutexW[] =
+         {'\\','B','a','s','e','N','a','m','e','d','O','b','j','e','c','t','s',
+@@ -7171,12 +7291,17 @@
+     if (!dpi) return 96;
+     update_codepage( dpi );
+ 
++    if (TRACE_ON(fontidx)) t[0] = vmm_time_ms();
+     if (!(font_funcs = init_freetype_lib()))
+         return dpi;
+ 
++    if (TRACE_ON(fontidx)) t[1] = vmm_time_ms();
+     load_system_bitmap_fonts();
++    if (TRACE_ON(fontidx)) t[2] = vmm_time_ms();
+     load_file_system_fonts();
++    if (TRACE_ON(fontidx)) t[3] = vmm_time_ms();
+     font_funcs->load_fonts();
++    if (TRACE_ON(fontidx)) t[4] = vmm_time_ms();
+ 
+     attr.Attributes = OBJ_OPENIF;
+     attr.ObjectName = &name;
+@@ -7203,6 +7328,13 @@
+     load_gdi_font_subst();
+     load_gdi_font_replacements();
+     load_system_links();
++    if (TRACE_ON(fontidx))
++    {
++        t[5] = vmm_time_ms();
++        TRACE_(fontidx)( "font init %.2f ms: freetype %.2f, system bitmap fonts %.2f, directories %.2f, "
++                         "host fonts %.2f, registry and the rest %.2f\n", t[5] - t[0], t[1] - t[0],
++                         t[2] - t[1], t[3] - t[2], t[4] - t[3], t[5] - t[4] );
++    }
+     dump_gdi_font_list();
+     dump_gdi_font_subst();
+     return dpi;
+--- a/dlls/win32u/freetype.c
++++ b/dlls/win32u/freetype.c
+@@ -74,6 +74,7 @@
+ #ifdef SONAME_LIBFREETYPE
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(font);
++WINE_DECLARE_DEBUG_CHANNEL(fontidx);
+ 
+ static FT_Library library = 0;
+ typedef struct
+@@ -227,6 +228,7 @@
+ 
+ static UINT default_aa_flags;
+ static LCID system_lcid;
++static BOOL ensure_freetype(void);
+ 
+ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font );
+ static BOOL freetype_set_bitmap_text_metrics( struct gdi_font *font );
+@@ -733,6 +735,7 @@
+     TT_OS2 *pOS2;
+     FT_Face ft_face;
+ 
++    if (!ensure_freetype()) return NULL;
+     if (file)
+     {
+         TRACE("Loading font file %s index %ld\n", debugstr_a(file), face_index);
+@@ -1109,6 +1112,12 @@
+     return ret;
+ }
+ 
++#if !defined(SONAME_LIBFONTCONFIG) && defined(__APPLE__)
++#define VMM_FONT_INDEX
++static int font_index_add_data_font( const WCHAR *file, UINT flags );
++static void load_font_index(void);
++#endif
++
+ /*************************************************************
+  * freetype_add_font
+  */
+@@ -1117,6 +1126,12 @@
+     int ret = 0;
+     char *unixname = NULL;
+ 
++#ifdef VMM_FONT_INDEX
++    /* VMMate: the engine's data fonts from the font index (patch 0041) */
++    if ((ret = font_index_add_data_font( file, flags )) >= 0) return ret;
++    ret = 0;
++#endif
++
+     ntdll_get_unix_file_name( file, &unixname, FILE_OPEN_IF );
+     if (unixname)
+     {
+@@ -1781,9 +1796,503 @@
+     free( memo.dir );
+     free( memo.dos );
+     munmap( (void *)data, size );
++    return TRUE;
++}
++
++/* VMMate: the font index (patch 0041). The controller (Rust:
++ * crates/vmmate/src/fontindex.rs, the Rust destination of this glue: VMMate's font service)
++ * lists, once per engine and host font set, what AddFontToList adds for every file of the
++ * engine's data font directory and of the host's font list, and each face's enumeration
++ * metrics (font.c, vmm_face_enum_data). sfnt faces the OpenType reader takes are still created
++ * here by it from minimal sfnts (as patch 0018's cache); faces it refuses and FreeType loads come
++ * with the fields unix_face_create's FreeType branch computes and their name records (picked by
++ * locale here with Wine's own functions); Wine's data .fon faces with the fields FreeType's
++ * Windows FNT driver gives. The faces are added with the same calls in the same order, for the
++ * host list, for the engine's data font directory and for host files added again by path (the
++ * registry's Fonts entries). The index is mapped read-only for the process's life and checked
++ * as a whole first; anything wrong and it is not used at all. Files it marks "in-process", and
++ * files it does not list, go through Wine's code. */
++#define FONT_INDEX_MAX (48 << 20)
++#define FONT_INDEX_HEADER 64
++#define FONT_INDEX_FACES_MAX 256
++#define FONT_INDEX_NO_METRICS 0xffffffff
++#define FONT_INDEX_SFNT 1
++#define FONT_INDEX_BITMAP 2
++#define FONT_INDEX_FT 3
++#define FONT_INDEX_BITMAP_FIXED 68  /* fields before the names of a bitmap face */
++#define FONT_INDEX_FT_FIXED 68      /* fields before the name records of a FreeType face */
++
++static const BYTE *font_index;
++static SIZE_T font_index_size;
++static const struct vmm_font_metrics *font_index_metrics;
++static UINT32 font_index_metrics_count;
++static BOOL font_index_data_ok;  /* its data section is this engine's data font directory */
++static WCHAR font_index_data_dos[MAX_PATH];
++static SIZE_T font_index_data_dos_len;
++
++static inline UINT32 font_index_u32( SIZE_T at )
++{
++    return face_cache_u32( font_index + at );
++}
++
++static inline UINT16 face_le16( const BYTE *p )
++{
++    return p[0] | (p[1] << 8);
++}
++
++/* bitmap face payload: ntm flags, weight, version, fs[6], size[6], three UTF-16 lengths, 0,
++   then the family, style and full names, each NUL-terminated */
++static BOOL font_index_bitmap_valid( const BYTE *p, UINT32 len )
++{
++    UINT32 at = FONT_INDEX_BITMAP_FIXED, i, n, k;
++
++    if (len < FONT_INDEX_BITMAP_FIXED) return FALSE;
++    for (i = 0; i < 3; i++)
++    {
++        n = face_le16( p + 60 + i * 2 );
++        if (!n || n >= LF_FULLFACESIZE || len - at < (n + 1) * 2) return FALSE;
++        for (k = 0; k < n; k++) if (!face_le16( p + at + k * 2 )) return FALSE;
++        if (face_le16( p + at + n * 2 )) return FALSE;
++        at += (n + 1) * 2;
++    }
++    return TRUE;
++}
++
++/* FreeType face payload: ntm flags, weight, version, fs[6], bitmap (not scalable), size[6]
++   (struct bitmap_font_size), name count, then the name records (platform, encoding, language,
++   id, length, 0, bytes, padding to 4); a Microsoft record for the family and style names (so
++   win32u's name search never needs FreeType's own strings) */
++static BOOL font_index_ft_valid( const BYTE *p, UINT32 len )
++{
++    UINT32 at = FONT_INDEX_FT_FIXED, n, i, rlen, ms = 0;
++
++    if (len < FONT_INDEX_FT_FIXED || face_cache_u32( p + 36 ) > 1 ||
++        (n = face_cache_u32( p + 64 )) > 4096) return FALSE;
++    for (i = 0; i < n; i++)
++    {
++        if (len - at < 12) return FALSE;
++        rlen = face_le16( p + at + 8 );
++        if (!rlen || len - at - 12 < rlen) return FALSE;
++        if (face_le16( p + at ) == TT_PLATFORM_MICROSOFT && face_le16( p + at + 2 ) <= TT_MS_ID_UNICODE_CS)
++        {
++            if (face_le16( p + at + 6 ) == TT_NAME_ID_FONT_FAMILY) ms |= 1;
++            if (face_le16( p + at + 6 ) == TT_NAME_ID_FONT_SUBFAMILY) ms |= 2;
++        }
++        at += (12 + rlen + 3) & ~3;
++        if (at > len) return FALSE;
++    }
++    return at == len && ms == 3;
++}
++
++static BOOL font_index_files_valid( const BYTE *data, SIZE_T at, UINT32 files, SIZE_T end,
++                                    UINT32 metrics_count )
++{
++    UINT32 i, j, len, kind, count, name_len, flen, type, metrics, plen;
++    SIZE_T rec_end, face;
++
++    for (i = 0; i < files; i++)
++    {
++        if (end - at < 16) return FALSE;
++        len = face_cache_u32( data + at );
++        kind = face_cache_u32( data + at + 4 );
++        count = face_cache_u32( data + at + 8 );
++        name_len = face_cache_u32( data + at + 12 );
++        if (len < 20 || len % 4 || len > end - at || kind > 1 || (!kind && count) ||
++            count > FONT_INDEX_FACES_MAX)
++            return FALSE;
++        rec_end = at + len;
++        if (!name_len || name_len >= len - 16 || data[at + 16 + name_len] ||
++            memchr( data + at + 16, 0, name_len ))
++            return FALSE;
++        face = (at + 16 + name_len + 1 + 3) & ~(SIZE_T)3;
++        for (j = 0; j < count; j++)
++        {
++            if (face > rec_end || rec_end - face < 20) return FALSE;
++            flen = face_cache_u32( data + face );
++            type = face_cache_u32( data + face + 4 );
++            metrics = face_cache_u32( data + face + 12 );
++            plen = face_cache_u32( data + face + 16 );
++            if (flen < 20 || flen % 4 || flen > rec_end - face || plen > flen - 20) return FALSE;
++            if (metrics != FONT_INDEX_NO_METRICS && metrics >= metrics_count) return FALSE;
++            if (type == FONT_INDEX_SFNT)
++            {
++                if (!face_blob_valid( data + face + 20, plen )) return FALSE;
++            }
++            else if (type == FONT_INDEX_BITMAP)
++            {
++                if (!font_index_bitmap_valid( data + face + 20, plen )) return FALSE;
++            }
++            else if (type == FONT_INDEX_FT)
++            {
++                if (!font_index_ft_valid( data + face + 20, plen )) return FALSE;
++            }
++            else return FALSE;
++            face += flen;
++        }
++        if (face != rec_end) return FALSE;
++        at = rec_end;
++    }
++    return at == end;
++}
++
++static BOOL font_index_valid( const BYTE *data, SIZE_T size )
++{
++    UINT32 dir_off, data_files, data_off, host_files, host_off, metrics_count, metrics_off;
++
++    if (size < FONT_INDEX_HEADER || size > FONT_INDEX_MAX || memcmp( data, "VMMFIDX1", 8 ) ||
++        face_cache_u32( data + 8 ) != size || face_cache_u32( data + 12 ) != 1 ||
++        face_cache_u32( data + 44 ) != sizeof(struct vmm_font_metrics))
++        return FALSE;
++    dir_off = face_cache_u32( data + 16 );
++    data_files = face_cache_u32( data + 20 );
++    data_off = face_cache_u32( data + 24 );
++    host_files = face_cache_u32( data + 28 );
++    host_off = face_cache_u32( data + 32 );
++    metrics_count = face_cache_u32( data + 36 );
++    metrics_off = face_cache_u32( data + 40 );
++    if (dir_off < FONT_INDEX_HEADER || dir_off >= data_off || data_off > host_off ||
++        host_off > metrics_off || metrics_off > size || metrics_off % 4 || data_off % 4 ||
++        host_off % 4 || !memchr( data + dir_off, 0, data_off - dir_off ) ||
++        metrics_count > (size - metrics_off) / sizeof(struct vmm_font_metrics) ||
++        metrics_count * sizeof(struct vmm_font_metrics) != size - metrics_off)
++        return FALSE;
++    return font_index_files_valid( data, data_off, data_files, host_off, metrics_count ) &&
++           font_index_files_valid( data, host_off, host_files, metrics_off, metrics_count );
++}
++
++static inline WCHAR font_index_lower( WCHAR c )
++{
++    return (c >= 'A' && c <= 'Z') ? c + 32 : c;
++}
++
++/* the data section names the directory this process's get_fonts_data_dir_path names, and no
++   two of its files differ only by ASCII case (lookups are case-insensitive) */
++static BOOL font_index_check_data_dir(void)
++{
++    static const char fontsA[] = "\\fonts\\";
++    const WCHAR *dir = ntdll_get_build_dir();
++    WCHAR tmp[MAX_PATH];
++    char *unix_name = NULL, *real = NULL;
++    SIZE_T len, i, j, a, b;
++    UINT32 files = font_index_u32( 20 ), na, nb;
++    BOOL ok;
++
++    if (!dir) dir = ntdll_get_data_dir();
++    if (!dir || (len = wcslen( dir )) + sizeof(fontsA) >= MAX_PATH) return FALSE;
++    memcpy( font_index_data_dos, dir, len * sizeof(WCHAR) );
++    for (i = 0; fontsA[i]; i++) font_index_data_dos[len + i] = fontsA[i];
++    font_index_data_dos[len + i] = 0;
++    font_index_data_dos_len = len + i;
++
++    memcpy( tmp, font_index_data_dos, (font_index_data_dos_len - 1) * sizeof(WCHAR) );
++    tmp[font_index_data_dos_len - 1] = 0;
++    if (ntdll_get_unix_file_name( tmp, &unix_name, FILE_OPEN )) return FALSE;
++    real = realpath( unix_name, NULL );
++    ok = real && !strcmp( real, (const char *)font_index + font_index_u32( 16 ) );
++    TRACE_(fontidx)( "data fonts %s -> %s: %s\n", debugstr_w(tmp), debugstr_a(real),
++                     ok ? "indexed" : "not this index's" );
++    free( real );
++    free( unix_name );
++    if (!ok) return FALSE;
++
++    for (i = 0, a = font_index_u32( 24 ); i < files; i++, a += font_index_u32( a ))
++        for (j = i + 1, b = a + font_index_u32( a ); j < files; j++, b += font_index_u32( b ))
++        {
++            const BYTE *x = font_index + a + 16, *y = font_index + b + 16;
++            na = font_index_u32( a + 12 );
++            nb = font_index_u32( b + 12 );
++            if (na != nb) continue;
++            for (len = 0; len < na; len++)
++                if (font_index_lower( x[len] ) != font_index_lower( y[len] )) break;
++            if (len == na) return FALSE;
++        }
+     return TRUE;
+ }
+ 
++static void load_font_index(void)
++{
++    const char *path = getenv( "VMMATE_FONT_INDEX" );
++    struct stat st;
++    const BYTE *data;
++    SIZE_T size;
++    int fd;
++
++    if (!path || path[0] != '/') return;
++    if ((fd = open( path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW )) == -1) return;
++    if (fstat( fd, &st ) || !S_ISREG( st.st_mode ) || st.st_size < FONT_INDEX_HEADER ||
++        st.st_size > FONT_INDEX_MAX)
++    {
++        close( fd );
++        return;
++    }
++    size = st.st_size;
++    data = mmap( NULL, size, PROT_READ, MAP_SHARED, fd, 0 );
++    close( fd );
++    if (data == MAP_FAILED) return;
++    if (!font_index_valid( data, size ))
++    {
++        WARN( "ignoring invalid font index %s\n", debugstr_a(path) );
++        munmap( (void *)data, size );
++        return;
++    }
++    font_index = data;
++    font_index_size = size;
++    font_index_metrics = (const struct vmm_font_metrics *)(data + face_cache_u32( data + 40 ));
++    font_index_metrics_count = face_cache_u32( data + 36 );
++    font_index_data_ok = font_index_check_data_dir();
++    TRACE_(fontidx)( "font index %s: %u data files, %u host files, %u metrics\n", debugstr_a(path),
++                     font_index_u32( 20 ), font_index_u32( 28 ), font_index_metrics_count );
++}
++
++/* a face FreeType's Windows FNT driver would give unix_face_create (every field from the index) */
++static struct unix_face *font_index_bitmap_face( const BYTE *p )
++{
++    static const WCHAR zenkaiW[] = {'A','R',' ','P','L',' ','Z','e','n','K','a','i',' ','U','n','i',0};
++    static const WCHAR samyakW[] = {'S','a','m','y','a','k',' ','O','r','i','y','a',0};
++    struct unix_face *This;
++    const WCHAR *names[3];
++    UINT32 at = FONT_INDEX_BITMAP_FIXED, i;
++
++    for (i = 0; i < 3; i++)
++    {
++        names[i] = (const WCHAR *)(p + at);
++        at += (face_le16( p + 60 + i * 2 ) + 1) * 2;
++    }
++    /* CROSSOVER HACK - bug 4862, as in unix_face_create */
++    if (!wcscmp( names[0], zenkaiW ) || !wcscmp( names[0], samyakW )) return NULL;
++    if (!(This = calloc( 1, sizeof(*This) ))) return NULL;
++    This->scalable = FALSE;
++    This->ntm_flags = face_cache_u32( p );
++    This->weight = face_cache_u32( p + 4 );
++    This->font_version = face_cache_u32( p + 8 );
++    for (i = 0; i < 4; i++) This->fs.fsUsb[i] = face_cache_u32( p + 12 + i * 4 );
++    for (i = 0; i < 2; i++) This->fs.fsCsb[i] = face_cache_u32( p + 28 + i * 4 );
++    This->size.width = face_cache_u32( p + 36 );
++    This->size.height = face_cache_u32( p + 40 );
++    This->size.size = face_cache_u32( p + 44 );
++    This->size.x_ppem = face_cache_u32( p + 48 );
++    This->size.y_ppem = face_cache_u32( p + 52 );
++    This->size.internal_leading = face_cache_u32( p + 56 );
++    This->family_name = wcsdup( names[0] );
++    This->style_name = wcsdup( names[1] );
++    This->full_name = wcsdup( names[2] );
++    if (!This->family_name || !This->style_name || !This->full_name)
++    {
++        unix_face_destroy( This );
++        return NULL;
++    }
++    return This;
++}
++
++/* get_face_name over a FreeType face's name records from the index */
++static WCHAR *font_index_ft_name( const BYTE *p, FT_UShort name_id, LANGID language_id )
++{
++    UINT32 n = face_cache_u32( p + 64 ), i, at = FONT_INDEX_FT_FIXED;
++    FT_SfntName name, best = { 0 };
++    int res, best_lang = 0;
++
++    for (i = 0; i < n; i++)
++    {
++        name.platform_id = face_le16( p + at );
++        name.encoding_id = face_le16( p + at + 2 );
++        name.language_id = face_le16( p + at + 4 );
++        name.name_id = face_le16( p + at + 6 );
++        name.string_len = face_le16( p + at + 8 );
++        name.string = (FT_Byte *)(p + at + 12);
++        at += (12 + name.string_len + 3) & ~3;
++        if (name.name_id != name_id) continue;
++        res = match_name_table_language( &name, language_id );
++        if (res > best_lang)
++        {
++            best_lang = res;
++            best = name;
++        }
++    }
++    return best_lang ? copy_name_table_string( &best ) : NULL;
++}
++
++/* unix_face_create's FreeType branch for an sfnt face, from the index (the names picked by
++   locale here, with Wine's own functions) */
++static struct unix_face *font_index_ft_face( const BYTE *p )
++{
++    static const WCHAR space_w[] = {' ',0};
++    static const WCHAR zenkaiW[] = {'A','R',' ','P','L',' ','Z','e','n','K','a','i',' ','U','n','i',0};
++    static const WCHAR samyakW[] = {'S','a','m','y','a','k',' ','O','r','i','y','a',0};
++    static const WCHAR symbolW[] = {'s','y','m','b','o','l',0};
++    struct unix_face *This;
++    SIZE_T length;
++    UINT32 i;
++
++    if (!(This = calloc( 1, sizeof(*This) ))) return NULL;
++    This->scalable = !face_cache_u32( p + 36 );
++    if (!This->scalable)
++    {
++        This->size.width = face_cache_u32( p + 40 );
++        This->size.height = face_cache_u32( p + 44 );
++        This->size.size = face_cache_u32( p + 48 );
++        This->size.x_ppem = face_cache_u32( p + 52 );
++        This->size.y_ppem = face_cache_u32( p + 56 );
++        This->size.internal_leading = face_cache_u32( p + 60 );
++    }
++    This->family_name = font_index_ft_name( p, TT_NAME_ID_FONT_FAMILY, system_lcid );
++    This->second_name = font_index_ft_name( p, TT_NAME_ID_FONT_FAMILY, MAKELANGID(LANG_ENGLISH, SUBLANG_DEFAULT) );
++    if (This->family_name && This->second_name && !wcsicmp( This->family_name, This->second_name ))
++    {
++        free( This->second_name );
++        This->second_name = font_index_ft_name( p, TT_NAME_ID_FONT_FAMILY, MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL) );
++        if (This->second_name && !wcsicmp( This->family_name, This->second_name ))
++        {
++            free( This->second_name );
++            This->second_name = NULL;
++        }
++    }
++    This->style_name = font_index_ft_name( p, TT_NAME_ID_FONT_SUBFAMILY, system_lcid );
++    if (!This->family_name || !This->style_name) goto fail;
++    if (!(This->full_name = font_index_ft_name( p, TT_NAME_ID_FULL_NAME, system_lcid )))
++    {
++        /* ft_face_get_full_name */
++        length = lstrlenW( This->family_name ) + lstrlenW( space_w ) + lstrlenW( This->style_name ) + 1;
++        if (!(This->full_name = malloc( length * sizeof(WCHAR) ))) goto fail;
++        lstrcpyW( This->full_name, This->family_name );
++        lstrcatW( This->full_name, space_w );
++        lstrcatW( This->full_name, This->style_name );
++    }
++    This->ntm_flags = face_cache_u32( p );
++    This->weight = face_cache_u32( p + 4 );
++    This->font_version = face_cache_u32( p + 8 );
++    for (i = 0; i < 4; i++) This->fs.fsUsb[i] = face_cache_u32( p + 12 + i * 4 );
++    for (i = 0; i < 2; i++) This->fs.fsCsb[i] = face_cache_u32( p + 28 + i * 4 );
++
++    /* CROSSOVER HACK - bug 4862, as in unix_face_create */
++    if (!wcscmp( This->family_name, zenkaiW ) || !wcscmp( This->family_name, samyakW )) goto fail;
++    if (!wcsicmp( This->family_name, symbolW ) && This->scalable && !(This->fs.fsCsb[0] & 0x80000000)) goto fail;
++    return This;
++
++fail:
++    unix_face_destroy( This );
++    return NULL;
++}
++
++/* AddFontToList's loop over a file's faces, from its index record */
++static int font_index_add_file( SIZE_T at, const WCHAR *dos_name, UINT flags )
++{
++    const char *unix_name = (const char *)font_index + at + 16;
++    UINT32 count = font_index_u32( at + 8 ), j;
++    SIZE_T face = (at + 16 + font_index_u32( at + 12 ) + 1 + 3) & ~(SIZE_T)3;
++    DWORD num_faces;
++    int ret = 0;
++
++    for (j = 0; j < count; j++, face += font_index_u32( face ))
++    {
++        struct unix_face *unix_face = NULL;
++        UINT32 type = font_index_u32( face + 4 ), metrics = font_index_u32( face + 12 );
++        const BYTE *payload = font_index + face + 20;
++
++        num_faces = 0;
++        if (type == FONT_INDEX_SFNT)
++            unix_face = unix_face_create( NULL, (void *)payload, font_index_u32( face + 16 ), 0, flags );
++        else if (type == FONT_INDEX_FT)
++            unix_face = font_index_ft_face( payload );
++        else if (flags & ADDFONT_ALLOW_BITMAP) /* new_ft_face refuses bitmap fonts otherwise */
++            unix_face = font_index_bitmap_face( payload );
++        if (unix_face)
++        {
++            unix_face->num_faces = font_index_u32( face + 8 );
++            vmm_index_metrics = metrics < font_index_metrics_count ? font_index_metrics + metrics : NULL;
++            ret += add_created_unix_face( unix_face, unix_name, dos_name, NULL, 0, j, flags, &num_faces );
++            vmm_index_metrics = NULL;
++        }
++        if (num_faces <= j + 1) break;
++    }
++    return ret;
++}
++
++/* freetype_add_font of a host font file the index lists by its \??\unix\ path (the registry's
++   Fonts entries the session adds again, e.g. "GB18030 Bitmap"): -1 = not from the index */
++static int font_index_add_host_font( const WCHAR *file, UINT flags )
++{
++    static const WCHAR unixW[] = {'\\','?','?','\\','u','n','i','x','\\'};
++    char path[1024];
++    SIZE_T at, len, n;
++    UINT32 files, i;
++
++    if (wcsncmp( file, unixW, ARRAY_SIZE(unixW) )) return -1;
++    file += ARRAY_SIZE(unixW) - 1;
++    for (len = 0; file[len]; len++)
++    {
++        if (file[len] >= 0x80 || file[len] == '/' || len + 1 >= sizeof(path)) return -1;
++        path[len] = file[len] == '\\' ? '/' : file[len];
++    }
++    path[len] = 0;
++    files = font_index_u32( 28 );
++    for (i = 0, at = font_index_u32( 32 ); i < files; i++, at += font_index_u32( at ))
++    {
++        if (font_index_u32( at + 12 ) != len || memcmp( font_index + at + 16, path, len )) continue;
++        if (!font_index_u32( at + 4 )) return -1;  /* Wine's code for this file */
++        TRACE_(fontidx)( "host font %s (indexed)\n", debugstr_a(path) );
++        n = font_index_add_file( at, file - (ARRAY_SIZE(unixW) - 1), flags );
++        return n;
++    }
++    return -1;
++}
++
++/* freetype_add_font of a file in the engine's data font directory or of a host font file the
++   index lists: -1 = not from the index */
++static int font_index_add_data_font( const WCHAR *file, UINT flags )
++{
++    const WCHAR *name;
++    SIZE_T at, len, n;
++    UINT32 files, i;
++
++    if (!font_index) return -1;
++    if (!font_index_data_ok || wcsnicmp( file, font_index_data_dos, font_index_data_dos_len ))
++        return font_index_add_host_font( file, flags );
++    name = file + font_index_data_dos_len;
++    len = wcslen( name );
++    if (!len || len > 255 || wcschr( name, '\\' ) || wcschr( name, '/' )) return -1;
++    files = font_index_u32( 20 );
++    for (i = 0, at = font_index_u32( 24 ); i < files; i++, at += font_index_u32( at ))
++    {
++        const BYTE *rec_name = font_index + at + 16;
++        if (font_index_u32( at + 12 ) != len) continue;
++        for (n = 0; n < len; n++)
++            if (name[n] >= 0x80 || font_index_lower( name[n] ) != font_index_lower( rec_name[n] )) break;
++        if (n < len) continue;
++        if (!font_index_u32( at + 4 )) return -1;  /* Wine's code for this file */
++        TRACE_(fontidx)( "data font %s (indexed)\n", debugstr_w(file) );
++        return font_index_add_file( at, file, flags );
++    }
++    return -1;
++}
++
++/* the host's fonts from the index: as load_face_cache, with metrics */
++static BOOL load_font_index_host_fonts(void)
++{
++    struct dos_dir_memo memo = { 0 };
++    UINT32 files, i;
++    SIZE_T at;
++
++    if (!font_index || !(files = font_index_u32( 28 ))) return FALSE;
++    for (i = 0, at = font_index_u32( 32 ); i < files; i++, at += font_index_u32( at ))
++    {
++        const char *unix_name = (const char *)font_index + at + 16;
++        WCHAR *dos_name;
++
++        if (!font_index_u32( at + 4 ))
++        {
++            TRACE( "font file %s (in-process)\n", unix_name );
++            AddFontToList( NULL, unix_name, NULL, 0, ADDFONT_EXTERNAL_FONT );
++            continue;
++        }
++        dos_name = face_cache_dos_name( &memo, unix_name );
++        font_index_add_file( at, dos_name, ADDFONT_EXTERNAL_FONT );
++        free( dos_name );
++    }
++    free( memo.dir );
++    free( memo.dos );
++    return TRUE;
++}
++
+ static void load_mac_fonts(void)
+ {
+     static const WCHAR filesW[] = {'F','i','l','e','s',0};
+@@ -1791,6 +2300,7 @@
+     DWORD disposition = 0;
+     HKEY key;
+ 
++    if (load_font_index_host_fonts()) return;
+     if (load_face_cache()) return;
+     key = open_host_fonts_key( &disposition );
+ 
+@@ -2414,6 +2924,12 @@
+     void *data_ptr;
+     SIZE_T data_size;
+ 
++    if (!ensure_freetype()) return FALSE;
++    if (TRACE_ON(fontidx))
++    {
++        static LONG first;
++        if (!InterlockedExchange( &first, 1 )) TRACE_(fontidx)( "first font realized: %s\n", debugstr_w(font->file) );
++    }
+     if (!(data = calloc( 1, sizeof(*data) ))) return FALSE;
+     font->private = data;
+ 
+@@ -4280,10 +4796,37 @@
+     freetype_get_kerning_pairs,
+     freetype_destroy_font
+ };
++
++/* VMMate (patch 0041): with the font index nothing at start-up needs FreeType (faces come
++ * from the index, enumeration metrics too), so the library is loaded when a font is first
++ * realized or a file needs FreeType's parser; a process that never draws text never loads it
++ * (~3 ms and the library's pages). Without the index, or with VMMATE_FREETYPE_EAGER=1, it
++ * is loaded here as before. */
++static pthread_once_t freetype_once = PTHREAD_ONCE_INIT;
++static BOOL freetype_loaded;
+ 
++static void freetype_load_once(void)
++{
++    freetype_loaded = init_freetype();
++    TRACE_(fontidx)( "FreeType %s\n", freetype_loaded ? "loaded" : "failed to load" );
++}
++
++static BOOL ensure_freetype(void)
++{
++    pthread_once( &freetype_once, freetype_load_once );
++    return freetype_loaded;
++}
++
+ const struct font_backend_funcs *init_freetype_lib(void)
+ {
+-    if (!init_freetype()) return NULL;
++    BOOL lazy = FALSE;
++
++#ifdef VMM_FONT_INDEX
++    const char *eager = getenv( "VMMATE_FREETYPE_EAGER" );
++    load_font_index();
++    lazy = font_index && !(eager && eager[0] == '1');
++#endif
++    if (!lazy && !ensure_freetype()) return NULL;
+ #ifdef SONAME_LIBFONTCONFIG
+     init_fontconfig();
+ #endif

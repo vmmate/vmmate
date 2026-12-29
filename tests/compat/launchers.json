@@ -1,0 +1,231 @@
+{
+  "about": "Store-tier launcher suite for scripts/launchers.py. Installers are the vendors' own downloads, sha256-pinned (fetched 2026-11-03; a vendor's live URL serves new builds, so a mismatch is reported as a 'client_changed' not_run and the pin is updated after a look). Licence acceptances: docs/compat/licences.md. Environments are offline (agent default) except Steam's (egress steam: Valve hosts only, test account in the private base steam-founder).",
+  "launchers": [
+    {
+      "id": "steam",
+      "licence": {"kind": "Steam client (Valve), Steam Subscriber Agreement", "publish": "yes", "reason": "decided 2026-11-25: the Steam client's verdict may ship in the compat DB"},
+      "name": "Steam client (test account, signed in)",
+      "base": "steam-founder",
+      "egress": "steam",
+      "toolkit": "CEF (steamwebhelper)",
+      "exe": "C:\\Program Files (x86)\\Steam\\steam.exe",
+      "args": [
+        "-websocket"
+      ],
+      "variants": {
+        "nogpu": {
+          "args": [
+            "-cef-disable-gpu",
+            "-cef-disable-gpu-compositing",
+            "-websocket"
+          ],
+          "d3d11": "wine"
+        },
+        "gpu": {
+          "args": [
+            "-websocket"
+          ],
+          "d3d11": "vmmate"
+        },
+        "gpu-desktop": {
+          "args": [
+            "-websocket"
+          ],
+          "d3d11": "vmmate",
+          "display": "desktop",
+          "note": "not a default variant (a Mac window): the gpu variant in desktop mode, to tell a headless capture gap (the store view's child-window swap chain missing from winemagic's frame) from a rendering one; run with --variants gpu-desktop"
+        },
+        "game": {
+          "args": [
+            "-cef-disable-gpu",
+            "-cef-disable-gpu-compositing",
+            "-websocket"
+          ],
+          "d3d11": "wine",
+          "game": {
+            "appid": 480,
+            "installdir": "Spacewar",
+            "window": "^Spacewar$|^SpaceWar$",
+            "ready_s": 600,
+            "settle_s": 15,
+            "eula": {
+              "in_window": "^Steam$",
+              "wait_s": 30,
+              "retry": [
+                639,
+                475
+              ],
+              "click": [
+                745,
+                582
+              ],
+              "size": [1280, 800],
+              "accept_probes": [[700, 582, [55, 147, 233], 24], [745, 582, [47, 125, 222], 24], [790, 582, [38, 101, 210], 24],
+                                [879, 582, [61, 68, 80], 16], [330, 600, [38, 41, 47], 10], [330, 190, [51, 55, 63], 10]],
+              "retry_probes": [[330, 600, [38, 41, 47], 10], [330, 190, [51, 55, 63], 10], [639, 475, [47, 125, 222], 70]],
+              "note": "Spacewar's EULA modal (Steam 1792618285, 1280x800 client): Retry inside the text box, Accept bottom right. Clicks only on a confirmed screen (console_log waits for ShowEula, client size, probes). accept_probes come from the 2026-11-03 eula1.png (Accept blue gradient, Cancel grey, modal panel); retry_probes (the load-error view) are a guess (modal panel + a blue button at the Retry point): a harness_error with eulaN.png means the error view looks different, update them from that shot"
+            }
+          }
+        }
+      },
+      "default_variants": [
+        "nogpu",
+        "gpu",
+        "game"
+      ],
+      "window": "^Steam$",
+      "signin_window": "Sign in to Steam",
+      "ready_s": 300,
+      "settle_s": 40,
+      "logs": [
+        "Program Files (x86)/Steam/logs"
+      ],
+      "window_class": "^SDL_app$",
+      "warmup": true,
+      "warmup_hold_s": 20,
+      "relaunch_grace_s": 60
+    },
+    {
+      "id": "epic", "egress_note": "vendor egress epic (EPIC_HOSTS) adds hcaptcha.com: the sign-in page's CAPTCHA (js.hcaptcha.com dns_refused, Failed to initialize CAPTCHA, 11-05; decided 2026-11-05)",
+      "name": "Epic Games Launcher 20.3.3",
+      "toolkit": "Unreal Slate + CEF (EpicWebHelper)",
+      "url": "https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/EpicGamesLauncherInstaller.msi",
+      "file": "EpicInstaller-20.3.3.msi",
+      "sha256": "d55d79710edfeaa107a62f2ea007bec1eeeac8b715a43c2ba3858eec7bc60337",
+      "kind": "file",
+      "setup": {
+        "msi": true,
+        "timeout_ms": 900000
+      },
+      "exe": "EpicGamesLauncher.exe",
+      "exe_under": "Win64",
+      "window": "Epic Games Launcher|Sign In|Epic Games",
+      "ready_s": 180,
+      "settle_s": 25,
+      "logs": [
+        "users/*/AppData/Local/EpicGamesLauncher/Saved/Logs",
+        "ProgramData/Epic/EpicGamesLauncher/Logs"
+      ],
+      "online_flow": {"timeout_s": 360},
+      "variants": {"default": {}, "x64face": {"d3d_ec": false, "note": "the x86-64 vmmate_d3d.dll (emulated) instead of ARM64EC: A/B for the 20.3.7 launcher's hang in CreateSwapChain at start-up"}},
+      "default_variants": ["default"],
+      "online": "its sign-in page is web content: an offline environment stops at the updater/offline window"
+    },
+    {
+      "id": "ubisoft",
+      "online_flow": {"timeout_s": 180},
+      "name": "Ubisoft Connect",
+      "toolkit": "CEF",
+      "url": "https://static3.cdn.ubi.com/orbit/launcher_installer/UbisoftConnectInstaller.exe",
+      "sha256": "e907f33e1fc74fddd61eaf548647201ebc4baac8c439c3fa8e7043c67dc11576",
+      "kind": "file",
+      "setup": {
+        "args": [
+          "/S"
+        ],
+        "timeout_ms": 900000
+      },
+      "exe": "UbisoftConnect.exe",
+      "window": "Ubisoft Connect|Ubisoft",
+      "ready_s": 180,
+      "settle_s": 25,
+      "logs": [
+        "Program Files (x86)/Ubisoft/Ubisoft Game Launcher/logs"
+      ],
+      "small_window": "signin",
+      "variants": {"default": {}, "win": {"trace": "+win,+winstation", "note": "a launcher whose window the helper sees: which desktop its first process and the boot explorer use (Rockstar's are on two, 2026-11-05)"}},
+      "default_variants": ["default"],
+      "note": "its 'Log in' page (714x454, CEF) renders offline; signing in needs Ubisoft's servers and an account"
+    },
+    {
+      "id": "rockstar",
+      "online_flow": {"timeout_s": 420},
+      "name": "Rockstar Games Launcher",
+      "toolkit": "CEF (SocialClubHelper) on a WiX Burn bundle",
+      "url": "https://gamedownloads.rockstargames.com/public/installer/Rockstar-Games-Launcher.exe",
+      "sha256": "7bcbe2fa7e218aa740cced4e72a74e3b0f32e6a6ba7cd8228dd65f3b07f2e575",
+      "kind": "file",
+      "setup": {
+        "drive": true,
+        "args": [],
+        "buttons": [
+          "CONTINUE",
+          "FINISH",
+          "DONE",
+          "OK"
+        ],
+        "accept_licence": true,
+        "timeout_ms": 900000
+      },
+      "exe": "Launcher.exe",
+      "exe_under": "Launcher",
+      "window": "Rockstar Games Launcher|Rockstar",
+      "variants": {"default": {}, "x64face": {"d3d_ec": false, "note": "the x86-64 vmmate_d3d.dll instead of ARM64EC: A/B for the launcher's missing window (its UI reaches Active but no visible top-level window, r33; negative)"}, "win": {"trace": "+timestamp,+loaddll,+win,+winstation,+mvdesktop", "note": "which d3d11/dxgi each process loads and whether Launcher.exe creates and shows its UI window (the helper lists visible windows only)"}},
+      "default_variants": ["default"],
+      "ready_s": 180,
+      "settle_s": 25,
+      "logs": [
+        "users/*/Documents/Rockstar Games/Launcher",
+        "users/*/Documents/Rockstar Games/Social Club"
+      ],
+      "note": "The installer (a custom UI on WiX's dutil) ignores /quiet: driven by its buttons (language page, welcome, Terms of Service with an owner-drawn 'I accept' box, install location). It installs only the launcher; the launcher downloads the Rockstar Games SDK (Social Club) at its first start",
+      "online": "the launcher downloads the Rockstar Games SDK (Social Club) at first start: offline it shows 'The Rockstar Games SDK failed to load due to an incomplete installation (code 1)' (update service code 234)"
+    },
+    {
+      "id": "ea",
+      "online_flow": {"timeout_s": 600, "steps": [{"window": "EA", "size": [480, 480], "click": [240, 431], "after_s": 10, "retry_s": 20, "max_clicks": 3}]},
+      "logs": ["users/*/AppData/Local/Electronic Arts/EA Desktop/Logs", "ProgramData/EA Desktop/Logs"],
+      "name": "EA app (web bootstrapper)",
+      "toolkit": "Qt WebEngine (Chromium)",
+      "url": "https://origin-a.akamaihd.net/EA-Desktop-Client-Download/installer-releases/EAappInstaller.exe",
+      "sha256": "0e8e8de99957a39288298086b7725aa91660078cf685f88a49eaac713fe2aec0",
+      "kind": "file",
+      "bootstrapper": true,
+      "launch_installer": true,
+      "window": "EA app|EA|Electronic Arts",
+      "ready_s": 120,
+      "settle_s": 15,
+      "network": "the 2 MB bootstrapper downloads the client from EA's CDN"
+    },
+    {
+      "id": "battlenet", "egress_note": "vendor egress battlenet (BATTLENET_HOSTS) adds bnetaccount.akamaized.net: the login page's CSS and scripts (14 dns_refused in battlenet:default 11-05, the page raw HTML saying cookies are disabled; decided 2026-11-05). The CEF renderers need WINE_SIMULATE_WRITECOPY=1 (without it they stop during start-up); the controller sets it per app from apps/compat/writecopy.json",
+      "online_flow": {"timeout_s": 600, "steps": [{"window": "Battle\\.net Setup", "size": [738, 468], "click": [622, 420], "after_s": 5, "retry_s": 20, "max_clicks": 2, "note": "Battle.net Installation page (install location): Continue installs the client; no licence on this page"}], "dump": ["Battle.net.exe"]},
+      "logs": ["users/*/AppData/Local/Battle.net/Logs", "users/*/AppData/Local/Battle.net/Errors", "ProgramData/Battle.net/Setup", "ProgramData/Battle.net/Agent/Logs", "users/*/AppData/Local/Blizzard Entertainment/Battle.net/Errors"],
+      "name": "Battle.net (web bootstrapper 1.0.69)",
+      "toolkit": "CEF (Qt shell)",
+      "url": "https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live",
+      "file": "Battle.net-Setup.exe",
+      "sha256": "f4643a2086c0cecb1ab68cc601bf38c1a0a6f7ef5914ad03375cc9449385bec6",
+      "kind": "file",
+      "bootstrapper": true,
+      "launch_installer": true,
+      "args": [
+        "--lang=enUS"
+      ],
+      "window": "Battle\\.net",
+      "variants": {"default": {}, "seh": {"trace": "+seh,+loaddll", "note": "Wine's exception and DLL-load log (trace.log) for the 32-bit CEF renderer"}, "proc": {"trace": "+timestamp,+pid,+process,+security,+loaddll", "note": "process-creation trace (11-05 12:51): every renderer starts and loads (pids 03b0, 041c, ... every 5 s), then its main thread raises an unhandled exception ~0.4 s in (CreateProcess winedbg --auto)"}, "dump": {"trace": "+timestamp,+pid,+loaddll", "copy_out": ["ProgramData/vmmate/crashes/*"], "note": "crash reports of a renderer that stops about 0.4 s after its start (11-05: every renderer)"}, "rseh": {"trace": "+timestamp,+pid,+seh,+loaddll", "note": "the renderer's unhandled exception: code, address and module (pid prefix, so the renderer's lines are told apart from the browser's)"}},
+      "default_variants": ["default"],
+      "ready_s": 120,
+      "settle_s": 15,
+      "network": "the setup downloads the Battle.net agent and client from Blizzard's CDN"
+    },
+    {
+      "id": "gog", "egress_note": "vendor egress gog (crates/vmmate/src/egress/mod.rs GOG_HOSTS): gog.com, gog-statics.com, gogalaxy.com, plus the Sign in with Steam hosts steamcommunity.com, steampowered.com, steamstatic.com, steamcommunity-a.akamaihd.net, steamstore-a.akamaihd.net (decided 2026-11-05: GOG signs in with Steam; the operator enters Steam credentials interactively); recaptcha.net and www.gstatic.com (the widget script; dns_refused at the sign-up submit) for the embedded email login and sign-up CAPTCHA (www.recaptcha.net dns_refused 11-05; decided 2026-11-05: vendor-required login dependency). Finding 11-05: GALAXY sends every social login (Steam, Google, Discord, Xbox) to the external browser (ShellExecute of external-accounts.gog.com/login/providers/<p>/init), which the sandbox refuses (LaunchServices -54): social sign-in needs the URL broker plus a way back into the prefix",
+      "logs": ["ProgramData/GOG.com/Galaxy/logs", "users/*/AppData/Local/GOG.com/Galaxy/logs", "users/*/AppData/Local/GOG.com/Galaxy/Configuration", "users/*/AppData/Local/Temp"],
+      "online_flow": {"timeout_s": 900, "dump": ["GalaxyClient.exe", "GalaxySetup.exe"], "steps": [{"window": "Setup - GOG", "drive": {"accept_licence": true, "buttons": ["Next", "Install", "Finish"], "timeout_s": 240}}]},
+      "name": "GOG GALAXY 2.0 (web installer)",
+      "toolkit": "CEF",
+      "url": "https://webinstallers.gog-statics.com/download/GOG_Galaxy_2.0.exe",
+      "sha256": "826eef5ab19f127a77e79719a5af515d6a6c1ff6d4bf664dbf868a19e6d4287d",
+      "kind": "file",
+      "bootstrapper": true,
+      "launch_installer": true,
+      "window": "GOG|Galaxy",
+      "variants": {"default": {}, "seh": {"trace": "+seh,+loaddll", "note": "Wine's exception log (trace.log) while GalaxyClient starts"}, "direct": {"online_flow": {"client_exe": "GalaxyClient.exe"}, "note": "when the installer-launched client has exited (its /installerlaunch /payload start fails on the empty campaign of the generic web installer), GalaxyClient.exe is started directly, without the payload"}, "wined3d": {"online_flow": {"client_exe": "GalaxyClient.exe", "client_d3d11": "wine"}, "note": "direct with Wine's d3d11: the login window is grey with vmmate-d3d (Qt6 RHI D3D11 + in-process Chromium GPU); is the blank capture vmmate-d3d's present or Qt/Chromium itself"}, "nogpu": {"online_flow": {"client_exe": "GalaxyClient.exe", "client_args": ["--webEngineArgs", "--disable-gpu"]}, "note": "direct with QtWebEngine's GPU off (software compositing): is the blank capture Chromium's GPU path"}},
+      "default_variants": ["default"],
+      "ready_s": 120,
+      "settle_s": 15,
+      "network": "the web installer downloads GOG GALAXY from GOG's CDN"
+    }
+  ]
+}

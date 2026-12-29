@@ -1,0 +1,251 @@
+WX-4 lane patch (vmmate-gdi, crates/vmmate-gdi; docs/designs/wine-exit.md rank 6): win32u's nine dibdrv
+primitive tables lose their const (identity unchanged: dibdrv still compares dib->funcs == &funcs_8888) but
+stay read-only: they live in their own section of the read-only-after-fixups __DATA_CONST segment
+(__DATA_CONST,__vmm_gdi), so without VMMATE_GDI=1 they are exactly as protected as before. gdi_init calls
+vmm_gdi_init, which only with VMMATE_GDI=1 dlopen()s libvmmate_gdi.dylib from win32u.so's directory, makes the
+tables' pages writable, calls its vmmate_gdi_install_v2(tables, 9, sizeof(primitive_funcs), slot_offsets, 18)
+(the library refuses any size or offsetof mismatch) and makes the pages read-only again: the Rust primitives
+replace the slots they implement (all of funcs_8888 and funcs_32 but create_dither_masks), every other slot
+stays Wine's; VMMATE_GDI_WINE=slot,fmt:slot keeps single slots on Wine's code. Without VMMATE_GDI=1 nothing is
+loaded and nothing changes. LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/win32u/dibdrv/dibdrv.h
++++ b/dlls/win32u/dibdrv/dibdrv.h
+@@ -213,15 +213,24 @@
+                                     const dib_info *src_dib, const struct bitblt_coords *src);
+ } primitive_funcs;
+ 
+-extern const primitive_funcs funcs_8888;
+-extern const primitive_funcs funcs_32;
+-extern const primitive_funcs funcs_24;
+-extern const primitive_funcs funcs_555;
+-extern const primitive_funcs funcs_16;
+-extern const primitive_funcs funcs_8;
+-extern const primitive_funcs funcs_4;
+-extern const primitive_funcs funcs_1;
+-extern const primitive_funcs funcs_null;
++/* VMMate: not const, so vmmate-gdi (VMMATE_GDI=1) can replace single slots before any drawing,
++ * but kept in their own section of the read-only-after-fixups __DATA_CONST segment: dyld makes
++ * them read-only like the const originals, and vmm_gdi_init() makes their pages writable only
++ * for the install and read-only again right after */
++#ifdef __APPLE__
++#define VMM_GDI_TABLE __attribute__((section("__DATA_CONST,__vmm_gdi")))
++#else
++#define VMM_GDI_TABLE
++#endif
++extern primitive_funcs funcs_8888;
++extern primitive_funcs funcs_32;
++extern primitive_funcs funcs_24;
++extern primitive_funcs funcs_555;
++extern primitive_funcs funcs_16;
++extern primitive_funcs funcs_8;
++extern primitive_funcs funcs_4;
++extern primitive_funcs funcs_1;
++extern primitive_funcs funcs_null;
+ 
+ struct rop_codes
+ {
+--- a/dlls/win32u/dibdrv/primitives.c
++++ b/dlls/win32u/dibdrv/primitives.c
+@@ -8036,7 +8036,7 @@
+                            const dib_info *src_dib, const struct bitblt_coords *src )
+ {}
+ 
+-const primitive_funcs funcs_8888 =
++primitive_funcs funcs_8888 VMM_GDI_TABLE =
+ {
+     solid_rects_32,
+     solid_line_32,
+@@ -8058,7 +8058,7 @@
+     halftone_888
+ };
+ 
+-const primitive_funcs funcs_32 =
++primitive_funcs funcs_32 VMM_GDI_TABLE =
+ {
+     solid_rects_32,
+     solid_line_32,
+@@ -8080,7 +8080,7 @@
+     halftone_32
+ };
+ 
+-const primitive_funcs funcs_24 =
++primitive_funcs funcs_24 VMM_GDI_TABLE =
+ {
+     solid_rects_24,
+     solid_line_24,
+@@ -8102,7 +8102,7 @@
+     halftone_24
+ };
+ 
+-const primitive_funcs funcs_555 =
++primitive_funcs funcs_555 VMM_GDI_TABLE =
+ {
+     solid_rects_16,
+     solid_line_16,
+@@ -8124,7 +8124,7 @@
+     halftone_555
+ };
+ 
+-const primitive_funcs funcs_16 =
++primitive_funcs funcs_16 VMM_GDI_TABLE =
+ {
+     solid_rects_16,
+     solid_line_16,
+@@ -8146,7 +8146,7 @@
+     halftone_16
+ };
+ 
+-const primitive_funcs funcs_8 =
++primitive_funcs funcs_8 VMM_GDI_TABLE =
+ {
+     solid_rects_8,
+     solid_line_8,
+@@ -8168,7 +8168,7 @@
+     halftone_8
+ };
+ 
+-const primitive_funcs funcs_4 =
++primitive_funcs funcs_4 VMM_GDI_TABLE =
+ {
+     solid_rects_4,
+     solid_line_4,
+@@ -8190,7 +8190,7 @@
+     halftone_4
+ };
+ 
+-const primitive_funcs funcs_1 =
++primitive_funcs funcs_1 VMM_GDI_TABLE =
+ {
+     solid_rects_1,
+     solid_line_1,
+@@ -8212,7 +8212,7 @@
+     halftone_1
+ };
+ 
+-const primitive_funcs funcs_null =
++primitive_funcs funcs_null VMM_GDI_TABLE =
+ {
+     solid_rects_null,
+     solid_line_null,
+--- a/dlls/win32u/dibdrv/dc.c
++++ b/dlls/win32u/dibdrv/dc.c
+@@ -23,6 +23,19 @@
+ #endif
+ 
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
++
+ #include <assert.h>
++#include <dlfcn.h>
++#include <errno.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <unistd.h>
+ 
+ #include "ntgdi_private.h"
+ #include "dibdrv.h"
+@@ -1082,3 +1095,77 @@
+     NULL,                               /* pUnrealizePalette */
+     GDI_PRIORITY_DIB_DRV + 10           /* priority */
+ };
++
++/* VMMate: vmmate-gdi, the DIB primitives in Rust (crates/vmmate-gdi). Opt-in only:
++ * with VMMATE_GDI=1, libvmmate_gdi.dylib next to win32u.so overwrites the primitive slots it
++ * implements in the tables above, once, before any drawing; every other slot stays Wine's. A
++ * missing library, a missing entry point, a table layout mismatch (size or slot offsets) or a
++ * failed mprotect leaves Wine's dibdrv unchanged. The tables live in __DATA_CONST,__vmm_gdi
++ * (VMM_GDI_TABLE): read-only after dyld's fixups, writable only around the install. */
++void vmm_gdi_init(void)
++{
++    static primitive_funcs *const tables[] =
++    {
++        &funcs_8888, &funcs_32, &funcs_24, &funcs_555, &funcs_16, &funcs_8, &funcs_4, &funcs_1, &funcs_null
++    };
++    /* every slot's offset, in table order: the library checks them against its own layout */
++    static const unsigned int slot_offsets[] =
++    {
++        offsetof(primitive_funcs, solid_rects), offsetof(primitive_funcs, solid_line),
++        offsetof(primitive_funcs, pattern_rects), offsetof(primitive_funcs, copy_rect),
++        offsetof(primitive_funcs, blend_rects), offsetof(primitive_funcs, gradient_rect),
++        offsetof(primitive_funcs, mask_rect), offsetof(primitive_funcs, draw_glyph),
++        offsetof(primitive_funcs, draw_subpixel_glyph), offsetof(primitive_funcs, get_pixel),
++        offsetof(primitive_funcs, colorref_to_pixel), offsetof(primitive_funcs, pixel_to_colorref),
++        offsetof(primitive_funcs, convert_to), offsetof(primitive_funcs, create_rop_masks),
++        offsetof(primitive_funcs, create_dither_masks), offsetof(primitive_funcs, stretch_row),
++        offsetof(primitive_funcs, shrink_row), offsetof(primitive_funcs, halftone),
++    };
++    int (*install)( primitive_funcs *const *tables, unsigned int count, unsigned int size,
++                    const unsigned int *offsets, unsigned int noffsets );
++    const char *env = getenv( "VMMATE_GDI" );
++    char path[4096], *slash;
++    uintptr_t lo = UINTPTR_MAX, hi = 0, page = (uintptr_t)getpagesize();
++    Dl_info info;
++    void *lib;
++    unsigned int i;
++    int ret;
++
++    if (!env || strcmp( env, "1" )) return;
++    if (!dladdr( (void *)vmm_gdi_init, &info ) || !info.dli_fname) return;
++    if (snprintf( path, sizeof(path), "%s", info.dli_fname ) >= (int)sizeof(path)) return;
++    if (!(slash = strrchr( path, '/' ))) return;
++    snprintf( slash + 1, sizeof(path) - (slash + 1 - path), "libvmmate_gdi.dylib" );
++    if (!(lib = dlopen( path, RTLD_NOW | RTLD_LOCAL )))
++    {
++        ERR( "VMMATE_GDI=1 but %s\n", dlerror() );
++        return;
++    }
++    if (!(install = dlsym( lib, "vmmate_gdi_install_v2" )))
++    {
++        ERR( "VMMATE_GDI=1 but no vmmate_gdi_install_v2 in %s\n", path );
++        return;
++    }
++    for (i = 0; i < ARRAY_SIZE(tables); i++)
++    {
++        if ((uintptr_t)tables[i] < lo) lo = (uintptr_t)tables[i];
++        if ((uintptr_t)(tables[i] + 1) > hi) hi = (uintptr_t)(tables[i] + 1);
++    }
++    lo &= ~(page - 1);
++    hi = (hi + page - 1) & ~(page - 1);
++    if (mprotect( (void *)lo, hi - lo, PROT_READ | PROT_WRITE ))
++    {
++        ERR( "VMMATE_GDI=1 but the primitive tables cannot be made writable (%d)\n", errno );
++        return;
++    }
++    ret = install( tables, ARRAY_SIZE(tables), sizeof(primitive_funcs), slot_offsets,
++                   ARRAY_SIZE(slot_offsets) );
++#ifdef __APPLE__
++    /* only there are the tables in their own read-only section (VMM_GDI_TABLE); elsewhere they
++     * are ordinary data, and making their pages read-only would fault on neighbouring writes */
++    if (mprotect( (void *)lo, hi - lo, PROT_READ ))
++        ERR( "vmmate-gdi: the primitive tables stay writable (%d)\n", errno );
++#endif
++    if (ret < 0) ERR( "vmmate-gdi refused the tables (%d): Wine's DIB engine only\n", ret );
++    else TRACE( "vmmate-gdi: %d primitives in Rust\n", ret );
++}
+--- a/dlls/win32u/ntgdi_private.h
++++ b/dlls/win32u/ntgdi_private.h
+@@ -223,6 +223,7 @@
+ extern UINT set_dib_dc_color_table( HDC hdc, UINT startpos, UINT entries,
+                                     const RGBQUAD *colors );
+ extern void dibdrv_set_window_surface( DC *dc, struct window_surface *surface );
++extern void vmm_gdi_init(void);
+ 
+ /* driver.c */
+ extern const struct gdi_dc_funcs null_driver;
+--- a/dlls/win32u/gdiobj.c
++++ b/dlls/win32u/gdiobj.c
+@@ -1041,6 +1041,8 @@
+ 
+     init_gdi_shared();
+     if (!gdi_shared) return;
++
++    vmm_gdi_init();
+ 
+     dpi = font_init();
+     init_stock_objects( dpi );

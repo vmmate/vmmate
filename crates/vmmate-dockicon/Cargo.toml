@@ -1,0 +1,20 @@
+[package]
+name = "vmmate-dockicon"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "A Windows program's icon as a macOS 26 style app icon: Apple's 1024 grid squircle tile, the glyph at native sharpness, every .icns size rendered (docs/designs/dock-names.md)"
+publish = false
+
+# Plain Rust and the system zlib (PNG deflate): the controller, the presenter and the status-bar
+# app all link it, on any host.
+[dependencies]
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "Icon renderer; Apple's icon grid insets and a fitted superellipse exponent (src/lib.rs:8-26,140), measurements not code."

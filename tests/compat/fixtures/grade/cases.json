@@ -1,0 +1,818 @@
+{
+ "_note": "compat-v1 grade() fixtures (selftest_grade): each case is a suite entry (app), a run record and the expected grade. The record's gaps (gap_list, without any idle_spin) are re-graded with grade(). 'telegram as recorded' is the 12 Nov ref1 r47 record verbatim apart from removed bulky fields (d3d_evidence.sources); the arm-b-like case is the same record with close_dialogs [], gap_list [], idle 101.8 % and verdict works.",
+ "cases": [
+  {
+   "name": "close_dialog on a network app: a crash at exit is never needs_network",
+   "app": {
+    "id": "netapp",
+    "category": "communication",
+    "network": "signs in over the internet",
+    "check": {
+     "window": "NetApp"
+    }
+   },
+   "record": {
+    "id": "netapp",
+    "category": "communication",
+    "verdict": "needs_network",
+    "idle_cpu_pct": 1.2,
+    "idle_top": [
+     [
+      "netapp.exe",
+      1.0
+     ]
+    ],
+    "close_dialogs": [
+     "Program Error"
+    ],
+    "gap_list": [
+     {
+      "kind": "close_dialog",
+      "what": "an error dialog came up at exit: Program Error"
+     }
+    ],
+    "network_note": "signs in over the internet"
+   },
+   "expect": {
+    "verdict": "works_with_gaps",
+    "gaps": [
+     "close_dialog"
+    ],
+    "network_note": null
+   }
+  },
+  {
+   "name": "error_dialog beside the window on a network app: not needs_network",
+   "app": {
+    "id": "netapp",
+    "category": "communication",
+    "network": "signs in over the internet",
+    "check": {
+     "window": "NetApp"
+    }
+   },
+   "record": {
+    "id": "netapp",
+    "category": "communication",
+    "verdict": "needs_network",
+    "idle_cpu_pct": 1.2,
+    "idle_top": [
+     [
+      "netapp.exe",
+      1.0
+     ]
+    ],
+    "close_dialogs": [],
+    "gap_list": [
+     {
+      "kind": "error_dialog",
+      "what": "an error message is up beside the main window: Error"
+     }
+    ]
+   },
+   "expect": {
+    "verdict": "works_with_gaps",
+    "gaps": [
+     "error_dialog"
+    ],
+    "network_note": null
+   }
+  },
+  {
+   "name": "network_notice alone on a network app: still needs_network",
+   "app": {
+    "id": "netapp",
+    "category": "communication",
+    "network": "signs in over the internet",
+    "check": {
+     "window": "NetApp"
+    }
+   },
+   "record": {
+    "id": "netapp",
+    "category": "communication",
+    "verdict": "needs_network",
+    "idle_cpu_pct": 1.2,
+    "idle_top": [
+     [
+      "netapp.exe",
+      1.0
+     ]
+    ],
+    "close_dialogs": [],
+    "gap_list": [
+     {
+      "kind": "network_notice",
+      "what": "a message about the network is up (the environment is offline): Connection"
+     }
+    ]
+   },
+   "expect": {
+    "verdict": "needs_network",
+    "gaps": [
+     "network_notice"
+    ],
+    "network_note": "signs in over the internet"
+   }
+  },
+  {
+   "name": "network_notice plus close_dialog on a network app: the crash wins, not needs_network",
+   "app": {
+    "id": "netapp",
+    "category": "communication",
+    "network": "signs in over the internet",
+    "check": {
+     "window": "NetApp"
+    }
+   },
+   "record": {
+    "id": "netapp",
+    "category": "communication",
+    "verdict": "needs_network",
+    "idle_cpu_pct": 1.2,
+    "idle_top": [
+     [
+      "netapp.exe",
+      1.0
+     ]
+    ],
+    "close_dialogs": [
+     "Program Error"
+    ],
+    "gap_list": [
+     {
+      "kind": "close_dialog",
+      "what": "an error dialog came up at exit: Program Error"
+     },
+     {
+      "kind": "network_notice",
+      "what": "offline box"
+     }
+    ]
+   },
+   "expect": {
+    "verdict": "works_with_gaps",
+    "gaps": [
+     "close_dialog",
+     "network_notice"
+    ],
+    "network_note": null
+   }
+  },
+  {
+   "name": "no gap on a network app, quiet at idle: works",
+   "app": {
+    "id": "netapp",
+    "category": "communication",
+    "network": "signs in over the internet",
+    "check": {
+     "window": "NetApp"
+    }
+   },
+   "record": {
+    "id": "netapp",
+    "category": "communication",
+    "verdict": "works",
+    "idle_cpu_pct": 1.2,
+    "idle_top": [
+     [
+      "netapp.exe",
+      1.0
+     ]
+    ],
+    "close_dialogs": [],
+    "gap_list": []
+   },
+   "expect": {
+    "verdict": "works",
+    "gaps": [],
+    "network_note": null
+   }
+  },
+  {
+   "name": "telegram as recorded 12 Nov (ref1 r47): close_dialog + idle 110.5 %: not needs_network, idle_spin names telegram.exe",
+   "app": {
+    "id": "telegram",
+    "category": "communication",
+    "network": "signs in over the internet",
+    "check": {
+     "window": "^Telegram"
+    }
+   },
+   "record": {
+    "id": "telegram",
+    "name": "Telegram Desktop 7.3.3",
+    "category": "communication",
+    "installer": "zip",
+    "arch": "x64",
+    "toolkit": "Qt6",
+    "runtime": "vmmate",
+    "engine_id": "794056996:1794430416413554751",
+    "lock": "gpu",
+    "exe": "C:\\apps\\telegram\\Telegram\\Telegram.exe",
+    "install_s": 0.1,
+    "import_gaps": [],
+    "load_start": 5.93,
+    "run_id": "1794492645833-43573aec797fe7c7",
+    "window_s": 6.85,
+    "window_title": "Telegram",
+    "paint_s": 7.6,
+    "shot_window": {
+     "path": "2026-11-12-tg3-r1-vmmate-wine-arm64x-wow-ref1/telegram-vmmate-window.png",
+     "detail": 0.0216,
+     "source": "frame"
+    },
+    "action_s": 3.65,
+    "action_ok": true,
+    "shot_action": {
+     "path": "2026-11-12-tg3-r1-vmmate-wine-arm64x-wow-ref1/telegram-vmmate-action.png",
+     "detail": 0.0218,
+     "source": "frame"
+    },
+    "client_detail": 0.0218,
+    "idle_after_s": 60.0,
+    "footprint_mb": 471,
+    "footprint_roles_mb": {
+     "app": 424,
+     "helpers": 10,
+     "wine_services": 18,
+     "wineserver": 20
+    },
+    "env_procs": 6,
+    "env_procs_roles": {
+     "app": 1,
+     "helpers": 1,
+     "wine_services": 2,
+     "wineserver": 2
+    },
+    "x86_64_procs": 0,
+    "rss_sum_mb": 520,
+    "services_mb": [
+     [
+      "explorer.exe /desktop",
+      12.1
+     ],
+     [
+      "services.exe",
+      5.5
+     ]
+    ],
+    "idle_cpu_pct": 110.5,
+    "idle_cpu_roles": {
+     "app": 110.0,
+     "helpers": 0.0,
+     "wine_services": 0.0,
+     "wineserver": 0.5
+    },
+    "idle_top": [
+     [
+      "telegram.exe",
+      110.0
+     ],
+     [
+      "wineserver",
+      0.5
+     ]
+    ],
+    "idle_load": 8.0,
+    "gaps": [],
+    "closed_cleanly": true,
+    "close_s": 18.94,
+    "warm_run_id": "1794492735117-6c1b253f26ce3697",
+    "warm_window_s": 5.04,
+    "close_dialogs": [
+     "Program Error"
+    ],
+    "gap_list": [
+     {
+      "kind": "close_dialog",
+      "what": "an error dialog came up at exit: Program Error"
+     }
+    ],
+    "verdict": "needs_network",
+    "network_note": "signs in over the internet",
+    "reason": "an error dialog came up at exit: Program Error",
+    "text_set": true,
+    "crt_set": true,
+    "d3d_evidence": {
+     "nyi": [],
+     "refusals": {},
+     "failed": [
+      "IDXGIFactory1::EnumAdapters1 0x887a0002"
+     ],
+     "crash": "wine: Unhandled page fault on read access to 0000000000000000 at address 00000001463FB0AA (thread 009c), starting debugger...",
+     "d3d12_gaps": []
+    }
+   },
+   "expect": {
+    "verdict": "works_with_gaps",
+    "gaps": [
+     "close_dialog",
+     "idle_spin"
+    ],
+    "network_note": null,
+    "spin_names": "telegram.exe 110.0 %"
+   }
+  },
+  {
+   "name": "telegram arm-b-like (no close dialog, idle 101.8 %, recorded as works): no longer works",
+   "app": {
+    "id": "telegram",
+    "category": "communication",
+    "network": "signs in over the internet",
+    "check": {
+     "window": "^Telegram"
+    }
+   },
+   "record": {
+    "id": "telegram",
+    "name": "Telegram Desktop 7.3.3",
+    "category": "communication",
+    "installer": "zip",
+    "arch": "x64",
+    "toolkit": "Qt6",
+    "runtime": "vmmate",
+    "engine_id": "794056996:1794430416413554751",
+    "lock": "gpu",
+    "exe": "C:\\apps\\telegram\\Telegram\\Telegram.exe",
+    "install_s": 0.1,
+    "import_gaps": [],
+    "load_start": 5.93,
+    "run_id": "1794492645833-43573aec797fe7c7",
+    "window_s": 6.85,
+    "window_title": "Telegram",
+    "paint_s": 7.6,
+    "shot_window": {
+     "path": "2026-11-12-tg3-r1-vmmate-wine-arm64x-wow-ref1/telegram-vmmate-window.png",
+     "detail": 0.0216,
+     "source": "frame"
+    },
+    "action_s": 3.65,
+    "action_ok": true,
+    "shot_action": {
+     "path": "2026-11-12-tg3-r1-vmmate-wine-arm64x-wow-ref1/telegram-vmmate-action.png",
+     "detail": 0.0218,
+     "source": "frame"
+    },
+    "client_detail": 0.0218,
+    "idle_after_s": 60.0,
+    "footprint_mb": 471,
+    "footprint_roles_mb": {
+     "app": 424,
+     "helpers": 10,
+     "wine_services": 18,
+     "wineserver": 20
+    },
+    "env_procs": 6,
+    "env_procs_roles": {
+     "app": 1,
+     "helpers": 1,
+     "wine_services": 2,
+     "wineserver": 2
+    },
+    "x86_64_procs": 0,
+    "rss_sum_mb": 520,
+    "services_mb": [
+     [
+      "explorer.exe /desktop",
+      12.1
+     ],
+     [
+      "services.exe",
+      5.5
+     ]
+    ],
+    "idle_cpu_pct": 101.8,
+    "idle_cpu_roles": {
+     "app": 101.1,
+     "helpers": 0.0,
+     "wine_services": 0.0,
+     "wineserver": 0.7
+    },
+    "idle_top": [
+     [
+      "telegram.exe",
+      101.1
+     ]
+    ],
+    "idle_load": 8.0,
+    "gaps": [],
+    "closed_cleanly": true,
+    "close_s": 18.94,
+    "warm_run_id": "1794492735117-6c1b253f26ce3697",
+    "warm_window_s": 5.04,
+    "close_dialogs": [],
+    "gap_list": [],
+    "verdict": "works",
+    "text_set": true,
+    "crt_set": true,
+    "d3d_evidence": {
+     "nyi": [],
+     "refusals": {},
+     "failed": [
+      "IDXGIFactory1::EnumAdapters1 0x887a0002"
+     ],
+     "crash": "wine: Unhandled page fault on read access to 0000000000000000 at address 00000001463FB0AA (thread 009c), starting debugger...",
+     "d3d12_gaps": []
+    }
+   },
+   "expect": {
+    "verdict": "works_with_gaps",
+    "gaps": [
+     "idle_spin"
+    ],
+    "network_note": null,
+    "spin_names": "telegram.exe 101.1 %"
+   }
+  },
+  {
+   "name": "a game at 100 % idle CPU (it renders): no idle_spin",
+   "app": {
+    "id": "g",
+    "category": "game",
+    "check": {
+     "window": "G"
+    }
+   },
+   "record": {
+    "id": "g",
+    "category": "game",
+    "verdict": "works",
+    "idle_cpu_pct": 100.0,
+    "idle_top": [
+     [
+      "g.exe",
+      99.0
+     ]
+    ],
+    "close_dialogs": [],
+    "gap_list": []
+   },
+   "expect": {
+    "verdict": "works",
+    "gaps": [],
+    "network_note": null
+   }
+  },
+  {
+   "name": "exactly 50 % idle CPU: not above the bound, works",
+   "app": {
+    "id": "h",
+    "category": "utility",
+    "check": {
+     "window": "H"
+    }
+   },
+   "record": {
+    "id": "h",
+    "category": "utility",
+    "verdict": "works",
+    "idle_cpu_pct": 50.0,
+    "idle_top": [
+     [
+      "netapp.exe",
+      1.0
+     ]
+    ],
+    "close_dialogs": [],
+    "gap_list": []
+   },
+   "expect": {
+    "verdict": "works",
+    "gaps": [],
+    "network_note": null
+   }
+  },
+  {
+   "name": "action gap on a network app: no better than before, needs_network (never works_with_gaps)",
+   "app": {
+    "id": "netapp",
+    "category": "communication",
+    "network": "signs in over the internet",
+    "check": {
+     "window": "NetApp"
+    }
+   },
+   "record": {
+    "id": "netapp",
+    "category": "communication",
+    "verdict": "needs_network",
+    "close_dialogs": [],
+    "gap_list": [
+     {
+      "kind": "action",
+      "what": "the real action failed: the chat list did not load"
+     }
+    ],
+    "network_note": "signs in over the internet",
+    "idle_cpu_pct": 1.2,
+    "idle_top": [
+     [
+      "netapp.exe",
+      1.0
+     ]
+    ]
+   },
+   "expect": {
+    "verdict": "needs_network",
+    "gaps": [
+     "action"
+    ],
+    "network_note": "signs in over the internet"
+   }
+  },
+  {
+   "name": "render gap on a network app: no better than before, needs_network (never works_with_gaps)",
+   "app": {
+    "id": "netapp",
+    "category": "communication",
+    "network": "signs in over the internet",
+    "check": {
+     "window": "NetApp"
+    }
+   },
+   "record": {
+    "id": "netapp",
+    "category": "communication",
+    "verdict": "needs_network",
+    "close_dialogs": [],
+    "gap_list": [
+     {
+      "kind": "render",
+      "what": "the main window is blank"
+     }
+    ],
+    "network_note": "signs in over the internet",
+    "idle_cpu_pct": 1.2,
+    "idle_top": [
+     [
+      "netapp.exe",
+      1.0
+     ]
+    ]
+   },
+   "expect": {
+    "verdict": "needs_network",
+    "gaps": [
+     "render"
+    ],
+    "network_note": "signs in over the internet"
+   }
+  },
+  {
+   "name": "warm gap on a network app: no better than before, needs_network (never works_with_gaps)",
+   "app": {
+    "id": "netapp",
+    "category": "communication",
+    "network": "signs in over the internet",
+    "check": {
+     "window": "NetApp"
+    }
+   },
+   "record": {
+    "id": "netapp",
+    "category": "communication",
+    "verdict": "needs_network",
+    "close_dialogs": [],
+    "gap_list": [
+     {
+      "kind": "warm",
+      "what": "the warm launch found no main window"
+     }
+    ],
+    "network_note": "signs in over the internet",
+    "idle_cpu_pct": 1.2,
+    "idle_top": [
+     [
+      "netapp.exe",
+      1.0
+     ]
+    ]
+   },
+   "expect": {
+    "verdict": "needs_network",
+    "gaps": [
+     "warm"
+    ],
+    "network_note": "signs in over the internet"
+   }
+  },
+  {
+   "name": "engine gap on a network app: no better than before, needs_network (never works_with_gaps)",
+   "app": {
+    "id": "netapp",
+    "category": "communication",
+    "network": "signs in over the internet",
+    "check": {
+     "window": "NetApp"
+    }
+   },
+   "record": {
+    "id": "netapp",
+    "category": "communication",
+    "verdict": "needs_network",
+    "close_dialogs": [],
+    "gap_list": [
+     {
+      "kind": "engine",
+      "what": "the engine's translation cache was not written"
+     }
+    ],
+    "network_note": "signs in over the internet",
+    "idle_cpu_pct": 1.2,
+    "idle_top": [
+     [
+      "netapp.exe",
+      1.0
+     ]
+    ]
+   },
+   "expect": {
+    "verdict": "needs_network",
+    "gaps": [
+     "engine"
+    ],
+    "network_note": "signs in over the internet"
+   }
+  },
+  {
+   "name": "close gap on a network app: no better than before, needs_network (never works_with_gaps)",
+   "app": {
+    "id": "netapp",
+    "category": "communication",
+    "network": "signs in over the internet",
+    "check": {
+     "window": "NetApp"
+    }
+   },
+   "record": {
+    "id": "netapp",
+    "category": "communication",
+    "verdict": "needs_network",
+    "close_dialogs": [],
+    "gap_list": [
+     {
+      "kind": "close",
+      "what": "no clean exit within 20 s of WM_CLOSE"
+     }
+    ],
+    "network_note": "signs in over the internet",
+    "idle_cpu_pct": 1.2,
+    "idle_top": [
+     [
+      "netapp.exe",
+      1.0
+     ]
+    ]
+   },
+   "expect": {
+    "verdict": "needs_network",
+    "gaps": [
+     "close"
+    ],
+    "network_note": "signs in over the internet"
+   }
+  },
+  {
+   "name": "render + close_dialog + idle spin on a network app (a blank, crashing Signal): needs_network, every gap named",
+   "app": {
+    "id": "netapp",
+    "category": "communication",
+    "network": "signs in over the internet",
+    "check": {
+     "window": "NetApp"
+    }
+   },
+   "record": {
+    "id": "netapp",
+    "category": "communication",
+    "verdict": "needs_network",
+    "close_dialogs": [],
+    "gap_list": [
+     {
+      "kind": "render",
+      "what": "the main window is blank"
+     },
+     {
+      "kind": "close_dialog",
+      "what": "an error dialog came up at exit: Program Error"
+     }
+    ],
+    "network_note": "signs in over the internet",
+    "idle_cpu_pct": 104.0,
+    "idle_top": [
+     [
+      "netapp.exe",
+      103.8
+     ]
+    ]
+   },
+   "expect": {
+    "verdict": "needs_network",
+    "gaps": [
+     "render",
+     "close_dialog",
+     "idle_spin"
+    ],
+    "network_note": "signs in over the internet",
+    "spin_names": "netapp.exe 103.8 %"
+   }
+  },
+  {
+   "name": "network_notice + action on a network app: needs_network",
+   "app": {
+    "id": "netapp",
+    "category": "communication",
+    "network": "signs in over the internet",
+    "check": {
+     "window": "NetApp"
+    }
+   },
+   "record": {
+    "id": "netapp",
+    "category": "communication",
+    "verdict": "needs_network",
+    "close_dialogs": [],
+    "gap_list": [
+     {
+      "kind": "action",
+      "what": "the real action failed: the chat list did not load"
+     },
+     {
+      "kind": "network_notice",
+      "what": "a message about the network is up: offline"
+     }
+    ],
+    "network_note": "signs in over the internet",
+    "idle_cpu_pct": 1.2,
+    "idle_top": [
+     [
+      "netapp.exe",
+      1.0
+     ]
+    ]
+   },
+   "expect": {
+    "verdict": "needs_network",
+    "gaps": [
+     "action",
+     "network_notice"
+    ],
+    "network_note": "signs in over the internet"
+   }
+  },
+  {
+   "name": "idle_cpu_pct missing (quick mode, no idle measurement): no idle_spin, works",
+   "app": {
+    "id": "util",
+    "category": "utility",
+    "check": {
+     "window": "Util"
+    }
+   },
+   "record": {
+    "id": "util",
+    "category": "utility",
+    "verdict": "works",
+    "close_dialogs": [],
+    "gap_list": []
+   },
+   "expect": {
+    "verdict": "works",
+    "gaps": [],
+    "network_note": null
+   }
+  },
+  {
+   "name": "idle_cpu_pct missing on a network app with a close_dialog: works_with_gaps, no idle_spin",
+   "app": {
+    "id": "netapp",
+    "category": "communication",
+    "network": "signs in over the internet",
+    "check": {
+     "window": "NetApp"
+    }
+   },
+   "record": {
+    "id": "netapp",
+    "category": "communication",
+    "verdict": "needs_network",
+    "close_dialogs": [],
+    "gap_list": [
+     {
+      "kind": "close_dialog",
+      "what": "an error dialog came up at exit: Program Error"
+     }
+    ],
+    "network_note": "signs in over the internet"
+   },
+   "expect": {
+    "verdict": "works_with_gaps",
+    "gaps": [
+     "close_dialog"
+    ],
+    "network_note": null
+   }
+  }
+ ]
+}

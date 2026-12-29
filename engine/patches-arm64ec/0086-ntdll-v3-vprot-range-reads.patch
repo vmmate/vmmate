@@ -1,0 +1,135 @@
+RT-SMALL V3 lane patch (docs/designs/rt-small-plan.md; glue only, the logic is in
+crates/vmmate-ntmem vprot.rs): mprotect_range, check_write_access and NtGetWriteWatch's page loop ask the
+protection table once per run of equal protection (vmm_vprot_runs, vmm_vprot_ww_collect) instead of once per
+page. mprotect_range keeps its per-page path while the x86 emulator's host hook filters pages, and when the
+range is not inside one view (the guest-view filter is per view). Kill switch: VMMATE_VPROT_RUNS=0.
+
+diff -urN a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -1320,6 +1320,10 @@
+  *
+  * Return the page protection byte.
+  */
++#ifdef _WIN64
++static int vmm_vprot_fast;  /* VMMate V3: range reads of the protection table (vmm_vprot_runs_on) */
++#endif
++
+ static BYTE get_page_vprot( const void *addr )
+ {
+     size_t idx = (size_t)addr >> page_shift;
+@@ -2293,9 +2297,11 @@
+     wine_emulator_host_hook hook = __atomic_load_n( &emulator_host_hook, __ATOMIC_ACQUIRE );
+ #define VMM_HOST_PROT(page, p) vmm_host_prot_filtered( (page), (p), &view, (begun & 1) ? hook : NULL )
+ #define VMM_MPROTECT(a, s, p) vmm_mprotect_host( (a), (s), (p) )
++#define VMM_RUNS_ONE_VIEW(a, s) ((view = find_view( (a), 0 )) && (char *)(a) + (s) <= (char *)view->base + view->size)
+ #else
+ #define VMM_HOST_PROT(page, p) (p)
+ #define VMM_MPROTECT(a, s, p) mprotect_exec( (a), (s), (p) )
++#define VMM_RUNS_ONE_VIEW(a, s) 1
+ #endif
+ 
+ #ifdef _WIN64
+@@ -2305,7 +2311,38 @@
+ #if defined(__APPLE__) && defined(__aarch64__)
+     if (hook && !vmm_host_retry && (begun = hook( start, size, VMM_HOST_BEGIN, 0 ))) filtered = VMM_HOST_FILTERED;
+ #endif
++
++#ifdef _WIN64
++    /* VMMate V3: one table call per run of equal protection, while no page filter depends on
++     * the page (no emulator hook) and the range lies in one view (the guest-view filter is per view) */
++    if (vmm_vprot_fast && size && !(begun & 1) && VMM_RUNS_ONE_VIEW( addr, size ))
++    {
++        size_t idx = (size_t)addr >> page_shift, end = idx + (size >> page_shift), per = host_page_size >> page_shift;
++        size_t n = vmm_vprot_runs( idx, end, per, set, clear, &vprot );
+ 
++        prot = VMM_HOST_PROT( addr, get_unix_prot( vprot ) );
++        for (count = n, idx += n * per; idx < end; idx += n * per)
++        {
++            n = vmm_vprot_runs( idx, end, per, set, clear, &vprot );
++            next = VMM_HOST_PROT( (char *)(idx << page_shift), get_unix_prot( vprot ) );
++            if (next != prot)
++            {
++                granted |= prot;
++                if (VMM_MPROTECT( addr, count * host_page_size, prot ))
++                {
++                    VMM_HOST_CHANGED( start, size, ((granted & PROT_WRITE) ? VMM_HOST_WRITABLE : 0) | filtered );
++                    return -1;
++                }
++                addr += count * host_page_size;
++                prot = next;
++                count = 0;
++            }
++            count += n;
++        }
++    }
++    else
++#endif
++    {
+     vprot = get_host_page_vprot( addr );
+     prot = VMM_HOST_PROT( addr, get_unix_prot( (vprot & ~clear) | set ) );
+     for (count = i = 1; i < size / host_page_size; i++, count++)
+@@ -2322,6 +2359,7 @@
+         addr += count * host_page_size;
+         prot = next;
+         count = 0;
++    }
+     }
+     granted |= prot;
+     ret = VMM_MPROTECT( addr, count * host_page_size, prot );
+@@ -2330,6 +2368,7 @@
+     return ret;
+ #undef VMM_HOST_PROT
+ #undef VMM_MPROTECT
++#undef VMM_RUNS_ONE_VIEW
+ }
+ 
+ 
+@@ -4705,6 +4744,7 @@
+     /* try to find space in a reserved area for the views and pages protection table */
+ #ifdef _WIN64
+     vmm_vprot_init( (size_t)host_addr_space_limit >> page_shift );
++    vmm_vprot_fast = vmm_vprot_runs_on();  /* VMMate V3 */
+     size = 2 * view_block_size;
+ #else
+     size = 2 * view_block_size + (1U << (32 - page_shift));
+@@ -6002,6 +6042,22 @@
+     char *addr = ROUND_ADDR( base, host_page_mask );
+ 
+     size = ROUND_SIZE( base, size, host_page_mask );
++#ifdef _WIN64
++    if (vmm_vprot_fast)  /* VMMate V3: one table call per run */
++    {
++        size_t idx = (size_t)addr >> page_shift, end = idx + (size >> page_shift), per = host_page_size >> page_shift, n;
++        BYTE vprot;
++
++        for (; idx < end; idx += n * per)
++        {
++            n = vmm_vprot_runs( idx, end, per, 0, 0, &vprot );
++            if (vprot & VPROT_WRITEWATCH) *has_write_watch = TRUE;
++            if (!(get_unix_prot( vprot & ~VPROT_WRITEWATCH ) & PROT_WRITE))
++                return STATUS_INVALID_USER_BUFFER;
++        }
++    }
++    else
++#endif
+     for (i = 0; i < size; i += host_page_size)
+     {
+         BYTE vprot = get_host_page_vprot( addr + i );
+@@ -8498,6 +8554,16 @@
+             flags &= ~WRITE_WATCH_FLAG_RESET;
+         }
+ #endif
++#ifdef _WIN64
++        else if (vmm_vprot_fast)  /* VMMate V3: Wine's loop below in one table call */
++        {
++            size_t stop;
++
++            *count = vmm_vprot_ww_collect( (size_t)base >> page_shift, (size_t)end >> page_shift,
++                                           (size_t *)addresses, *count, &stop );
++            size = (stop << page_shift) - (size_t)base;
++        }
++#endif
+         else
+         {
+             while (pos < *count && addr < end)

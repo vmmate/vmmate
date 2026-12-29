@@ -1,0 +1,392 @@
+From: vmmate (Windows priorities as QoS classes)
+Subject: ntdll + wineserver: thread priorities become QoS classes on the thread itself (VMMATE_NT_ON=pecores)
+Merged at integ-1103a as patches-arm64ec/0034 (lane patch 0002 before the merge), rebased on K8 0031/0032: start_thread's
+vmm_prio_refresh after the folded/unfolded start (0031), vmm_prio_poke still right after affinity (VMM_TEB_PRIO_POKE 0x3e8).
+integ-1103b: the two NtSetInformationThread hunks name their req->mask line as context; the rebased hunks had matched
+ThreadImpersonationToken's identical tail first, so ThreadBasePriority (SetThreadPriority) had no hook.
+integ-train51 fix: both hunks also take the next case label as trailing context (4 lines each side): with 4 leading
+and 3 trailing lines GNU patch (Linux pregate) anchored them nowhere at fuzz 0 and placed them one case early at fuzz 1.
+
+docs/designs/pecores.md "Priorities as QoS", crates/vmmate-nt/src/cpus.rs. Measured: any legacy Mach flavor
+(latency/throughput tier, extended, precedence, time-constraint) takes a thread out of QoS for good (later
+pthread_set_qos_class_self_np: EPERM), and the server set them on every thread at init_thread, so pecores1's hints
+were dead on every Wine thread. Off (no pecores, or VMMATE_NT_OFF=peprio): nothing changes.
+(1) server.c: before init_first_thread, vmm_pe_process_init gives a task without a role TASK_DEFAULT_APPLICATION
+(without an app role XNU clamps USER_INTERACTIVE/USER_INITIATED to DEFAULT's priority).
+(2) wineserver apply_thread_priority: no Mach policy when the switch is on, the client task has an app role, the
+effective priority is below 15 and the thread never got a legacy policy; otherwise exactly Wine's (TIME_CRITICAL's
+fixed priority and the time-constraint band stay).
+(3) thread.c: a thread maps its own effective priority (ThreadBasicInformation) to a QoS class + relative priority
+at start, after ThreadPriority/ThreadBasePriority on itself, and after its next NtWaitForSingleObject /
+NtWaitForMultipleObjects / NtDelayExecution (sync.c: system call entries, never inside a server call) once another
+thread or the process class changed it (process.c: ProcessPriorityClass/ProcessBasePriority bump the epoch).
+(4) (review F1/F2/F6): all nine blocking wrappers check (also the keyed events,
+NtSignalAndWaitForSingleObject, NtRemoveIoCompletion(Ex) and NtWaitForAlertByThreadId, which CS/SRW/CV and the
+thread pool use); a thread started suspended maps its priority after the start-suspend wait (signal_arm64.c
+call_init_thunk); a change made by another process sets ntdll_thread_data.vmm_prio_poke in the target's TEB
+(wineserver, one mach_vm_write; offset VMM_TEB_PRIO_POKE in vmmate_nt.h, C_ASSERTed), read at the same waits;
+thread->vmm_legacy is set only once mach_port_extract_right succeeded.
+(5): a set on another thread of the process marks only that thread (vmm_pe_prio_other); the
+other threads that find the epoch moved take it without a query (vmm_pe_prio_local), so a change costs the setter's
+two requests plus the target's one instead of one per thread. Another process's thread: the server's poke only.
+(6): a set on GetCurrentThread() calls vmm_pe_prio_self_begin before its request and
+vmm_pe_prio_self_set after it; a thread start calls vmm_pe_prio_start with the poke word it cleared. On 1 the thread's
+new priority came from the server's priority-class word (0050 publishes it) with no get_thread_info; on 0 it queries
+as before (crates/vmmate-nt cpus.rs decides; VMMATE_NT_OFF=prio_local).
+
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -1224,6 +1224,50 @@ static int vmm_abort_stall_us = -1;  /* VMMate K8a: VMMATE_TEST_ABORT_STALL_MS
+  *
+  * Startup routine for a newly created thread.
+  */
++/* vmmate pecores-qos (docs/designs/pecores.md "Priorities as QoS"): the calling thread maps its own effective
++ * priority to a QoS class (only the thread itself can set one). The epoch is read before the query, so a change
++ * made during it makes the thread read again at its next wait. */
++void vmm_prio_refresh(void)
++{
++    THREAD_BASIC_INFORMATION tbi;
++    unsigned int epoch;
++
++    /* pecores-qos2: clear the server's poke first, also when this process's switch is off (the server's may be on,
++     * qos3 review); one written during the query below makes the next wait read again */
++    __atomic_store_n( &ntdll_get_thread_data()->vmm_prio_poke, 0, __ATOMIC_SEQ_CST );
++    if (!vmm_pe_prio_on()) return;
++    epoch = vmm_pe_prio_epoch();
++    if (NtQueryInformationThread( GetCurrentThread(), ThreadBasicInformation, &tbi, sizeof(tbi), NULL )) return;
++    vmm_pe_thread_priority( tbi.Priority, epoch );
++}
++
++/* After a priority change: the calling thread maps its new priority at once, another thread of the process at its
++ * next wait (only that thread queries, vmm_pe_prio_other); a thread of another process at its next
++ * wait too (the server pokes its TEB, pecores-qos2). A failed query: every thread reads again. */
++static void vmm_note_priority( HANDLE handle )
++{
++    THREAD_BASIC_INFORMATION tbi;
++
++    if (!vmm_pe_prio_on()) return;
++    if (handle != GetCurrentThread())
++    {
++        if (NtQueryInformationThread( handle, ThreadBasicInformation, &tbi, sizeof(tbi), NULL ))
++        {
++            vmm_pe_prio_changed();
++            return;
++        }
++        if (tbi.ClientId.UniqueThread != NtCurrentTeb()->ClientId.UniqueThread)
++        {
++            if (tbi.ClientId.UniqueProcess == NtCurrentTeb()->ClientId.UniqueProcess)
++                vmm_pe_prio_other( HandleToULong( tbi.ClientId.UniqueThread ) );
++            return;
++        }
++    }
++    /* A set on GetCurrentThread() from the process's class word, with no query (cpus.rs) */
++    else if (vmm_pe_prio_self_set( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) )) return;
++    vmm_prio_refresh();
++}
++
+ static void start_thread( TEB *teb )
+ {
+     struct ntdll_thread_data *thread_data = (struct ntdll_thread_data *)&teb->GdiTebBatch;
+@@ -1251,6 +1295,11 @@ static void start_thread( TEB *teb )
+         vmm_start_folded( thread_data->start, &suspend );
+     }
+     else server_init_thread( thread_data->start, &suspend );
++    /* vmmate pecores-qos: a new thread starts at its process's base, not its creator's class (a folded,
++     * running start maps it from the process's class word with no query, crates/vmmate-nt cpus.rs) */
++    if (!vmm_pe_prio_start( HandleToULong( teb->ClientId.UniqueThread ), thread_data->vmm_fold, suspend,
++                            __atomic_exchange_n( &thread_data->vmm_prio_poke, 0, __ATOMIC_SEQ_CST ) ))
++        vmm_prio_refresh();
+     signal_start_thread( thread_data->start, thread_data->param, suspend, teb );
+ }
+ 
+@@ -3433,8 +3482,10 @@ NTSTATUS WINAPI NtSetInformationThread( HANDLE handle, THREADINFOCLASS class,
+             req->mask      = SET_THREAD_INFO_PRIORITY;
++            if (handle == GetCurrentThread()) vmm_pe_prio_self_begin( ThreadPriority, *priority );  /* record self priority change */
+             status = wine_server_call( req );
+         }
+         SERVER_END_REQ;
++        if (!status) vmm_note_priority( handle );  /* vmmate pecores-qos */
+         return status;
+     }
+ 
+     case ThreadBasePriority:
+@@ -3448,8 +3499,10 @@ NTSTATUS WINAPI NtSetInformationThread( HANDLE handle, THREADINFOCLASS class,
+             req->mask           = SET_THREAD_INFO_BASE_PRIORITY;
++            if (handle == GetCurrentThread()) vmm_pe_prio_self_begin( ThreadBasePriority, *base_priority );  /* record self priority change */
+             status = wine_server_call( req );
+         }
+         SERVER_END_REQ;
++        if (!status) vmm_note_priority( handle );  /* vmmate pecores-qos */
+         return status;
+     }
+ 
+     case ThreadAffinityMask:
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -4026,6 +4026,9 @@ size_t server_init_process(void)
+ 
+     reply_pipe = init_thread_pipe();
+ 
++    /* vmmate pecores-qos: an app role first, the server applies the first thread's priority in the request below */
++    vmm_pe_process_init();
++
+     SERVER_START_REQ( init_first_thread )
+     {
+         req->unix_pid    = getpid();
+@@ -4182,6 +4185,7 @@ void server_init_process_done(void)
+     vmm_sec_views_ready();  /* VMMate: patch 0071, the server's init is done: views may be queued */
+ 
+     assert( !status );
++    vmm_prio_refresh();  /* vmmate pecores-qos: the main thread's priority (base + 1) as a QoS class */
+     signal_start_thread( main_image_info.TransferAddress, peb, suspend, NtCurrentTeb() );
+ }
+ 
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -2556,6 +2556,7 @@ NTSTATUS WINAPI NtSetInformationProcess( HANDLE handle, PROCESSINFOCLASS class,
+                 ret = wine_server_call( req );
+             }
+             SERVER_END_REQ;
++            if (!ret) vmm_pe_prio_changed();  /* vmmate pecores-qos: every thread maps its new priority */
+         }
+         break;
+ 
+@@ -2573,6 +2574,7 @@ NTSTATUS WINAPI NtSetInformationProcess( HANDLE handle, PROCESSINFOCLASS class,
+                 ret = wine_server_call( req );
+             }
+             SERVER_END_REQ;
++            if (!ret) vmm_pe_prio_changed();  /* vmmate pecores-qos */
+         }
+         break;
+ 
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -76,6 +76,7 @@
+ #include "vmmate_ntmem.h"
+ #endif
+ #include "msync.h"
++#include "vmmate_nt.h"  /* vmmate pecores-qos: vmm_pe_thread_stale */
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(sync);
+ 
+@@ -3005,6 +3006,21 @@ static NTSTATUS vmm_idle_impl_NtWaitForMultipleObjects( DWORD count, const HANDL
+     return ret;
+ }
+ 
++/* vmmate pecores-qos (docs/designs/pecores.md "Priorities as QoS"): after a wait from Windows code, a thread whose
++ * priority another thread, the process class or another process changed maps it to its QoS class. All nine blocking
++ * wrappers call it: the object waits, NtSignalAndWaitForSingleObject, NtDelayExecution, the keyed events,
++ * NtRemoveIoCompletion(Ex) and NtWaitForAlertByThreadId (CS/SRW/CV and the thread pool). They are system call
++ * entries, never nested in a server call or a signal handler. The check is three loads; the refresh one server query. */
++static inline void vmm_prio_after_wait(void)
++{
++    /* pecores-qos2: or another process changed it (the server's TEB poke; a plain load, no system call) */
++    if (__atomic_load_n( &ntdll_get_thread_data()->vmm_prio_poke, __ATOMIC_RELAXED ))
++        vmm_prio_refresh();
++    /* A change of another thread's priority is taken with no query */
++    else if (vmm_pe_thread_stale() && !vmm_pe_prio_local( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) ))
++        vmm_prio_refresh();
++}
++
+ /* vmmate: idle tick (docs/designs/server-idle-tick.md), the thread does not run while it waits */
+ NTSTATUS WINAPI NtWaitForMultipleObjects( DWORD count, const HANDLE *handles, WAIT_TYPE type,
+                                           BOOLEAN alertable, const LARGE_INTEGER *timeout )
+@@ -3014,6 +3030,7 @@ NTSTATUS WINAPI NtWaitForMultipleObjects( DWORD count, const HANDLE *handles, WA
+     vmm_idle_enter();
+     status = vmm_idle_impl_NtWaitForMultipleObjects( count, handles, type, alertable, timeout );
+     vmm_idle_leave();
++    vmm_prio_after_wait();  /* vmmate pecores-qos */
+     return status;
+ }
+ 
+@@ -3059,6 +3076,7 @@ NTSTATUS WINAPI NtWaitForSingleObject( HANDLE handle, BOOLEAN alertable, const L
+     vmm_idle_enter();
+     status = vmm_idle_impl_NtWaitForSingleObject( handle, alertable, timeout );
+     vmm_idle_leave();
++    vmm_prio_after_wait();  /* vmmate pecores-qos */
+     return status;
+ }
+ 
+@@ -3106,6 +3124,7 @@ NTSTATUS WINAPI NtSignalAndWaitForSingleObject( HANDLE signal, HANDLE wait,
+     vmm_idle_enter();
+     status = vmm_idle_impl_NtSignalAndWaitForSingleObject( signal, wait, alertable, timeout );
+     vmm_idle_leave();
++    vmm_prio_after_wait();  /* vmmate pecores-qos2 */
+     return status;
+ }
+ 
+@@ -3212,6 +3231,7 @@ NTSTATUS WINAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeou
+     vmm_idle_enter();
+     status = vmm_idle_impl_NtDelayExecution( alertable, timeout );
+     vmm_idle_leave();
++    vmm_prio_after_wait();  /* vmmate pecores-qos */
+     return status;
+ }
+ 
+@@ -3478,6 +3498,7 @@ NTSTATUS WINAPI NtWaitForKeyedEvent( HANDLE handle, const void *key,
+     vmm_idle_enter();
+     status = vmm_idle_impl_NtWaitForKeyedEvent( handle, key, alertable, timeout );
+     vmm_idle_leave();
++    vmm_prio_after_wait();  /* vmmate pecores-qos2 */
+     return status;
+ }
+ 
+@@ -3518,6 +3539,7 @@ NTSTATUS WINAPI NtReleaseKeyedEvent( HANDLE handle, const void *key,
+     vmm_idle_enter();
+     status = vmm_idle_impl_NtReleaseKeyedEvent( handle, key, alertable, timeout );
+     vmm_idle_leave();
++    vmm_prio_after_wait();  /* vmmate pecores-qos2 */
+     return status;
+ }
+ 
+@@ -3794,6 +3816,7 @@ NTSTATUS WINAPI NtRemoveIoCompletion( HANDLE handle, ULONG_PTR *key, ULONG_PTR *
+     vmm_idle_enter();
+     status = vmm_idle_impl_NtRemoveIoCompletion( handle, key, value, io, timeout );
+     vmm_idle_leave();
++    vmm_prio_after_wait();  /* vmmate pecores-qos2 */
+     return status;
+ }
+ 
+@@ -3891,6 +3914,7 @@ NTSTATUS WINAPI NtRemoveIoCompletionEx( HANDLE handle, FILE_IO_COMPLETION_INFORM
+     vmm_idle_enter();
+     status = vmm_idle_impl_NtRemoveIoCompletionEx( handle, info, count, written, timeout, alertable );
+     vmm_idle_leave();
++    vmm_prio_after_wait();  /* vmmate pecores-qos2 */
+     return status;
+ }
+ 
+@@ -4788,6 +4812,7 @@ NTSTATUS WINAPI NtWaitForAlertByThreadId( const void *address, const LARGE_INTEG
+     vmm_idle_enter();
+     status = vmm_idle_impl_NtWaitForAlertByThreadId( address, timeout );
+     vmm_idle_leave();
++    vmm_prio_after_wait();  /* vmmate pecores-qos2 */
+     return status;
+ }
+ 
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -136,6 +136,7 @@ struct ntdll_thread_data
+     int                       vmm_idle_depth; /* vmmate idle tick: nesting of blocking waits */
+     int                       vmm_gone;      /* VMMate K8a: exit_thread/abort_thread began (nested abort: no requeue) */
+     ULONG_PTR                 affinity;      /* affinity mask the thread set on itself (0: none) */
++    int                       vmm_prio_poke; /* vmmate pecores-qos2: the server saw another process change this thread's priority */
+     int                       vmm_fold;      /* VMMate K8b: started folded (new_thread did init_thread's work) */
+     unsigned int              vmm_held_n;    /* VMMate K8c: ntdll unix locks this thread holds (mutex_lock) */
+     unsigned int              vmm_kill_pending; /* VMMate K8c: a SIGQUIT came while vmm_held_n > 0 (counted in vmm_kill_deferred_n) */
+@@ -151,6 +152,7 @@ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct ntdll_thread_data, sys
+ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct ntdll_thread_data, syscall_frame ) == 0x378 );
+ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct ntdll_thread_data, syscall_trace ) == 0x380 );
+ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct ntdll_thread_data, vmm_kapc_pending ) == 0x39c );  /* vmmate K6e: the dispatchers read it */
++C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct ntdll_thread_data, vmm_prio_poke ) == VMM_TEB_PRIO_POKE );  /* vmmate pecores-qos2: the server writes it */
+ #else
+ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct ntdll_thread_data, syscall_table ) == 0x214 );
+ C_ASSERT( offsetof( TEB, GdiTebBatch ) + offsetof( struct ntdll_thread_data, syscall_frame ) == 0x218 );
+@@ -282,6 +284,7 @@ extern void server_enter_uninterrupted_section( pthread_mutex_t *mutex, sigset_t
+ extern void server_leave_uninterrupted_section( pthread_mutex_t *mutex, sigset_t *sigset );
+ extern void vmm_idle_enter(void);  /* vmmate: idle tick (server.c) */
+ extern void vmm_idle_leave(void);
++extern void vmm_prio_refresh(void);  /* vmmate pecores-qos (thread.c): map this thread's priority to its QoS class */
+ extern void vmm_idle_fault_reset(void);  /* from handle_syscall_fault */
+ extern unsigned int server_select( const union select_op *select_op, data_size_t size, UINT flags,
+                                    timeout_t abs_timeout, struct context_data *context, struct user_apc *user_apc );
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -2107,6 +2107,9 @@ void init_syscall_frame( LPTHREAD_START_ROUTINE entry, void *arg, BOOL suspend,
+     {
+         context.ContextFlags |= CONTEXT_EXCEPTION_REPORTING | CONTEXT_EXCEPTION_ACTIVE;
+         wait_suspend( &context );
++        /* vmmate pecores-qos2: CreateThread(CREATE_SUSPENDED), SetThreadPriority, ResumeThread: the start refresh ran
++         * before the suspend, so map the priority set meanwhile (not signal context; no server call is open) */
++        vmm_prio_refresh();
+     }
+ 
+     ctx = (CONTEXT *)((ULONG_PTR)context.Sp & ~15) - 1;
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -46,6 +46,9 @@
+ #include <mach/mach_time.h>
+ #include <mach/mach_port.h>
+ #include <mach/thread_act.h>
++#include <mach/task_policy.h>
++#include <mach/task.h>
++#include <mach/mach_vm.h>
+ #endif
+ 
+ #include "ntstatus.h"
+@@ -316,6 +319,34 @@ static int get_mach_importance( int effective_priority )
+     return min + (effective_priority - 1) * range / 14;
+ }
+ 
++/* vmmate pecores-qos: whether the client task has an application role. Without one XNU clamps the QoS classes
++ * above DEFAULT to DEFAULT's priority, so Wine's policies stay (docs/designs/pecores.md "Priorities as QoS"). */
++static int vmm_task_has_app_role( mach_port_t task )
++{
++    task_category_policy_data_t cat;
++    mach_msg_type_number_t count = TASK_CATEGORY_POLICY_COUNT;
++    boolean_t get_default = FALSE;
++
++    if (task_policy_get( task, TASK_CATEGORY_POLICY, (task_policy_t)&cat, &count, &get_default ) != KERN_SUCCESS)
++        return 0;
++    return cat.role == TASK_FOREGROUND_APPLICATION || cat.role == TASK_BACKGROUND_APPLICATION ||
++           cat.role == TASK_DEFAULT_APPLICATION;
++}
++
++/* vmmate pecores-qos2 (review F2): another process changed this thread's priority (SetPriorityClass on a child,
++ * SetThreadPriority on a foreign thread). Its ntdll cannot see that through its own epoch, so set the poke word in
++ * its TEB (VMM_TEB_PRIO_POKE, ntdll C_ASSERTs the offset): the thread maps its new priority after its next wait.
++ * One mach_vm_write of an aligned int (0 -> 1, a single byte changes); failure (thread gone, TEB not set) is harmless. */
++static void vmm_poke_prio( struct thread *thread, mach_port_t process_port )
++{
++    static const int one = 1;
++
++    /* a running thread only: a TEB of an exited thread may already be on ntdll's free list (reused only as a TEB) */
++    if (thread->state != RUNNING || thread->unix_tid == -1 || !thread->teb || (thread->teb & 3)) return;
++    mach_vm_write( process_port, (mach_vm_address_t)(thread->teb + VMM_TEB_PRIO_POKE), (vm_offset_t)&one,
++                   sizeof(one) );
++}
++
+ static void apply_thread_priority( struct thread *thread )
+ {
+     kern_return_t kr;
+@@ -327,9 +358,21 @@ static void apply_thread_priority( struct thread *thread )
+     int effective_priority = get_effective_thread_priority( thread );
+ 
+     if (!process_port) return;
++    /* vmmate pecores-qos: below TIME_CRITICAL the thread maps its priority to a QoS class itself (ntdll); any legacy
++     * flavor here would take it out of QoS for good. 15 and up (fixed priority, time-constraint) stay Wine's. */
++    if (!thread->vmm_legacy && effective_priority < LOW_REALTIME_PRIORITY - 1 && vmm_pe_prio_on() &&
++        vmm_task_has_app_role( process_port ))
++    {
++        /* poke only on a real change (qos3 review: set_thread_disable_boost, an unchanged class) */
++        if (current && current->process != thread->process && effective_priority != thread->vmm_prio_seen)
++            vmm_poke_prio( thread, process_port );
++        thread->vmm_prio_seen = effective_priority;
++        return;
++    }
+     kr = mach_port_extract_right( process_port, thread->unix_tid,
+                                   MACH_MSG_TYPE_COPY_SEND, &thread_port, &type );
+     if (kr != KERN_SUCCESS) return;
++    thread->vmm_legacy = 1;  /* vmmate pecores-qos: only once a policy is really applied (review F6) */
+     /* effective priority 15 is for time-critical threads, so not compute-bound */
+     thread_extended_policy.timeshare = effective_priority > 14 ? 0 : 1;
+     thread_precedence_policy.importance = get_mach_importance( effective_priority );
+@@ -449,6 +492,8 @@ static inline void init_thread_structure( struct thread *thread )
+     thread->priority        = 0;
+     thread->base_priority   = 0;
+     thread->disable_boost   = 0;
++    thread->vmm_legacy      = 0;  /* vmmate pecores-qos */
++    thread->vmm_prio_seen   = -1; /* vmmate pecores-qos3: effective priority the thread was last told about */
+     thread->suspend         = 0;
+     thread->dbg_hidden      = 0;
+     thread->bypass_proc_suspend = 0;
+--- a/server/thread.h
++++ b/server/thread.h
+@@ -88,6 +88,8 @@ struct thread
+     int                    priority;      /* current thread priority */
+     int                    base_priority; /* base priority level (relative to process base priority class) */
+     int                    disable_boost; /* disable thread priority boost */
++    int                    vmm_legacy;    /* vmmate pecores-qos: Mach legacy policies were applied (no QoS since) */
++    int                    vmm_prio_seen; /* vmmate pecores-qos3: last effective priority on the QoS path (-1 none) */
+     int                    suspend;       /* suspend count */
+     int                    dbg_hidden;    /* hidden from debugger */
+     int                    bypass_proc_suspend; /* will still run if the process is suspended */

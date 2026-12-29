@@ -1,0 +1,51 @@
+# cargo-fuzz targets for vmmate-urlbroker (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). Every byte here comes from a guest.
+#   cd crates/vmmate-urlbroker/fuzz && cargo +nightly fuzz run -a url -- -max_total_time=300
+# Targets: url (url::parse, the rebuilt URL re-parses to itself, policy and loopback extraction),
+# wire (wire::parse_request on any line, then the URL path), macho (cdhash's Mach-O code signature
+# parser on any file; U3), clienthello (tls's ClientHello server name parser, the
+# relay's SNI check; U4). Host-only code: x86_64 only.
+[package]
+name = "vmmate-urlbroker-fuzz"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+# the test profile page parser too (fuzz builds are never shipped)
+vmmate-urlbroker = { path = "..", features = ["test-profile"] }
+
+[workspace]
+
+[[bin]]
+name = "url"
+path = "fuzz_targets/url.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wire"
+path = "fuzz_targets/wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "macho"
+path = "fuzz_targets/macho.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "clienthello"
+path = "fuzz_targets/clienthello.rs"
+test = false
+doc = false
+bench = false

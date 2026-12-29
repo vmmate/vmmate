@@ -1,0 +1,115 @@
+{
+ "title": "uzdoom",
+ "note": "Doom port on Freedoom: Escape opens the menu over the attract demo, Enter x3 = New Game, episode 1, default skill; arrows move/turn, left click fires, Escape opens and closes the menu mid-game.",
+ "validated": false,
+ "steps": [
+  {
+   "at": 0,
+   "phase": "idle"
+  },
+  {
+   "at": 2,
+   "key": "escape",
+   "phase": "menu"
+  },
+  {
+   "at": 4,
+   "key": "enter"
+  },
+  {
+   "at": 6,
+   "key": "enter"
+  },
+  {
+   "at": 8,
+   "key": "enter"
+  },
+  {
+   "at": 11,
+   "phase": "play"
+  },
+  {
+   "at": 12,
+   "key": "up",
+   "hold_ms": 1500,
+   "probe": true
+  },
+  {
+   "at": 15,
+   "key": "left",
+   "hold_ms": 600
+  },
+  {
+   "at": 17,
+   "click": [
+    640,
+    360
+   ]
+  },
+  {
+   "at": 18,
+   "click": [
+    640,
+    360
+   ]
+  },
+  {
+   "at": 20,
+   "key": "up",
+   "hold_ms": 2000
+  },
+  {
+   "at": 23,
+   "key": "right",
+   "hold_ms": 900,
+   "probe": true
+  },
+  {
+   "at": 27,
+   "key": "up",
+   "hold_ms": 2500
+  },
+  {
+   "at": 31,
+   "key": "escape",
+   "phase": "menu"
+  },
+  {
+   "at": 35,
+   "key": "escape",
+   "phase": "play"
+  },
+  {
+   "at": 37,
+   "key": "up",
+   "hold_ms": 2000
+  },
+  {
+   "at": 40,
+   "key": "left",
+   "hold_ms": 800
+  },
+  {
+   "at": 42,
+   "click": [
+    640,
+    360
+   ]
+  },
+  {
+   "at": 44,
+   "key": "up",
+   "hold_ms": 3000
+  },
+  {
+   "at": 49,
+   "key": "right",
+   "hold_ms": 800
+  },
+  {
+   "at": 51,
+   "key": "up",
+   "hold_ms": 3000
+  }
+ ]
+}

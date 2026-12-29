@@ -1,0 +1,109 @@
+vmmate engine patch 0093 (backlog 2026-10-18 #8): Wine Mono runs on the native arm64 engine.
+A 32-bit IL-only image without a 32-bit requirement (an AnyCPU .NET program such as the Framework's csc.exe) runs
+as x64, an ARM64EC process, instead of the native machine: Wine Mono is built for x86 and x64 only, so a native
+arm64 process found no runtime ("Wine Mono is not installed") and the program exited with 0xffffffff (Windows on
+ARM before .NET Framework 4.8.1 ran AnyCPU programs as x64 too). server/mapping.c (the process machine) and
+dlls/ntdll/unix/loader.c (the loader's machine, main_image_info) choose it in vmm_il_only_machine(); on other
+hosts it is the native machine, as before. The 32-bit registry view of processes started from Unix, the other
+half of the Mono failure, is patch 0091. With this patch an IL-only child (created for I386 by its parent, it
+opened the native registry server's ring as WoW64 before its main image was mapped) is not WoW64: 0091's flag,
+which only ever went on, now follows is_wow64() both ways once init_peb has run (dlls/ntdll/unix/server.c).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/server/mapping.c
++++ b/server/mapping.c
+@@ -2030,6 +2030,16 @@
+ 
+ done:
+     release_object( mapping );
++}
++
++/* VMMate: patch 0093. The machine a 32-bit IL-only image without a 32-bit requirement runs as
++ * (Wine: the native one). On arm64 that is x64 (an ARM64EC process): Wine Mono, the .NET
++ * Framework every such program runs on, is built for x86 and x64 only, so a native arm64
++ * process found no runtime ("Wine Mono is not installed"), as Windows on ARM before .NET
++ * Framework 4.8.1 ran AnyCPU programs as x64. dlls/ntdll/unix/loader.c makes the same choice. */
++static unsigned short vmm_il_only_machine(void)
++{
++    return native_machine == IMAGE_FILE_MACHINE_ARM64 ? IMAGE_FILE_MACHINE_AMD64 : native_machine;
+ }
+ 
+ /* add a memory view for an image mapping in the current process */
+@@ -2067,7 +2077,7 @@
+         {
+             current->entry_point = view->base + req->entry;
+             current->process->machine = ((view->image.image_flags & IMAGE_FLAGS_ComPlusNativeReady) && !wow64_using_32bit_prefix) ?
+-                                         native_machine : req->machine;
++                                         vmm_il_only_machine() : req->machine;  /* VMMate: patch 0093 */
+         }
+ 
+         if (view->base != (mapping->image.map_addr ? mapping->image.map_addr : mapping->image.base) + req->offset)
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -770,6 +770,15 @@
+ }
+ 
+ 
++/* VMMate: patch 0093. The machine a 32-bit IL-only image without a 32-bit requirement runs as
++ * (Wine: the native one). On arm64 it is x64, an ARM64EC process, because Wine Mono is built for
++ * x86 and x64 only (server/mapping.c makes the same choice for the process). */
++static USHORT vmm_il_only_machine(void)
++{
++    return native_machine == IMAGE_FILE_MACHINE_ARM64 ? IMAGE_FILE_MACHINE_AMD64 : native_machine;
++}
++
++
+ /***********************************************************************
+  *           exec_wineloader
+  *
+@@ -783,7 +792,7 @@
+     char preloader_reserve[64], socket_env[64];
+ 
+     if (pe_info->wine_fakedll) res_start = res_end = 0;
+-    if (pe_info->image_flags & IMAGE_FLAGS_ComPlusNativeReady) machine = native_machine;
++    if (pe_info->image_flags & IMAGE_FLAGS_ComPlusNativeReady) machine = vmm_il_only_machine();  /* VMMate: patch 0093 */
+ 
+     signal( SIGPIPE, SIG_DFL );
+ 
+@@ -843,7 +852,7 @@
+     *spare = 0;
+ 
+     if (pe_info->wine_fakedll) res_start = res_end = 0;
+-    if (pe_info->image_flags & IMAGE_FLAGS_ComPlusNativeReady) machine = native_machine;
++    if (pe_info->image_flags & IMAGE_FLAGS_ComPlusNativeReady) machine = vmm_il_only_machine();  /* VMMate: patch 0093 */
+ 
+     snprintf( socket_env, sizeof(socket_env), "WINESERVERSOCKET=%u", socketfd );
+     snprintf( preloader_reserve, sizeof(preloader_reserve), "WINEPRELOADRESERVE=%x%08x-%x%08x",
+@@ -2030,7 +2039,7 @@
+         status = virtual_map_module( mapping, module, &size, info, 0, 0, machine );
+         if (status == STATUS_IMAGE_MACHINE_TYPE_MISMATCH && info->ComPlusNativeReady)
+         {
+-            info->Machine = native_machine;
++            info->Machine = vmm_il_only_machine();  /* VMMate: patch 0093 */
+             status = STATUS_SUCCESS;
+         }
+         NtClose( mapping );
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -860,8 +860,19 @@
+      * native machine and becomes WoW64 in the wineserver only when its main image is mapped, after
+      * its first registry requests opened the ring; from then on (wow_peb, init_peb) its requests
+      * carry the 32-bit view, as the wineserver's is_wow64_process does per request. */
+-    if (!(__atomic_load_n( &vmmsrv_flags, __ATOMIC_RELAXED ) & VMM_CF_WOW64) && is_wow64())
+-        vmm_srv_set_flags( __atomic_or_fetch( &vmmsrv_flags, VMM_CF_WOW64, __ATOMIC_RELAXED ) );
++    /* VMMate: patch 0093. Once init_peb ran (the main image's machine is known) the flag follows
++     * is_wow64() both ways: a child created for I386 whose IL-only main image runs as x64 opened
++     * the ring as WoW64 (get_process_info, before the image was mapped) and is not WoW64. */
++    if (peb && peb->ImageBaseAddress)
++    {
++        unsigned int cur = __atomic_load_n( &vmmsrv_flags, __ATOMIC_RELAXED );
++        unsigned int want = is_wow64() ? (cur | VMM_CF_WOW64) : (cur & ~VMM_CF_WOW64);
++        if (want != cur)
++        {
++            __atomic_store_n( &vmmsrv_flags, want, __ATOMIC_RELAXED );
++            vmm_srv_set_flags( want );
++        }
++    }
+     if (op < VMM_OP_MAX) __atomic_fetch_add( &vmmsrv_sent[op], 1, __ATOMIC_RELAXED );
+     switch (op)
+     {

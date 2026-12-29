@@ -1,0 +1,304 @@
+reg-v1 engine patch 0188 (lane patch 0001; docs/designs/registry.md "Local opens"): the native
+registry service's local opens. NtOpenKey(Ex) of a 64-bit or WoW64 process (the 32-bit view walked as the server does) is answered from the registry mirror the native
+vmmate-server writes, with a handle only this process knows (crates/vmmate-server/src/local.rs: the key-handle
+range from index 0x800000 up), when every key on the way is published with its subkey names, none is a symbolic
+link, and the key found has no security descriptor and is not predefined (a missing key is answered
+STATUS_OBJECT_NAME_NOT_FOUND, as the server does); NtClose of such a handle is local too. Any other request the
+bridge routes to the native server first has the server adopt the handle at the same value (VMM_OP_ADOPT); a key
+deleted meanwhile answers STATUS_KEY_DELETED (the server adopts it as a detached deleted key); a refused adoption
+answers the request with its status, never sends it. DUPLICATE_CLOSE_SOURCE of an adopted local handle frees its slot
+once the server no longer has it. VMMATE_REGLOCAL=0 (process) or VMMATE_REG_LOCAL=0 (server) turns
+local opens off; VMMATE_REGFAST=0 turns the whole mirror off as before. The regfast-stats line gains
+local=opens,closes missed_local=opens,closes adopted=n. Bridge only (glue); the logic is in Rust.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -310,6 +310,7 @@
+  * Bridge; Rust destination: vmmate-server's client transport. */
+ static int regfast_state;  /* 0 not tried, 1 on, -1 off */
+ static int vmmsrv_state;   /* VMMate patch 0046 (below): 0 not tried, 1 on, -1 off */
++static unsigned int vmmsrv_flags;  /* VMMate: patch 0091, the CF_* flags the native server has */
+ static unsigned int vmmsrv_sent[VMM_OP_MAX];
+ 
+ /* VMMATE_REGFAST_STATS=1: at exit, this process's registry requests (sent to the server, by
+@@ -369,13 +370,13 @@
+         REQ_enum_key_value, REQ_set_key_value, REQ_delete_key_value, REQ_delete_key, REQ_set_registry_notification };
+     static const char *names[] = { "open_key", "create_key", "get_key_value", "enum_key", "enum_key_value",
+         "set_key_value", "delete_key_value", "delete_key", "set_registry_notification" };
+-    unsigned long long st[6] = { 0 };
++    unsigned long long st[11] = { 0 };
+     char line[8192];
+     int i, n = 0;
+ 
+     unsigned long long rc[5] = { 0 };
+ 
+-    vmm_regfast_stats( st, 6 );
++    vmm_regfast_stats( st, 11 );
+     vmm_srv_counts( rc, 5 );
+     n += snprintf( line + n, sizeof(line) - n, "regfast-stats pid=%04x served=%llu,%llu,%llu missed=%llu,%llu,%llu sent",
+                    (unsigned int)GetCurrentProcessId(), st[0], st[1], st[2], st[3], st[4], st[5] );
+@@ -389,6 +390,8 @@
+                        tot, rc[0], rc[1], rc[2], rc[3], vmmsrv_sent[VMM_OP_OPEN_KEY], vmmsrv_sent[VMM_OP_CREATE_KEY],
+                        vmmsrv_sent[VMM_OP_CLOSE_HANDLE], vmmsrv_sent[VMM_OP_SET_KEY_VALUE] );
+     }
++    n += snprintf( line + n, sizeof(line) - n, " local=%llu,%llu missed_local=%llu,%llu adopted=%llu",
++                   st[6], st[7], st[8], st[9], st[10] );  /* reg-v1: opens, closes */
+     n += snprintf( line + n, sizeof(line) - n, "\n" );
+     n += userfast_dump_line( line + n, sizeof(line) - n );
+     if (regfast_stats_file)
+@@ -446,6 +449,20 @@
+     free( path );
+     if (dir != server_dir) free( (char *)dir );
+     return regfast_state;
++}
++
++static int vmmsrv_init(void);
++/* vmmate reg-v1: local opens (docs/designs/registry.md); VMMATE_REGLOCAL=0 turns them off */
++static int regfast_local;  /* 0 not read, 1 on, -1 off */
++
++static int regfast_local_on(void)
++{
++    if (!regfast_local)
++    {
++        const char *e = getenv( "VMMATE_REGLOCAL" );
++        regfast_local = (e && !strcmp( e, "0" )) ? -1 : 1;
++    }
++    return regfast_local > 0;
+ }
+ 
+ static int regfast_call( struct __server_request_info *req, unsigned int *ret )
+@@ -455,6 +472,41 @@
+     memset( &c, 0, sizeof(c) );
+     switch (req->u.req.request_header.req)
+     {
++    case REQ_open_key:  /* vmmate reg-v1: answered from the mirror with a local handle */
++        if (req->data_count > 1 || !regfast_local_on()) return 0;
++        c.hkey = req->u.req.open_key_request.parent;
++        if (c.hkey && !vmm_is_native_handle( c.hkey )) return 0;
++        c.op = VMM_REG_OPEN_KEY;
++        c.index = req->u.req.open_key_request.access;
++        c.info_class = req->u.req.open_key_request.attributes;
++        if (req->data_count)
++        {
++            c.name = req->data[0].ptr;
++            c.namelen = req->data[0].size;
++        }
++        break;
++    case REQ_create_key:  /* vmmate reg-v1: of a key that exists (else a miss: the server creates it) */
++    {
++        struct object_attributes oa;
++        if (req->data_count != 1 || req->data[0].size < sizeof(oa)) return 0;  /* a class: the server */
++        if (!regfast_local_on()) return 0;
++        memcpy( &oa, req->data[0].ptr, sizeof(oa) );
++        if (oa.sd_len || (req->u.req.create_key_request.options & REG_OPTION_CREATE_LINK)) return 0;
++        if (sizeof(oa) + (data_size_t)oa.name_len > req->data[0].size) return 0;
++        c.hkey = oa.rootdir;
++        if (c.hkey && !vmm_is_native_handle( c.hkey )) return 0;
++        c.op = VMM_REG_CREATE_KEY;
++        c.index = req->u.req.create_key_request.access;
++        c.info_class = oa.attributes;
++        c.name = (const char *)req->data[0].ptr + sizeof(oa);
++        c.namelen = oa.name_len;
++        break;
++    }
++    case REQ_close_handle:  /* vmmate reg-v1: a local handle the server never saw */
++        if (!vmm_is_local_key_handle( req->u.req.close_handle_request.handle )) return 0;
++        c.op = VMM_REG_CLOSE;
++        c.hkey = req->u.req.close_handle_request.handle;
++        break;
+     case REQ_get_key_value:
+         if (req->data_count > 1) return 0;
+         c.op = VMM_REG_GET_KEY_VALUE;
+@@ -483,6 +535,15 @@
+         return 0;
+     }
+     if (regfast_state <= 0 && (regfast_state < 0 || regfast_init() < 0)) return 0;
++    if (c.op == VMM_REG_OPEN_KEY || c.op == VMM_REG_CREATE_KEY)
++    {
++        /* the key handles are the native server's, and the view is the one it would use
++         * (vmmsrv_serve's patch 0091/0093 rule) */
++        if (vmmsrv_state <= 0 && (vmmsrv_state < 0 || vmmsrv_init() < 0)) return 0;
++        if (peb && peb->ImageBaseAddress ? is_wow64()
++                                         : (__atomic_load_n( &vmmsrv_flags, __ATOMIC_RELAXED ) & VMM_CF_WOW64))
++            c.pad = VMM_RC_WOW64;
++    }
+     c.pid = GetCurrentProcessId();
+     c.reply = req->reply_data;
+     c.reply_max = req->u.req.request_header.reply_size;
+@@ -517,6 +578,12 @@
+         req->u.reply.enum_key_value_reply.total = c.total;
+         req->u.reply.enum_key_value_reply.namelen = c.namelen_out;
+         break;
++    case VMM_REG_OPEN_KEY:
++        req->u.reply.open_key_reply.hkey = c.total;
++        break;
++    case VMM_REG_CREATE_KEY:
++        req->u.reply.create_key_reply.hkey = c.total;
++        break;
+     }
+     *ret = c.error;
+     return 1;
+@@ -533,8 +600,6 @@
+  * back here to be closed once the notification fired), process ids for duplications, and the
+  * token when the server asks for it (keys with a security descriptor, privileged requests).
+  * Bridge (glue); the logic is in Rust. */
+-static unsigned int vmmsrv_flags;  /* VMMate: patch 0091, the CF_* flags the native server has */
+-
+ static int vmmsrv_init(void)
+ {
+     const char *dir = server_dir;
+@@ -870,8 +935,95 @@
+     }
+     if (buf != stackbuf) free( buf );
+     return status;
++}
++
++/* vmmate reg-v1: make the native server know local handle `h` (local.rs) before a request it
++ * must answer names it; 0, or the status to answer the request with (adoption refused) */
++static unsigned int vmmsrv_adopt( obj_handle_t h )
++{
++    struct __server_request_info a;
++    struct vmm_local_key k;
++    unsigned int st, f[6];
++
++    if (!h || !vmm_regfast_adopt_begin( h, &k )) return 0;
++    memset( &a, 0, sizeof(a) );
++    a.u.req.request_header.req = REQ_close_handle;  /* (any; the op says what it is) */
++    f[0] = h;
++    f[1] = k.keyid;
++    f[2] = (unsigned int)k.serial;
++    f[3] = (unsigned int)(k.serial >> 32);
++    f[4] = k.access;
++    f[5] = k.attr;
++    memcpy( (char *)&a.u.req + 12, f, sizeof(f) );
++    st = vmmsrv_call( &a, VMM_OP_ADOPT, NULL, 0, NULL, NULL );
++    vmm_regfast_adopted( h, st );
++    /* a refused adoption answers the request: sent on, it would name a handle value the server
++     * may hold for another key (a handle this process inherited there) */
++    return st;
+ }
+ 
++/* vmmate reg-v1: a duplicate with DUPLICATE_CLOSE_SOURCE closed adopted local handle `h` (or
++ * left it, protected from close): close it again so that its slot is freed only when the
++ * server no longer has it (STATUS_INVALID_HANDLE; STATUS_HANDLE_NOT_CLOSABLE keeps it) */
++static void vmmsrv_reclose( obj_handle_t h )
++{
++    struct __server_request_info a;
++    unsigned int st;
++
++    vmm_regfast_to_server( h );
++    memset( &a, 0, sizeof(a) );
++    a.u.req.request_header.req = REQ_close_handle;
++    a.u.req.close_handle_request.handle = h;
++    st = vmmsrv_call( &a, VMM_OP_CLOSE_HANDLE, NULL, 0, NULL, NULL );
++    vmm_regfast_closed( h, st );
++}
++
++/* the local handles a request routed to the native server names (vmmsrv_route's fields) */
++static unsigned int vmmsrv_adopt_req( const struct __server_request_info *req, unsigned int op )
++{
++    const union generic_request *r = &req->u.req;
++    obj_handle_t h[2] = { 0, 0 };
++    struct object_attributes oa;
++    unsigned int st, i;
++
++    switch (op)
++    {
++    case VMM_OP_OPEN_KEY:       h[0] = r->open_key_request.parent; break;
++    case VMM_OP_CREATE_KEY:
++    case VMM_OP_LOAD_REGISTRY:  if (vmmsrv_peek( req, 0, &oa, sizeof(oa) )) h[0] = oa.rootdir; break;
++    case VMM_OP_UNLOAD_REGISTRY: h[0] = r->unload_registry_request.parent; break;
++    case VMM_OP_DELETE_KEY:     h[0] = r->delete_key_request.hkey; break;
++    case VMM_OP_FLUSH_KEY:      h[0] = r->flush_key_request.hkey; break;
++    case VMM_OP_ENUM_KEY:       h[0] = r->enum_key_request.hkey; break;
++    case VMM_OP_SET_KEY_VALUE:  h[0] = r->set_key_value_request.hkey; break;
++    case VMM_OP_GET_KEY_VALUE:  h[0] = r->get_key_value_request.hkey; break;
++    case VMM_OP_ENUM_KEY_VALUE: h[0] = r->enum_key_value_request.hkey; break;
++    case VMM_OP_DELETE_KEY_VALUE: h[0] = r->delete_key_value_request.hkey; break;
++    case VMM_OP_SAVE_REGISTRY:  h[0] = r->save_registry_request.hkey; break;
++    case VMM_OP_SET_REGISTRY_NOTIFICATION: h[0] = r->set_registry_notification_request.hkey; break;
++    case VMM_OP_RENAME_KEY:     h[0] = r->rename_key_request.hkey; break;
++    case VMM_OP_CLOSE_HANDLE:   h[0] = r->close_handle_request.handle; break;
++    case VMM_OP_SET_HANDLE_INFO: h[0] = r->set_handle_info_request.handle; break;
++    case VMM_OP_DUP_HANDLE:  /* only this process's own handles are known here */
++        if (r->dup_handle_request.src_process == 0xffffffff || r->dup_handle_request.src_process == 0x7fffffff)
++            h[0] = r->dup_handle_request.src_handle;
++        break;
++    case VMM_OP_SET_OBJECT_PERMANENCE: h[0] = r->set_object_permanence_request.handle; break;
++    case VMM_OP_GET_OBJECT_INFO: h[0] = r->get_object_info_request.handle; break;
++    case VMM_OP_GET_OBJECT_NAME: h[0] = r->get_object_name_request.handle; break;
++    case VMM_OP_GET_OBJECT_TYPE: h[0] = r->get_object_type_request.handle; break;
++    case VMM_OP_GET_SECURITY_OBJECT: h[0] = r->get_security_object_request.handle; break;
++    case VMM_OP_SET_SECURITY_OBJECT: h[0] = r->set_security_object_request.handle; break;
++    case VMM_OP_COMPARE_OBJECTS:
++        h[0] = r->compare_objects_request.first;
++        h[1] = r->compare_objects_request.second;
++        break;
++    }
++    for (i = 0; i < 2; i++)
++        if (vmm_is_local_key_handle( h[i] ) && (st = vmmsrv_adopt( h[i] ))) return st;
++    return 0;
++}
++
+ /* serve the request on the native server; 0 when it is not one of its */
+ static int vmmsrv_serve( struct __server_request_info *req, unsigned int *ret )
+ {
+@@ -899,6 +1051,20 @@
+         }
+     }
+     if (op < VMM_OP_MAX) __atomic_fetch_add( &vmmsrv_sent[op], 1, __ATOMIC_RELAXED );
++    if ((st = vmmsrv_adopt_req( req, op )))  /* vmmate reg-v1: the adoption was refused */
++    {
++        /* (read before the reply overwrites the request: one union) */
++        obj_handle_t gone = 0;
++        if (op == VMM_OP_CLOSE_HANDLE) gone = req->u.req.close_handle_request.handle;
++        else if (op == VMM_OP_DUP_HANDLE && (req->u.req.dup_handle_request.options & DUPLICATE_CLOSE_SOURCE))
++            gone = req->u.req.dup_handle_request.src_handle;  /* the source goes regardless (Wine's dup_handle) */
++        memset( &req->u.reply, 0, sizeof(req->u.reply) );
++        if (gone) vmm_regfast_closed( gone, 0 );
++        if (op == VMM_OP_CLOSE_HANDLE) st = STATUS_SUCCESS;
++        req->u.reply.reply_header.error = st;
++        *ret = st;
++        return 1;
++    }
+     switch (op)
+     {
+     case VMM_OP_LOAD_REGISTRY:  /* extra: file status, the file's content (from its current position) */
+@@ -995,7 +1161,21 @@
+         }
+         x[2] = vmmsrv_pid_of( d->dst_process, &x[1] );
+         if (x[2]) x[1] = 0;
+-        *ret = vmmsrv_call( req, op, x, sizeof(x), NULL, NULL );
++        {
++            obj_handle_t src = d->src_handle;
++            int close_src = (d->options & DUPLICATE_CLOSE_SOURCE) && x[0] == GetCurrentProcessId()
++                            && vmm_is_local_key_handle( src );
++            int same = !x[2] && x[1] == x[0];
++            *ret = vmmsrv_call( req, op, x, sizeof(x), NULL, NULL );
++            /* vmmate reg-v1: replaced in place (the server's from now on), else closed */
++            if (close_src)
++            {
++                if (same && !*ret && req->u.reply.dup_handle_reply.handle == src)
++                    vmm_regfast_to_server( src );
++                else
++                    vmmsrv_reclose( src );
++            }
++        }
+         return 1;
+     }
+     case VMM_OP_COMPARE_OBJECTS:  /* extra: status of the handle that is the wineserver's, which one */
+@@ -1019,6 +1199,13 @@
+         *ret = vmmsrv_call( req, op, x, xl, NULL, NULL );
+         return 1;
+     }
++    case VMM_OP_CLOSE_HANDLE:  /* vmmate reg-v1: an adopted local handle's slot goes with it */
++    {
++        obj_handle_t h = req->u.req.close_handle_request.handle;
++        *ret = vmmsrv_call( req, op, NULL, 0, NULL, NULL );
++        if (vmm_is_local_key_handle( h )) vmm_regfast_closed( h, *ret );
++        return 1;
++    }
+     default:
+         *ret = vmmsrv_call( req, op, NULL, 0, NULL, NULL );
+         return 1;

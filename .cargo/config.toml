@@ -1,0 +1,43 @@
+[target.i686-pc-windows-gnu]
+linker = "i686-w64-mingw32-gcc"
+
+# The i686 test harness on macOS (scripts/d3d-wine-tests.py --arch i686, KILL86): Homebrew's i686 mingw unwinds with
+# SJLJ only, so the harness builds here with llvm-mingw (on PATH) and its libunwind linked in, not libunwind.dll.
+[target.i686-pc-windows-gnullvm]
+linker = "i686-w64-mingw32-clang"
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"
+
+# Native arm64 engines (docs/designs/arm64-wine.md): llvm-mingw's driver (engine/install-llvm-mingw.sh,
+# on PATH). libunwind linked in (no libunwind.dll in a prefix); 64K sections like Wine's own modules:
+# the host's 16K pages cannot give one page of a 4K-aligned image both write and execute.
+# 16K file alignment like Wine's own modules too: every section's file offset is
+# a host page, so ntdll maps it from the file (shared clean pages) instead of reading it into private
+# memory or a layout file (crates/vmmate-ntmem/src/image.rs). The module crates' build.rs set 4K file
+# alignment for their x86 faces only, so they do not override this.
+[target.aarch64-pc-windows-gnullvm]
+linker = "aarch64-w64-mingw32-clang"
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=-Wl,--section-alignment,0x10000", "-C", "link-arg=-Wl,--file-alignment,0x4000"]
+
+# ARM64EC (x64 processes on the native engines call it without translation;
+# docs/designs/wine-exit.md §9): Rust's MSVC-flavoured target linked with llvm-mingw's lld-link and
+# mingw-w64's DLL startup by scripts/arm64ec-link.sh. panic=abort: no MSVC C++ EH runtime here.
+[target.arm64ec-pc-windows-msvc]
+linker = "scripts/arm64ec-link.sh"
+rustflags = ["-C", "panic=abort"]
+
+# The arm64 Windows faces (ARM64EC and aarch64-pc-windows-gnullvm) run only inside our engines on Apple
+# Silicon, so they get the M1 feature set, the CPU baseline of every Mac we support (M1 to M6): atomics
+# compile to LSE (cas, ldadd, swp) instead of load-exclusive loops. Every M1 has all of these, so no
+# run-time detection is needed. The list is what rustc enables for aarch64-apple-darwin, whose default CPU
+# is apple-m1 (`rustc --print cfg --target aarch64-apple-darwin`), minus rcpc and rcpc2 for v1:
+# RCpc turns Acquire loads into LDAPR, which does not order a release store before an acquire load of
+# another variable as LDAR does; LDAPR is a separate later switch with its own A/B.
+# scripts/check-build-flags.py pins the M1 set, holds this list to it and fails any LDAPR in a built image. Features only, not -C target-cpu=apple-m1: that CPU's
+# tuning makes LLVM abort on these targets ("Failed to evaluate function length in SEH unwind info",
+# rustc 1.99). Never target-cpu=native or a feature above the M1. Joined with the per-triple
+# rustflags above; a RUSTFLAGS environment variable would replace both.
+[target.'cfg(any(target_arch = "arm64ec", all(target_arch = "aarch64", target_os = "windows")))']
+rustflags = ["-C", "target-feature=+aes,+crc,+dit,+dotprod,+dpb,+dpb2,+fcma,+fhm,+flagm,+fp16,+frintts,+jsconv,+lor,+lse,+neon,+paca,+pacg,+pan,+pmuv3,+ras,+rdm,+sb,+sha2,+sha3,+ssbs,+vh"]

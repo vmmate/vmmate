@@ -1,0 +1,45 @@
+vmmate engine patch 0091: the native registry server (patch 0046, crates/vmmate-server) learns
+that a process started without a parent is WoW64. The bridge told the native server once, when the ring opened at
+the process's first registry request, whether the process is WoW64, from the wineserver's process->machine. A
+process started without a parent (`wine app.exe`, every winetest unit and every app the controller launches) is
+created for the native machine (ARM64) and becomes I386 in the wineserver only when its main image is mapped, after
+the loader's first registry reads (the initial environment) opened the ring. So such a 32-bit process kept the
+64-bit view for its whole life: no Wow6432Node redirection, KEY_WOW64_32KEY ignored (about 230 checks in advapi32,
+ntdll reg/om, reg.exe, odbccp32, crypt32; 0 with VMMATE_REGSERVER=0 and for the same test started by a parent).
+dlls/ntdll/unix/server.c: once this process is WoW64 (wow_peb, set in init_peb when the main image is known), the
+bridge sets the flag on the ring (vmm_srv_set_flags), and every later request carries it, as the wineserver's
+is_wow64_process does per request. The flag only ever goes on (a process never stops being WoW64; the 32-bit parent
+case is answered by get_process_info as before). Glue; the client side is crates/vmmate-server/src/client.rs.
+
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -530,6 +530,8 @@
+  * back here to be closed once the notification fired), process ids for duplications, and the
+  * token when the server asks for it (keys with a security descriptor, privileged requests).
+  * Bridge (glue); the logic is in Rust. */
++static unsigned int vmmsrv_flags;  /* VMMate: patch 0091, the CF_* flags the native server has */
++
+ static int vmmsrv_init(void)
+ {
+     const char *dir = server_dir;
+@@ -549,6 +551,7 @@
+ 
+     if (!dir && config_dir && !stat( config_dir, &st )) dir = init_server_dir( st.st_dev, st.st_ino );
+     if (!dir || asprintf( &path, "%s/vmmate-ring", dir ) == -1) return vmmsrv_state = -1;
++    __atomic_store_n( &vmmsrv_flags, flags, __ATOMIC_RELAXED );
+     vmmsrv_state = vmm_srv_open( path, server_start_time, GetCurrentProcessId(), flags ) ? 1 : -1;
+     free( path );
+     if (dir != server_dir) free( (char *)dir );
+@@ -875,6 +878,12 @@
+ 
+     if (!(op = vmmsrv_route( req ))) return 0;
+     if (vmmsrv_state <= 0 && (vmmsrv_state < 0 || vmmsrv_init() < 0)) return 0;
++    /* VMMate: patch 0091. A process started without a parent (`wine app.exe`) is created for the
++     * native machine and becomes WoW64 in the wineserver only when its main image is mapped, after
++     * its first registry requests opened the ring; from then on (wow_peb, init_peb) its requests
++     * carry the 32-bit view, as the wineserver's is_wow64_process does per request. */
++    if (!(__atomic_load_n( &vmmsrv_flags, __ATOMIC_RELAXED ) & VMM_CF_WOW64) && is_wow64())
++        vmm_srv_set_flags( __atomic_or_fetch( &vmmsrv_flags, VMM_CF_WOW64, __ATOMIC_RELAXED ) );
+     if (op < VMM_OP_MAX) __atomic_fetch_add( &vmmsrv_sent[op], 1, __ATOMIC_RELAXED );
+     switch (op)
+     {

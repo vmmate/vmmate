@@ -1,0 +1,1668 @@
+vmmate engine patch 0271 (LGPL-2.1-or-later, like the files it changes; the shell32 tests also import comctl32, for ImageList_Draw):
+comctl32, shell32: Implement IImageList2::Resize() and a resizable system image list.
+
+IImageList2::Resize() scales the images and masks in a private list and
+then exchanges the bitmaps, so that other threads see either the old or
+the new state. Image lists get a lock for this, it isn't held while images
+are scaled. Images that are added in the meantime are scaled as well.
+
+SHGetImageList( -1 ) returns a separate list that applications can resize.
+It is created when it's first requested, and icons have the same index in
+it as in the other lists. SHGetImageList() clears the output pointer on
+failure, and returns E_INVALIDARG for an invalid list number and
+E_OUTOFMEMORY if there is no list.
+
+Written from a description of the needed behaviour and these public sources.
+Microsoft's page documents lists 0 to 4 only; list -1 is there because a
+program asks for it:
+- https://learn.microsoft.com/en-us/windows/win32/api/commoncontrols/nf-commoncontrols-iimagelist2-resize
+- https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shgetimagelist
+- Wine 11.0 (LGPL-2.1-or-later), the base of the changed code and tests:
+  https://gitlab.winehq.org/wine/wine
+
+
+--- a/dlls/comctl32/imagelist.c
++++ b/dlls/comctl32/imagelist.c
+@@ -25,7 +25,6 @@
+  *  TODO:
+  *    - Add support for ILD_SCALE, ILD_DPISCALE
+  *    - Add support for ILS_GLOW, ILS_SHADOW
+- *    - Thread-safe locking
+  */
+ 
+ #include <stdarg.h>
+@@ -80,6 +79,11 @@ struct _IMAGELIST
+     BOOL    color_table_set;
+ 
+     LONG        ref;                       /* reference count */
++
++    /* Protects the images: size, count, bitmaps, DCs and item flags. A DC can't be used by two
++     * threads at the same time, so this is needed for reading, too. */
++    CRITICAL_SECTION cs;
++    UINT        generation;                /* changes when existing images are modified */
+ };
+ 
+ #define IMAGELIST_MAGIC 0x53414D58
+@@ -130,6 +134,33 @@ static HBITMAP ImageList_CreateImage(HDC hdc, HIMAGELIST himl, UINT count);
+ static HRESULT ImageListImpl_CreateInstance(const IUnknown *pUnkOuter, REFIID iid, void** ppv);
+ static BOOL is_valid(HIMAGELIST himl);
+ 
++static BOOL imagelist_lock( HIMAGELIST himl )
++{
++    if (!is_valid( himl )) return FALSE;
++    EnterCriticalSection( &himl->cs );
++    return TRUE;
++}
++
++static void imagelist_unlock( HIMAGELIST himl )
++{
++    LeaveCriticalSection( &himl->cs );
++}
++
++/* lock two lists, which can be the same one, always in the same order */
++static BOOL imagelist_lock_pair( HIMAGELIST himl1, HIMAGELIST himl2 )
++{
++    if (!is_valid( himl1 ) || !is_valid( himl2 )) return FALSE;
++    EnterCriticalSection( himl1 < himl2 ? &himl1->cs : &himl2->cs );
++    EnterCriticalSection( himl1 < himl2 ? &himl2->cs : &himl1->cs );
++    return TRUE;
++}
++
++static void imagelist_unlock_pair( HIMAGELIST himl1, HIMAGELIST himl2 )
++{
++    LeaveCriticalSection( &himl1->cs );
++    LeaveCriticalSection( &himl2->cs );
++}
++
+ /*
+  * An imagelist with N images is tiled like this:
+  *
+@@ -145,7 +176,12 @@ static BOOL is_valid(HIMAGELIST himl);
+ 
+ BOOL imagelist_has_alpha( HIMAGELIST himl, UINT index )
+ {
+-    return himl->item_flags[index] & ILIF_ALPHA;
++    BOOL ret;
++
++    if (!imagelist_lock( himl )) return FALSE;
++    ret = himl->item_flags[index] & ILIF_ALPHA;
++    imagelist_unlock( himl );
++    return ret;
+ }
+ 
+ static inline UINT imagelist_height( UINT count )
+@@ -418,6 +454,8 @@ ImageList_Add (HIMAGELIST himl,	HBITMAP hbmImage, HBITMAP hbmMask)
+     if (!GetObjectW(hbmImage, sizeof(BITMAP), &bmp))
+         return -1;
+ 
++    imagelist_lock( himl );
++
+     TRACE("himl %p, cCurImage %d, cMaxImage %d, cGrow %d, cx %d, cy %d\n",
+           himl, himl->cCurImage, himl->cMaxImage, himl->cGrow, himl->cx, himl->cy);
+ 
+@@ -477,6 +515,7 @@ done:
+ 
+     nFirstIndex = himl->cCurImage;
+     himl->cCurImage += nImageCount;
++    imagelist_unlock( himl );
+ 
+     return nFirstIndex;
+ }
+@@ -607,11 +646,15 @@ ImageList_BeginDrag (HIMAGELIST himlTrack, INT iTrack,
+     if (!is_valid(himlTrack))
+ 	return FALSE;
+ 
+-    if (iTrack >= himlTrack->cCurImage)
++    if (InternalDrag.himl)
+         return FALSE;
+ 
+-    if (InternalDrag.himl)
++    imagelist_lock( himlTrack );
++    if (iTrack >= himlTrack->cCurImage)
++    {
++        imagelist_unlock( himlTrack );
+         return FALSE;
++    }
+ 
+     cx = himlTrack->cx;
+     cy = himlTrack->cy;
+@@ -619,6 +662,7 @@ ImageList_BeginDrag (HIMAGELIST himlTrack, INT iTrack,
+     InternalDrag.himlNoCursor = InternalDrag.himl = ImageList_Create (cx, cy, himlTrack->flags, 1, 1);
+     if (InternalDrag.himl == NULL) {
+         WARN("Error creating drag image list!\n");
++        imagelist_unlock( himlTrack );
+         return FALSE;
+     }
+ 
+@@ -634,6 +678,7 @@ ImageList_BeginDrag (HIMAGELIST himlTrack, INT iTrack,
+             SRCCOPY);
+ 
+     InternalDrag.himl->cCurImage = 1;
++    imagelist_unlock( himlTrack );
+ 
+     return TRUE;
+ }
+@@ -670,12 +715,14 @@ ImageList_Copy (HIMAGELIST himlDst, INT iDst,	HIMAGELIST himlSrc,
+ 
+     TRACE("himlDst=%p iDst=%d himlSrc=%p iSrc=%d\n", himlDst, iDst, himlSrc, iSrc);
+ 
+-    if (!is_valid(himlSrc) || !is_valid(himlDst))
+-	return FALSE;
+-    if ((iDst < 0) || (iDst >= himlDst->cCurImage))
+-	return FALSE;
+-    if ((iSrc < 0) || (iSrc >= himlSrc->cCurImage))
+-	return FALSE;
++    if (!imagelist_lock_pair( himlSrc, himlDst ))
++        return FALSE;
++    if (iDst < 0 || iDst >= himlDst->cCurImage || iSrc < 0 || iSrc >= himlSrc->cCurImage)
++    {
++        imagelist_unlock_pair( himlSrc, himlDst );
++        return FALSE;
++    }
++    himlDst->generation++;
+ 
+     imagelist_point_from_index( himlDst, iDst, &ptDst );
+     imagelist_point_from_index( himlSrc, iSrc, &ptSrc );
+@@ -685,6 +732,8 @@ ImageList_Copy (HIMAGELIST himlDst, INT iDst,	HIMAGELIST himlSrc,
+         HDC     hdcBmp;
+         HBITMAP hbmTempImage, hbmTempMask;
+ 
++        himlSrc->generation++;
++
+         hdcBmp = CreateCompatibleDC (0);
+ 
+         /* create temporary bitmaps */
+@@ -740,6 +789,7 @@ ImageList_Copy (HIMAGELIST himlDst, INT iDst,	HIMAGELIST himlSrc,
+                       SRCCOPY);
+     }
+ 
++    imagelist_unlock_pair( himlSrc, himlDst );
+     return TRUE;
+ }
+ 
+@@ -1287,6 +1337,8 @@ done:
+     return ret;
+ }
+ 
++static BOOL draw_image( const IMAGELISTDRAWPARAMS *pimldp );
++
+ /*************************************************************************
+  * ImageList_DrawIndirect [COMCTL32.@]
+  *
+@@ -1302,6 +1354,17 @@ done:
+ 
+ BOOL WINAPI
+ ImageList_DrawIndirect (IMAGELISTDRAWPARAMS *pimldp)
++{
++    BOOL ret;
++
++    if (!pimldp || !imagelist_lock( pimldp->himl )) return FALSE;
++    ret = draw_image( pimldp );
++    imagelist_unlock( pimldp->himl );
++    return ret;
++}
++
++/* helper for ImageList_DrawIndirect, called with the list locked */
++static BOOL draw_image( const IMAGELISTDRAWPARAMS *pimldp )
+ {
+     INT cx, cy, nOvlIdx;
+     DWORD fState, dwRop;
+@@ -1310,13 +1373,11 @@ ImageList_DrawIndirect (IMAGELISTDRAWPARAMS *pimldp)
+     HDC hImageDC, hImageListDC, hMaskListDC;
+     HBITMAP hImageBmp, hOldImageBmp, hBlendMaskBmp;
+     BOOL bIsTransparent, bBlend, bResult = FALSE, bMask;
+-    HIMAGELIST himl;
++    HIMAGELIST himl = pimldp->himl;
+     HBRUSH hOldBrush;
+     POINT pt;
+     BOOL has_alpha;
+ 
+-    if (!pimldp || !(himl = pimldp->himl)) return FALSE;
+-    if (!is_valid(himl)) return FALSE;
+     if ((pimldp->i < 0) || (pimldp->i >= himl->cCurImage)) return FALSE;
+ 
+     imagelist_point_from_index( himl, pimldp->i, &pt );
+@@ -1516,6 +1577,18 @@ cleanup:
+ }
+ 
+ 
++/* create an empty list that is ready to receive images from another one, which has to be locked */
++static HIMAGELIST create_similar_imagelist( HIMAGELIST himl, INT cx, INT cy, INT initial )
++{
++    HIMAGELIST ret;
++
++    if (!(ret = ImageList_Create( cx, cy, himl->flags, initial, himl->cGrow ))) return NULL;
++    if (ret->hbmImage && ret->item_flags && (ret->hbmMask || !(ret->flags & ILC_MASK))) return ret;
++    ImageList_Destroy( ret );
++    return NULL;
++}
++
++
+ /*************************************************************************
+  * ImageList_Duplicate [COMCTL32.@]
+  *
+@@ -1534,13 +1607,12 @@ ImageList_Duplicate (HIMAGELIST himlSrc)
+ {
+     HIMAGELIST himlDst;
+ 
+-    if (!is_valid(himlSrc)) {
++    if (!imagelist_lock( himlSrc )) {
+         ERR("Invalid image list handle!\n");
+         return NULL;
+     }
+ 
+-    himlDst = ImageList_Create (himlSrc->cx, himlSrc->cy, himlSrc->flags,
+-                                himlSrc->cCurImage, himlSrc->cGrow);
++    himlDst = create_similar_imagelist( himlSrc, himlSrc->cx, himlSrc->cy, himlSrc->cCurImage );
+ 
+     if (himlDst)
+     {
+@@ -1557,6 +1629,7 @@ ImageList_Duplicate (HIMAGELIST himlSrc)
+ 	himlDst->cCurImage = himlSrc->cCurImage;
+         memcpy( himlDst->item_flags, himlSrc->item_flags, himlDst->cCurImage * sizeof(*himlDst->item_flags) );
+     }
++    imagelist_unlock( himlSrc );
+     return himlDst;
+ }
+ 
+@@ -1695,7 +1768,12 @@ ImageList_GetIcon (HIMAGELIST himl, INT i, UINT fStyle)
+     POINT pt;
+ 
+     TRACE("%p %d %d\n", himl, i, fStyle);
+-    if (!is_valid(himl) || (i < 0) || (i >= himl->cCurImage)) return NULL;
++    if (!imagelist_lock( himl )) return NULL;
++    if (i < 0 || i >= himl->cCurImage)
++    {
++        imagelist_unlock( himl );
++        return NULL;
++    }
+ 
+     ii.fIcon = TRUE;
+     ii.xHotspot = 0;
+@@ -1724,6 +1802,7 @@ ImageList_GetIcon (HIMAGELIST himl, INT i, UINT fStyle)
+     SelectObject (hdcDst, ii.hbmColor);
+     BitBlt (hdcDst, 0, 0, himl->cx, himl->cy,
+             himl->hdcImage, pt.x, pt.y, SRCCOPY);
++    imagelist_unlock( himl );
+ 
+     /*
+      * CreateIconIndirect requires us to deselect the bitmaps from
+@@ -1762,11 +1841,12 @@ ImageList_GetIcon (HIMAGELIST himl, INT i, UINT fStyle)
+ BOOL WINAPI
+ ImageList_GetIconSize (HIMAGELIST himl, INT *cx, INT *cy)
+ {
+-    if (!is_valid(himl) || !cx || !cy)
++    if (!cx || !cy || !imagelist_lock( himl ))
+ 	return FALSE;
+ 
+     *cx = himl->cx;
+     *cy = himl->cy;
++    imagelist_unlock( himl );
+ 
+     return TRUE;
+ }
+@@ -1815,10 +1895,13 @@ ImageList_GetImageInfo (HIMAGELIST himl, INT i, IMAGEINFO *pImageInfo)
+ {
+     POINT pt;
+ 
+-    if (!is_valid(himl) || (pImageInfo == NULL))
++    if (!pImageInfo || !imagelist_lock( himl ))
+ 	return FALSE;
+     if ((i < 0) || (i >= himl->cCurImage))
+-	return FALSE;
++    {
++        imagelist_unlock( himl );
++        return FALSE;
++    }
+ 
+     pImageInfo->hbmImage = himl->hbmImage;
+     pImageInfo->hbmMask  = himl->hbmMask;
+@@ -1828,6 +1911,7 @@ ImageList_GetImageInfo (HIMAGELIST himl, INT i, IMAGEINFO *pImageInfo)
+     pImageInfo->rcImage.bottom = pt.y + himl->cy;
+     pImageInfo->rcImage.left   = pt.x;
+     pImageInfo->rcImage.right  = pt.x + himl->cx;
++    imagelist_unlock( himl );
+ 
+     return TRUE;
+ }
+@@ -1856,16 +1940,20 @@ ImageList_GetImageRect (HIMAGELIST himl, INT i, LPRECT lpRect)
+ {
+     POINT pt;
+ 
+-    if (!is_valid(himl) || (lpRect == NULL))
++    if (!lpRect || !imagelist_lock( himl ))
+ 	return FALSE;
+     if ((i < 0) || (i >= himl->cCurImage))
+-	return FALSE;
++    {
++        imagelist_unlock( himl );
++        return FALSE;
++    }
+ 
+     imagelist_point_from_index( himl, i, &pt );
+     lpRect->left   = pt.x;
+     lpRect->top    = pt.y;
+     lpRect->right  = pt.x + himl->cx;
+     lpRect->bottom = pt.y + himl->cy;
++    imagelist_unlock( himl );
+ 
+     return TRUE;
+ }
+@@ -2029,7 +2117,7 @@ ImageList_Merge (HIMAGELIST himl1, INT i1, HIMAGELIST himl2, INT i2,
+     TRACE("(himl1=%p i1=%d himl2=%p i2=%d dx=%d dy=%d)\n", himl1, i1, himl2,
+ 	   i2, dx, dy);
+ 
+-    if (!is_valid(himl1) || !is_valid(himl2))
++    if (!imagelist_lock_pair( himl1, himl2 ))
+ 	return NULL;
+ 
+     if (dx > 0) {
+@@ -2099,6 +2187,8 @@ ImageList_Merge (HIMAGELIST himl1, INT i1, HIMAGELIST himl2, INT i2,
+ 	himlDst->cCurImage = 1;
+     }
+ 
++    imagelist_unlock_pair( himl1, himl2 );
++
+     return himlDst;
+ }
+ 
+@@ -2293,13 +2383,14 @@ ImageList_Remove (HIMAGELIST himl, INT i)
+ 
+     TRACE("(himl=%p i=%d)\n", himl, i);
+ 
+-    if (!is_valid(himl)) {
++    if (!imagelist_lock( himl )) {
+         ERR("Invalid image list handle!\n");
+         return FALSE;
+     }
+ 
+     if ((i < -1) || (i >= himl->cCurImage)) {
+         TRACE("index out of range! %d\n", i);
++        imagelist_unlock( himl );
+         return FALSE;
+     }
+ 
+@@ -2310,6 +2401,7 @@ ImageList_Remove (HIMAGELIST himl, INT i)
+ 	if (himl->cCurImage == 0) {
+ 	    /* remove all on empty ImageList is allowed */
+ 	    TRACE("remove all on empty ImageList!\n");
++	    imagelist_unlock( himl );
+ 	    return TRUE;
+ 	}
+ 
+@@ -2396,6 +2488,8 @@ ImageList_Remove (HIMAGELIST himl, INT i)
+         himl->cCurImage--;
+     }
+ 
++    himl->generation++;
++    imagelist_unlock( himl );
+     return TRUE;
+ }
+ 
+@@ -2431,13 +2525,19 @@ ImageList_Replace (HIMAGELIST himl, INT i, HBITMAP hbmImage,
+         return FALSE;
+     }
+ 
++    imagelist_lock( himl );
+     if ((i >= himl->cMaxImage) || (i < 0)) {
+         ERR("Invalid image index!\n");
++        imagelist_unlock( himl );
+         return FALSE;
+     }
+ 
+     if (!GetObjectW(hbmImage, sizeof(BITMAP), &bmp))
++    {
++        imagelist_unlock( himl );
+         return FALSE;
++    }
++    himl->generation++;
+ 
+     hdcImage = CreateCompatibleDC (0);
+ 
+@@ -2472,6 +2572,7 @@ ImageList_Replace (HIMAGELIST himl, INT i, HBITMAP hbmImage,
+ 
+ done:
+     DeleteDC (hdcImage);
++    imagelist_unlock( himl );
+ 
+     return TRUE;
+ }
+@@ -2500,10 +2601,11 @@ ImageList_ReplaceIcon (HIMAGELIST himl, INT nIndex, HICON hIcon)
+     BITMAP  bmp;
+     BOOL    ret;
+     POINT   pt;
++    INT     cx, cy;
+ 
+     TRACE("(%p %d %p)\n", himl, nIndex, hIcon);
+ 
+-    if (!is_valid(himl)) {
++    if (!ImageList_GetIconSize( himl, &cx, &cy )) {
+         ERR("invalid image list\n");
+         return -1;
+     }
+@@ -2512,20 +2614,31 @@ ImageList_ReplaceIcon (HIMAGELIST himl, INT nIndex, HICON hIcon)
+         return -1;
+     }
+ 
++    /* this can access the resources of another module, so it has to be done without the lock */
++
+     hBestFitIcon = CopyImage(
+         hIcon, IMAGE_ICON,
+-        himl->cx, himl->cy,
++        cx, cy,
+         LR_COPYFROMRESOURCE);
+     /* the above will fail if the icon wasn't loaded from a resource, so try
+      * again without LR_COPYFROMRESOURCE flag */
+     if (!hBestFitIcon)
+         hBestFitIcon = CopyImage(
+             hIcon, IMAGE_ICON,
+-            himl->cx, himl->cy,
++            cx, cy,
+             0);
+     if (!hBestFitIcon)
+         return -1;
+ 
++    /* the size can be different by now, the icon is stretched below in that case */
++    imagelist_lock( himl );
++    if (nIndex >= himl->cMaxImage)
++    {
++        imagelist_unlock( himl );
++        DestroyIcon( hBestFitIcon );
++        return -1;
++    }
++
+     if (nIndex == -1) {
+         if (himl->cCurImage + 1 >= himl->cMaxImage)
+             IMAGELIST_InternalExpandBitmaps(himl, 1);
+@@ -2533,6 +2646,7 @@ ImageList_ReplaceIcon (HIMAGELIST himl, INT nIndex, HICON hIcon)
+         nIndex = himl->cCurImage;
+         himl->cCurImage++;
+     }
++    else himl->generation++;
+ 
+     if ((himl->flags & 0xfe) == ILC_COLOR32 && GetIconInfo (hBestFitIcon, &ii))
+     {
+@@ -2581,6 +2695,7 @@ ImageList_ReplaceIcon (HIMAGELIST himl, INT nIndex, HICON hIcon)
+     }
+ 
+ done:
++    imagelist_unlock( himl );
+     DestroyIcon(hBestFitIcon);
+ 
+     TRACE("Insert index = %d, himl->cCurImage = %d\n", nIndex, himl->cCurImage);
+@@ -2757,7 +2872,7 @@ ImageList_SetIconSize (HIMAGELIST himl, INT cx, INT cy)
+     INT nCount;
+     HBITMAP hbmNew;
+ 
+-    if (!is_valid(himl))
++    if (!imagelist_lock( himl ))
+ 	return FALSE;
+ 
+     /* remove all images */
+@@ -2784,6 +2899,9 @@ ImageList_SetIconSize (HIMAGELIST himl, INT cx, INT cy)
+         himl->hbmMask = hbmNew;
+     }
+ 
++    himl->generation++;
++    imagelist_unlock( himl );
++
+     return TRUE;
+ }
+ 
+@@ -2811,7 +2929,7 @@ ImageList_SetImageCount (HIMAGELIST himl, UINT iImageCount)
+ 
+     TRACE("%p %d\n",himl,iImageCount);
+ 
+-    if (!is_valid(himl))
++    if (!imagelist_lock( himl ))
+ 	return FALSE;
+ 
+     nNewCount = iImageCount + 1;
+@@ -2866,6 +2984,9 @@ ImageList_SetImageCount (HIMAGELIST himl, UINT iImageCount)
+     himl->cMaxImage = nNewCount;
+     himl->cCurImage = iImageCount;
+ 
++    himl->generation++;
++    imagelist_unlock( himl );
++
+     return TRUE;
+ }
+ 
+@@ -2900,10 +3021,10 @@ ImageList_SetOverlayImage (HIMAGELIST himl, INT iImage, INT iOverlay)
+ 
+ 
+ 
+-/* helper for ImageList_Write - write bitmap to pstm
++/* helper for ImageList_Write - build the stream data of a bitmap
+  * currently everything is written as 24 bit RGB, except masks
+  */
+-static BOOL _write_bitmap(HBITMAP hBitmap, IStream *pstm)
++static void *get_bitmap_stream_data(HBITMAP hBitmap, ULONG *size)
+ {
+     LPBITMAPFILEHEADER bmfh;
+     LPBITMAPINFOHEADER bmih;
+@@ -2911,10 +3032,10 @@ static BOOL _write_bitmap(HBITMAP hBitmap, IStream *pstm)
+     BITMAP bm;
+     INT bitCount, sizeImage, offBits, totalSize;
+     HDC xdc;
+-    BOOL result = FALSE;
++    BOOL result;
+ 
+     if (!GetObjectW(hBitmap, sizeof(BITMAP), &bm))
+-        return FALSE;
++        return NULL;
+ 
+     bitCount = bm.bmBitsPixel;
+     sizeImage = get_dib_stride(bm.bmWidth, bitCount) * bm.bmHeight;
+@@ -2925,7 +3046,8 @@ static BOOL _write_bitmap(HBITMAP hBitmap, IStream *pstm)
+     offBits = totalSize;
+     totalSize += sizeImage;
+ 
+-    data = Alloc(totalSize);
++    if (!(data = Alloc(totalSize)))
++        return NULL;
+     bmfh = (LPBITMAPFILEHEADER)data;
+     bmih = (LPBITMAPINFOHEADER)(data + sizeof(BITMAPFILEHEADER));
+     lpBits = data + offBits;
+@@ -2954,21 +3076,17 @@ static BOOL _write_bitmap(HBITMAP hBitmap, IStream *pstm)
+     result = GetDIBits(xdc, hBitmap, 0, bm.bmHeight, lpBits, (BITMAPINFO *)bmih, DIB_RGB_COLORS) == bm.bmHeight;
+     ReleaseDC(0, xdc);
+     if (!result)
+-	goto failed;
++    {
++        Free(data);
++        return NULL;
++    }
+ 
+     TRACE("width %lu, height %lu, planes %u, bpp %u\n",
+           bmih->biWidth, bmih->biHeight,
+           bmih->biPlanes, bmih->biBitCount);
+ 
+-    if(FAILED(IStream_Write(pstm, data, totalSize, NULL)))
+-	goto failed;
+-
+-    result = TRUE;
+-
+-failed:
+-    Free(data);
+-
+-    return result;
++    *size = totalSize;
++    return data;
+ }
+ 
+ #if __WINE_COMCTL32_VERSION == 6
+@@ -3002,11 +3120,14 @@ HRESULT WINAPI ImageList_WriteEx(HIMAGELIST himl, DWORD flags, IStream *pstm)
+ BOOL WINAPI ImageList_Write(HIMAGELIST himl, IStream *pstm)
+ {
+     ILHEAD ilHead;
++    void *image, *mask = NULL;
++    ULONG image_size, mask_size = 0;
++    BOOL ret = FALSE;
+     int i;
+ 
+     TRACE("%p %p\n", himl, pstm);
+ 
+-    if (!is_valid(himl))
++    if (!imagelist_lock( himl ))
+ 	return FALSE;
+ 
+     ilHead.usMagic   = (('L' << 8) | 'I');
+@@ -3022,23 +3143,29 @@ BOOL WINAPI ImageList_Write(HIMAGELIST himl, IStream *pstm)
+ 	ilHead.ovls[i] = himl->nOvlIdx[i];
+     }
+ 
++    /* the stream is provided by the application, don't call it with the list locked */
++    image = get_bitmap_stream_data( himl->hbmImage, &image_size );
++    if (himl->flags & ILC_MASK) mask = get_bitmap_stream_data( himl->hbmMask, &mask_size );
++    imagelist_unlock( himl );
++
+     TRACE("cx %u, cy %u, flags 0x04%x, cCurImage %u, cMaxImage %u\n",
+           ilHead.cx, ilHead.cy, ilHead.flags, ilHead.cCurImage, ilHead.cMaxImage);
+ 
+-    if(FAILED(IStream_Write(pstm, &ilHead, sizeof(ILHEAD), NULL)))
+-	return FALSE;
++    if (FAILED(IStream_Write( pstm, &ilHead, sizeof(ILHEAD), NULL ))) goto done;
+ 
+     /* write the bitmap */
+-    if(!_write_bitmap(himl->hbmImage, pstm))
+-	return FALSE;
++    if (!image || FAILED(IStream_Write( pstm, image, image_size, NULL ))) goto done;
+ 
+     /* write the mask if we have one */
+-    if(himl->flags & ILC_MASK) {
+-	if(!_write_bitmap(himl->hbmMask, pstm))
+-	    return FALSE;
+-    }
++    if ((ilHead.flags & ILC_MASK) &&
++        (!mask || FAILED(IStream_Write( pstm, mask, mask_size, NULL )))) goto done;
+ 
+-    return TRUE;
++    ret = TRUE;
++
++done:
++    Free( image );
++    Free( mask );
++    return ret;
+ }
+ 
+ 
+@@ -3121,9 +3248,15 @@ static HBITMAP ImageList_CreateImage(HDC hdc, HIMAGELIST himl, UINT count)
+ UINT WINAPI
+ ImageList_SetColorTable(HIMAGELIST himl, UINT uStartIndex, UINT cEntries, const RGBQUAD *prgb)
+ {
++    UINT ret;
++
+     TRACE("(%p, %d, %d, %p)\n", himl, uStartIndex, cEntries, prgb);
++    imagelist_lock( himl );
+     himl->color_table_set = TRUE;
+-    return SetDIBColorTable(himl->hdcImage, uStartIndex, cEntries, prgb);
++    himl->generation++;
++    ret = SetDIBColorTable(himl->hdcImage, uStartIndex, cEntries, prgb);
++    imagelist_unlock( himl );
++    return ret;
+ }
+ 
+ #if __WINE_COMCTL32_VERSION == 6
+@@ -3216,6 +3349,7 @@ static ULONG WINAPI ImageListImpl_Release(IImageList2 *iface)
+ 
+         This->IImageList2_iface.lpVtbl = NULL;
+         This->magic = 0;
++        DeleteCriticalSection(&This->cs);
+         Free(This->item_flags);
+         Free(This);
+     }
+@@ -3553,13 +3687,16 @@ static HRESULT WINAPI ImageListImpl_GetDragImage(IImageList2 *iface, POINT *ppt,
+ static HRESULT WINAPI ImageListImpl_GetItemFlags(IImageList2 *iface, int i, DWORD *flags)
+ {
+     HIMAGELIST This = impl_from_IImageList2(iface);
++    HRESULT hr = E_INVALIDARG;
+ 
+-    if (i < 0 || i >= This->cCurImage)
+-        return E_INVALIDARG;
+-
+-    *flags = This->item_flags[i];
+-
+-    return S_OK;
++    imagelist_lock( This );
++    if (i >= 0 && i < This->cCurImage)
++    {
++        *flags = This->item_flags[i];
++        hr = S_OK;
++    }
++    imagelist_unlock( This );
++    return hr;
+ }
+ 
+ static HRESULT WINAPI ImageListImpl_GetOverlayImage(IImageList2 *iface, int iOverlay,
+@@ -3583,10 +3720,259 @@ static HRESULT WINAPI ImageListImpl_GetOverlayImage(IImageList2 *iface, int iOve
+     return E_FAIL;
+ }
+ 
++/* one axis of the image scaler: the source pixels that contribute to a destination pixel */
++struct scale_span
++{
++    int first;
++    int count;
++    float *weights;
++};
++
++/* Every destination pixel covers a range of the source around its center, at least two pixels wide,
++ * and closer source pixels count more. This interpolates when enlarging and averages when shrinking. */
++static struct scale_span *get_scale_spans( int src_size, int dst_size )
++{
++    float scale = (float)src_size / dst_size, radius = max( scale, 1.0f );
++    int i, j, max_count = min( src_size, 2 * (int)radius + 3 );
++    struct scale_span *spans;
++    float *weights;
++
++    if (!(spans = calloc( dst_size, sizeof(*spans) + max_count * sizeof(*weights) ))) return NULL;
++    weights = (float *)(spans + dst_size);
++
++    for (i = 0; i < dst_size; i++, weights += max_count)
++    {
++        float sum = 0.0f, center = (i + 0.5f) * scale - 0.5f;
++        int first = max( 0, (int)(center - radius) );
++
++        first = min( first, src_size - 1 );
++        for (j = 0; j < max_count && first + j < src_size; j++)
++        {
++            float distance = center - (first + j);
++
++            weights[j] = max( 0.0f, radius - (distance < 0.0f ? -distance : distance) );
++            sum += weights[j];
++        }
++        spans[i].first = first;
++        spans[i].count = j;
++        spans[i].weights = weights;
++        while (j--) weights[j] /= sum;
++    }
++    return spans;
++}
++
++/* Scale an image with an alpha channel. Colors are weighted with their alpha value, the color
++ * of transparent pixels would show up at the edges otherwise. */
++static void scale_alpha_image( const DWORD *src, int src_stride, int src_cy, const struct scale_span *horz,
++                               DWORD *dst, int dst_stride, int dst_cx, int dst_cy,
++                               const struct scale_span *vert, float *buffer )
++{
++    int x, y, i, c;
++    float *ptr;
++
++    for (y = 0, ptr = buffer; y < src_cy; y++, src += src_stride)
++    {
++        for (x = 0; x < dst_cx; x++, ptr += 4)
++        {
++            ptr[0] = ptr[1] = ptr[2] = ptr[3] = 0.0f;
++            for (i = 0; i < horz[x].count; i++)
++            {
++                DWORD pixel = src[horz[x].first + i];
++                float weight = horz[x].weights[i] * (pixel >> 24);
++
++                ptr[0] += weight * (pixel & 0xff);
++                ptr[1] += weight * ((pixel >> 8) & 0xff);
++                ptr[2] += weight * ((pixel >> 16) & 0xff);
++                ptr[3] += weight;
++            }
++        }
++    }
++
++    for (y = 0; y < dst_cy; y++, dst += dst_stride)
++    {
++        for (x = 0; x < dst_cx; x++)
++        {
++            float sum[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
++            DWORD pixel;
++
++            for (i = 0; i < vert[y].count; i++)
++            {
++                ptr = buffer + 4 * ((INT_PTR)(vert[y].first + i) * dst_cx + x);
++                for (c = 0; c < 4; c++) sum[c] += vert[y].weights[i] * ptr[c];
++            }
++            pixel = min( 255, (DWORD)(sum[3] + 0.5f) ) << 24;
++            if (pixel)
++                for (c = 0; c < 3; c++) pixel |= min( 255, (DWORD)(sum[c] / sum[3] + 0.5f) ) << (8 * c);
++            dst[x] = pixel;
++        }
++    }
++}
++
++/* append scaled copies of all images of src to dst, neither list is visible to other threads */
++static BOOL append_scaled_images( HIMAGELIST dst, HIMAGELIST src )
++{
++    struct scale_span *horz = NULL, *vert = NULL;
++    float *buffer = NULL;
++    DIBSECTION src_dib, dst_dib;
++    POINT src_pt, dst_pt;
++    BOOL ret = FALSE;
++    int i, index;
++
++    IMAGELIST_InternalExpandBitmaps( dst, src->cCurImage );
++    if (!dst->hbmImage || !dst->item_flags || ((dst->flags & ILC_MASK) && !dst->hbmMask)) return FALSE;
++
++    /* use the same source pixels for the image and the mask */
++    SetStretchBltMode( dst->hdcImage, COLORONCOLOR );
++    if (dst->hbmMask) SetStretchBltMode( dst->hdcMask, COLORONCOLOR );
++
++    for (i = 0; i < src->cCurImage; i++)
++    {
++        index = dst->cCurImage + i;
++        imagelist_point_from_index( src, i, &src_pt );
++        imagelist_point_from_index( dst, index, &dst_pt );
++        dst->item_flags[index] = src->item_flags[i];
++
++        if (dst->hbmMask && !StretchBlt( dst->hdcMask, dst_pt.x, dst_pt.y, dst->cx, dst->cy,
++                                         src->hdcMask, src_pt.x, src_pt.y, src->cx, src->cy, SRCCOPY ))
++            goto done;
++
++        if (!(src->item_flags[i] & ILIF_ALPHA))
++        {
++            if (!StretchBlt( dst->hdcImage, dst_pt.x, dst_pt.y, dst->cx, dst->cy,
++                             src->hdcImage, src_pt.x, src_pt.y, src->cx, src->cy, SRCCOPY ))
++                goto done;
++            continue;
++        }
++
++        if (!buffer)
++        {
++            /* images with an alpha channel only exist in 32-bpp lists, these use bottom-up DIB sections */
++            if (GetObjectW( src->hbmImage, sizeof(src_dib), &src_dib ) != sizeof(src_dib)) goto done;
++            if (GetObjectW( dst->hbmImage, sizeof(dst_dib), &dst_dib ) != sizeof(dst_dib)) goto done;
++            if (!(horz = get_scale_spans( src->cx, dst->cx ))) goto done;
++            if (!(vert = get_scale_spans( src->cy, dst->cy ))) goto done;
++            if (!(buffer = calloc( src->cy, dst->cx * 4 * sizeof(*buffer) ))) goto done;
++        }
++        GdiFlush();
++        scale_alpha_image( (DWORD *)src_dib.dsBm.bmBits + src_pt.x +
++                           (src_dib.dsBm.bmHeight - 1 - src_pt.y) * (INT_PTR)src_dib.dsBm.bmWidth,
++                           -src_dib.dsBm.bmWidth, src->cy, horz,
++                           (DWORD *)dst_dib.dsBm.bmBits + dst_pt.x +
++                           (dst_dib.dsBm.bmHeight - 1 - dst_pt.y) * (INT_PTR)dst_dib.dsBm.bmWidth,
++                           -dst_dib.dsBm.bmWidth, dst->cx, dst->cy, vert, buffer );
++    }
++    dst->cCurImage += src->cCurImage;
++    ret = TRUE;
++
++done:
++    free( horz );
++    free( vert );
++    free( buffer );
++    return ret;
++}
++
++static void copy_color_table( HIMAGELIST src, HIMAGELIST dst )
++{
++    RGBQUAD colors[256];
++    UINT count;
++
++    if (!src->color_table_set) return;
++    count = GetDIBColorTable( src->hdcImage, 0, ARRAY_SIZE(colors), colors );
++    ImageList_SetColorTable( dst, 0, count, colors );
++}
++
++/* check that the bitmaps of a list with the given image size have a valid size */
++static BOOL is_valid_image_size( HIMAGELIST himl, INT cx, INT cy )
++{
++    ULONGLONG width, height, stride;
++
++    if (cx <= 0 || cy <= 0) return FALSE;
++    width = (ULONGLONG)cx * TILE_COUNT;
++    height = (ULONGLONG)cy * imagelist_height( himl->cMaxImage );
++    stride = (width * himl->uBitsPixel + 31) / 32 * 4;
++    return width <= INT_MAX && height <= INT_MAX && stride <= INT_MAX && stride * height <= INT_MAX;
++}
++
++#define SWAP(type,a,b) do { type tmp = (a); (a) = (b); (b) = tmp; } while (0)
++
++/* The images are scaled in a private list, which then trades places with the current images.
++ * The list is only locked to copy the original images and for the exchange. Images that were
++ * added in the meantime are scaled before the next attempt, any other change starts over. An
++ * attempt thus only fails when another thread has completed an operation on the list. */
+ static HRESULT WINAPI ImageListImpl_Resize(IImageList2 *iface, INT cx, INT cy)
+ {
+-    FIXME("(%p)->(%d %d): stub\n", iface, cx, cy);
+-    return E_NOTIMPL;
++    HIMAGELIST himl = impl_from_IImageList2(iface), scaled = NULL, copy;
++    UINT generation = 0;
++    HRESULT hr = S_OK;
++    INT count;
++
++    TRACE("(%p)->(%d %d)\n", iface, cx, cy);
++
++    for (;;)
++    {
++        imagelist_lock( himl );
++
++        if (!is_valid_image_size( himl, cx, cy ))
++        {
++            hr = E_INVALIDARG;
++            break;
++        }
++        if (himl->cx == cx && himl->cy == cy) break;
++
++        if (scaled && himl->generation != generation)
++        {
++            ImageList_Destroy( scaled );
++            scaled = NULL;
++        }
++        if (!scaled)
++        {
++            generation = himl->generation;
++            if (!(scaled = create_similar_imagelist( himl, cx, cy, max( himl->cMaxImage - 1, 0 ) )))
++            {
++                hr = E_OUTOFMEMORY;
++                break;
++            }
++            copy_color_table( himl, scaled );
++        }
++        else if (scaled->cCurImage == himl->cCurImage)
++        {
++            SWAP( INT, himl->cx, scaled->cx );
++            SWAP( INT, himl->cy, scaled->cy );
++            SWAP( INT, himl->cMaxImage, scaled->cMaxImage );
++            SWAP( HDC, himl->hdcImage, scaled->hdcImage );
++            SWAP( HDC, himl->hdcMask, scaled->hdcMask );
++            SWAP( HBITMAP, himl->hbmImage, scaled->hbmImage );
++            SWAP( HBITMAP, himl->hbmMask, scaled->hbmMask );
++            SWAP( DWORD *, himl->item_flags, scaled->item_flags );
++            himl->generation++;
++            break;
++        }
++
++        /* copy the images that are still missing, in their current size */
++        count = himl->cCurImage - scaled->cCurImage;
++        if ((copy = create_similar_imagelist( himl, himl->cx, himl->cy, count )))
++        {
++            copy_color_table( himl, copy );
++            imagelist_copy_images( himl, himl->hdcImage, copy->hdcImage, scaled->cCurImage, count, 0 );
++            if (himl->hbmMask)
++                imagelist_copy_images( himl, himl->hdcMask, copy->hdcMask, scaled->cCurImage, count, 0 );
++            memcpy( copy->item_flags, himl->item_flags + scaled->cCurImage, count * sizeof(*copy->item_flags) );
++            copy->cCurImage = count;
++        }
++        imagelist_unlock( himl );
++
++        if (!copy || !append_scaled_images( scaled, copy )) hr = E_OUTOFMEMORY;
++        if (copy) ImageList_Destroy( copy );
++        if (FAILED(hr))
++        {
++            ImageList_Destroy( scaled );
++            return hr;
++        }
++    }
++
++    imagelist_unlock( himl );
++    if (scaled) ImageList_Destroy( scaled );
++    return hr;
+ }
+ 
+ static HRESULT WINAPI ImageListImpl_GetOriginalSize(IImageList2 *iface, INT image, DWORD flags, INT *cx, INT *cy)
+@@ -3848,6 +4234,7 @@ static HRESULT ImageListImpl_CreateInstance(const IUnknown *pUnkOuter, REFIID ii
+     This->IImageList2_iface.lpVtbl = &ImageListImpl_Vtbl;
+     This->magic = IMAGELIST_MAGIC;
+     This->ref = 1;
++    InitializeCriticalSection(&This->cs);
+ 
+     ret = IImageList2_QueryInterface(&This->IImageList2_iface, iid, ppv);
+     IImageList2_Release(&This->IImageList2_iface);
+--- a/dlls/comctl32/tests/imagelist.c
++++ b/dlls/comctl32/tests/imagelist.c
+@@ -2960,6 +2960,303 @@ static void test_imagelist_interop(void)
+     FreeLibrary(comctl32_v5);
+ }
+ 
++static HBITMAP create_color_dib(int cx, int cy, DWORD color)
++{
++    BITMAPINFO info = {{sizeof(BITMAPINFOHEADER), cx, cy, 1, 32, BI_RGB}};
++    HBITMAP bitmap;
++    DWORD *bits;
++    int i;
++
++    bitmap = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
++    for (i = 0; i < cx * cy; i++) bits[i] = color;
++    return bitmap;
++}
++
++/* add an image with the given color, the mask only covers the left half */
++static int add_color_image(IImageList2 *list, int cx, int cy, DWORD color, BOOL masked)
++{
++    HBITMAP image = create_color_dib(cx, cy, color), mask = CreateBitmap(cx, cy, 1, 1, NULL);
++    HDC hdc = CreateCompatibleDC(NULL);
++    int index = -1;
++    HRESULT hr;
++
++    SelectObject(hdc, mask);
++    PatBlt(hdc, 0, 0, cx, cy, BLACKNESS);
++    if (masked) PatBlt(hdc, 0, 0, cx / 2, cy, WHITENESS);
++    DeleteDC(hdc);
++
++    hr = IImageList2_Add(list, image, mask, &index);
++    ok(hr == S_OK, "got %#lx\n", hr);
++    DeleteObject(image);
++    DeleteObject(mask);
++    return index;
++}
++
++static COLORREF get_image_pixel(IImageList2 *list, int index, int x, int y, COLORREF bk)
++{
++    HBITMAP bitmap = create_color_dib(x + 1, y + 1, (GetRValue(bk) << 16) | (GetGValue(bk) << 8) | GetBValue(bk));
++    HDC hdc = CreateCompatibleDC(NULL);
++    COLORREF color;
++    BOOL ret;
++
++    SelectObject(hdc, bitmap);
++    ret = pImageList_Draw((HIMAGELIST)list, index, hdc, 0, 0, ILD_TRANSPARENT);
++    ok(ret, "ImageList_Draw failed\n");
++    color = GetPixel(hdc, x, y);
++    DeleteDC(hdc);
++    DeleteObject(bitmap);
++    return color;
++}
++
++static BOOL color_match(COLORREF c1, COLORREF c2)
++{
++    return abs(GetRValue(c1) - GetRValue(c2)) <= 2 && abs(GetGValue(c1) - GetGValue(c2)) <= 2 &&
++           abs(GetBValue(c1) - GetBValue(c2)) <= 2;
++}
++
++static void test_IImageList2_Resize(void)
++{
++    static const struct { int cx, cy; } sizes[] = {{40, 24}, {8, 8}, {33, 17}, {16, 16}, {16, 16}, {1, 1}};
++    static const UINT formats[] = {ILC_COLOR32, ILC_COLOR24, ILC_COLOR16, ILC_COLOR8};
++    static const COLORREF white = RGB(255, 255, 255);
++    int i, j, count, cx, cy, overlay;
++    COLORREF color, expect;
++    IImageList2 *list;
++    IMAGEINFO info;
++    DWORD flags;
++    HRESULT hr;
++
++    for (i = 0; i < ARRAY_SIZE(formats); i++)
++    {
++        winetest_push_context("format %u", formats[i]);
++        hr = pImageList_CoCreateInstance(&CLSID_ImageList, NULL, &IID_IImageList2, (void **)&list);
++        ok(hr == S_OK, "got %#lx\n", hr);
++        hr = IImageList2_Initialize(list, 16, 16, formats[i] | ILC_MASK, 1, 4);
++        ok(hr == S_OK, "got %#lx\n", hr);
++
++        /* empty list */
++        hr = IImageList2_Resize(list, 20, 20);
++        ok(hr == S_OK, "got %#lx\n", hr);
++        hr = IImageList2_Resize(list, 16, 16);
++        ok(hr == S_OK, "got %#lx\n", hr);
++
++        add_color_image(list, 16, 16, 0x00ff0000, TRUE);
++        add_color_image(list, 16, 16, 0x0000ff00, TRUE);
++        add_color_image(list, 16, 16, 0x000000ff, TRUE);
++        add_color_image(list, 16, 16, 0x00ffff00, FALSE);
++        add_color_image(list, 16, 16, 0x0000ffff, FALSE);
++        count = 5;
++        if (formats[i] == ILC_COLOR32) add_color_image(list, 16, 16, 0x80ff0000, FALSE), count++;
++
++        hr = IImageList2_SetOverlayImage(list, 1, 2);
++        ok(hr == S_OK, "got %#lx\n", hr);
++        hr = IImageList2_SetBkColor(list, RGB(1, 2, 3), &color);
++        ok(hr == S_OK, "got %#lx\n", hr);
++
++        /* invalid sizes don't change anything */
++        hr = IImageList2_Resize(list, 0, 16);
++        ok(hr == E_INVALIDARG, "got %#lx\n", hr);
++        hr = IImageList2_Resize(list, 16, 0);
++        ok(hr == E_INVALIDARG, "got %#lx\n", hr);
++        hr = IImageList2_Resize(list, -16, 16);
++        ok(hr == E_INVALIDARG, "got %#lx\n", hr);
++        hr = IImageList2_Resize(list, 16, -16);
++        ok(hr == E_INVALIDARG, "got %#lx\n", hr);
++        hr = IImageList2_Resize(list, INT_MAX, 16);
++        ok(hr == E_INVALIDARG, "got %#lx\n", hr);
++        hr = IImageList2_Resize(list, 16, INT_MAX);
++        ok(hr == E_INVALIDARG, "got %#lx\n", hr);
++        hr = IImageList2_Resize(list, 0x10000, 0x10000);
++        ok(hr == E_INVALIDARG, "got %#lx\n", hr);
++        hr = IImageList2_GetIconSize(list, &cx, &cy);
++        ok(hr == S_OK, "got %#lx\n", hr);
++        ok(cx == 16 && cy == 16, "got size %dx%d\n", cx, cy);
++
++        for (j = 0; j < ARRAY_SIZE(sizes); j++)
++        {
++            winetest_push_context("%dx%d", sizes[j].cx, sizes[j].cy);
++            hr = IImageList2_Resize(list, sizes[j].cx, sizes[j].cy);
++            ok(hr == S_OK, "got %#lx\n", hr);
++
++            hr = IImageList2_GetIconSize(list, &cx, &cy);
++            ok(hr == S_OK, "got %#lx\n", hr);
++            ok(cx == sizes[j].cx && cy == sizes[j].cy, "got size %dx%d\n", cx, cy);
++            hr = IImageList2_GetImageInfo(list, 4, &info);
++            ok(hr == S_OK, "got %#lx\n", hr);
++            ok(info.rcImage.right - info.rcImage.left == cx && info.rcImage.bottom - info.rcImage.top == cy,
++               "got rect %s\n", wine_dbgstr_rect(&info.rcImage));
++            ok(pImageList_GetImageCount((HIMAGELIST)list) == count, "got %d images\n",
++               pImageList_GetImageCount((HIMAGELIST)list));
++            flags = pImageList_GetFlags((HIMAGELIST)list);
++            ok((flags & 0xff) == (formats[i] | ILC_MASK), "got flags %#lx\n", flags);
++            hr = IImageList2_GetBkColor(list, &color);
++            ok(hr == S_OK, "got %#lx\n", hr);
++            ok(color == RGB(1, 2, 3), "got color %#lx\n", color);
++            hr = IImageList2_GetOverlayImage(list, 1, &overlay);
++            ok(hr == S_OK, "got %#lx\n", hr);
++            ok(overlay == 2, "got overlay %d\n", overlay);
++
++            if (cx > 1)
++            {
++                color = get_image_pixel(list, 0, cx - 1, cy / 2, white);
++                ok(color_match(color, RGB(255, 0, 0)), "got color %#lx\n", color);
++                color = get_image_pixel(list, 0, 0, cy / 2, white);
++                ok(color == white, "got color %#lx\n", color);
++                color = get_image_pixel(list, 2, cx - 1, cy - 1, white);
++                ok(color_match(color, RGB(0, 0, 255)), "got color %#lx\n", color);
++                color = get_image_pixel(list, 2, 0, cy - 1, white);
++                ok(color == white, "got color %#lx\n", color);
++            }
++            color = get_image_pixel(list, 3, cx / 2, cy / 2, white);
++            ok(color_match(color, RGB(255, 255, 0)), "got color %#lx\n", color);
++            color = get_image_pixel(list, 4, 0, 0, white);
++            ok(color_match(color, RGB(0, 255, 255)), "got color %#lx\n", color);
++            if (count > 5)
++            {
++                hr = IImageList2_GetItemFlags(list, 5, &flags);
++                ok(hr == S_OK, "got %#lx\n", hr);
++                ok(flags == ILIF_ALPHA, "got flags %#lx\n", flags);
++                expect = RGB(255, 127, 127);
++                color = get_image_pixel(list, 5, cx / 2, cy / 2, white);
++                ok(color_match(color, expect), "got color %#lx\n", color);
++                color = get_image_pixel(list, 5, cx - 1, 0, white);
++                ok(color_match(color, expect), "got color %#lx\n", color);
++            }
++            winetest_pop_context();
++        }
++
++        /* images can still be added */
++        hr = IImageList2_Resize(list, 12, 10);
++        ok(hr == S_OK, "got %#lx\n", hr);
++        for (j = 0; j < 20; j++)
++        {
++            ok(add_color_image(list, 12, 10, 0x00ff00ff, FALSE) == count + j, "wrong index\n");
++            color = get_image_pixel(list, count + j, 11, 9, white);
++            ok(color_match(color, RGB(255, 0, 255)), "got color %#lx\n", color);
++        }
++
++        IImageList2_Release(list);
++        winetest_pop_context();
++    }
++}
++
++struct resize_thread_params
++{
++    IImageList2 *list;
++    LONG done;
++    int count;
++};
++
++static DWORD thread_image_color(int index)
++{
++    return ((index * 37) & 0xff) << 16 | ((index * 91) & 0xff) << 8 | (255 - (index & 0xff));
++}
++
++static DWORD CALLBACK add_images_thread(void *arg)
++{
++    struct resize_thread_params *params = arg;
++    HICON icon;
++    ICONINFO info = {TRUE};
++    int i, index;
++    HRESULT hr;
++
++    for (i = 0; i < params->count; i++)
++    {
++        info.hbmColor = create_color_dib(16, 16, thread_image_color(i));
++        info.hbmMask = CreateBitmap(16, 16, 1, 1, empty_bits);
++        icon = CreateIconIndirect(&info);
++        ok(!!icon, "failed to create icon\n");
++        hr = IImageList2_ReplaceIcon(params->list, -1, icon, &index);
++        ok(hr == S_OK, "got %#lx\n", hr);
++        ok(index == i, "got index %d, expected %d\n", index, i);
++        DestroyIcon(icon);
++        DeleteObject(info.hbmColor);
++        DeleteObject(info.hbmMask);
++    }
++    InterlockedExchange(&params->done, 1);
++    return 0;
++}
++
++static DWORD CALLBACK read_images_thread(void *arg)
++{
++    struct resize_thread_params *params = arg;
++    int count, cx, cy, width, height;
++    IMAGEINFO info;
++    COLORREF color, expect;
++    HRESULT hr;
++
++    while (!ReadAcquire(&params->done))
++    {
++        /* the width and height always belong together */
++        hr = IImageList2_GetIconSize(params->list, &cx, &cy);
++        ok(hr == S_OK, "got %#lx\n", hr);
++        ok(cy == 2 * cx, "got size %dx%d\n", cx, cy);
++
++        hr = IImageList2_GetImageCount(params->list, &count);
++        ok(hr == S_OK, "got %#lx\n", hr);
++        if (!count) continue;
++
++        /* the rectangle and the size are from the same state */
++        hr = IImageList2_GetImageInfo(params->list, count - 1, &info);
++        ok(hr == S_OK, "got %#lx\n", hr);
++        width = info.rcImage.right - info.rcImage.left;
++        height = info.rcImage.bottom - info.rcImage.top;
++        ok(height == 2 * width, "got rect %s\n", wine_dbgstr_rect(&info.rcImage));
++        ok(!(info.rcImage.left % width) && !(info.rcImage.top % height), "got rect %s\n",
++           wine_dbgstr_rect(&info.rcImage));
++
++        /* all sizes are larger than 4 pixels */
++        color = get_image_pixel(params->list, count - 1, 4, 4, RGB(255, 255, 255));
++        expect = thread_image_color(count - 1);
++        expect = RGB(expect >> 16, expect >> 8, expect);
++        ok(color == expect, "%d: got color %#lx, expected %#lx\n", count - 1, color, expect);
++    }
++    return 0;
++}
++
++static void test_IImageList2_Resize_threads(void)
++{
++    struct resize_thread_params params;
++    COLORREF color, expect;
++    HANDLE threads[2];
++    int i, size, count;
++    HRESULT hr;
++
++    hr = pImageList_CoCreateInstance(&CLSID_ImageList, NULL, &IID_IImageList2, (void **)&params.list);
++    ok(hr == S_OK, "got %#lx\n", hr);
++    hr = IImageList2_Initialize(params.list, 8, 16, ILC_COLOR32 | ILC_MASK, 1, 4);
++    ok(hr == S_OK, "got %#lx\n", hr);
++    params.done = 0;
++    params.count = 300;
++
++    threads[0] = CreateThread(NULL, 0, add_images_thread, &params, 0, NULL);
++    threads[1] = CreateThread(NULL, 0, read_images_thread, &params, 0, NULL);
++    for (i = 0; !ReadAcquire(&params.done); i++)
++    {
++        size = 6 + i % 20;
++        hr = IImageList2_Resize(params.list, size, 2 * size);
++        ok(hr == S_OK, "got %#lx\n", hr);
++    }
++    WaitForMultipleObjects(2, threads, TRUE, INFINITE);
++    CloseHandle(threads[0]);
++    CloseHandle(threads[1]);
++    trace("resized %d times\n", i);
++
++    hr = IImageList2_Resize(params.list, 10, 20);
++    ok(hr == S_OK, "got %#lx\n", hr);
++    hr = IImageList2_GetImageCount(params.list, &count);
++    ok(hr == S_OK, "got %#lx\n", hr);
++    ok(count == params.count, "got %d images\n", count);
++    for (i = 0; i < count; i++)
++    {
++        color = get_image_pixel(params.list, i, 5, 10, RGB(255, 255, 255));
++        expect = thread_image_color(i);
++        expect = RGB(expect >> 16, expect >> 8, expect);
++        ok(color == expect, "%d: got color %#lx, expected %#lx\n", i, color, expect);
++    }
++    IImageList2_Release(params.list);
++}
++
+ START_TEST(imagelist)
+ {
+     ULONG_PTR ctx_cookie;
+@@ -3020,6 +3317,8 @@ START_TEST(imagelist)
+     test_IImageList_SetBkColor();
+     test_IImageList_GetImageCount();
+     test_IImageList_GetIconSize();
++    test_IImageList2_Resize();
++    test_IImageList2_Resize_threads();
+     test_ImageList_WriteEx();
+ 
+     CoUninitialize();
+--- a/dlls/shell32/iconcache.c
++++ b/dlls/shell32/iconcache.c
+@@ -56,6 +56,11 @@ static HDPA sic_hdpa;
+ static INIT_ONCE sic_init_once = INIT_ONCE_STATIC_INIT;
+ static HIMAGELIST shell_imagelists[SHIL_LAST+1];
+ 
++/* List with the same icons that applications are allowed to resize, created when it's first
++ * requested. Protected by SHELL32_SicCS. */
++#define SHIL_RESIZABLE -1
++static HIMAGELIST resizable_imagelist;
++
+ static CRITICAL_SECTION SHELL32_SicCS;
+ static CRITICAL_SECTION_DEBUG critsect_debug =
+ {
+@@ -285,6 +290,54 @@ fail:
+ 	return NULL;
+ }
+ 
++/* create a completely transparent icon */
++static HICON create_blank_icon(void)
++{
++    BYTE and_bits[16 * 16 / 8], xor_bits[16 * 16 / 8];
++
++    memset( and_bits, 0xff, sizeof(and_bits) );
++    memset( xor_bits, 0, sizeof(xor_bits) );
++    return CreateIcon( shell32_hInstance, 16, 16, 1, 1, and_bits, xor_bits );
++}
++
++/* Add an icon to the resizable list, at the index that it has in the other lists. The best
++ * match for the current size is used, the image list stretches it if necessary. */
++static void append_resizable_icon( const HICON *hicons, int index )
++{
++    int i, width, height, list_width, list_height, best = -1, best_width = 0;
++    HICON blank;
++
++    if (!resizable_imagelist) return;
++
++    if (ImageList_GetImageCount( resizable_imagelist ) != index)
++    {
++        WARN( "Resizable list out of sync.\n" );
++        ImageList_SetImageCount( resizable_imagelist, index );
++    }
++
++    ImageList_GetIconSize( resizable_imagelist, &width, &height );
++    for (i = 0; i < ARRAY_SIZE(shell_imagelists); i++)
++    {
++        if (!hicons[i] || !ImageList_GetIconSize( shell_imagelists[i], &list_width, &list_height )) continue;
++        if (best == -1 || (best_width < width ? list_width > best_width :
++                           list_width >= width && list_width < best_width))
++        {
++            best = i;
++            best_width = list_width;
++        }
++    }
++    if (best != -1 && ImageList_AddIcon( resizable_imagelist, hicons[best] ) != -1) return;
++
++    WARN( "Failed to add icon %d, using an empty image.\n", index );
++    if ((blank = create_blank_icon()))
++    {
++        i = ImageList_AddIcon( resizable_imagelist, blank );
++        DestroyIcon( blank );
++        if (i != -1) return;
++    }
++    ImageList_SetImageCount( resizable_imagelist, index + 1 );
++}
++
+ /*****************************************************************************
+  * SIC_IconAppend			[internal]
+  */
+@@ -325,6 +378,8 @@ static INT SIC_IconAppend (const WCHAR *sourcefile, INT src_index, HICON *hicons
+             index = index1;
+         }
+ 
++        if (index != -1) append_resizable_icon( hicons, index );
++
+         entry->dwListIndex = index;
+         ret = entry->dwListIndex;
+     }
+@@ -511,6 +566,7 @@ void SIC_Destroy(void)
+         if (shell_imagelists[i])
+             ImageList_Destroy(shell_imagelists[i]);
+     }
++    if (resizable_imagelist) ImageList_Destroy(resizable_imagelist);
+ 
+     LeaveCriticalSection(&SHELL32_SicCS);
+     DeleteCriticalSection(&SHELL32_SicCS);
+@@ -1126,17 +1182,34 @@ HRESULT WINAPI SHGetStockIconInfo(SHSTOCKICONID id, UINT flags, SHSTOCKICONINFO
+  * Returns a copy of a shell image list.
+  *
+  * NOTES
+- *   Windows XP features 4 sizes of image list, and Vista 5. Wine currently
+- *   only supports the traditional small and large image lists, so requests
+- *   for the others will currently fail.
++ *   In addition to the documented SHIL_* lists, -1 returns a list that starts
++ *   out like SHIL_LARGE and that applications can resize without affecting
++ *   the other lists. Icons have the same index in all of the lists.
+  */
+ HRESULT WINAPI SHGetImageList(int iImageList, REFIID riid, void **ppv)
+ {
++    HIMAGELIST list;
++
+     TRACE("(%d, %s, %p)\n", iImageList, debugstr_guid(riid), ppv);
+ 
+-    if (iImageList < 0 || iImageList > SHIL_LAST)
+-        return E_FAIL;
++    if (!ppv) return E_INVALIDARG;
++    *ppv = NULL;
++
++    if (iImageList != SHIL_RESIZABLE && (iImageList < 0 || iImageList > SHIL_LAST))
++        return E_INVALIDARG;
+ 
+     InitOnceExecuteOnce( &sic_init_once, SIC_Initialize, NULL, NULL );
+-    return HIMAGELIST_QueryInterface(shell_imagelists[iImageList], riid, ppv);
++
++    if (iImageList == SHIL_RESIZABLE)
++    {
++        EnterCriticalSection( &SHELL32_SicCS );
++        if (!resizable_imagelist && shell_imagelists[SHIL_LARGE])
++            resizable_imagelist = ImageList_Duplicate( shell_imagelists[SHIL_LARGE] );
++        list = resizable_imagelist;
++        LeaveCriticalSection( &SHELL32_SicCS );
++    }
++    else list = shell_imagelists[iImageList];
++
++    if (!list) return E_OUTOFMEMORY;
++    return HIMAGELIST_QueryInterface( list, riid, ppv );
+ }
+--- a/dlls/shell32/tests/shelllink.c
++++ b/dlls/shell32/tests/shelllink.c
+@@ -38,6 +38,7 @@ static HRESULT (WINAPI *pSHILCreateFromPath)(LPCWSTR, LPITEMIDLIST *,DWORD*);
+ static HRESULT (WINAPI *pSHGetFolderLocation)(HWND,INT,HANDLE,DWORD,PIDLIST_ABSOLUTE*);
+ static HRESULT (WINAPI *pSHGetStockIconInfo)(SHSTOCKICONID, UINT, SHSTOCKICONINFO *);
+ static UINT (WINAPI *pSHExtractIconsW)(LPCWSTR, int, int, int, HICON *, UINT *, UINT, UINT);
++static INT (WINAPI *pShell_GetCachedImageIndexA)(LPCSTR,INT,BOOL);
+ static BOOL (WINAPI *pIsProcessDPIAware)(void);
+ 
+ /* For some reason SHILCreateFromPath does not work on Win98 and
+@@ -1459,6 +1460,223 @@ static void test_SHGetImageList(void)
+     }
+ }
+ 
++static void create_icon_file( const char *path, DWORD color )
++{
++    struct
++    {
++        WORD reserved, type, count;
++        BYTE width, height, colors, reserved2;
++        WORD planes, bpp;
++        DWORD size, offset;
++    } header = { 0, 1, 1, 32, 32, 0, 0, 1, 32 };
++    BITMAPINFOHEADER info = { sizeof(info), 32, 2 * 32, 1, 32, BI_RGB };
++    DWORD bits[32 * 32], mask[32], written;
++    HANDLE file;
++    int i;
++
++    for (i = 0; i < ARRAY_SIZE(bits); i++) bits[i] = color;
++    memset( mask, 0, sizeof(mask) );
++    header.size = sizeof(info) + sizeof(bits) + sizeof(mask);
++    header.offset = 22;
++
++    file = CreateFileA( path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, 0 );
++    ok( file != INVALID_HANDLE_VALUE, "failed to create %s, error %lu\n", path, GetLastError() );
++    WriteFile( file, &header, 14, &written, NULL );
++    WriteFile( file, &header.size, 2 * sizeof(DWORD), &written, NULL );
++    WriteFile( file, &info, sizeof(info), &written, NULL );
++    WriteFile( file, bits, sizeof(bits), &written, NULL );
++    WriteFile( file, mask, sizeof(mask), &written, NULL );
++    CloseHandle( file );
++}
++
++/* get the color at the center of an image */
++static COLORREF get_center_color( IImageList *list, int index )
++{
++    BITMAPINFO info = { { sizeof(BITMAPINFOHEADER), 1, 1, 1, 32, BI_RGB } };
++    int width, height;
++    COLORREF color;
++    HBITMAP bitmap;
++    HRESULT hr;
++    HDC hdc;
++
++    hr = IImageList_GetIconSize( list, &width, &height );
++    ok( hr == S_OK, "got %08lx\n", hr );
++    info.bmiHeader.biWidth = width;
++    info.bmiHeader.biHeight = height;
++    hdc = CreateCompatibleDC( 0 );
++    bitmap = CreateDIBSection( hdc, &info, DIB_RGB_COLORS, NULL, 0, 0 );
++    SelectObject( hdc, bitmap );
++    ImageList_Draw( (HIMAGELIST)list, index, hdc, 0, 0, ILD_TRANSPARENT );
++    color = GetPixel( hdc, width / 2, height / 2 );
++    DeleteDC( hdc );
++    DeleteObject( bitmap );
++    return color;
++}
++
++struct list_state
++{
++    IImageList *list;
++    int width, height, count;
++};
++
++static void get_list_state( struct list_state *state )
++{
++    HRESULT hr;
++
++    hr = IImageList_GetIconSize( state->list, &state->width, &state->height );
++    ok( hr == S_OK, "got %08lx\n", hr );
++    hr = IImageList_GetImageCount( state->list, &state->count );
++    ok( hr == S_OK, "got %08lx\n", hr );
++}
++
++struct add_icons_params
++{
++    char dir[MAX_PATH];
++    int first, count;
++};
++
++static DWORD CALLBACK add_icons_thread( void *arg )
++{
++    struct add_icons_params *params = arg;
++    char path[2 * MAX_PATH];
++    int i, index;
++
++    for (i = 0; i < params->count; i++)
++    {
++        sprintf( path, "%swine_resizable_%d.ico", params->dir, i );
++        index = pShell_GetCachedImageIndexA( path, 0, FALSE );
++        ok( index == params->first + i, "%d: got index %d, expected %d\n", i, index, params->first + i );
++    }
++    return 0;
++}
++
++static void test_resizable_imagelist(void)
++{
++    static const int invalid_lists[] = { INT_MIN, -3, -2, SHIL_LAST + 1, SHIL_LAST + 2, INT_MAX };
++    static const DWORD colors[] = { 0xffff0000, 0xff00ff00, 0xff0000ff };
++    struct list_state old[SHIL_LAST + 2], new[SHIL_LAST + 2];
++    struct list_state *resizable = &new[SHIL_LAST + 1];
++    struct add_icons_params params;
++    char path[2 * MAX_PATH];
++    IImageList2 *list2;
++    IImageList *list;
++    COLORREF color;
++    HANDLE thread;
++    HRESULT hr;
++    int i, j;
++
++    for (i = 0; i < ARRAY_SIZE(invalid_lists); i++)
++    {
++        list = (IImageList *)0xdeadbeef;
++        hr = SHGetImageList( invalid_lists[i], &IID_IImageList, (void **)&list );
++        ok( FAILED(hr), "%d: got %08lx\n", invalid_lists[i], hr );
++        ok( !list, "%d: got list %p\n", invalid_lists[i], list );
++    }
++    list = (IImageList *)0xdeadbeef;
++    hr = SHGetImageList( -1, &IID_IShellFolder, (void **)&list );
++    ok( hr == E_NOINTERFACE, "got %08lx\n", hr );
++    ok( !list, "got list %p\n", list );
++
++    for (i = 0; i <= SHIL_LAST + 1; i++)
++    {
++        hr = SHGetImageList( i <= SHIL_LAST ? i : -1, &IID_IImageList, (void **)&old[i].list );
++        ok( hr == S_OK, "%d: got %08lx\n", i, hr );
++        if (hr != S_OK)
++        {
++            while (i--) IImageList_Release( old[i].list );
++            return;
++        }
++        get_list_state( &old[i] );
++        new[i].list = old[i].list;
++        ok( old[i].count == old[0].count, "%d: got %d images, expected %d\n", i, old[i].count, old[0].count );
++        for (j = 0; j < i; j++) ok( old[i].list != old[j].list, "%d and %d are the same list\n", i, j );
++    }
++
++    hr = SHGetImageList( -1, &IID_IImageList2, (void **)&list2 );
++    ok( hr == S_OK, "got %08lx\n", hr );
++    ok( (IImageList *)list2 == resizable->list, "got a different list\n" );
++
++    hr = IImageList2_Resize( list2, 40, 56 );
++    ok( hr == S_OK, "got %08lx\n", hr );
++    for (i = 0; i <= SHIL_LAST; i++)
++    {
++        get_list_state( &new[i] );
++        ok( !memcmp( &old[i], &new[i], sizeof(old[i]) ), "%d: got %d images %dx%d, expected %d images %dx%d\n",
++            i, new[i].count, new[i].width, new[i].height, old[i].count, old[i].width, old[i].height );
++    }
++    get_list_state( resizable );
++    ok( resizable->width == 40, "got width %d\n", resizable->width );
++    ok( resizable->height == 56, "got height %d\n", resizable->height );
++    ok( resizable->count == old[0].count, "got %d images, expected %d\n", resizable->count, old[0].count );
++
++    /* new icons are added to all of the lists */
++    GetTempPathA( sizeof(params.dir), params.dir );
++    for (i = 0; i < ARRAY_SIZE(colors); i++)
++    {
++        sprintf( path, "%swine_resizable_new%d.ico", params.dir, i );
++        create_icon_file( path, colors[i] );
++        j = pShell_GetCachedImageIndexA( path, 0, FALSE );
++        ok( j == old[0].count + i, "got index %d, expected %d\n", j, old[0].count + i );
++        DeleteFileA( path );
++        for (j = 0; j <= SHIL_LAST + 1; j++)
++        {
++            get_list_state( &new[j] );
++            ok( new[j].count == old[0].count + i + 1, "%d: got %d images, expected %d\n",
++                j, new[j].count, old[0].count + i + 1 );
++            color = get_center_color( new[j].list, old[0].count + i );
++            ok( color == RGB( colors[i] >> 16, colors[i] >> 8, colors[i] ), "%d: got color %06lx\n", j, color );
++        }
++
++        hr = IImageList2_Resize( list2, 24 + 8 * i, 24 + 8 * i );
++        ok( hr == S_OK, "got %08lx\n", hr );
++        for (j = 0; j <= i; j++)
++        {
++            color = get_center_color( resizable->list, old[0].count + j );
++            ok( color == RGB( colors[j] >> 16, colors[j] >> 8, colors[j] ), "%d: got color %06lx\n", j, color );
++        }
++    }
++
++    /* resize the list while another thread adds icons */
++    params.first = old[0].count + ARRAY_SIZE(colors);
++    params.count = 100;
++    for (i = 0; i < params.count; i++)
++    {
++        sprintf( path, "%swine_resizable_%d.ico", params.dir, i );
++        create_icon_file( path, colors[i % ARRAY_SIZE(colors)] );
++    }
++    thread = CreateThread( NULL, 0, add_icons_thread, &params, 0, NULL );
++    for (i = 0; WaitForSingleObject( thread, 0 ) == WAIT_TIMEOUT; i++)
++    {
++        hr = IImageList2_Resize( list2, 16 + i % 48, 16 + i % 48 );
++        ok( hr == S_OK, "got %08lx\n", hr );
++        get_list_state( resizable );
++        ok( resizable->width == 16 + i % 48 && resizable->height == 16 + i % 48, "%d: got size %dx%d\n",
++            i, resizable->width, resizable->height );
++    }
++    WaitForSingleObject( thread, INFINITE );
++    CloseHandle( thread );
++    for (i = 0; i <= SHIL_LAST + 1; i++)
++    {
++        get_list_state( &new[i] );
++        ok( new[i].count == params.first + params.count, "%d: got %d images, expected %d\n",
++            i, new[i].count, params.first + params.count );
++    }
++    for (i = 0; i < params.count; i++)
++    {
++        DWORD expect = colors[i % ARRAY_SIZE(colors)];
++
++        color = get_center_color( resizable->list, params.first + i );
++        ok( color == RGB( expect >> 16, expect >> 8, expect ), "%d: got color %06lx\n", i, color );
++        sprintf( path, "%swine_resizable_%d.ico", params.dir, i );
++        DeleteFileA( path );
++    }
++
++    hr = IImageList2_Resize( list2, old[SHIL_LAST + 1].width, old[SHIL_LAST + 1].height );
++    ok( hr == S_OK, "got %08lx\n", hr );
++    IImageList2_Release( list2 );
++    for (i = 0; i <= SHIL_LAST + 1; i++) IImageList_Release( old[i].list );
++}
++
+ START_TEST(shelllink)
+ {
+     HRESULT r;
+@@ -1469,6 +1687,7 @@ START_TEST(shelllink)
+     pSHGetFolderLocation = (void *)GetProcAddress(hmod, "SHGetFolderLocation");
+     pSHGetStockIconInfo = (void *)GetProcAddress(hmod, "SHGetStockIconInfo");
+     pSHExtractIconsW = (void *)GetProcAddress(hmod, "SHExtractIconsW");
++    pShell_GetCachedImageIndexA = (void *)GetProcAddress(hmod, "Shell_GetCachedImageIndexA");
+     pIsProcessDPIAware = (void *)GetProcAddress(huser32, "IsProcessDPIAware");
+ 
+     r = CoInitialize(NULL);
+@@ -1487,6 +1706,7 @@ START_TEST(shelllink)
+     test_ExtractIcon();
+     test_ExtractAssociatedIcon();
+     test_SHGetImageList();
++    test_resizable_imagelist();
+ 
+     CoUninitialize();
+ }
+--- a/dlls/shell32/tests/Makefile.in
++++ b/dlls/shell32/tests/Makefile.in
+@@ -1,5 +1,5 @@
+ TESTDLL   = shell32.dll
+-IMPORTS   = shell32 ole32 oleaut32 user32 gdi32 advapi32 shlwapi
++IMPORTS   = shell32 comctl32 ole32 oleaut32 user32 gdi32 advapi32 shlwapi
+ 
+ SOURCES = \
+ 	appbar.c \

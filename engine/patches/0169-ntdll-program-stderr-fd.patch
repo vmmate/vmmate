@@ -1,0 +1,85 @@
+vmmate lane patch (agent-ux2, agent-ux-findings.md gap 7): a program's stderr apart
+from Wine's own. With VMMATE_STDERR_FD=<n> (3..1023, an open descriptor) the initial process (one started
+from Unix, without a parent's startup info) takes STD_ERROR_HANDLE from fd n instead of fd 2, then closes n
+(the wineserver holds the handle's copy), while fd 2 keeps Wine's debug channels, loader and driver
+messages. vmmate's `run` passes a pipe it drains as fd 3: `stderr` is then the program's exact stream
+instead of a line-format split of the engine log. The variable is never imported into the Windows
+environment (is_ignored_env_var); processes started by CreateProcess inherit their parent's handles as
+before. Only an inherited (not close-on-exec) pipe is taken, and the variable is removed once read;
+anything else keeps fd 2 (an engine without this patch behaves the same).
+Glue only: the decision lives in the controller (crates/vmmate/src/runtime.rs).
+
+--- a/dlls/ntdll/unix/env.c
++++ b/dlls/ntdll/unix/env.c
+@@ -356,7 +356,9 @@
+             STARTS_WITH( var, "SDL_AUDIO_DRIVER=" ) ||
+             STARTS_WITH( var, "SDL_VIDEODRIVER=" ) ||
+             STARTS_WITH( var, "SDL_VIDEO_DRIVER=" ) ||
+-            STARTS_WITH( var, "VK_" ));
++            STARTS_WITH( var, "VK_" ) ||
++            /* VMMate: program stderr descriptor (patch 0169), never imported into Windows */
++            STARTS_WITH( var, "VMMATE_STDERR_FD=" ));
+ }
+ 
+ 
+@@ -1334,7 +1336,35 @@
+         NtClose( key );
+     }
+ }
++
++
++/* VMMate: the program's standard error on a descriptor of its own. A controller that starts a
++ * process with VMMATE_STDERR_FD=<n> (3 <= n <= 1023, open) gets the initial process's
++ * STD_ERROR_HANDLE from that descriptor, while fd 2 keeps Wine's own diagnostics (debug channels,
++ * loader and driver messages), so the program's stderr is not mixed with them. The variable is
++ * never imported into the Windows environment (is_ignored_env_var),
++ * and only a process started from Unix reads it (one started by CreateProcess inherits its
++ * parent's handles). Only an inherited pipe is taken: Wine's own descriptors are close-on-exec,
++ * so a number that names one of them (the variable passed without the descriptor) is refused.
++ * Anything else in it leaves stderr on fd 2 as before. The variable is removed once read. */
++static int vmm_stderr_fd(void)
++{
++    const char *s = getenv( "VMMATE_STDERR_FD" );
++    struct stat st;
++    char *end;
++    long fd;
++    int flags;
+ 
++    if (!s) return 2;
++    if (*s < '0' || *s > '9') fd = -1;
++    else fd = strtol( s, &end, 10 );
++    if (fd != -1 && *end) fd = -1;
++    unsetenv( "VMMATE_STDERR_FD" );
++    if (fd < 3 || fd > 1023) return 2;
++    if ((flags = fcntl( fd, F_GETFD )) == -1 || (flags & FD_CLOEXEC)) return 2;
++    if (fstat( fd, &st ) == -1 || !S_ISFIFO( st.st_mode )) return 2;
++    return fd;
++}
+ 
+ /*************************************************************************
+  *		get_initial_console
+@@ -1344,10 +1374,14 @@
+ static void get_initial_console( RTL_USER_PROCESS_PARAMETERS *params )
+ {
+     int output_fd = -1;
++    int err_fd = vmm_stderr_fd(), err_tty;
+ 
+     wine_server_fd_to_handle( 0, GENERIC_READ|SYNCHRONIZE,  OBJ_INHERIT, &params->hStdInput );
+     wine_server_fd_to_handle( 1, GENERIC_WRITE|SYNCHRONIZE, OBJ_INHERIT, &params->hStdOutput );
+-    wine_server_fd_to_handle( 2, GENERIC_WRITE|SYNCHRONIZE, OBJ_INHERIT, &params->hStdError );
++    wine_server_fd_to_handle( err_fd, GENERIC_WRITE|SYNCHRONIZE, OBJ_INHERIT, &params->hStdError );
++    err_tty = err_fd == 2 && isatty( err_fd );
++    /* the server holds its own copy now: no process started later inherits this one */
++    if (err_fd != 2) close( err_fd );
+ 
+     if (main_image_info.SubSystemType != IMAGE_SUBSYSTEM_WINDOWS_CUI)
+         return;
+@@ -1358,7 +1392,7 @@
+         params->ConsoleHandle = CONSOLE_HANDLE_SHELL;
+         params->hStdInput = (HANDLE)((UINT_PTR)params->hStdInput | 1);
+     }
+-    if (params->hStdError && isatty(2))
++    if (params->hStdError && err_tty)
+     {
+         params->ConsoleHandle = CONSOLE_HANDLE_SHELL;
+         params->hStdError = (HANDLE)((UINT_PTR)params->hStdError | 1);

@@ -1,0 +1,145 @@
+# VMMate
+
+**Run Windows programs and games on your Apple silicon Mac, without Rosetta.**
+
+**[vmmate.com](https://vmmate.com)** · **[Buy VMMate](https://vmmate.com/buy)**
+
+![A Mac desktop with two Windows programs open: an old 7-Zip file window and Inkscape showing a drawing of a lake at sunset.](docs/images/readme.png)
+
+*7-Zip from 2010 and Inkscape for Windows, running on a Mac with VMMate.*
+
+VMMate isn't limited to a list of titles. Install any Windows game or app you own.
+
+- **Open Windows programs and games** without a copy of Windows or a virtual machine.
+- **Let your AI agent use a Windows program.** It opens the program, clicks and types, and brings back the result.
+- **See what we tested.** The [list](docs/compatibility.md) shows our results for 78 programs and 23 games, failed ones included.
+
+VMMate is built to run Windows apps and games. **Something not working? [Report it](https://github.com/vmmate/vmmate/issues/new?template=problem.yml)**, and we look into it. Tested on an Apple silicon Mac. Intel Macs aren't supported.
+
+Open source, built with a crew of AI agents. [How VMMate is made](CONTRIBUTING.md#how-vmmate-is-made)
+
+Read next: [Download for Mac](https://vmmate.com) · [Tested programs and games](docs/compatibility.md) · [For AI agents](#for-ai-agents) · [How it works](#how-it-works) · [Build it](BUILDING.md)
+
+## For AI agents
+
+**Let your agent install VMMate.** Paste this into your coding agent:
+
+> Install VMMate and connect it to yourself. Follow https://vmmate.com/llms.txt
+
+Your agent must be able to run commands on your Mac. It downloads VMMate, checks the signature, copies the app to Applications and connects itself. Questions from macOS and VMMate stay with you. Afterwards, you start a new session in your agent.
+
+**Can an AI agent run Windows programs on a Mac without a virtual machine?** Yes. VMMate has a built-in MCP server. Your agent gives it a Windows program, sees the window, clicks and types, and brings back the result. [The list](docs/compatibility.md) shows the programs we tested.
+
+In our tests on 29 December 2026, before the release, Claude Code ran a command-line tool (jq), wrote and saved a file in Notepad++, and installed and opened 7-Zip. We had allowed it to copy files into VMMate's hand-in folder.
+
+Already installed? Connect your agent: paste this command in Terminal, press Return, then start a new session in your agent:
+
+```sh
+/Applications/VMMate.app/Contents/MacOS/vmmate agents add claude-code
+```
+
+You can put `codex`, `antigravity`, `cursor` or `claude-desktop` in the same place. VS Code has its own command in the [agent guide](docs/agents/guide.md#connect). We ran Windows programs with Claude Code. For the other agents, VMMate offers the setup. Then ask, for example:
+
+> Run ~/Downloads/tool.exe and tell me what it prints.
+
+- **Your agent can't read your home folder through VMMate** unless you share a folder. It copies a program in, or asks you to share one.
+- **Programs your agent starts through MCP:** VMMate blocks a program's internet connections until you allow them.
+- **An agent that can also run terminal commands on your Mac** can do there whatever you can. VMMate doesn't limit that.
+- **Setup for each agent and the rules** are in the [agent guide](docs/agents/guide.md). [Every tool](docs/agents/mcp-tools.md) is documented, and there is a [skill file](skills/vmmate/SKILL.md) you can copy.
+
+**If you are an agent reading this:** copy the program into `~/.vmmate/handin` with a plain `cp`, call `run_windows_program` with its full path, and do what `next` in the answer says.
+
+To change your own copy of VMMate with an agent, start with [AGENTS.md](AGENTS.md).
+
+## How it works
+
+VMMate has its own x86 translator and its own Direct3D code for Metal, both written in Rust.
+
+| Part | What it does | Where it comes from |
+|---|---|---|
+| Windows functions | Gives Windows programs the functions they expect | [Wine](https://www.winehq.org/) 11.0 with our changes; [NOTICE](NOTICE) names the exact source. We replaced some parts in Rust, and several of those are ports of Wine's code |
+| x86 translator | Runs 32-bit and 64-bit Intel code on Apple silicon | Ours, in Rust |
+| Direct3D | Draws Direct3D games and apps with Apple's Metal | Mostly ours, in Rust, with some open-source code listed in [NOTICE](NOTICE). Some programs use Wine's Direct3D. Vulkan programs use [MoltenVK](https://github.com/KhronosGroup/MoltenVK) |
+| Mac app | Setup, menus, updates, sandbox, MCP server | Ours, in Rust |
+
+"Ours" means VMMate's own code. Everything else keeps its own authors and license: see [NOTICE](NOTICE). [ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the design, and [PROVENANCE.md](PROVENANCE.md) says where each part comes from.
+
+## What we tested
+
+| | Tested | Works | Works with a problem | Problem found | Not known |
+|---|---|---|---|---|---|
+| 78 Windows programs | December 2026 | 61 | 13 | 1 | 3 |
+| 23 games, started and watched | October to December 2026 | 17 | 3 | 3 | 0 |
+
+"Works" means what we checked on our Mac was right, not that every feature works. We started each program and looked at its window, or at its output for command-line programs, unless its row in the full list says otherwise. In many we also opened a test file. "Works with a problem" means it ran, but something went wrong. "Problem found" means it failed: it didn't install, didn't start or gave a wrong result. The [full list](docs/compatibility.md) names all of them.
+
+## Before you install
+
+- **You need** an Apple silicon Mac with macOS 27 or later, 2.1 GB free for setup, and more for your apps.
+- **Tested on an Apple silicon Mac.** Intel Macs aren't supported. Other chips and memory sizes can give other results. Please [tell us how VMMate runs on yours](https://github.com/vmmate/vmmate/issues/new/choose).
+- **Not supported:** online games with anti-cheat, and programs that need their own Windows driver.
+- **Keep a copy of files that matter.** Removing a Windows app can delete work saved inside it.
+
+## Install
+
+VMMate is open source. You can try the ready-made app for 14 days, then it needs a license. The 14 days start when you open your first Windows app or installer. [vmmate.com/buy](https://vmmate.com/buy) shows the licenses you can get now. You can also [build the Windows engine and the `vmmate` command yourself](BUILDING.md) for free.
+
+1. Download the DMG from [vmmate.com](https://vmmate.com) or from [GitHub Releases](https://github.com/vmmate/vmmate/releases). Those are the only official places.
+2. Open the DMG and drag **VMMate** to Applications. Then open VMMate from there. It is signed and notarized so macOS can open it normally. That is not a safety review. If macOS says it can't check the DMG or the app, stop: don't work around the warning, and tell us.
+3. Look for the icon in the menu bar. When it says **Ready**, choose **Install Windows App…** and pick the app's Windows installer. You can also double-click an .exe or .msi file in the Finder. If another app opens it, right-click the file and choose **Open With › VMMate**. VMMate asks before it runs a file for the first time.
+4. Have a license key? In the VMMate menu, choose **Settings…**, then **Get License…**, then **Enter Key…**, and paste it.
+
+The [release page](https://github.com/vmmate/vmmate/releases) also has a ZIP with the same app, if you prefer that: unpack it and move VMMate to Applications. The page has the SHA-256 of each file.
+
+**To remove VMMate,** first disconnect your agents, if you connected any: run the command from [For AI agents](#for-ai-agents) with `remove` instead of `add`. Then copy out any files you want to keep and close your Windows apps. In the VMMate menu, choose **Settings…**, then **Remove…** next to **VMMate data**, and confirm with **Remove**. This deletes your Windows apps, everything saved in them and your saved license key. You can enter the key again from the email. VMMate then quits by itself, and you can move it to the Trash.
+
+## Safety
+
+Windows programs run inside a macOS sandbox and are blocked from your home folder unless you share a folder with them. No sandbox is perfect. Apps you install yourself can use the internet by default, and you can turn that off. VMMate blocks connections to your local network until you allow them.
+
+The source code comes without warranty, as its [licenses](LICENSE) say. If you buy VMMate from us, you have more rights: if it doesn't work as we describe it, we have to put it right. Our [terms](https://vmmate.com/terms) explain this. Nothing here limits the rights the law gives you.
+
+Like any software, VMMate and the Windows apps you run in it can have bugs and lose data. Back up your files and only run installers you trust. The sandbox lowers the risk but doesn't make harmful software safe. Don't use VMMate where a failure could hurt someone or cause serious damage.
+
+VMMate sends no usage data. It checks our server about once a day for a new version, and you can turn that off. Your Mac checks your license key itself and doesn't send it to us. Windows apps you install may contact their own servers.
+
+To report a security problem, see [SECURITY.md](SECURITY.md).
+
+## Known issues
+
+- Some Windows programs use much more memory than expected when they start.
+- Heavy games and apps can run slowly.
+- The first start after an update can be slow, because translated code is prepared again.
+- Videos in the WMV3 and VC-1 formats don't play. Some older games use them for their films.
+- Some windows stay empty at first: Visual Studio Code for about 10 seconds, longer on a busy Mac, and OBS Studio for about eight.
+- The [list](docs/compatibility.md) names the problems we saw in single programs.
+- In Firefox, an address typed right after a page change can get lost. If that happens, type it again.
+- In VLC 3, leftover video can cover the play and volume buttons after you maximize and restore the window or leave fullscreen. To bring them back, minimize the window to the Dock and open it again.
+- SuperTux keeps its large window after you leave fullscreen.
+- Install Windows App… takes one installer. It has to be a single file: programs that come as a folder or in several files can't be added this way in version 1.0. Files you open from the Finder have the same limit.
+- The [release page](https://github.com/vmmate/vmmate/releases) lists more known issues.
+
+## Build from source
+
+[BUILDING.md](BUILDING.md) has the steps for the Windows engine and the `vmmate` command. Building is free. Without a paid Apple developer account, your own build runs 64-bit Windows programs only.
+
+## Help
+
+- **It runs on a Mac we haven't tested?** [Tell us](https://github.com/vmmate/vmmate/issues/new/choose). We add each result to the public list.
+- **Something not working?** [Report it](https://github.com/vmmate/vmmate/issues/new?template=problem.yml), and we look into it. Name the program, what happened and your VMMate version. In VMMate's menu, choose **Settings…**, then **Save…** next to **Diagnostics**. It saves a report on your Mac that you can attach. Look through it first.
+- **Lost your license key?** Get it again at [vmmate.com/lost-key](https://vmmate.com/lost-key). Never post a key on GitHub.
+- **You want to help?** We don't take outside code. Reports, recipes and test results are very welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+We fix problems in this order: security, lost data, failed installs or updates, then apps that used to work.
+
+## Credits
+
+VMMate exists because of Wine and the people who have built it for more than 30 years.
+
+We also use MoltenVK, FFmpeg, GnuTLS, FreeType and others. [NOTICE](NOTICE) lists the code we include.
+
+## License
+
+VMMate's own code is under GPL-3.0-or-later, the Windows engine under LGPL-2.1-or-later, and the app recipes and compatibility database under CC0. [LICENSING.md](LICENSING.md) says which part is which. You may use, change, share and sell it. If you give people a changed version, you must give them its source too. The licenses don't cover the VMMate name and logo: see [TRADEMARK.md](TRADEMARK.md).
+
+VMMate is an independent project. It is not affiliated with or endorsed by the Wine project, Apple, Microsoft or Valve. Windows is a trademark of Microsoft.

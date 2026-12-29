@@ -1,0 +1,5 @@
+# vmmate's Windows font set (scripts/fetch-fonts.py, crates/vmmate/src/winfonts.rs; all SIL OFL 1.1, unmodified). Columns: name, file, sha256, source.
+liberation	LICENSE	93fed46019c38bbe566b479d22148e2e8a1e85ada614accb0211c37b2c61c19b	liberation-fonts-ttf-2.1.5.tar.gz (github.com/liberationfonts/liberation-fonts release 2.1.5), member liberation-fonts-ttf-2.1.5/LICENSE
+selawik	LICENSE.txt	77b7c2506d4efb22e09c8ccf10159f4956eab3ef7c007fef95de136bcf45300c	https://github.com/microsoft/Selawik/blob/b65ff9ce7c4673e75ec5c622924a6b6f61f2f876/LICENSE.txt (tag 1.01)
+carlito	OFL.txt	58402f82a7c332a700294988fe7554fbb0a63a8d27ccc1ee3bbc640311990a00	https://github.com/googlefonts/carlito/blob/3a810cab78ebd6e2e4eed42af9e8453c4f9b850a/OFL.txt
+caladea	OFL.txt	ccdab61d371d8c8683a128a92cd7d498dbdb1d37689f7cb21f1bf6b16658d213	https://github.com/huertatipografica/Caladea/blob/336a529cfad3d103d6527752686f8331d13e820a/OFL.txt

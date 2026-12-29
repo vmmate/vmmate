@@ -1,0 +1,31 @@
+[package]
+name = "vmmate-metal"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "VMMate's Metal backend (macOS side): device, shader compilation, resources, draws"
+publish = false
+
+[dependencies]
+# product names and environment switches
+vmmate-brand = { path = "../vmmate-brand" }
+# boundary counters (VMMATE_BOUNDARY_STATS=1): Metal object creations, executor GPU waits
+vmmate-bstats = { path = "../vmmate-bstats" }
+vmmate-gpuwait = { path = "../vmmate-gpuwait" }
+
+[dev-dependencies]
+vmmate-gpulock = { path = "../vmmate-gpulock" }
+vmmate-dxbc = { path = "../vmmate-dxbc" }
+vmmate-dxil = { path = "../vmmate-dxil" }
+# Tests map files (no-copy buffers over shared file mappings).
+libc = "=0.2.177"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "MoltenVK (Apache-2.0) cited as prior art only (src/residency.rs:3, src/draw.rs:193)"
+evidence = "12 Wine mentions: QPC clock and winemac layer facts (src/displaylink.rs:134, src/layer.rs:1); part of libvmmate_display.dylib (dlopened); normal deps only vmmate-brand, vmmate-bstats, vmmate-gpuwait (own)."

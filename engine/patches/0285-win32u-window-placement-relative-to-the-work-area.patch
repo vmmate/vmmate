@@ -1,0 +1,122 @@
+VMMate engine patch: a program can get its window placement relative to the work area, as Windows gives it.
+Licence: LGPL-2.1-or-later, as Wine.
+GetWindowPlacement and SetWindowPlacement use workspace coordinates on Windows for a top-level window that is no tool
+window; Wine uses screen coordinates. The two differ when something covers the top or left of the monitor, as the Mac's
+menu bar does. VLC 3 compares the placement with the window rect to find out whether its window is tiled, always found
+it tiled, and then never made room for the video. VMMATE_PLACEMENT=work in the program's environment gives and takes
+rcNormalPosition in workspace coordinates. The controller sets it only for a program whose profile has the switch
+placement:work; unset or any other value: as before. Rust successor: vmmate's own
+user32/win32u code.
+
+diff -ruN a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+--- a/dlls/win32u/sysparams.c	2026-12-26 09:52:34
++++ b/dlls/win32u/sysparams.c	2026-12-26 09:52:34
+@@ -4802,7 +4802,7 @@
+     TRACE( "(%p, 0x%08x)\n", hwnd, flags );
+ 
+     wp.length = sizeof(wp);
+-    if (is_iconic( hwnd ) && NtUserGetWindowPlacement( hwnd, &wp ))
++    if (is_iconic( hwnd ) && get_window_placement( hwnd, &wp ))
+         return monitor_from_rect( &wp.rcNormalPosition, flags, dpi );
+ 
+     if (get_window_rect( hwnd, &rect, dpi ))
+diff -ruN a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
+--- a/dlls/win32u/win32u_private.h	2026-12-26 09:52:34
++++ b/dlls/win32u/win32u_private.h	2026-12-26 09:52:34
+@@ -272,6 +272,7 @@
+ extern HWND get_hwnd_message_parent(void);
+ extern UINT get_window_dpi_awareness_context( HWND hwnd );
+ extern UINT get_winproc_dpi_awareness_context( HWND hwnd );
++extern BOOL get_window_placement( HWND hwnd, WINDOWPLACEMENT *placement );
+ extern MINMAXINFO get_min_max_info( HWND hwnd );
+ extern HWND get_window_relative( HWND hwnd, UINT rel );
+ extern DWORD get_window_thread( HWND hwnd, DWORD *process );
+diff -ruN a/dlls/win32u/window.c b/dlls/win32u/window.c
+--- a/dlls/win32u/window.c	2026-12-26 09:52:34
++++ b/dlls/win32u/window.c	2026-12-26 09:52:34
+@@ -3087,11 +3087,31 @@
+     return pt.x == -1 && pt.y == -1;
+ }
+ 
+-/***********************************************************************
+- *           NtUserGetWindowPlacement (win32u.@)
+- */
+-BOOL WINAPI NtUserGetWindowPlacement( HWND hwnd, WINDOWPLACEMENT *placement )
++/* VMMate: Windows gives the placement of a top-level window that is no tool window relative to the work area.
++ * Wine gives screen coordinates, so with the Mac's menu bar above the work area VLC 3 takes its window for a
++ * tiled one. VMMATE_PLACEMENT=work (a program's profile) answers as Windows does. */
++static BOOL placement_offset( HWND hwnd, const RECT *rect, POINT *offset )
+ {
++    static int enabled = -1;
++    MONITORINFO info;
++
++    if (enabled == -1)
++    {
++        const char *env = getenv( "VMMATE_PLACEMENT" );
++        enabled = env && !strcmp( env, "work" );
++    }
++    if (!enabled) return FALSE;
++    if (get_window_long( hwnd, GWL_STYLE ) & WS_CHILD) return FALSE;
++    if (get_window_long( hwnd, GWL_EXSTYLE ) & WS_EX_TOOLWINDOW) return FALSE;
++    info = monitor_info_from_rect( *rect, get_thread_dpi() );
++    offset->x = info.rcWork.left - info.rcMonitor.left;
++    offset->y = info.rcWork.top - info.rcMonitor.top;
++    return offset->x || offset->y;
++}
++
++/* VMMate: NtUserGetWindowPlacement in screen coordinates, for win32u itself */
++BOOL get_window_placement( HWND hwnd, WINDOWPLACEMENT *placement )
++{
+     WND *win = get_win_ptr( hwnd );
+     UINT win_dpi;
+ 
+@@ -3176,6 +3196,19 @@
+     return TRUE;
+ }
+ 
++/***********************************************************************
++ *           NtUserGetWindowPlacement (win32u.@)
++ */
++BOOL WINAPI NtUserGetWindowPlacement( HWND hwnd, WINDOWPLACEMENT *placement )
++{
++    POINT offset;
++
++    if (!get_window_placement( hwnd, placement )) return FALSE;
++    if (placement_offset( hwnd, &placement->rcNormalPosition, &offset ))
++        OffsetRect( &placement->rcNormalPosition, -offset.x, -offset.y );
++    return TRUE;
++}
++
+ /* make sure the specified rect is visible on screen */
+ static void make_rect_onscreen( RECT *rect )
+ {
+@@ -3297,6 +3330,7 @@
+ BOOL WINAPI NtUserSetWindowPlacement( HWND hwnd, const WINDOWPLACEMENT *wpl )
+ {
+     UINT flags = PLACE_MAX | PLACE_RECT;
++    POINT offset;
+     if (!wpl) return FALSE;
+     if (wpl->length != sizeof(*wpl))
+     {
+@@ -3304,6 +3338,12 @@
+         return FALSE;
+     }
+     if (wpl->flags & WPF_SETMINPOSITION) flags |= PLACE_MIN;
++    if (placement_offset( hwnd, &wpl->rcNormalPosition, &offset ))
++    {
++        WINDOWPLACEMENT placement = *wpl;
++        OffsetRect( &placement.rcNormalPosition, offset.x, offset.y );
++        return set_window_placement( hwnd, &placement, flags );
++    }
+     return set_window_placement( hwnd, wpl, flags );
+ }
+ 
+@@ -4776,7 +4816,7 @@
+     TRACE( "%p %u\n", hwnd, cmd );
+ 
+     wpl.length = sizeof(wpl);
+-    NtUserGetWindowPlacement( hwnd, &wpl );
++    get_window_placement( hwnd, &wpl );
+ 
+     if (call_hooks( WH_CBT, HCBT_MINMAX, (WPARAM)hwnd, cmd, 0 ))
+         return SWP_NOSIZE | SWP_NOMOVE;

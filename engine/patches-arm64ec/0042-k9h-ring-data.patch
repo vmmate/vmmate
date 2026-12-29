@@ -1,0 +1,1119 @@
+vmmate lane patch (k9h, docs/designs/k9-server-trips.md 9c; engine patch patches-arm64ec/0042 since integ-1103d): pipe and
+file reads complete through a completion feed's ring with their data (stage A), and a sealing consumer claims
+an idle ring.
+
+k9g review (LOW): packets already in a sealed ring stayed there until the ring's process removed again. Every
+sealing consumer (another process's wait or removal, Wine's own remove_completion) now also claims the ring
+(vmm_cring_claim_take, Dekker with the process's drain): not draining and no data packet in it, the server
+moves its packets to the front of the feed's list and the ring goes off. vmm_ring_to_list returns a status and
+refuses a put-front or detach with STATUS_DEVICE_BUSY while a data packet is in the ring.
+
+Stage A (VMMATE_NT_ON=cringdata with cring in the wineserver's environment; default off: E1, a wait on the
+file handle itself is signaled before the process copied the data): a pending overlapped read request
+(DECL_HANDLER(read), marked) with no event and no APC, a completion context and a non-error result with data,
+on a file bound to a K3 feed whose ring is the reading process's, is finished in async_terminate: its data
+and its completion packet go into the ring (vmm_ring_add_data), the async gets its result there and
+add_async_completion is skipped. No APC_ASYNC_IO, get_async_result or APC result select. ntdll: the port host
+table's data_copy (file.c vmm_data_copy: the data into the read's buffer through virtual.c
+virtual_locked_copy, under the virtual mutex with the write check and write watches, then set_async_iosb) and
+data_release (release_fileio). Logic in Rust: vmmate-nt src/sync/cring.rs (push_data, claim_take), iocp.rs
+(data_step, fetch reservation, promote_drain).
+k9i: the async of a read put into the ring gets its result (file signaled) only once the
+process consumed its record (the ring's dhead passed it: data and IOSB written): swept from the read handler of
+its file, the ring process's fetch and a timer. Until then it is a terminated async without a result, as one
+whose APC_ASYNC_IO has not run. A wait on its file, a cancel of it, the feed's last close, a sealing consumer or
+a read left unconsumed 500 ms take the ring back (vmm_cring_reclaim, Dekker with the process's hold across each
+record's completion): the unconsumed reads get their data back from the ring and Wine's APC_ASYNC_IO. A
+promotion's detach refused for data seals the ring first.
+k9j (k9i review, 9f): the reclaim sweeps again (dhead) after its claim, so a record the process consumed
+between the timer's sweep and the claim is not completed a second time (HIGH). A wait on a ringed read's
+file, a cancel of it and the 500 ms age rule take only those reads back, under a short claim
+(vmm_cring_claim_begin/end: the record is marked, the process skips it), and the port keeps its ring; the
+feed's last close and a sealing consumer still take the whole ring. A process that holds the ring against
+the server for 1 s loses it (vmm_cring_reclaim_force; busy's RMWs decide per record who delivers it: a
+record a thread committed stays the thread's until the commit ends).
+k9k (k9j review, 9g): vmm_data_copy has a data step and an IOSB step; the process writes the IOSB only
+after its commit, so a read the server forced back is still pending when its Wine path copies (MED1). A
+committed record stays the thread's until the commit ends or the process dies, with no time bound (MED2).
+The force clock restarts whenever the process moved dhead since the last refused take (MED3). A take
+takes every later ringed read of each file it takes from, in one pass (LOW), and a read is ringed only
+when no older read of its queue still waits for Wine's path (per-file completion order).
+k9l (k9k review, 9h): the process commits a record before it writes anything of its read (data copy,
+then IOSB), so a force that wins finds the read untouched and one that lands during the copy is refused
+for that record (MED-A); the IOSB is written under the virtual mutex with the write check
+(virtual_locked_iosb: an unwritable IOSB is skipped, no fault unwinds a thread out of its commit, LOW-1).
+The force clock restarts only on forward dhead progress (closer to dtail than the furthest seen), and a
+ring wanted back whole is forced after 5 s of refusals in a row (LOW-2).
+LGPL-2.1-or-later, like the files it changes. Bridge; Rust destination: vmmate-server's completion ports.
+Applies on top of patches-arm64ec/0041.
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -6325,6 +6325,44 @@
+     }
+     release_fileio( &async->io );
+     return TRUE;
++}
++
++/* VMMate k9g stage A (docs/designs/k9-server-trips.md 9c, crates/vmmate-nt sync/iocp.rs): a read from
++ * server_read_file (an irp_completion async) that the server completed into a completion feed's ring:
++ * irp_completion's work without get_async_result, in two steps, both only once the process committed to
++ * deliver the record (k9k, the IOSB; k9l, the data too), so a read the
++ * server forces back is never touched here and the app may free it once Wine's path completes it. Data step (a not NULL, iosb 0): the data (a, then b) goes into
++ * the read's buffer, up to its size, under the virtual mutex with the write check; a buffer that is not
++ * writable makes the copy's status the read's (as get_async_result's failure would). IOSB step (a NULL):
++ * the IOSB as the APC would write it (information, then the status with release), under the virtual mutex
++ * with the write check (k9l: an unwritable IOSB is skipped). Both idempotent.
++ * Returns the status (the data step's result, or status). */
++uint32_t vmm_data_copy( uint64_t user, uint64_t iosb, const uint8_t *a, uint32_t alen, const uint8_t *b,
++                        uint32_t blen, uint32_t status, uint64_t info )
++{
++    struct async_irp *async = wine_server_get_ptr( user );
++    size_t n = (size_t)alen + blen, na;
++    unsigned int st;
++
++    if (!a)
++    {
++        if (iosb) virtual_locked_iosb( iosb, status, info );  /* k9l: a bad IOSB is skipped, no fault */
++        return status;
++    }
++    if (!async) return status;
++    if (n > async->size) n = async->size;
++    na = n < alen ? n : alen;
++    if ((st = virtual_locked_copy( async->buffer, a, na, b, n - na ))) status = st;
++    if (iosb) virtual_locked_iosb( iosb, status, info );  /* (no caller passes both since k9k) */
++    return status;
++}
++
++/* VMMate k9g stage A: the read's packet left the ring: its async_irp goes (as irp_completion ends) */
++void vmm_data_release( uint64_t user )
++{
++    struct async_irp *async = wine_server_get_ptr( user );
++
++    if (async) release_fileio( &async->io );
+ }
+ 
+ static BOOL async_read_proc( void *user, ULONG_PTR *info, unsigned int *status )
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -3699,6 +3699,7 @@
+     {
+         sizeof(struct vmm_sync_port_host), vmm_port_create, vmm_port_post, vmm_port_default_keyed,
+         vmm_port_fetch, vmm_port_put_front, vmm_port_dup, vmm_port_ring, vmm_port_ring_detach,
++        vmm_data_copy, vmm_data_release,  /* VMMate k9g stage A (file.c) */
+     };
+     vmm_sync_port_init( &host );
+ }
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -367,6 +367,10 @@
+ extern void virtual_init_user_shared_data(void);
+ extern NTSTATUS virtual_handle_fault( EXCEPTION_RECORD *rec, void *stack );
+ extern unsigned int virtual_locked_server_call( void *req_ptr );
++extern unsigned int virtual_locked_copy( void *dst, const void *a, size_t alen, const void *b, size_t blen );  /* VMMate k9g */
++extern unsigned int virtual_locked_iosb( client_ptr_t iosb, unsigned int status, ULONG_PTR info );  /* VMMate k9l */
++extern uint32_t vmm_data_copy( uint64_t user, uint64_t iosb, const uint8_t *a, uint32_t alen, const uint8_t *b, uint32_t blen, uint32_t status, uint64_t info );  /* VMMate k9g */
++extern void vmm_data_release( uint64_t user );  /* VMMate k9g */
+ extern ssize_t virtual_locked_read( int fd, void *addr, size_t size );
+ extern ssize_t virtual_locked_pread( int fd, void *addr, size_t size, off_t offset );
+ extern ssize_t virtual_locked_recvmsg( int fd, struct msghdr *hdr, int flags );
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -5961,10 +5961,60 @@
+         if (has_write_watch) update_write_watches( addr, size, wine_server_reply_size( req ));
+     }
+     else memset( &req->u.reply, 0, sizeof(req->u.reply) );
++    server_leave_uninterrupted_section( &virtual_mutex, &sigset );
++    return ret;
++}
++
++
++/* VMMate k9g stage A (docs/designs/k9-server-trips.md 9c): a read's data that the server left in a
++ * completion feed's ring goes into the read's buffer as virtual_locked_server_call puts a reply there:
++ * the emulator's tracked pages made writable first, then under the virtual mutex the buffer's write
++ * check (a buffer that is not writable fails, no fault) and its write watches lifted and recorded.
++ * The data is up to two parts (a, then b: the ring's byte area wraps). */
++unsigned int virtual_locked_copy( void *dst, const void *a, size_t alen, const void *b, size_t blen )
++{
++    size_t size = alen + blen;
++    BOOL has_write_watch = FALSE;
++    sigset_t sigset;
++    unsigned int ret;
++
++    if (!size) return STATUS_SUCCESS;
++    vmm_before_kernel_write( dst, size );
++    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
++    if (!(ret = check_write_access( dst, size, &has_write_watch )))
++    {
++        memcpy( dst, a, alen );
++        if (blen) memcpy( (char *)dst + alen, b, blen );
++        if (has_write_watch) update_write_watches( dst, size, size );
++    }
+     server_leave_uninterrupted_section( &virtual_mutex, &sigset );
+     return ret;
+ }
++
++/* VMMate k9l (docs/designs/k9-server-trips.md 9h): a ring data packet's IOSB, written
++ * as set_async_iosb writes it but under the virtual mutex with the write check, as virtual_locked_copy
++ * writes its buffer: an IOSB the app made unwritable (or freed and unmapped) is skipped instead of
++ * faulting, because a fault here would unwind the thread out of vmmate-nt's commit (the ring held and
++ * the record committed for good: the server would keep the read forever). */
++unsigned int virtual_locked_iosb( client_ptr_t iosb, unsigned int status, ULONG_PTR info )
++{
++    void *ptr = wine_server_get_ptr( iosb );
++    size_t size = in_wow64_call() ? sizeof(IO_STATUS_BLOCK32) : sizeof(IO_STATUS_BLOCK);
++    BOOL has_write_watch = FALSE;
++    sigset_t sigset;
++    unsigned int ret;
+ 
++    if (!ptr) return STATUS_ACCESS_VIOLATION;
++    vmm_before_kernel_write( ptr, size );
++    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
++    if (!(ret = check_write_access( ptr, size, &has_write_watch )))
++    {
++        set_async_iosb( iosb, status, info );
++        if (has_write_watch) update_write_watches( ptr, size, size );
++    }
++    server_leave_uninterrupted_section( &virtual_mutex, &sigset );
++    return ret;
++}
+ 
+ /* VMMate: on macOS a read() or recvmsg() whose buffer faults (a write-watched page is mapped
+  * read-only until written) fails with EFAULT *after* taking the data off the socket: Wine's
+--- a/server/async.c
++++ b/server/async.c
+@@ -133,6 +133,14 @@
+     unsigned int         unknown_status :1; /* initial status is not known yet */
+     unsigned int         blocking :1;     /* async is blocking */
+     unsigned int         is_system :1;    /* background system operation not affecting userspace visible state. */
++    unsigned int         vmm_read :1;     /* VMMate k9g: from DECL_HANDLER(read) (client: irp_completion) */
++    unsigned int         vmm_ringed :1;   /* VMMate k9g: completed as a data packet of a feed's ring */
++    unsigned int         vmm_rwant :1;    /* VMMate k9j: wanted back (a wait on its file, a cancel of it) */
++    struct list          vmm_ring_entry;  /* VMMate k9i: in its feed's list of ringed reads (completion.c) */
++    unsigned int         vmm_rstart;      /* VMMate k9i: its record's start in the ring's data area (running) */
++    unsigned int         vmm_rend;        /* VMMate k9i: the data area's write counter after it */
++    data_size_t          vmm_rlen;        /* VMMate k9i: its data bytes */
++    timeout_t            vmm_rtime;       /* VMMate k9i: when it went into the ring */
+     struct completion   *completion;      /* completion associated with fd */
+     apc_param_t          comp_key;        /* completion key associated with fd */
+     unsigned int         comp_flags;      /* completion flags */
+@@ -239,11 +247,276 @@
+     release_object( async->thread );
+ }
+ 
+-/* notifies client thread of new status of its async request */
+-void async_terminate( struct async *async, unsigned int status )
++/* VMMate k9g stage A (docs/designs/k9-server-trips.md 9c): a read request's async (the client's
++ * server_read_file, whose async is an irp_completion async_irp) */
++void vmm_async_mark_read( struct async *async )
++{
++    async->vmm_read = 1;
++}
++
++/* VMMate k9i: the APC that makes the client finish a terminated async (irp_completion,
++ * get_async_result for out data); async_terminate's, also for a ringed read the server takes back */
++static void vmm_async_queue_io_apc( struct async *async, unsigned int status )
++{
++    struct iosb *iosb = async->iosb;
++    union apc_call data;
++
++    memset( &data, 0, sizeof(data) );
++    data.type            = APC_ASYNC_IO;
++    data.async_io.user   = async->data.user;
++    data.async_io.result = iosb ? iosb->result : 0;
++
++    /* this can happen if the initial status was unknown (i.e. for device
++     * files). the client should not fill the IOSB in this case; pass it as
++     * NULL to communicate that.
++     * note that we check the IOSB status and not the initial status */
++    if (NT_ERROR( status ) && (!is_fd_overlapped( async->fd ) || !async->pending))
++        data.async_io.sb = 0;
++    else
++        data.async_io.sb = async->data.iosb;
++
++    /* if there is output data, the client needs to make an extra request
++     * to retrieve it; use STATUS_ALERTED to signal this case */
++    if (iosb && iosb->out_data)
++        data.async_io.status = STATUS_ALERTED;
++    else
++        data.async_io.status = status;
++
++    thread_queue_apc( async->thread->process, async->thread, &async->obj, &data );
++}
++
++/* VMMate k9g stage A: a pending overlapped read whose only completion is a completion packet (no event,
++ * no APC, a completion context) finishing with data and a non-error status, on a file bound to a K3 feed
++ * whose ring belongs to the async's process: its data and its packet go into the ring together
++ * (vmm_ring_add_data) and the client completes the read when it takes the packet (copy, IOSB:
++ * vmmate-nt iocp.rs data_step), so there is no APC_ASYNC_IO, no get_async_result and no APC result
++ * select. k9i: the async stays terminated without a result, exactly as one whose
++ * APC_ASYNC_IO is not run yet: still queued, its file not signaled, invisible to cancels. Its result
++ * (async_set_result: the file signaled, the async gone) comes only once the process consumed the record
++ * (the ring's dhead passed it, so the IOSB is final): vmm_async_ring_sweep from completion.c, never
++ * before. A wait on the file handle, a cancel of it, the feed's last close or a record left unconsumed
++ * too long take the ring back (vmm_async_ring_reclaim: Dekker with the process's hold) and the read
++ * takes Wine's APC path after all. 1: done. */
++/* VMMate k9k (order): a read goes into the ring only when no older read of its queue
++ * still waits for Wine's path (terminated, not ringed: its APC_ASYNC_IO result, hence its completion
++ * packet, is still to come); else its packet would overtake that one's. */
++static int vmm_async_ring_order( struct async *async )
+ {
++    struct async *older;
++
++    if (!async->queue) return 1;
++    LIST_FOR_EACH_ENTRY( older, &async->queue->queue, struct async, queue_entry )
++    {
++        if (older == async) return 1;
++        if (older->terminated && !older->vmm_ringed) return 0;
++    }
++    return 1;
++}
++
++static int vmm_async_ring_data( struct async *async, unsigned int status )
++{
++    static int on = -1;
+     struct iosb *iosb = async->iosb;
+ 
++    if (!async->vmm_read || !iosb || !iosb->out_data || !iosb->out_size) return 0;
++    if (on < 0) on = vmm_nt_on( "cringdata" ) && vmm_nt_on( "cring" );
++    if (!on) return 0;
++    if (!async->pending || async->blocking || async->unknown_status || async->alerted || async->is_system ||
++        async->canceled || async->event || async->data.apc || !async->data.apc_context || !async->fd)
++        return 0;
++    if (status == STATUS_ALERTED || status == STATUS_PENDING || iosb->status == STATUS_PENDING ||
++        NT_ERROR( iosb->status ))
++        return 0;
++    if (!async->completion) async->completion = fd_get_completion( async->fd, &async->comp_key );
++    if (!async->completion) return 0;
++    if (!vmm_async_ring_order( async )) return 0;
++    return vmm_ring_add_data( async->completion, async->thread->process, async->comp_key, async->data.apc_context,
++                              iosb->status, iosb->result, async->data.user, async->data.iosb,
++                              iosb->out_data, iosb->out_size, async );
++}
++
++/* VMMate k9i: a read that just went into ring list l, its record from start to end in the data area:
++ * the list holds a reference; its file counts it (a wait on the file then asks for the ring back). The
++ * data is in the ring now (read back from there if the server takes the ring back). */
++void vmm_async_ring_link( struct list *l, struct async *async, unsigned int start, unsigned int end )
++{
++    struct iosb *iosb = async->iosb;
++
++    grab_object( async );
++    async->vmm_ringed = 1;
++    async->vmm_rstart = start;
++    async->vmm_rend = end;
++    async->vmm_rlen = iosb->out_size;
++    async->vmm_rtime = current_time;
++    list_add_tail( l, &async->vmm_ring_entry );
++    if (async->fd) vmm_fd_ringed( async->fd, 1 );
++    free( iosb->out_data );
++    iosb->out_data = NULL;
++    iosb->out_size = 0;
++}
++
++static struct async *vmm_async_ring_front( struct list *l )
++{
++    struct list *ptr = list_head( l );
++    return ptr ? LIST_ENTRY( ptr, struct async, vmm_ring_entry ) : NULL;
++}
++
++static void vmm_async_ring_unlink( struct async *async )
++{
++    list_remove( &async->vmm_ring_entry );
++    if (async->fd) vmm_fd_ringed( async->fd, -1 );
++}
++
++/* VMMate k9i: the reads of list l whose records the process consumed (dhead, running, at or past their
++ * end: their data and IOSB are written) get their result now: the file is signaled, the async goes (the
++ * ring has their packet, so no completion is added). Only outside async_terminate (a request handler or
++ * a timer: it changes other asyncs' queues). How many are left. */
++unsigned int vmm_async_ring_sweep( struct list *l, int have_dhead, unsigned int dhead )
++{
++    struct async *async;
++    unsigned int left = 0;
++
++    while (have_dhead && (async = vmm_async_ring_front( l )) && (int)(dhead - async->vmm_rend) >= 0)
++    {
++        vmm_async_ring_unlink( async );
++        async_set_result( &async->obj, async->iosb->status, async->iosb->result );
++        release_object( async );
++    }
++    LIST_FOR_EACH_ENTRY( async, l, struct async, vmm_ring_entry ) left++;
++    return left;
++}
++
++/* VMMate k9i: when the oldest read of list l went into the ring (0: none) */
++timeout_t vmm_async_ring_oldest( struct list *l )
++{
++    struct async *async = vmm_async_ring_front( l );
++    return async ? async->vmm_rtime : 0;
++}
++
++/* VMMate k9i: the server took the ring back from its process (vmm_cring_reclaim: the process never
++ * touches it again), so the reads of list l it did not consume finish on Wine's path: their data back
++ * from the ring's records (read(rec, start, out, len) of the server's ring), out data again, the
++ * completion packet added at their result (they are no longer ringed) and the APC_ASYNC_IO they would
++ * have had. */
++static void vmm_async_ring_back( struct async *async, int (*read)( void *rec, unsigned int start, void *out, data_size_t len ),
++                                 void *rec )
++{
++    struct iosb *iosb = async->iosb;
++    data_size_t len = async->vmm_rlen;
++
++    vmm_async_ring_unlink( async );
++    async->vmm_ringed = 0;
++    async->vmm_rwant = 0;
++    if (len && (!(iosb->out_data = malloc( len )) || !read( rec, async->vmm_rstart, iosb->out_data, len )))
++    {
++        free( iosb->out_data );
++        iosb->out_data = NULL;
++        iosb->status = STATUS_NO_MEMORY;
++        iosb->result = 0;
++    }
++    else iosb->out_size = len;
++    vmm_async_queue_io_apc( async, iosb->status );
++    release_object( async );
++}
++
++/* k9j: keep_front: a process thread committed the oldest one (it delivers it; the
++ * caller's sweep gives it its result once the commit ends) */
++void vmm_async_ring_reclaim( struct list *l, int (*read)( void *rec, unsigned int start, void *out, data_size_t len ),
++                             void *rec, int keep_front )
++{
++    struct list *ptr;
++
++    /* from the list's head each time: a back may complete asyncs (a dead process's APC) */
++    while ((ptr = list_head( l )) && (!keep_front || (ptr = list_next( l, ptr ))))
++        vmm_async_ring_back( LIST_ENTRY( ptr, struct async, vmm_ring_entry ), read, rec );
++}
++
++/* VMMate k9j (the 500 ms rule): under a short claim of the ring (the process can
++ * neither consume nor copy a record meanwhile), the reads of list l that are wanted back (a wait on
++ * their file, a cancel) or went into the ring at or before old are taken back: their records marked
++ * (mark: the process consumes them without a copy or a completion) and their data back to Wine's path,
++ * while the ring stays the process's. The caller swept first under the claim, so none of them is
++ * consumed. How many.
++ * k9k (order): from the first read taken of a file on, every later read of that file in
++ * the ring is taken too, so a file's completions keep their order (the earlier ones stay in the ring and
++ * come first; vmm_async_ring_order keeps later reads of the file out of the ring until these finished).
++ * Completions of different files may change order on this rare path, as on Wine's own path (a packet is
++ * added only once the client's APC_ASYNC_IO result comes back). k9k: one pass, the
++ * chosen reads moved to a local list first (a back may complete asyncs: a dead process's APC). */
++#define VMM_TAKE_FDS 16
++unsigned int vmm_async_ring_take( struct list *l, int (*read)( void *rec, unsigned int start, void *out, data_size_t len ),
++                                  int (*mark)( void *rec, unsigned int start ), void *rec, timeout_t old )
++{
++    struct async *async, *next;
++    struct fd *fds[VMM_TAKE_FDS];
++    struct list taken, *ptr;
++    unsigned int n = 0, nfd = 0, i;
++    int all = 0;
++
++    list_init( &taken );
++    LIST_FOR_EACH_ENTRY_SAFE( async, next, l, struct async, vmm_ring_entry )
++    {
++        int pick = all || async->vmm_rwant || async->vmm_rtime <= old;
++
++        for (i = 0; !pick && i < nfd; i++) pick = fds[i] == async->fd;
++        if (!pick) continue;
++        if (!mark( rec, async->vmm_rstart )) continue;  /* cannot happen: the server's own offsets */
++        for (i = 0; i < nfd && fds[i] != async->fd; i++) ;
++        if (i == nfd)
++        {
++            if (nfd < VMM_TAKE_FDS) fds[nfd++] = async->fd;
++            else all = 1;  /* too many files: every later read (order kept for all of them) */
++        }
++        list_remove( &async->vmm_ring_entry );
++        list_add_tail( &taken, &async->vmm_ring_entry );
++    }
++    while ((ptr = list_head( &taken )))
++    {
++        vmm_async_ring_back( LIST_ENTRY( ptr, struct async, vmm_ring_entry ), read, rec );
++        n++;
++    }
++    return n;
++}
++
++/* VMMate k9j: a read of list l is wanted back (see vmm_async_ring_take) */
++int vmm_async_ring_wanted( struct list *l, timeout_t old )
++{
++    struct async *async;
++
++    LIST_FOR_EACH_ENTRY( async, l, struct async, vmm_ring_entry )
++        if (async->vmm_rwant || async->vmm_rtime <= old) return 1;
++    return 0;
++}
++
++/* VMMate k9j: the reads of list l on fd are wanted back (a wait on the file); how many */
++unsigned int vmm_async_ring_want_fd( struct list *l, struct fd *fd )
++{
++    struct async *async;
++    unsigned int n = 0;
++
++    LIST_FOR_EACH_ENTRY( async, l, struct async, vmm_ring_entry )
++        if (async->fd == fd)
++        {
++            async->vmm_rwant = 1;
++            n++;
++        }
++    return n;
++}
++
++/* VMMate k9i: a cancel of a read the ring holds (it looks completed to the canceler, as on Windows) asks
++ * for the ring back, so its result comes now and not when the process removes */
++static void vmm_async_ring_cancel( struct async *async )
++{
++    if (async->vmm_ringed && async->completion)
++    {
++        async->vmm_rwant = 1;  /* VMMate k9j: only this read */
++        vmm_ring_kick( async->completion, 0 );
++    }
++}
++
++/* notifies client thread of new status of its async request */
++void async_terminate( struct async *async, unsigned int status )
++{
+     if (async->terminated) return;
+ 
+     async->terminated = 1;
+@@ -256,33 +529,8 @@
+      * last reference to the async, so grab a temporary reference here */
+     grab_object( async );
+ 
+-    if (!async->direct_result)
+-    {
+-        union apc_call data;
+-
+-        memset( &data, 0, sizeof(data) );
+-        data.type            = APC_ASYNC_IO;
+-        data.async_io.user   = async->data.user;
+-        data.async_io.result = iosb ? iosb->result : 0;
+-
+-        /* this can happen if the initial status was unknown (i.e. for device
+-         * files). the client should not fill the IOSB in this case; pass it as
+-         * NULL to communicate that.
+-         * note that we check the IOSB status and not the initial status */
+-        if (NT_ERROR( status ) && (!is_fd_overlapped( async->fd ) || !async->pending))
+-            data.async_io.sb = 0;
+-        else
+-            data.async_io.sb = async->data.iosb;
+-
+-        /* if there is output data, the client needs to make an extra request
+-         * to retrieve it; use STATUS_ALERTED to signal this case */
+-        if (iosb && iosb->out_data)
+-            data.async_io.status = STATUS_ALERTED;
+-        else
+-            data.async_io.status = status;
+-
+-        thread_queue_apc( async->thread->process, async->thread, &async->obj, &data );
+-    }
++    if (!async->direct_result && !vmm_async_ring_data( async, status ))  /* VMMate k9g stage A */
++        vmm_async_queue_io_apc( async, status );  /* VMMate k9i: Wine's code, moved */
+ 
+     async_reselect( async );
+ 
+@@ -357,6 +605,10 @@
+     async->unknown_status = 0;
+     async->blocking      = !is_fd_overlapped( fd );
+     async->is_system     = 0;
++    async->vmm_read      = 0;
++    async->vmm_ringed    = 0;
++    async->vmm_rwant     = 0;
++    list_init( &async->vmm_ring_entry );
+     async->completion    = fd_get_completion( fd, &async->comp_key );
+     async->comp_flags    = 0;
+     async->completion_callback = NULL;
+@@ -618,8 +870,8 @@
+                 data.user.args[2] = 0;
+                 thread_queue_apc( NULL, async->thread, NULL, &data );
+             }
+-            else if (async->data.apc_context && (async->pending ||
+-                     !(async->comp_flags & FILE_SKIP_COMPLETION_PORT_ON_SUCCESS)))
++            else if (async->data.apc_context && !async->vmm_ringed && (async->pending ||
++                     !(async->comp_flags & FILE_SKIP_COMPLETION_PORT_ON_SUCCESS)))  /* VMMate k9g: the ring has it */
+             {
+                 add_async_completion( async, async->data.apc_context, status, total );
+             }
+@@ -703,7 +955,14 @@
+ restart:
+     LIST_FOR_EACH_ENTRY( async, &process->asyncs, struct async, process_entry )
+     {
+-        if (async->terminated || async->is_system) continue;
++        if (async->terminated || async->is_system)
++        {
++            /* VMMate k9i: a read the ring holds is done for the canceler; its result comes now */
++            if (async->vmm_ringed && async->fd && (!obj || get_fd_user( async->fd ) == obj) &&
++                (!thread || async->thread == thread) && (!iosb || async->data.iosb == iosb))
++                vmm_async_ring_cancel( async );
++            continue;
++        }
+         if ((!obj || (get_fd_user( async->fd ) == obj)) &&
+             (!thread || async->thread == thread) &&
+             (!iosb || async->data.iosb == iosb))
+--- a/server/completion.c
++++ b/server/completion.c
+@@ -96,6 +96,18 @@
+      * 0 for every other port: only a feed gets a ring, only for that process */
+     process_id_t        vmm_feed_pid;
+     timeout_t           vmm_feed_start;  /* k9g: its start time (ids are reused) */
++    /* VMMate k9i: reads whose data packets are in the ring, oldest first (async.c
++     * vmm_async_ring_link): their asyncs get their result once the process consumed the record (sweep),
++     * or take Wine's path when the server takes the ring back (reclaim); a timer looks after them */
++    struct list         vmm_ringed;
++    struct timeout_user *vmm_timer;
++    timeout_t           vmm_when;        /* when vmm_timer fires */
++    unsigned int        vmm_urgent;      /* 1: the ring is wanted back (a wait, a cancel, a close); 2: after the grace */
++    unsigned int        vmm_tries;       /* reclaims refused (the process held the ring) */
++    unsigned int        vmm_full;        /* VMMate k9j: the whole ring is wanted back (a last close, a sealing consumer) */
++    timeout_t           vmm_since;       /* VMMate k9j: since when takes are refused (0: none) */
++    unsigned int        vmm_since_dhead; /* VMMate k9k: the process's dhead when vmm_since was set (k9l: the furthest seen) */
++    timeout_t           vmm_first;       /* VMMate k9l: the first refused take of this run of refusals (0: none) */
+ };
+ 
+ static void completion_wait_dump( struct object*, int );
+@@ -214,6 +226,7 @@
+     }
+ 
+     if (completion->sync) release_object( completion->sync );
++    if (completion->vmm_timer) remove_timeout_user( completion->vmm_timer );  /* VMMate k9i (its reads hold it: none left) */
+     if (completion->vmm_ring.ring) munmap( completion->vmm_ring.ring, VMM_CRING_SIZE );  /* VMMate K9e */
+ }
+ 
+@@ -226,6 +239,22 @@
+ }
+ 
+ static void vmm_ring_seal( struct completion *completion );
++/* VMMate k9i: the ring's reads: the timer (backstop period; the grace a wanted ring
++ * gives the process before it is taken back; the age of an unconsumed read that takes it back anyway, so
++ * a read nobody removes still completes, as it would on Windows) */
++#define VMM_RING_BACKSTOP (50 * TICKS_PER_SEC / 1000)
++#define VMM_RING_GRACE    (2 * TICKS_PER_SEC / 1000)
++#define VMM_RING_OLD      (500 * TICKS_PER_SEC / 1000)
++/* k9j: how long the process may hold the ring against the server's takes before the
++ * server forces it back (a thread suspended or spinning inside a record's completion) */
++#define VMM_RING_FORCE    (1000 * TICKS_PER_SEC / 1000)
++/* VMMate k9l: a ring wanted back whole (a last close, a sealing consumer: another
++ * process may wait for its packets) is forced after this many refused takes in a row however much the
++ * process moves dhead meanwhile (a force never takes a record a thread committed, so a healthy consumer
++ * loses only the ring, never a delivery) */
++#define VMM_RING_FULL_CAP (5000 * TICKS_PER_SEC / 1000)
++static void vmm_ring_arm( struct completion *completion, timeout_t delay );
++static void vmm_ring_timer( void *private );
+ 
+ /* VMMate k9g: process is the one the feed's ring was made for (id and start time: ids are reused) */
+ static int vmm_ring_owner( const struct completion *completion, const struct process *process )
+@@ -256,6 +285,9 @@
+ 
+     if (completion->obj.handle_count != 1) return 1;
+ 
++    /* VMMate k9i: nobody removes any more: reads still in the ring take Wine's path */
++    vmm_ring_kick( completion, 1 );
++
+     LIST_FOR_EACH_ENTRY_SAFE( wait, wait_next, &completion->wait_queue, struct completion_wait, wait_queue_entry )
+     {
+         assert( wait->completion );
+@@ -320,6 +352,15 @@
+             completion->vmm_ring_start = 0;
+             completion->vmm_feed_pid = 0;
+             completion->vmm_feed_start = 0;
++            list_init( &completion->vmm_ringed );  /* VMMate k9i */
++            completion->vmm_timer = NULL;
++            completion->vmm_when = 0;
++            completion->vmm_urgent = 0;
++            completion->vmm_tries = 0;
++            completion->vmm_full = 0;
++            completion->vmm_since = 0;
++            completion->vmm_since_dhead = 0;
++            completion->vmm_first = 0;
+ 
+             if (!(completion->sync = create_internal_sync( 1, 0 )))
+             {
+@@ -355,16 +396,26 @@
+  * Wine's own removal): the ring takes no more packets (they go to the list, which signals the sync) and
+  * keeps the ones it has for its process, which drains them and then treats the feed as plain. Takes
+  * nothing and allocates nothing; its waiter is woken to see the seal. */
++static unsigned int vmm_ring_to_list( struct completion *completion, int mode );
++
+ static void vmm_ring_seal( struct completion *completion )
+ {
+-    if (completion->vmm_ring.ring && vmm_cring_seal( &completion->vmm_ring )) vmm_ring_publish( completion, 1 );
++    if (!completion->vmm_ring.ring) return;
++    if (vmm_cring_seal( &completion->vmm_ring )) vmm_ring_publish( completion, 1 );
++    /* k9g review: and the packets left in it go to the list when the ring's process is not draining */
++    vmm_ring_to_list( completion, 2 );
+ }
+ 
+ /* VMMate K9e: the ring's packets go to the front of the list, in order, all or none (put-front must see
+- * them first); detach: then the ring goes off for good. 0: out of memory (the ring keeps them). k9g: only
+- * inside a request of the ring's process, whose only consumer is then not draining (its fetch,
+- * put-front or promotion detach); every other consumer seals instead (vmm_ring_seal). */
+-static int vmm_ring_to_list( struct completion *completion, int detach )
++ * them first). mode 0 (put-front) and 1 (promotion detach, then the ring goes off for good): only inside a
++ * request of the ring's process, whose only consumer is then not draining. k9g review: mode 2, a sealing
++ * consumer (another process's wait or removal, Wine's own remove_completion) claims the ring (Dekker with
++ * the process's drain, vmm_cring_claim_take): claimed, the packets move and the ring goes off, so a foreign
++ * waiter gets them even when the ring's process never removes again; not claimed (the process is draining,
++ * or a data packet is in the ring), nothing happens and the process drains them itself.
++ * k9g stage A: a data packet is never moved to the list (only its process can complete it): modes 0 and 1
++ * refuse with STATUS_DEVICE_BUSY while one is in the ring (vmmate-nt drains them first). */
++static unsigned int vmm_ring_to_list( struct completion *completion, int mode )
+ {
+     struct vmm_cring_pkt pkts[VMM_CRING_CAP];
+     struct comp_msg *msgs[VMM_CRING_CAP];
+@@ -372,7 +423,21 @@
+     struct list front;
+     unsigned int n, got, i;
+ 
+-    if (!completion->vmm_ring.ring || completion->vmm_ring.dead) return 1;
++    if (!completion->vmm_ring.ring || completion->vmm_ring.dead) return STATUS_SUCCESS;
++    if (mode == 2 && !list_empty( &completion->vmm_ringed ))
++    {
++        /* k9i: reads only the process can complete: the ring is taken back (their
++         * asyncs take Wine's path, the plain packets go to the list) instead of waiting for it */
++        vmm_ring_kick( completion, 1 );
++        return STATUS_SUCCESS;
++    }
++    if (vmm_cring_has_data( &completion->vmm_ring ))
++    {
++        /* k9i: a promotion's detach seals the ring first, so its next drain completes
++         * every data packet and the detach after it goes through (no stream of new ones) */
++        if (mode == 1) vmm_cring_seal( &completion->vmm_ring );
++        return mode == 2 ? STATUS_SUCCESS : STATUS_DEVICE_BUSY;
++    }
+     n = vmm_cring_len( &completion->vmm_ring );
+     if (n > VMM_CRING_CAP) n = VMM_CRING_CAP;
+     for (i = 0; i < n; i++)
+@@ -380,10 +445,20 @@
+         if (!(msgs[i] = mem_alloc( sizeof(*msgs[i]) )))
+         {
+             while (i) free( msgs[--i] );
+-            return 0;
++            return mode == 2 ? STATUS_SUCCESS : STATUS_NO_MEMORY;
+         }
+     }
+-    got = n ? vmm_cring_take( &completion->vmm_ring, pkts, n ) : 0;
++    if (mode == 2)
++    {
++        int c = vmm_cring_claim_take( &completion->vmm_ring, pkts, n );
++        if (c < 0)
++        {
++            for (i = 0; i < n; i++) free( msgs[i] );
++            return STATUS_SUCCESS;
++        }
++        got = c;
++    }
++    else got = n ? vmm_cring_take( &completion->vmm_ring, pkts, n ) : 0;
+     list_init( &front );
+     for (i = 0; i < got; i++)
+     {
+@@ -394,7 +469,7 @@
+         list_add_tail( &front, &msgs[i]->queue_entry );
+     }
+     for (; i < n; i++) free( msgs[i] );
+-    if (detach) vmm_cring_detach( &completion->vmm_ring );
++    if (mode == 1) vmm_cring_detach( &completion->vmm_ring );
+     if (got)
+     {
+         list_move_head( &completion->queue, &front );
+@@ -406,8 +481,8 @@
+         }
+         if (!list_empty( &completion->queue )) signal_sync( completion->sync );
+     }
+-    vmm_ring_publish( completion, detach );
+-    return 1;
++    vmm_ring_publish( completion, mode != 0 );
++    return STATUS_SUCCESS;
+ }
+ 
+ void add_completion( struct completion *completion, apc_param_t ckey, apc_param_t cvalue,
+@@ -447,6 +522,261 @@
+     if (!list_empty( &completion->queue )) signal_sync( completion->sync );
+ }
+ 
++/* VMMate k9g stage A (docs/designs/k9-server-trips.md 9c): a finished read's data packet (its completion
++ * packet plus the read's user/iosb and data) into the feed's ring, when the ring is the reading process's,
++ * live and unsealed and the feed's list empty (ring packets are older than list ones); 0: Wine's path.
++ * k9i: the read's async goes on the feed's list of ringed reads (its result comes once consumed). */
++int vmm_ring_add_data( struct completion *completion, struct process *process, apc_param_t ckey,
++                       apc_param_t cvalue, unsigned int status, apc_param_t information,
++                       client_ptr_t user, client_ptr_t iosb, const void *data, data_size_t size,
++                       struct async *async )
++{
++    struct vmm_cring_pkt pkt;
++    unsigned int start;
++
++    if (!completion->vmm_ring.ring || completion->vmm_ring.dead || !vmm_ring_owner( completion, process ) ||
++        !list_empty( &completion->queue ) || !list_empty( &completion->wait_queue ))
++        return 0;
++    pkt.key = ckey;
++    pkt.value = cvalue;
++    pkt.info = information;
++    pkt.status = status;
++    pkt.pad = 0;
++    start = vmm_cring_dtail( &completion->vmm_ring );
++    if (!vmm_cring_push_data( &completion->vmm_ring, &pkt, user, iosb, data, size )) return 0;
++    vmm_async_ring_link( &completion->vmm_ringed, async, start, vmm_cring_dtail( &completion->vmm_ring ) );
++    vmm_ring_publish( completion, 1 );
++    vmm_ring_arm( completion, VMM_RING_BACKSTOP );
++    return 1;
++}
++
++/* VMMate k9i: the timer that looks after the ring's reads (sweep, take the ring back) */
++static void vmm_ring_arm( struct completion *completion, timeout_t delay )
++{
++    timeout_t when = current_time + delay;
++
++    if (completion->vmm_timer)
++    {
++        if (completion->vmm_when <= when) return;
++        remove_timeout_user( completion->vmm_timer );
++    }
++    completion->vmm_when = when;
++    completion->vmm_timer = add_timeout_user( delay ? -delay : -1, vmm_ring_timer, completion );
++}
++
++/* VMMate k9i: the reads the process consumed get their result (outside async_terminate: a request
++ * handler of the read's file or of the ring's process, or the timer) */
++void vmm_ring_sweep( struct completion *completion )
++{
++    unsigned int dhead = 0;
++    int have;
++
++    if (list_empty( &completion->vmm_ringed )) return;
++    have = vmm_cring_dhead( &completion->vmm_ring, &dhead );
++    if (!vmm_async_ring_sweep( &completion->vmm_ringed, have, dhead ))
++    {
++        completion->vmm_urgent = 0;
++        completion->vmm_tries = 0;
++        completion->vmm_full = 0;
++        completion->vmm_since = 0;
++        completion->vmm_first = 0;
++    }
++}
++
++/* VMMate k9i: the ring is wanted back (a wait on a ringed read's file, a cancel of one, the feed's last
++ * close, a sealing consumer): soon, from the timer (not inside the caller: the reclaim queues APCs and
++ * changes asyncs' queues), after a short grace in which the process may consume the reads itself */
++void vmm_ring_kick( struct completion *completion, int full )
++{
++    if (list_empty( &completion->vmm_ringed )) return;
++    if (full) completion->vmm_full = 1;  /* k9j: else only the reads marked wanted */
++    if (!completion->vmm_urgent) completion->vmm_urgent = 1;
++    vmm_ring_arm( completion, 0 );
++}
++
++/* VMMate k9j: a wait on fd wants only its own ringed reads back (the ring stays) */
++void vmm_ring_want_fd( struct completion *completion, struct fd *fd )
++{
++    if (vmm_async_ring_want_fd( &completion->vmm_ringed, fd )) vmm_ring_kick( completion, 0 );
++}
++
++static int vmm_ring_rec_mark( void *rec, unsigned int start )
++{
++    return vmm_cring_mark_taken( rec, start );
++}
++
++static int vmm_ring_rec_read( void *rec, unsigned int start, void *out, data_size_t len )
++{
++    return vmm_cring_read_rec( rec, start, out, len );
++}
++
++/* VMMate k9i: the ring's process is gone (its hold no longer counts) */
++static int vmm_ring_owner_dead( const struct completion *completion )
++{
++    struct process *process = get_process_from_id( completion->vmm_ring_pid );
++    int dead = !process || process->start_time != completion->vmm_ring_start || process->end_time;
++
++    if (process) release_object( process );
++    return dead;
++}
++
++/* VMMate k9i: takes the ring back from its process (Dekker with its hold; a dead process's hold does
++ * not count): the plain packets to the front of the list (they are older than its packets), the reads
++ * it did not consume to Wine's path (their packets come at their result), the ring off for good.
++ * 0: the process holds it (retry) or no memory for the packets' messages. */
++static int vmm_ring_reclaim( struct completion *completion, int force )
++{
++    struct vmm_cring_pkt pkts[VMM_CRING_CAP];
++    struct comp_msg *msgs[VMM_CRING_CAP];
++    struct completion_wait *wait;
++    struct list front;
++    unsigned int n, k, i;
++    int got, committing = 0, keep;
++
++    n = vmm_cring_len( &completion->vmm_ring );
++    if (n > VMM_CRING_CAP) n = VMM_CRING_CAP;
++    for (i = 0; i < n; i++)
++    {
++        if (!(msgs[i] = mem_alloc( sizeof(*msgs[i]) )))
++        {
++            while (i) free( msgs[--i] );
++            return 0;
++        }
++    }
++    if (force) got = vmm_cring_reclaim_force( &completion->vmm_ring, pkts, n, &committing );
++    else if ((got = vmm_cring_reclaim( &completion->vmm_ring, pkts, n )) >= 0)
++        committing = vmm_cring_committing( &completion->vmm_ring );  /* only after a forced one */
++    if (got < 0 && vmm_ring_owner_dead( completion ))
++    {
++        /* nobody can complete them any more: no hold counts */
++        vmm_cring_detach( &completion->vmm_ring );
++        got = 0;
++    }
++    if (got < 0)
++    {
++        for (i = 0; i < n; i++) free( msgs[i] );
++        return 0;
++    }
++    list_init( &front );
++    for (i = k = 0; i < (unsigned int)got; i++)
++    {
++        if (pkts[i].pad & 1) continue;  /* a read's packet: Wine's path adds it at the read's result */
++        msgs[k]->ckey = pkts[i].key;
++        msgs[k]->cvalue = pkts[i].value;
++        msgs[k]->information = pkts[i].info;
++        msgs[k]->status = pkts[i].status;
++        list_add_tail( &front, &msgs[k]->queue_entry );
++        k++;
++    }
++    for (i = k; i < n; i++) free( msgs[i] );
++    if (k)
++    {
++        list_move_head( &completion->queue, &front );
++        completion->depth += k;
++        LIST_FOR_EACH_ENTRY( wait, &completion->wait_queue, struct completion_wait, wait_queue_entry )
++        {
++            wake_up( &wait->obj, 1 );
++            if (list_empty( &completion->queue )) break;
++        }
++        if (!list_empty( &completion->queue )) signal_sync( completion->sync );
++    }
++    /* k9j: a record a process thread committed before the force is that thread's to
++     * deliver: its read stays until the commit ends (then this sweep gives it its result) or the process
++     * is gone. k9k: no time bound; a thread suspended inside its commit would otherwise
++     * get its record delivered a second time (a second packet, an APC on an async_irp it frees). */
++    keep = committing && !vmm_ring_owner_dead( completion );
++    /* k9j: dhead again now that the ring is the server's (the process can never move it
++     * again, and every record it consumed before the claim is visible): the timer's sweep before the claim
++     * may have missed a record the process consumed in between, which must not be completed twice */
++    vmm_ring_sweep( completion );
++    vmm_async_ring_reclaim( &completion->vmm_ringed, vmm_ring_rec_read, &completion->vmm_ring, keep );
++    completion->vmm_full = keep;
++    vmm_ring_publish( completion, 1 );
++    return 1;
++}
++
++/* VMMate k9j (the 500 ms rule): takes back only the reads that are wanted (a wait on
++ * their file, a cancel) or older than old, under a short claim (Dekker with the process's hold, as the
++ * reclaim): the ring stays the process's, so the port keeps it. 0: the process holds it (retry). */
++static int vmm_ring_take( struct completion *completion, timeout_t old )
++{
++    int c = vmm_cring_claim_begin( &completion->vmm_ring );
++
++    if (c == 2 || (c < 0 && vmm_ring_owner_dead( completion )))
++    {
++        completion->vmm_full = 1;  /* already the server's, or nobody left to hold it */
++        return vmm_ring_reclaim( completion, 0 );
++    }
++    if (c < 0) return 0;
++    vmm_ring_sweep( completion );  /* Dhead again under the claim */
++    vmm_async_ring_take( &completion->vmm_ringed, vmm_ring_rec_read, vmm_ring_rec_mark, &completion->vmm_ring, old );
++    vmm_cring_claim_end( &completion->vmm_ring );
++    return 1;
++}
++
++static void vmm_ring_timer( void *private )
++{
++    struct completion *completion = private;
++
++    completion->vmm_timer = NULL;
++    grab_object( completion );  /* the sweep may release the reads' references to it */
++    vmm_ring_sweep( completion );
++    if (!list_empty( &completion->vmm_ringed ))
++    {
++        timeout_t old = current_time - VMM_RING_OLD;
++
++        if (completion->vmm_urgent == 1)
++        {
++            completion->vmm_urgent = 2;
++            vmm_ring_arm( completion, VMM_RING_GRACE );
++        }
++        else if (completion->vmm_full || vmm_async_ring_wanted( &completion->vmm_ringed, old ))
++        {
++            /* k9j: the whole ring only when nobody else can take its reads (a last close, a sealing
++             * consumer), else the wanted and old reads one by one (the port keeps its ring); a process
++             * that holds the ring against them for VMM_RING_FORCE loses it */
++            int done = completion->vmm_full ? vmm_ring_reclaim( completion, 0 ) : vmm_ring_take( completion, old );
++
++            if (!done && completion->vmm_since &&
++                (current_time - completion->vmm_since >= VMM_RING_FORCE ||
++                 (completion->vmm_full && completion->vmm_first &&
++                  current_time - completion->vmm_first >= VMM_RING_FULL_CAP)))
++                done = vmm_ring_reclaim( completion, 1 );
++            if (done)
++            {
++                completion->vmm_urgent = 0;
++                completion->vmm_tries = 0;
++                completion->vmm_since = 0;
++                completion->vmm_first = 0;
++                if (!list_empty( &completion->vmm_ringed )) vmm_ring_arm( completion, VMM_RING_BACKSTOP );
++            }
++            else
++            {
++                /* k9k: the force clock runs only while the process makes no progress:
++                 * a consumer that moved dhead since the last refused take is healthy (it holds the ring
++                 * often, not for long), so the clock starts again. k9l: only forward
++                 * progress counts: dhead closer to the server's dtail than the furthest dhead seen (a
++                 * valid dhead is at most VMM_CRING data capacity behind dtail, and never past it), so
++                 * an owner flipping dhead back and forth does not restart the clock; and a ring wanted
++                 * back whole is forced after VMM_RING_FULL_CAP of refusals however it moves */
++                unsigned int dhead = 0, dtail = completion->vmm_ring.dtail;
++                int have = vmm_cring_dhead( &completion->vmm_ring, &dhead );
++                int forward = have && dtail - dhead < dtail - completion->vmm_since_dhead;
++
++                if (!completion->vmm_first) completion->vmm_first = current_time;
++                if (!completion->vmm_since || forward)
++                {
++                    completion->vmm_since = current_time;
++                    if (have) completion->vmm_since_dhead = dhead;
++                }
++                vmm_ring_arm( completion, ++completion->vmm_tries < 50 ? VMM_RING_GRACE : VMM_RING_BACKSTOP );
++            }
++        }
++        else vmm_ring_arm( completion, VMM_RING_BACKSTOP );
++    }
++    release_object( completion );
++}
++
+ /* create a completion */
+ DECL_HANDLER(create_completion)
+ {
+@@ -613,10 +943,17 @@
+      * (another process with a handle of the feed seals it and sees the list only) */
+     own = vmm_ring_owner( completion, current->process );
+     if (!own) vmm_ring_seal( completion );
+-    if (nin && own && !vmm_ring_to_list( completion, 0 ))
++    else vmm_ring_sweep( completion );  /* VMMate k9i: the reads it consumed get their result */
++    if (nin && own)
+     {
+-        release_object( completion );
+-        return;
++        /* k9g: refused (STATUS_DEVICE_BUSY) while a data packet is in the ring (vmmate-nt never sends one then) */
++        unsigned int st = vmm_ring_to_list( completion, 0 );
++        if (st)
++        {
++            set_error( st );
++            release_object( completion );
++            return;
++        }
+     }
+     if (nin)
+     {
+@@ -746,7 +1083,11 @@
+     {
+         /* k9g: another process (a duplicate of the feed's handle) only seals it */
+         if (!vmm_ring_owner( completion, current->process )) vmm_ring_seal( completion );
+-        else if (!vmm_ring_to_list( completion, 1 )) set_error( STATUS_NO_MEMORY );
++        else
++        {
++            unsigned int st = vmm_ring_to_list( completion, 1 );
++            if (st) set_error( st );
++        }
+         release_object( completion );
+         return;
+     }
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -160,6 +160,7 @@
+     unsigned int         vmm_nodefer :1; /* VMMate: patch 0065, had a lock or an async (handle.c) */
+     unsigned int         vmm_except :1;  /* vmmate: patch 0113 ("winsock"), an EVFILT_EXCEPT filter is registered */
+     unsigned int         vmm_img_out :1; /* VMMate: patch 0081, kept out of the shared image table */
++    unsigned int         vmm_ringed;  /* VMMate k9i: its reads a completion feed's ring holds (async.c) */
+     unsigned int         vmm_img_in  :1; /* vmmate: patch 0131: counted in the shared image table */
+     int                  poll_index;  /* index of fd in poll array */
+     struct async_queue   read_q;      /* async readers of this fd */
+@@ -1831,9 +1832,19 @@
+ static struct object *fd_get_sync( struct object *obj )
+ {
+     struct fd *fd = (struct fd *)obj;
++    /* VMMate k9i: a wait on a file whose read a feed's ring holds (completed for the
++     * waiter, but the file is signaled only once the process consumed it) asks for the ring back, so the
++     * read finishes on Wine's path and signals the file even when nobody removes from the port */
++    if (fd->vmm_ringed && fd->completion) vmm_ring_want_fd( fd->completion, fd );  /* k9j: only its reads */
+     return grab_object( fd->sync );
+ }
+ 
++/* VMMate k9i: counts fd's reads that a feed's ring holds (async.c) */
++void vmm_fd_ringed( struct fd *fd, int delta )
++{
++    fd->vmm_ringed += delta;
++}
++
+ static void fd_destroy( struct object *obj )
+ {
+     struct fd *fd = (struct fd *)obj;
+@@ -2005,6 +2016,7 @@
+     fd->nt_namelen = 0;
+     fd->cacheable  = 0;
+     fd->vmm_nodefer = 0;
++    fd->vmm_ringed = 0;  /* VMMate k9i */
+     fd->vmm_except = 0;
+     fd->vmm_img_out = 0;  /* VMMate: patch 0081 */
+     fd->vmm_img_in = 0;   /* vmmate: patch 0131 */
+@@ -2051,6 +2063,7 @@
+     fd->unix_fd    = -1;
+     fd->cacheable  = 0;
+     fd->vmm_nodefer = 0;
++    fd->vmm_ringed = 0;  /* VMMate k9i */
+     fd->vmm_except = 0;
+     fd->vmm_img_out = 0;  /* VMMate: patch 0081 */
+     fd->vmm_img_in = 0;   /* vmmate: patch 0131 */
+@@ -2084,6 +2097,7 @@
+     fd->options    = options;
+     fd->cacheable  = orig->cacheable;
+     fd->vmm_nodefer = 0;
++    fd->vmm_ringed = 0;  /* VMMate k9i */
+     fd->vmm_except = 0;
+     fd->vmm_img_out = 0;  /* VMMate: patch 0081 */
+     fd->vmm_img_in = 0;   /* vmmate: patch 0131 */
+@@ -3696,9 +3710,12 @@
+     struct async *async;
+ 
+     if (!fd) return;
++    /* VMMate k9i: this file's reads the process consumed from a feed's ring get their result first */
++    if (fd->vmm_ringed && fd->completion) vmm_ring_sweep( fd->completion );
+ 
+     if ((async = create_request_async( fd, fd->comp_flags, &req->async, 0 )))
+     {
++        vmm_async_mark_read( async );  /* VMMate k9g stage A */
+         fd->fd_ops->read( fd, async, req->pos );
+         reply->wait = vmm_async_iodone( async, async_handoff( async, NULL, 0 ), fd->options );  /* VMMate: K4b */
+         reply->options = fd->options;
+--- a/server/file.h
++++ b/server/file.h
+@@ -295,6 +295,26 @@
+ extern int vmm_req_nowait;
+ extern int vmm_req_iodone;  /* VMMate: K4b */
+ extern obj_handle_t vmm_async_iodone( struct async *async, obj_handle_t wait, unsigned int options );
++extern void vmm_async_mark_read( struct async *async );  /* VMMate k9g stage A */
++extern int vmm_ring_add_data( struct completion *completion, struct process *process, apc_param_t ckey,
++                              apc_param_t cvalue, unsigned int status, apc_param_t information,
++                              client_ptr_t user, client_ptr_t iosb, const void *data, data_size_t size,
++                              struct async *async );
++/* VMMate k9i: reads a feed's ring holds get their result only once consumed */
++extern void vmm_async_ring_link( struct list *l, struct async *async, unsigned int start, unsigned int end );
++extern unsigned int vmm_async_ring_sweep( struct list *l, int have_dhead, unsigned int dhead );
++extern timeout_t vmm_async_ring_oldest( struct list *l );
++extern void vmm_async_ring_reclaim( struct list *l, int (*read)( void *rec, unsigned int start, void *out, data_size_t len ),
++                                    void *rec, int keep_front );
++/* VMMate k9j (k9i review): single reads taken back while the ring stays the process's */
++extern unsigned int vmm_async_ring_take( struct list *l, int (*read)( void *rec, unsigned int start, void *out, data_size_t len ),
++                                         int (*mark)( void *rec, unsigned int start ), void *rec, timeout_t old );
++extern int vmm_async_ring_wanted( struct list *l, timeout_t old );
++extern unsigned int vmm_async_ring_want_fd( struct list *l, struct fd *fd );
++extern void vmm_ring_kick( struct completion *completion, int full );
++extern void vmm_ring_want_fd( struct completion *completion, struct fd *fd );
++extern void vmm_ring_sweep( struct completion *completion );
++extern void vmm_fd_ringed( struct fd *fd, int delta );
+ extern int vmm_pipe_class( struct object *obj );
+ extern int vmm_unix_device_class( struct object *obj );
+ extern int vmm_async_complete_now( struct async *async, data_size_t result, void **data, data_size_t *size );

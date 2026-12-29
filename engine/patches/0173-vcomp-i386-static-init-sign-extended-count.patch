@@ -1,0 +1,25 @@
+vcomp: the i386 _vcomp_for_static_init widens the iteration count with its sign (board-fix5)
+
+A loop from 0 down to INT_MIN has 2^31 + 1 iterations; the 32-bit vcomp the tests' i386 reference
+reproduces widens that count with its sign before the chunk division (0xffffffff80000001 + chunksize - 1,
+truncated), clang's i386 build zero-extended it: vcomp:vcomp i386 test 33, 6 checks. x86-64 keeps the
+zero extension (patch 0108).
+
+--- a/dlls/vcomp/main.c
++++ b/dlls/vcomp/main.c
+@@ -1184,7 +1184,15 @@
+     if (chunksize < 1)
+         chunksize = 1;
+ 
++#ifdef __i386__
++    /* vmmate: lane patch (board-fix5). The 32-bit vcomp widens the iteration count with its sign: a
++     * loop of more than 2^31 iterations (0 down to INT_MIN) gives 0xffffffff80000001 + chunksize - 1
++     * chunks, truncated, as the i386 tests' reference expects (vcomp:vcomp i386 test 33); clang's
++     * i386 build zero-extended it */
++    num_chunks  = ((DWORD64)(LONG64)(int)iterations + chunksize - 1) / chunksize;
++#else
+     num_chunks  = ((DWORD64)iterations + chunksize - 1) / chunksize;
++#endif
+     per_thread  = num_chunks / num_threads;
+     remaining   = num_chunks - per_thread * num_threads;
+ 

@@ -1,0 +1,519 @@
+vmmate engine patch 0116 (lane patch 0105 before the merge; docs/designs/server-idle-tick.md): ntdll clears
+the thread's running word (patch 0115) right before it blocks and sets it again on return: the server select's reply
+read, msync's ulock waits, NtWaitForSingleObject/MultipleObjects, NtSignalAndWaitForSingleObject, NtDelayExecution,
+NtWaitForAlertByThreadId, NtRemoveIoCompletion(Ex), NtWait/ReleaseKeyedEvent (whole functions), and vmmate-nt's own
+sleeps (vmm_nt_set_idle_hooks). Waits nest, so only the outermost enter clears and the outermost leave sets the word (the depth lives in
+ntdll_thread_data); a syscall fault inside a wait (a bad pointer) skips the wrappers' leave, so handle_syscall_fault
+(signal_arm64.c) resets the depth and sets the word again (no request from the signal handler: the clock is at most 1 s
+stale once).
+A thread that turns running reads the parked flag after a full fence (acquire) and, when the clock is parked, sends a
+request (get_process_info of itself) so the server writes the time and ticks again before the thread returns to
+Windows code. Unix libraries whose threads block outside ntdll get vmmate_idle_block_enter/leave (exported from
+ntdll.so, include/wine/unixlib.h): nsiproxy's kernel-event recv, winebus's IOHID and Xbox run loops, mountmgr's
+device-op wait and run loop (the D-Bus loop; patch 0106 dropped the DiskArbitration watch), each leave after the library's lock is released (winedevice kept the clock on). The user mirror is opened at process start
+(server_init_process_done) so idle processes that never make a user request still clear their words. Only with a
+server that announces VMM_USER_FEAT_IDLE_TICK. A thread without a TEB (torn down: vmmate-nt's thread-exit
+destructor) is skipped; vmmate-nt's dispatcher lock waits run no hooks (2026-10-19 crash fix).
+Glue.
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -1101,8 +1101,74 @@
+     free( rw );
+     if (dir != server_dir) free( (char *)dir );
+     return userfast_state;
++}
++
++/* vmmate: idle tick (docs/designs/server-idle-tick.md). A thread's running word in
++ * vmmate-user-rw is cleared right before each blocking wait (vmm_idle_enter) and set again on
++ * every return (vmm_idle_leave); the server parks its 16 ms KUSER_SHARED_DATA clock while every
++ * word is clear. A thread that wakes while the clock is parked sends a request, which makes the
++ * server write the time and tick again, before it returns to Windows code. Only with a server
++ * that announces it (VMM_USER_FEAT_IDLE_TICK); a thread without a slot stays counted as running. */
++static inline int vmm_idle_active(void)
++{
++    /* no TEB: the thread is being torn down (vmmate-nt's thread-exit destructor), nothing to mark */
++    return NtCurrentTeb() && userfast_state > 0 && (vmm_userfast_features() & VMM_USER_FEAT_IDLE_TICK);
++}
++
++/* Waits nest (NtWaitForMultipleObjects -> msync's ulock wait, vmmate-nt's sleeps inside
++ * server waits, a signal handler's wait): only the outermost enter clears the word and only the
++ * outermost leave sets it, so an inner wait that returns does not mark a thread that is about
++ * to block again as running. The depth lives in the thread data (no lazy TLS in a signal
++ * handler); a fault in a wait's arguments skips the leave and resets it (vmm_idle_fault_reset). */
++void vmm_idle_enter(void)
++{
++    if (!vmm_idle_active()) return;
++    if (ntdll_get_thread_data()->vmm_idle_depth++ == 0) vmm_userfast_wait_enter( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) );
++}
++
++void vmm_idle_leave(void)
++{
++    if (!vmm_idle_active()) return;
++    if (ntdll_get_thread_data()->vmm_idle_depth > 1)
++    {
++        ntdll_get_thread_data()->vmm_idle_depth--;
++        return;
++    }
++    ntdll_get_thread_data()->vmm_idle_depth = 0;
++    if (!vmm_userfast_wait_leave( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) )) return;
++    /* parked: any request unparks it, with the time written first */
++    SERVER_START_REQ( get_process_info )
++    {
++        req->handle = wine_server_obj_handle( GetCurrentProcess() );
++        wine_server_call( req );
++    }
++    SERVER_END_REQ;
+ }
+ 
++/* A syscall fault (a bad pointer passed to a wait) leaves the syscall without the wrappers'
++ * leave: from the signal handler, before it jumps back. The word is set again without the
++ * unparking request (no server call from a signal handler): a parked server sees it at its next
++ * scan, within a second, and the clock it writes at every loop iteration is at most that stale
++ * once. */
++void vmm_idle_fault_reset(void)
++{
++    if (!vmm_idle_active() || !ntdll_get_thread_data()->vmm_idle_depth) return;
++    ntdll_get_thread_data()->vmm_idle_depth = 0;
++    vmm_userfast_wait_leave( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) );
++}
++
++/* vmmate idle tick: for unix libraries whose threads block outside ntdll's waits
++ * (a unix call parked in recv() or a run loop); the thread runs no Windows code meanwhile */
++DECLSPEC_EXPORT void vmmate_idle_block_enter(void)
++{
++    vmm_idle_enter();
++}
++
++DECLSPEC_EXPORT void vmmate_idle_block_leave(void)
++{
++    vmm_idle_leave();
++}
++
+ static void vmm_chain_push( int index, int local )
+ {
+     struct vmm_chain_stack *s = &vmm_chains;
+@@ -2138,7 +2204,13 @@
+     for (;;)
+     {
+         int ret;
++        vmm_idle_enter();  /* vmmate: idle tick */
+         ret = read( ntdll_get_thread_data()->wait_fd[0], &reply, sizeof(reply) );
++        {
++            int err = errno;
++            vmm_idle_leave();
++            errno = err;
++        }
+         if (ret == sizeof(reply))
+         {
+             if (!reply.cookie) abort_thread( reply.signaled );  /* thread got killed */
+@@ -3860,6 +3932,11 @@
+ #ifdef __APPLE__
+     send_server_task_port();
+ #endif
++
++    /* vmmate: idle tick, the user mirror's read-write slots from the start (an idle process
++     * that never asks a user request still clears its threads' running words) */
++    if (userfast_state == 0) userfast_init();
++    vmm_nt_set_idle_hooks( vmm_idle_enter, vmm_idle_leave );  /* vmmate-nt's own sleeps too */
+ 
+     /* Install signal handlers; this cannot be done earlier, since we cannot
+      * send exceptions to the debugger before the create process event that
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -2880,7 +2880,7 @@
+ /******************************************************************
+  *		NtWaitForMultipleObjects (NTDLL.@)
+  */
+-NTSTATUS WINAPI NtWaitForMultipleObjects( DWORD count, const HANDLE *handles, WAIT_TYPE type,
++static NTSTATUS vmm_idle_impl_NtWaitForMultipleObjects( DWORD count, const HANDLE *handles, WAIT_TYPE type,
+                                           BOOLEAN alertable, const LARGE_INTEGER *timeout )
+ {
+     HANDLE vmm_handles[MAXIMUM_WAIT_OBJECTS];  /* VMMate: patch 0064 */
+@@ -2930,11 +2930,23 @@
+     return ret;
+ }
+ 
++/* vmmate: idle tick (docs/designs/server-idle-tick.md), the thread does not run while it waits */
++NTSTATUS WINAPI NtWaitForMultipleObjects( DWORD count, const HANDLE *handles, WAIT_TYPE type,
++                                          BOOLEAN alertable, const LARGE_INTEGER *timeout )
++{
++    NTSTATUS status;
+ 
++    vmm_idle_enter();
++    status = vmm_idle_impl_NtWaitForMultipleObjects( count, handles, type, alertable, timeout );
++    vmm_idle_leave();
++    return status;
++}
++
++
+ /******************************************************************
+  *		NtWaitForSingleObject (NTDLL.@)
+  */
+-NTSTATUS WINAPI NtWaitForSingleObject( HANDLE handle, BOOLEAN alertable, const LARGE_INTEGER *timeout )
++static NTSTATUS vmm_idle_impl_NtWaitForSingleObject( HANDLE handle, BOOLEAN alertable, const LARGE_INTEGER *timeout )
+ {
+     union select_op select_op;
+     UINT flags = SELECT_INTERRUPTIBLE;
+@@ -2964,11 +2976,22 @@
+     return ret;
+ }
+ 
++/* vmmate: idle tick (docs/designs/server-idle-tick.md), the thread does not run while it waits */
++NTSTATUS WINAPI NtWaitForSingleObject( HANDLE handle, BOOLEAN alertable, const LARGE_INTEGER *timeout )
++{
++    NTSTATUS status;
+ 
++    vmm_idle_enter();
++    status = vmm_idle_impl_NtWaitForSingleObject( handle, alertable, timeout );
++    vmm_idle_leave();
++    return status;
++}
++
++
+ /******************************************************************
+  *		NtSignalAndWaitForSingleObject (NTDLL.@)
+  */
+-NTSTATUS WINAPI NtSignalAndWaitForSingleObject( HANDLE signal, HANDLE wait,
++static NTSTATUS vmm_idle_impl_NtSignalAndWaitForSingleObject( HANDLE signal, HANDLE wait,
+                                                 BOOLEAN alertable, const LARGE_INTEGER *timeout )
+ {
+     union select_op select_op;
+@@ -2999,7 +3022,19 @@
+     return server_wait( &select_op, sizeof(select_op.signal_and_wait), flags, timeout );
+ }
+ 
++/* vmmate: idle tick (docs/designs/server-idle-tick.md), the thread does not run while it waits */
++NTSTATUS WINAPI NtSignalAndWaitForSingleObject( HANDLE signal, HANDLE wait,
++                                                BOOLEAN alertable, const LARGE_INTEGER *timeout )
++{
++    NTSTATUS status;
+ 
++    vmm_idle_enter();
++    status = vmm_idle_impl_NtSignalAndWaitForSingleObject( signal, wait, alertable, timeout );
++    vmm_idle_leave();
++    return status;
++}
++
++
+ /******************************************************************
+  *		NtYieldExecution (NTDLL.@)
+  */
+@@ -3027,7 +3062,7 @@
+ /******************************************************************
+  *		NtDelayExecution (NTDLL.@)
+  */
+-NTSTATUS WINAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeout )
++static NTSTATUS vmm_idle_impl_NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeout )
+ {
+     unsigned int status = STATUS_SUCCESS;
+ 
+@@ -3092,6 +3127,17 @@
+         }
+     }
+     return STATUS_SUCCESS;
++}
++
++/* vmmate: idle tick (docs/designs/server-idle-tick.md), the thread does not run while it waits */
++NTSTATUS WINAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeout )
++{
++    NTSTATUS status;
++
++    vmm_idle_enter();
++    status = vmm_idle_impl_NtDelayExecution( alertable, timeout );
++    vmm_idle_leave();
++    return status;
+ }
+ 
+ 
+@@ -3324,7 +3370,7 @@
+ /******************************************************************************
+  *              NtWaitForKeyedEvent (NTDLL.@)
+  */
+-NTSTATUS WINAPI NtWaitForKeyedEvent( HANDLE handle, const void *key,
++static NTSTATUS vmm_idle_impl_NtWaitForKeyedEvent( HANDLE handle, const void *key,
+                                      BOOLEAN alertable, const LARGE_INTEGER *timeout )
+ {
+     union select_op select_op;
+@@ -3348,11 +3394,23 @@
+     return server_wait( &select_op, sizeof(select_op.keyed_event), flags, timeout );
+ }
+ 
++/* vmmate: idle tick (docs/designs/server-idle-tick.md), the thread does not run while it waits */
++NTSTATUS WINAPI NtWaitForKeyedEvent( HANDLE handle, const void *key,
++                                     BOOLEAN alertable, const LARGE_INTEGER *timeout )
++{
++    NTSTATUS status;
+ 
++    vmm_idle_enter();
++    status = vmm_idle_impl_NtWaitForKeyedEvent( handle, key, alertable, timeout );
++    vmm_idle_leave();
++    return status;
++}
++
++
+ /******************************************************************************
+  *              NtReleaseKeyedEvent (NTDLL.@)
+  */
+-NTSTATUS WINAPI NtReleaseKeyedEvent( HANDLE handle, const void *key,
++static NTSTATUS vmm_idle_impl_NtReleaseKeyedEvent( HANDLE handle, const void *key,
+                                      BOOLEAN alertable, const LARGE_INTEGER *timeout )
+ {
+     union select_op select_op;
+@@ -3376,7 +3434,19 @@
+     return server_wait( &select_op, sizeof(select_op.keyed_event), flags, timeout );
+ }
+ 
++/* vmmate: idle tick (docs/designs/server-idle-tick.md), the thread does not run while it waits */
++NTSTATUS WINAPI NtReleaseKeyedEvent( HANDLE handle, const void *key,
++                                     BOOLEAN alertable, const LARGE_INTEGER *timeout )
++{
++    NTSTATUS status;
+ 
++    vmm_idle_enter();
++    status = vmm_idle_impl_NtReleaseKeyedEvent( handle, key, alertable, timeout );
++    vmm_idle_leave();
++    return status;
++}
++
++
+ /* VMMate: patch 0080 (K3, docs/designs/k3-sync.md): what vmmate-nt's local completion ports and
+  * keyed events need from Wine: the server object one is promoted to, a packet posted to a promoted
+  * port, and the process's default keyed event. */
+@@ -3528,7 +3598,7 @@
+ /***********************************************************************
+  *             NtRemoveIoCompletion (NTDLL.@)
+  */
+-NTSTATUS WINAPI NtRemoveIoCompletion( HANDLE handle, ULONG_PTR *key, ULONG_PTR *value,
++static NTSTATUS vmm_idle_impl_NtRemoveIoCompletion( HANDLE handle, ULONG_PTR *key, ULONG_PTR *value,
+                                       IO_STATUS_BLOCK *io, LARGE_INTEGER *timeout )
+ {
+     HANDLE wait_handle = NULL;
+@@ -3585,11 +3655,23 @@
+     return status;
+ }
+ 
++/* vmmate: idle tick (docs/designs/server-idle-tick.md), the thread does not run while it waits */
++NTSTATUS WINAPI NtRemoveIoCompletion( HANDLE handle, ULONG_PTR *key, ULONG_PTR *value,
++                                      IO_STATUS_BLOCK *io, LARGE_INTEGER *timeout )
++{
++    NTSTATUS status;
+ 
++    vmm_idle_enter();
++    status = vmm_idle_impl_NtRemoveIoCompletion( handle, key, value, io, timeout );
++    vmm_idle_leave();
++    return status;
++}
++
++
+ /***********************************************************************
+  *             NtRemoveIoCompletionEx (NTDLL.@)
+  */
+-NTSTATUS WINAPI NtRemoveIoCompletionEx( HANDLE handle, FILE_IO_COMPLETION_INFORMATION *info, ULONG count,
++static NTSTATUS vmm_idle_impl_NtRemoveIoCompletionEx( HANDLE handle, FILE_IO_COMPLETION_INFORMATION *info, ULONG count,
+                                         ULONG *written, LARGE_INTEGER *timeout, BOOLEAN alertable )
+ {
+     HANDLE wait_handle = NULL;
+@@ -3667,6 +3749,18 @@
+ done:
+     if (vmm_leave) vmm_sync_apc_leave();  /* VMMate: patch 0072 */
+     *written = i ? i : 1;
++    return status;
++}
++
++/* vmmate: idle tick (docs/designs/server-idle-tick.md), the thread does not run while it waits */
++NTSTATUS WINAPI NtRemoveIoCompletionEx( HANDLE handle, FILE_IO_COMPLETION_INFORMATION *info, ULONG count,
++                                        ULONG *written, LARGE_INTEGER *timeout, BOOLEAN alertable )
++{
++    NTSTATUS status;
++
++    vmm_idle_enter();
++    status = vmm_idle_impl_NtRemoveIoCompletionEx( handle, info, count, written, timeout, alertable );
++    vmm_idle_leave();
+     return status;
+ }
+ 
+@@ -4419,7 +4513,7 @@
+ /***********************************************************************
+  *             NtWaitForAlertByThreadId (NTDLL.@)
+  */
+-NTSTATUS WINAPI NtWaitForAlertByThreadId( const void *address, const LARGE_INTEGER *timeout )
++static NTSTATUS vmm_idle_impl_NtWaitForAlertByThreadId( const void *address, const LARGE_INTEGER *timeout )
+ {
+     union tid_alert_entry *entry = get_tid_alert_entry( NtCurrentTeb()->ClientId.UniqueThread );
+ 
+@@ -4507,6 +4601,17 @@
+         return status;
+     }
+ #endif
++}
++
++/* vmmate: idle tick (docs/designs/server-idle-tick.md), the thread does not run while it waits */
++NTSTATUS WINAPI NtWaitForAlertByThreadId( const void *address, const LARGE_INTEGER *timeout )
++{
++    NTSTATUS status;
++
++    vmm_idle_enter();
++    status = vmm_idle_impl_NtWaitForAlertByThreadId( address, timeout );
++    vmm_idle_leave();
++    return status;
+ }
+ 
+ 
+--- a/dlls/ntdll/unix/msync.c
++++ b/dlls/ntdll/unix/msync.c
+@@ -86,7 +86,7 @@
+ extern int __ulock_wait2( uint32_t operation, void *addr, uint64_t value, uint64_t timeout_ns, uint64_t value2 ) __attribute__((weak_import));
+ #endif
+ 
+-static inline int ulock_wait( uint32_t operation, void *addr, uint64_t value, uint64_t timeout_ns )
++static inline int ulock_wait_raw( uint32_t operation, void *addr, uint64_t value, uint64_t timeout_ns )
+ {
+ #ifdef MAC_OS_VERSION_11_0
+     if (__builtin_available( macOS 11.0, * ))
+@@ -103,6 +103,19 @@
+     }
+ }
+ 
++/* vmmate: idle tick, the thread does not run while it waits here */
++static inline int ulock_wait( uint32_t operation, void *addr, uint64_t value, uint64_t timeout_ns )
++{
++    int ret, err;
++
++    vmm_idle_enter();
++    ret = ulock_wait_raw( operation, addr, value, timeout_ns );
++    err = errno;
++    vmm_idle_leave();
++    errno = err;
++    return ret;
++}
++
+ /*
+  * Faster to directly do the syscall and inline everything, taken and slightly adapted
+  * from xnu/libsyscall/mach/mach_msg.c
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -132,6 +132,7 @@
+     PRTL_THREAD_START_ROUTINE start;         /* thread entry point */
+     void                     *param;         /* thread entry point parameter */
+     void                     *jmp_buf;       /* setjmp buffer for exception handling */
++    int                       vmm_idle_depth; /* vmmate idle tick: nesting of blocking waits */
+ };
+ 
+ C_ASSERT( sizeof(struct ntdll_thread_data) <= sizeof(((TEB *)0)->GdiTebBatch) );
+@@ -265,6 +266,9 @@
+ extern unsigned int server_call_unlocked( void *req_ptr );
+ extern void server_enter_uninterrupted_section( pthread_mutex_t *mutex, sigset_t *sigset );
+ extern void server_leave_uninterrupted_section( pthread_mutex_t *mutex, sigset_t *sigset );
++extern void vmm_idle_enter(void);  /* vmmate: idle tick (server.c) */
++extern void vmm_idle_leave(void);
++extern void vmm_idle_fault_reset(void);  /* from handle_syscall_fault */
+ extern unsigned int server_select( const union select_op *select_op, data_size_t size, UINT flags,
+                                    timeout_t abs_timeout, struct context_data *context, struct user_apc *user_apc );
+ extern unsigned int server_wait( const union select_op *select_op, data_size_t size, UINT flags,
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1070,6 +1070,7 @@
+           (DWORD64)REGn_sig(28, context), (DWORD64)FP_sig(context),
+           (DWORD64)LR_sig(context), (DWORD64)SP_sig(context) );
+ 
++    vmm_idle_fault_reset();  /* vmmate: idle tick, the wait's leave is skipped */
+     if (ntdll_get_thread_data()->jmp_buf)
+     {
+         TRACE( "returning to handler\n" );
+--- a/include/wine/unixlib.h
++++ b/include/wine/unixlib.h
+@@ -44,6 +44,9 @@
+ NTSYSAPI const WCHAR *ntdll_get_data_dir(void);
+ NTSYSAPI NTSTATUS ntdll_get_dos_file_name( const char *unix_name, WCHAR **dos, UINT disposition );
+ NTSYSAPI NTSTATUS ntdll_get_unix_file_name( const WCHAR *dos, char **unix_name, UINT disposition );
++/* vmmate idle tick: around a unix-side block that runs no Windows code (patch 0116) */
++NTSYSAPI void vmmate_idle_block_enter(void);
++NTSYSAPI void vmmate_idle_block_leave(void);
+ 
+ /* exception handling */
+ 
+--- a/dlls/nsiproxy.sys/nsi.c
++++ b/dlls/nsiproxy.sys/nsi.c
+@@ -281,9 +281,13 @@
+     {
+         struct kern_event_msg msg;
+         NTSTATUS status;
+-        int len;
++        int len, err;
+ 
++        vmmate_idle_block_enter();
+         len = recv( sock, &msg, sizeof(msg), 0 );
++        err = errno;
++        vmmate_idle_block_leave();
++        errno = err;
+         if (len < sizeof(msg))
+         {
+             if (errno == EINTR) continue;
+--- a/dlls/winebus.sys/bus_iohid.c
++++ b/dlls/winebus.sys/bus_iohid.c
+@@ -95,6 +95,7 @@
+ #include "ddk/hidtypes.h"
+ #include "wine/debug.h"
+ 
++#include "wine/unixlib.h"
+ #include "unix_private.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(hid);
+@@ -386,8 +387,10 @@
+     {
+         if (bus_event_queue_pop(&event_queue, result)) return STATUS_PENDING;
+         pthread_mutex_lock(&iohid_cs);
++        vmmate_idle_block_enter();
+         ret = CFRunLoopRunInMode(kCFRunLoopDefaultMode, 10, TRUE);
+         pthread_mutex_unlock(&iohid_cs);
++        vmmate_idle_block_leave();  /* after the unlock: it may make a server request */
+     } while (ret != kCFRunLoopRunStopped);
+ 
+     TRACE("IOHID main loop exiting\n");
+--- a/dlls/winebus.sys/bus_xbox360.c
++++ b/dlls/winebus.sys/bus_xbox360.c
+@@ -96,6 +96,7 @@
+ #include "ddk/hidtypes.h"
+ #include "wine/debug.h"
+ 
++#include "wine/unixlib.h"
+ #include "unix_private.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(plugplay);
+@@ -677,8 +678,10 @@
+     {
+         if (bus_event_queue_pop(&event_queue, result)) return STATUS_PENDING;
+         pthread_mutex_lock(&xbox_cs);
++        vmmate_idle_block_enter();
+         ret = CFRunLoopRunInMode(kCFRunLoopDefaultMode, 10, TRUE);
+         pthread_mutex_unlock(&xbox_cs);
++        vmmate_idle_block_leave();  /* after the unlock: it may make a server request */
+     } while (ret != kCFRunLoopRunStopped);
+ 
+     TRACE("XBOX main loop exiting\n");
+--- a/dlls/mountmgr.sys/unixlib.c
++++ b/dlls/mountmgr.sys/unixlib.c
+@@ -186,7 +186,9 @@
+ {
+     /* vmmate: patch 0106. The Mac's disks and volumes are not the environment's: no
+      * DiskArbitration watch (it added every mounted Mac volume as a drive letter). */
++    vmmate_idle_block_enter();  /* vmmate idle tick: the loop runs only unix callbacks */
+     run_dbus_loop();
++    vmmate_idle_block_leave();
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -197,11 +199,13 @@
+     struct device_info_list *src;
+ 
+     pthread_mutex_lock(&device_op_cs);
++    vmmate_idle_block_enter();  /* vmmate idle tick; the leave after the unlock (a server request) */
+     while (list_empty(&device_op_list))
+         pthread_cond_wait(&device_op_cv, &device_op_cs);
+     src = LIST_ENTRY(list_head(&device_op_list), struct device_info_list, entry);
+     list_remove(&src->entry);
+     pthread_mutex_unlock(&device_op_cs);
++    vmmate_idle_block_leave();
+ 
+     /* copy info to client address space and fix up pointers */
+     *dst = src->device_info;

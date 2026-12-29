@@ -1,0 +1,55 @@
+[package]
+name = "vmmate-xtajit"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "VMMate's x86-64 emulator as Wine's xtajit64 (ARM64EC): the unix library (xtajit64.so) behind the ARM64EC PE shim in pe/ (design: docs/designs/x86-emulator.md section 6)"
+publish = false
+
+[lib]
+# rlib here (the tests); build.sh builds the shipped library, vmmate_x64.so / xtajit.so, with
+# `cargo rustc --crate-type cdylib`: one crate type per build keeps fat LTO (with
+# ["cdylib", "rlib"] cargo passed no -C lto at all)
+crate-type = ["rlib"]
+
+[features]
+# diagnostic build: count the library heap (src/memstats.rs); never in an engine build
+memstats = []
+
+[dependencies]
+libc = "=0.2.177"
+vmmate-x86 = { path = "../vmmate-x86" }
+# dsound's mixing kernel, bound natively for vmmate's i386 dsound (ndll.rs Kind::DsMix; own code)
+vmmate-dsmix = { path = "../vmmate-dsmix" }
+# boundary counters (VMMATE_BOUNDARY_STATS=1: thunk transitions, i386 exits, T1/T2 calls)
+vmmate-bstats = { path = "../vmmate-bstats" }
+# single runtime switch registry (docs/designs/switch-registry.md)
+vmmate-switches = { path = "../vmmate-switches" }
+
+[dev-dependencies]
+# examples/xlatecost.rs: the translator's test hooks (block spans)
+vmmate-x86 = { path = "../vmmate-x86", features = ["test-hooks"] }
+
+# model checking of the native heap's destroy protocol (tests/loom_heap.rs; test-only, never
+# shipped): RUSTFLAGS="--cfg loom" cargo test -p vmmate-xtajit --release --test loom_heap
+[target.'cfg(loom)'.dev-dependencies]
+loom = "=0.7.2"
+
+# Own lints table (the loom cfg): the workspace lints of the root Cargo.toml are repeated here.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)", "cfg(vmmate_pgo_gen)"] }
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+todo = "deny"
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+wine-sources = ["pe/ only: dlls/xtajit64/cpu.c", "dlls/wow64cpu/cpu.c (interface shapes; pe/*.c are LGPL)"]
+wine-modules = ["pe/ only: xtajit.dll, vmmate_x64.dll (Wine PE DLLs: winegcc with libwinecrt0.a, libntdll.a, libwow64.a; build.sh:44-50,74-80)"]
+evidence = "Rust unix side (xtajit.so) is our own code (native-dlls.md section 7; each module names its sources), loaded directly by ntdll as a Wine unix library without an intervening LGPL glue library (unlike winemagic.so/vmmmedia.so); exports Wine's unix-call table __wine_unix_call_funcs (src/lib.rs:1595-1602) and dlsyms the engine patches' __wine_set_emulator_* hooks (src/lib.rs:1049-1230, src/suspend.rs:205-223). pe/xtajit64.c follows Wine's dlls/xtajit64/cpu.c export by export (identical DllMain; pe/xtajit64.spec = Wine's spec plus VmmateXStateFeatures) and is LGPL-headed."

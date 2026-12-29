@@ -1,0 +1,152 @@
+vmmate: the vmmate-nt system-call dispatcher (own runtime K1, docs/designs/vmmate-nt.md).
+
+VMMate's own NT kernel (crates/vmmate-nt, LGPL-2.1-or-later, linked into ntdll.so through
+vmmate-ntmem's staticlib) takes over individual system calls one at a time with Wine's function
+as the fallback. This patch is its only bridge in Wine's C:
+- start_main_thread installs ntdll's table (vmm_nt_install(0, ...)) before server_init_process
+  and before any PE code runs; ntdll_add_syscall_debug_info installs win32u's (table 1) right
+  after win32u's KeAddSystemServiceTable. For each call it serves (matched by name and argument
+  size, never by number), vmmate-nt copies the table, puts its Rust handler in the copy and
+  points the live table at the copy; every other call keeps Wine's function pointer, so a call
+  Rust does not serve costs exactly what it cost before. With VMMATE_NT=0 (or nothing served)
+  no table is touched.
+- trace_syscall / trace_sysret call vmmate-nt's hooks first (per-call counters with
+  VMMATE_NT_COUNT=1, the binary A/B tracer with VMMATE_NT_TRACE=<dir>), then Wine's +syscall
+  printing only when that channel is on; syscall_trace is TRACE_ON(syscall) | vmm_nt_hooks()
+  for the main thread (server.c) and every new thread (thread.c), so the dispatcher's hook path
+  is taken only when one of them is wanted.
+- vmm_nt_set_image_name names the process in the counters and trace files.
+- arm64's dispatcher passes trace_syscall the id from the syscall frame instead of x8, which does
+  not survive patches-arm64/0001's Apple ABI repack call (vmm_syscall_abi_fixup): on the native
+  engine every repacked call was traced and counted under a wrong id (Wine's +syscall included).
+- C_ASSERTs pin SYSTEM_SERVICE_TABLE's layout to the one vmmate-nt reads (crates/vmmate-nt
+  abi.rs asserts the same on its side).
+Wine's own C code calls Nt* functions directly, not through the table: a served entry only sees
+calls made from the PE side (and WoW64's thunks). A family that must also own internal callers
+(K2 handles, K3 waits) hooks those functions directly.
+Kill switches (the Unix environment): VMMATE_NT=0, VMMATE_NT_<FAMILY>=0, VMMATE_NT_OFF=<calls>,
+VMMATE_NT_ONLY=<calls>; VMMATE_NT_FALLBACK=<calls>|all and VMMATE_NT_VERIFY=<family>|<calls>|all.
+Bridge; Rust destination: vmmate-nt owns the dispatcher itself once ntdll.so is retired (K9).
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -91,6 +91,7 @@
+ #include "winternl.h"
+ #include "unix_private.h"
+ #include "vmmate_ntmem.h"
++#include "vmmate_nt.h"
+ #include "msync.h"
+ #include "wine/list.h"
+ #include "ntsyscalls.h"
+@@ -156,6 +157,14 @@
+ #undef SYSCALL_ENTRY
+ };
+ 
++/* VMMate patch 0059: vmmate-nt (crates/vmmate-nt/src/abi.rs) reads and replaces the tables in
++ * this layout, the one the dispatchers of every architecture read */
++C_ASSERT( sizeof(SYSTEM_SERVICE_TABLE) == 4 * sizeof(void *) );
++C_ASSERT( offsetof( SYSTEM_SERVICE_TABLE, ServiceTable ) == 0 );
++C_ASSERT( offsetof( SYSTEM_SERVICE_TABLE, CounterTable ) == sizeof(void *) );
++C_ASSERT( offsetof( SYSTEM_SERVICE_TABLE, ServiceLimit ) == 2 * sizeof(void *) );
++C_ASSERT( offsetof( SYSTEM_SERVICE_TABLE, ArgumentTable ) == 3 * sizeof(void *) );
++
+ __attribute__((visibility("default")))  /* CW Hack 24067 */
+ SYSTEM_SERVICE_TABLE KeServiceDescriptorTable[4] =
+ {
+@@ -176,6 +185,8 @@
+ {
+     syscall_names[idx] = names;
+     usercall_names = user_names;
++    /* VMMate patch 0059: win32u's table (KeAddSystemServiceTable just installed it) */
++    vmm_nt_install( idx, &KeServiceDescriptorTable[idx], names );
+ }
+ 
+ #ifdef __GNUC__
+@@ -1011,6 +1022,9 @@
+     UINT idx = (id >> 12) & 3, num = id & 0xfff;
+     const char **names = syscall_names[idx];
+ 
++    vmm_nt_syscall_enter( id, (const uint64_t *)args, len );  /* VMMate patch 0059 */
++    if (!TRACE_ON(syscall)) return;
++
+     if (names && names[num])
+         TRACE_(syscall)( "\1SysCall  %s(", names[num] );
+     else
+@@ -1029,6 +1043,9 @@
+ {
+     UINT idx = (id >> 12) & 3, num = id & 0xfff;
+     const char **names = syscall_names[idx];
++
++    vmm_nt_syscall_exit( id, retval );  /* VMMate patch 0059 */
++    if (!TRACE_ON(syscall)) return;
+ 
+     if (names && names[num])
+         TRACE_(syscall)( "\1SysRet   %s() retval=%08lx\n", names[num], retval );
+@@ -2430,6 +2447,9 @@
+ 
+     signal_init_threading();
+     dbg_init();
++    /* VMMate patch 0059: the system calls vmmate-nt serves go into ntdll's table before any PE
++     * code runs and before server_init_process sets the main thread's syscall_trace */
++    vmm_nt_install( 0, &KeServiceDescriptorTable[0], ntsyscall_names );
+     startup_info_size = server_init_process();
+     hacks_init();
+     msync_init();
+@@ -2439,6 +2459,7 @@
+     init_startup_info();
+     *(ULONG_PTR *)&peb->CloudFileFlags = get_image_address();
+     set_load_order_app_name( main_wargv[0] );
++    vmm_nt_set_image_name( (const uint16_t *)main_wargv[0] );  /* VMMate patch 0059 */
+     init_thread_stack( teb, 0, 0, 0 );
+     NtCreateKeyedEvent( &keyed_event, GENERIC_READ | GENERIC_WRITE, NULL, 0 );
+     load_ntdll();
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -81,6 +81,7 @@
+ #include "unix_private.h"
+ #include "vmmate_ntmem.h"
+ #include "vmmate_server.h"
++#include "vmmate_nt.h"
+ #include "ddk/wdm.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(server);
+@@ -3334,7 +3335,7 @@
+      * is sent by init_process_done */
+     signal_init_process();
+     thread_data->syscall_table = KeServiceDescriptorTable;
+-    thread_data->syscall_trace = TRACE_ON(syscall);
++    thread_data->syscall_trace = TRACE_ON(syscall) | vmm_nt_hooks();  /* VMMate patch 0059 */
+ 
+     /* always send the native TEB */
+     if (!(teb = NtCurrentTeb64())) teb = NtCurrentTeb();
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1675,7 +1675,9 @@
+                    "stp x2, x3, [sp, #0x10]\n\t"
+                    "stp x4, x5, [sp, #0x20]\n\t"
+                    "stp x6, x7, [sp, #0x30]\n\t"
+-                   "mov x0, x8\n\t"             /* id */
++                   /* VMMate patch 0059: the id from the frame; x8 does not survive the Apple ABI
++                    * repack call of patches-arm64/0001 */
++                   "ldr w0, [x22, #0x120]\n\t"  /* frame->syscall_id */
+                    "mov x1, sp\n\t"             /* args */
+                    "ldr x16, [x21, #24]\n\t"    /* table->ArgumentTable */
+                    "ldrb w2, [x16, x20]\n\t"    /* len */
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -76,6 +76,7 @@
+ #include "wine/server.h"
+ #include "wine/debug.h"
+ #include "unix_private.h"
++#include "vmmate_nt.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(thread);
+ WINE_DECLARE_DEBUG_CHANNEL(seh);
+@@ -1135,7 +1136,7 @@
+     BOOL suspend;
+ 
+     thread_data->syscall_table = KeServiceDescriptorTable;
+-    thread_data->syscall_trace = TRACE_ON(syscall);
++    thread_data->syscall_trace = TRACE_ON(syscall) | vmm_nt_hooks();  /* VMMate patch 0059 */
+     thread_data->pthread_id = pthread_self();
+     pthread_setspecific( teb_key, teb );
+     server_init_thread( thread_data->start, &suspend );

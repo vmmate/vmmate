@@ -1,0 +1,261 @@
+K4b slice 1 (lane number; docs/designs/k4b-io-pipes-console.md): pipe and console
+I/O without the round trips that carry no information. Rust side: crates/vmmate-nt src/file/pipeio.rs.
+
+- I/O finished in its own request. A read, write or ioctl the wineserver handles (named pipes, console
+  objects, devices) that finished at once came back with a wait handle, and the caller made a second
+  request (select) only to collect it. With no event, APC or completion context the caller now flags the
+  request (VMM_REQ_IODONE, vmm_io_done_ask); the handler (fd.c read/write/ioctl) then runs what the
+  client's wait would have run (async.c vmm_async_iodone: async_set_result, the wait handle closed) and
+  replies wait 0; the client fills its IOSB from the reply (vmm_io_done_seen). Final non-error statuses
+  only (a socket error that comes with a wait handle fills the IOSB too), synchronous handles only
+  (async->blocking), and not with FILE_SYNCHRONOUS_IO_ALERT (alertable). Opt-in on the client side
+  (VMMATE_NT_ON=io_done) until a VSCodium renderer crash seen with it is explained. request.c strips the flag before the other
+  request-code checks.
+- Console calls on a pipe end. The handle mirror's type byte tells named pipe ends (VMM_HT_PIPE,
+  named_pipe.c vmm_pipe_class) from other file objects; NtDeviceIoControlFile of a FILE_DEVICE_CONSOLE
+  code with no event on a pipe end returns the server's answer from the mirror (STATUS_ACCESS_DENIED when
+  the handle lacks the code's access, else STATUS_NOT_SUPPORTED): GetConsoleMode before every C runtime
+  write and cmd's WriteConsoleW on a redirected standard handle. Verify mode asks the server and compares.
+Switches: VMMATE_NT_ON=io_done (opt-in), VMMATE_NT_OFF=pipe_condrv (VMMATE_NT_FILE=0 for both).
+LGPL-2.1-or-later, like the files it changes. Glue; Rust destination: K4b's pipe data path in vmmate-nt.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -6444,6 +6444,8 @@
+     unsigned int status;
+     HANDLE wait_handle;
+     ULONG options;
++    /* VMMate: K4b slice 1, I/O that finishes at once needs no wait round trip */
++    int iodone = vmm_io_done_ask( (ULONG_PTR)event, (ULONG_PTR)apc, (ULONG_PTR)apc_context );
+ 
+     if (!(async = (struct async_irp *)alloc_fileio( sizeof(*async), irp_completion, handle )))
+         return STATUS_NO_MEMORY;
+@@ -6456,10 +6458,13 @@
+         req->async = server_async( handle, &async->io, event, apc, apc_context, iosb_client_ptr(io) );
+         req->pos   = offset ? offset->QuadPart : 0;
+         wine_server_set_reply( req, buffer, size );
++        if (iodone) req->__header.req |= VMM_REQ_IODONE;
+         status = virtual_locked_server_call( req );
+         wait_handle = wine_server_ptr_handle( reply->wait );
+         options     = reply->options;
+         if (wait_handle && status != STATUS_PENDING)
++            set_sync_iosb( io, status, wine_server_reply_size( reply ), options );
++        else if (iodone && vmm_io_done_seen( status, HandleToULong( wait_handle ) ))  /* VMMate: K4b, finished in the request */
+             set_sync_iosb( io, status, wine_server_reply_size( reply ), options );
+     }
+     SERVER_END_REQ;
+@@ -6495,6 +6500,8 @@
+     HANDLE wait_handle;
+     ULONG options;
+     int nowait = vmm_console_nowait( event, apc, apc_context );  /* VMMate: patch 0070, K4.2 */
++    /* VMMate: K4b slice 1, I/O that finishes at once needs no wait round trip */
++    int iodone = vmm_io_done_ask( (ULONG_PTR)event, (ULONG_PTR)apc, (ULONG_PTR)apc_context );
+ 
+     if (!(async = (struct async_irp *)alloc_fileio( sizeof(*async), irp_completion, handle )))
+         return STATUS_NO_MEMORY;
+@@ -6508,6 +6515,7 @@
+         req->pos   = offset ? offset->QuadPart : 0;
+         wine_server_add_data( req, buffer, size );
+         if (nowait) req->__header.req |= VMM_REQ_NOWAIT;
++        if (iodone) req->__header.req |= VMM_REQ_IODONE;
+         status = wine_server_call( req );
+         wait_handle = wine_server_ptr_handle( reply->wait );
+         options     = reply->options;
+@@ -6515,6 +6523,8 @@
+             set_sync_iosb( io, status, reply->size, options );
+         else if (nowait && vmm_console_done( status, wait_handle ))
+             set_sync_iosb( io, status, reply->size, options );
++        else if (iodone && vmm_io_done_seen( status, HandleToULong( wait_handle ) ))  /* VMMate: K4b */
++            set_sync_iosb( io, status, reply->size, options );
+     }
+     SERVER_END_REQ;
+ 
+@@ -6543,6 +6553,8 @@
+     uint32_t vmm_pred_mode = 0, vmm_pred_token = 0;
+     uint64_t vmm_mode_key = 0;
+     int vmm_pred = 0;
++    /* VMMate: K4b slice 1, I/O that finishes at once needs no wait round trip */
++    int iodone = vmm_io_done_ask( (ULONG_PTR)event, (ULONG_PTR)apc, (ULONG_PTR)apc_context );
+ 
+     if (vmm_mode_q && (vmm_nt_file_features() & VMM_FILE_CONSOLE_MODE))
+     {
+@@ -6572,6 +6584,7 @@
+         if ((code & 3) != METHOD_BUFFERED) wine_server_add_data( req, out_buffer, out_size );
+         wine_server_set_reply( req, out_buffer, out_size );
+         if (nowait) req->__header.req |= VMM_REQ_NOWAIT;
++        if (iodone) req->__header.req |= VMM_REQ_IODONE;
+         status = virtual_locked_server_call( req );
+         wait_handle = wine_server_ptr_handle( reply->wait );
+         options     = reply->options;
+@@ -6585,6 +6598,8 @@
+             if (vmm_mode_q && !status && wine_server_reply_size( reply ) == sizeof(uint32_t))
+                 vmm_console_mode_learn( HandleToULong( handle ), vmm_mode_key, options );
+         }
++        else if (iodone && vmm_io_done_seen( status, HandleToULong( wait_handle ) ))  /* VMMate: K4b */
++            set_sync_iosb( io, status, wine_server_reply_size( reply ), options );
+     }
+     SERVER_END_REQ;
+ 
+@@ -7624,7 +7639,24 @@
+      * and run slowly if we make a server call every time */
+     if (HandleToLong( handle ) == ~0)
+         return STATUS_INVALID_HANDLE;
++
++    /* VMMate: K4b slice 1, console calls on a pipe end (GetConsoleMode / WriteConsole on a
++     * redirected standard handle) answered from the handle mirror; with an event the server
++     * resets it first, so those go to the server */
++    if (device == FILE_DEVICE_CONSOLE && !event)
++    {
++        unsigned int vmm_st = vmm_pipe_condrv( HandleToULong( handle ), code ), vmm_pred;
+ 
++        if (vmm_st) return vmm_st;
++        if ((vmm_pred = vmm_pipe_condrv_predict( HandleToULong( handle ), code )))
++        {
++            status = server_ioctl_file( handle, event, apc, apc_context, io, code, in_buffer, in_size,
++                                        out_buffer, out_size );
++            vmm_pipe_condrv_compare( code, vmm_pred, status );
++            return status;
++        }
++    }
++
+     switch (device)
+     {
+     case FILE_DEVICE_BEEP:
+--- a/server/async.c
++++ b/server/async.c
+@@ -931,6 +931,35 @@
+     return 1;
+ }
+ 
++/* VMMate: K4b slice 1 (docs/designs/k4b-io-pipes-console.md, crates/vmmate-nt file/pipeio.rs).
++ * A read, write or ioctl whose async finished in its own handler (a direct result: status and data
++ * are in the reply) and whose client asked so (VMM_REQ_IODONE: no event, APC or completion context;
++ * it fills its IOSB from the reply) is completed here exactly as the client's wait on the returned
++ * handle would complete it (async_satisfied): the result is stored and the file object signaled,
++ * then the wait handle is closed and the reply carries wait 0. Final non-error statuses only. That wait was a second request for
++ * every such I/O. A handle with FILE_SYNCHRONOUS_IO_ALERT keeps it (its wait is alertable).
++ * Returns the wait handle for the reply. */
++obj_handle_t vmm_async_iodone( struct async *async, obj_handle_t wait, unsigned int options )
++{
++    if (!vmm_req_iodone || !wait || wait != async->wait_handle || (options & FILE_SYNCHRONOUS_IO_ALERT))
++        return wait;
++    /* synchronous handles only (as K4.2): an overlapped handle's I/O keeps Wine's order of events
++     * (VSCodium's main process aborted in 5 of 10 starts with overlapped handles included) */
++    if (!async->blocking) return wait;
++    /* an error that came with a wait handle (sockets mark their asyncs pending) fills the IOSB too; the
++     * client fills it only for a final non-error status without one, so errors keep the wait */
++    if (!async->iosb || async->iosb->status == STATUS_PENDING || NT_ERROR( async->iosb->status ) ||
++        !async->signaled || !async->direct_result || async->unknown_status || async->alerted ||
++        async->terminated == 0)
++        return wait;
++    if (async->event || async->data.apc || async->data.apc_context) return wait;
++    async_set_result( &async->obj, async->iosb->status, async->iosb->result );
++    async->direct_result = 0;
++    close_handle( async->thread->process, async->wait_handle );
++    async->wait_handle = 0;
++    return 0;
++}
++
+ struct iosb *async_get_iosb( struct async *async )
+ {
+     return async->iosb ? (struct iosb *)grab_object( async->iosb ) : NULL;
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -3700,7 +3700,7 @@
+     if ((async = create_request_async( fd, fd->comp_flags, &req->async, 0 )))
+     {
+         fd->fd_ops->read( fd, async, req->pos );
+-        reply->wait = async_handoff( async, NULL, 0 );
++        reply->wait = vmm_async_iodone( async, async_handoff( async, NULL, 0 ), fd->options );  /* VMMate: K4b */
+         reply->options = fd->options;
+         release_object( async );
+     }
+@@ -3718,7 +3718,7 @@
+     if ((async = create_request_async( fd, fd->comp_flags, &req->async, 0 )))
+     {
+         fd->fd_ops->write( fd, async, req->pos );
+-        reply->wait = async_handoff( async, &reply->size, 0 );
++        reply->wait = vmm_async_iodone( async, async_handoff( async, &reply->size, 0 ), fd->options );  /* VMMate: K4b */
+         reply->options = fd->options;
+         release_object( async );
+     }
+@@ -3737,7 +3737,7 @@
+     if ((async = create_request_async( fd, fd->comp_flags, &req->async, 0 )))
+     {
+         fd->fd_ops->ioctl( fd, req->code, async );
+-        reply->wait = async_handoff( async, NULL, 0 );
++        reply->wait = vmm_async_iodone( async, async_handoff( async, NULL, 0 ), fd->options );  /* VMMate: K4b */
+         reply->options = fd->options;
+         release_object( async );
+     }
+--- a/server/file.h
++++ b/server/file.h
+@@ -293,6 +293,9 @@
+ extern struct iosb *async_get_iosb( struct async *async );
+ /* VMMate: patch 0070 */
+ extern int vmm_req_nowait;
++extern int vmm_req_iodone;  /* VMMate: K4b */
++extern obj_handle_t vmm_async_iodone( struct async *async, obj_handle_t wait, unsigned int options );
++extern int vmm_pipe_class( struct object *obj );
+ extern int vmm_async_complete_now( struct async *async, data_size_t result, void **data, data_size_t *size );
+ extern struct thread *async_get_thread( struct async *async );
+ extern struct async *find_pending_async( struct async_queue *queue );
+--- a/server/handle.c
++++ b/server/handle.c
+@@ -143,7 +143,8 @@
+     if (t == &file_type)
+     {
+         if (!vmm_file_class( obj, type, flags ) && !vmm_dir_class( obj, type, flags ))
+-            *type = VMM_HT_FILE_OTHER;  /* pipes, sockets, consoles, devices: their close is seen */
++            /* sockets, consoles, devices: their close is seen; K4b: pipe ends have their own type */
++            *type = vmm_pipe_class( obj ) ? VMM_HT_PIPE : VMM_HT_FILE_OTHER;
+         return;
+     }
+     if (t == &mapping_type)
+--- a/server/named_pipe.c
++++ b/server/named_pipe.c
+@@ -245,6 +245,12 @@
+     no_fd_queue_async,            /* queue_async */
+     pipe_end_reselect_async       /* reselect_async */
+ };
++
++/* VMMate: K4b, the handle mirror's type for named pipe ends (server/handle.c vmm_ht_class) */
++int vmm_pipe_class( struct object *obj )
++{
++    return obj->ops == &pipe_server_ops || obj->ops == &pipe_client_ops;
++}
+ 
+ static void named_pipe_device_dump( struct object *obj, int verbose );
+ static WCHAR *named_pipe_device_get_full_name( struct object *obj, data_size_t max, data_size_t *len );
+--- a/server/request.c
++++ b/server/request.c
+@@ -383,6 +383,7 @@
+ 
+ int vmm_req_nowait;  /* VMMate: patch 0070, the current request carries VMM_REQ_NOWAIT */
+ int vmm_req_secinfo;  /* VMMate: patch 0071, the current request carries VMM_REQ_SECINFO */
++int vmm_req_iodone;  /* VMMate: K4b, the current read/write/ioctl may finish in its own handler (VMM_REQ_IODONE) */
+ 
+ static void call_req_handler( struct thread *thread )
+ {
+@@ -396,6 +397,13 @@
+     if (thread->process) vmm_ht_rsv_refill( thread->process );  /* VMMate: patch 0081, its handle pool */
+     vmm_req_nowait = 0;
+     vmm_req_secinfo = 0;
++    vmm_req_iodone = 0;
++    if (req & VMM_REQ_IODONE)  /* VMMate: K4b, stripped first: the checks below compare request codes */
++    {
++        req &= ~VMM_REQ_IODONE;
++        thread->req.request_header.req = req;
++        vmm_req_iodone = 1;
++    }
+     if (req & VMM_REQ_SECINFO)  /* VMMate: patch 0071, a section open wants get_mapping_info's answer */
+     {
+         req &= ~VMM_REQ_SECINFO;
+@@ -415,6 +423,7 @@
+         thread->req.request_header.req = req;
+         vmm_req_nowait = (req == REQ_ioctl || req == REQ_write);
+     }
++    if (vmm_req_iodone) vmm_req_iodone = (req == REQ_read || req == REQ_write || req == REQ_ioctl);
+     if (req & VMM_REQ_PUSH_FD)  /* VMMate: patch 0065, the client wants an open's descriptor */
+     {
+         req &= ~VMM_REQ_PUSH_FD;

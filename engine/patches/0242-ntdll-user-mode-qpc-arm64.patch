@@ -1,0 +1,140 @@
+vmmate patch (crates/vmmate-nt/src/sys/time.rs, docs/designs/perf-quickwins.md 1.1):
+RtlQueryPerformanceCounter answers in user mode on aarch64 and ARM64EC, as Windows does (perf-cliff:
+19.6k-56.9k QPC system calls per second in OpenTTD/DDNet, each through the dispatcher). The value is libSystem's
+mach_continuous_time() computed the way libSystem computes it (the counter register the commpage names, plus the
+commpage's continuous-time offset), scaled to 100 ns ticks exactly as vmmate-nt's NtQueryPerformanceCounter scales
+it: one clock on both paths (monotonic, 10 MHz, running across sleep). A new ntdll unix call, unix_qpc_user, asks
+vmmate-nt (vmm_nt_qpc_user) once per process; it answers "keep the system call" for VMMATE_QPC_USER=0,
+VMMATE_NT=0, the verify / count / trace modes and any host whose commpage does not reproduce mach_continuous_time.
+A product that overflows (about 190 years of uptime) takes the system call. Other architectures are unchanged (the
+wow64 entry answers STATUS_NOT_SUPPORTED). Glue only: the decision and its checks live in Rust.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/time.c
++++ b/dlls/ntdll/time.c
+@@ -375,13 +375,75 @@
+ 
+     WINE_UNIX_CALL( unix_system_time_precise, &ret );
+     return ret;
++}
++
++#if defined(__aarch64__) || defined(__arm64ec__)
++/* vmmate (engine patch 0242, docs/designs/perf-quickwins.md 1.1): Windows answers QPC in user mode;
++ * so do we on aarch64 / ARM64EC. The counter is libSystem's mach_continuous_time() (the counter
++ * register the commpage names plus the commpage's continuous-time offset, read as libSystem reads
++ * them), scaled to 100 ns exactly as vmmate-nt's NtQueryPerformanceCounter scales it, so both return
++ * the same clock (monotonic, 10 MHz, running across sleep). vmmate-nt decides once per process
++ * (unix_qpc_user: VMMATE_QPC_USER=0, oracle and counting modes and unknown hosts keep the call). */
++struct vmm_qpc_user  /* = engine/nt/vmmate_nt.h's (that header is unix-side) */
++{
++    ULONGLONG counter;  /* 1 isb + CNTVCT_EL0, 2 CNTVCTSS_EL0, 3 ACNTVCT_EL0 */
++    ULONGLONG offset;   /* address of the commpage's continuous-time offset */
++    ULONGLONG numer;
++    ULONGLONG divisor;  /* timebase denom * 100 */
++};
++C_ASSERT( sizeof(struct vmm_qpc_user) == 32 );
++static struct vmm_qpc_user qpc_user;
++static LONG qpc_user_state;  /* 0 not asked, 1 user mode, 2 system call */
++
++static BOOL qpc_user_init(void)
++{
++    struct vmm_qpc_user p;
++    LONG state = 2;
++
++    if (!WINE_UNIX_CALL( unix_qpc_user, &p ) && p.counter >= 1 && p.counter <= 3 && p.numer && p.divisor)
++    {
++        qpc_user = p;  /* racing initialisers write the same values */
++        state = 1;
++    }
++    __atomic_store_n( &qpc_user_state, state, __ATOMIC_RELEASE );
++    return state == 1;
+ }
+ 
++static inline BOOL qpc_user_read( LONGLONG *ret )
++{
++    const volatile ULONGLONG *offset;
++    ULONGLONG t, x, base;
++    LONG state = __atomic_load_n( &qpc_user_state, __ATOMIC_ACQUIRE );
++
++    if (state == 2 || (!state && !qpc_user_init())) return FALSE;
++    offset = (const volatile ULONGLONG *)(ULONG_PTR)qpc_user.offset;
++    /* the offset grows on wake: read it on both sides of the counter, as libSystem does */
++    do
++    {
++        base = __atomic_load_n( offset, __ATOMIC_ACQUIRE );
++        switch (qpc_user.counter)
++        {
++        case 3: __asm__ __volatile__( "mrs %0, s3_4_c15_c10_6" : "=r" (t) :: "memory" ); break;  /* ACNTVCT_EL0 */
++        case 2: __asm__ __volatile__( "mrs %0, s3_3_c14_c0_6" : "=r" (t) :: "memory" ); break;   /* CNTVCTSS_EL0 */
++        default: __asm__ __volatile__( "isb\n\tmrs %0, cntvct_el0" : "=r" (t) :: "memory" ); break;
++        }
++        __asm__ __volatile__( "isb" ::: "memory" );
++    } while (base != __atomic_load_n( offset, __ATOMIC_ACQUIRE ));
++    t += base;
++    if (__builtin_mul_overflow( t, qpc_user.numer, &x )) return FALSE;  /* ~190 years of uptime */
++    *ret = x / qpc_user.divisor;
++    return TRUE;
++}
++#endif
++
+ /******************************************************************************
+  *  RtlQueryPerformanceCounter   [NTDLL.@]
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH RtlQueryPerformanceCounter( LARGE_INTEGER *counter )
+ {
++#if defined(__aarch64__) || defined(__arm64ec__)
++    if (qpc_user_read( &counter->QuadPart )) return TRUE;
++#endif
+     NtQueryPerformanceCounter( counter, NULL );
+     return TRUE;
+ }
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -1634,6 +1634,13 @@
+ #elif defined(__x86_64__)
+ static NTSTATUS pe_module_loaded( void *args ) { return STATUS_NOT_IMPLEMENTED; }
+ #endif
++
++/* vmmate (engine patch 0242): the parameters of the PE side's user-mode RtlQueryPerformanceCounter
++ * (aarch64 / ARM64EC), from vmmate-nt; STATUS_NOT_SUPPORTED keeps the system call. */
++static NTSTATUS qpc_user( void *args )
++{
++    return vmm_nt_qpc_user( args ) ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
++}
+ 
+ 
+ static const unixlib_entry_t unix_call_funcs[] =
+@@ -1649,6 +1656,7 @@
+ #if defined(__x86_64__)
+     pe_module_loaded,
+ #endif
++    qpc_user,
+ };
+ 
+ 
+@@ -1667,6 +1675,7 @@
+ 
+ static NTSTATUS wow64_load_so_dll( void *args ) { return STATUS_INVALID_IMAGE_FORMAT; }
+ static NTSTATUS wow64_unwind_builtin_dll( void *args ) { return STATUS_UNSUCCESSFUL; }
++static NTSTATUS wow64_qpc_user( void *args ) { return STATUS_NOT_SUPPORTED; }  /* vmmate: 0242 */
+ #if defined(__x86_64__)
+ static NTSTATUS wow64_pe_module_loaded( void *args ) { return STATUS_NOT_IMPLEMENTED; }
+ #endif
+@@ -1684,6 +1693,7 @@
+ #if defined(__x86_64__)
+     wow64_pe_module_loaded,
+ #endif
++    wow64_qpc_user,
+ };
+ 
+ #endif  /* _WIN64 */
+--- a/dlls/ntdll/unixlib.h
++++ b/dlls/ntdll/unixlib.h
+@@ -85,6 +85,7 @@
+ #if defined(__x86_64__)
+     unix_pe_module_loaded,
+ #endif
++    unix_qpc_user,  /* vmmate: patch 0242 (last: no other index moves) */
+ };
+ 
+ extern unixlib_handle_t __wine_unixlib_handle;

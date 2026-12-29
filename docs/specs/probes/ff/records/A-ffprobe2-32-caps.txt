@@ -1,0 +1,870 @@
+# ffprobe 2; adapter caps: TextureOpCaps=03feffff MaxTextureBlendStages=8 MaxSimultaneousTextures=8 MaxVertexBlendMatrices=4 MaxVertexBlendMatrixIndex=0 VertexProcessingCaps=0000013b
+# software device caps: MaxVertexBlendMatrices=4 MaxVertexBlendMatrixIndex=0 VertexProcessingCaps=0000013b PixelShaderVersion=ffff0300
+A1 stage=0 color L1 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=3 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=4 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=5 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=6 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=7 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=8 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=9 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=10 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=11 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=12 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=14 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=16 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=17 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=18 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=19 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=20 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=21 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=24 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L1 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=3 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=4 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=5 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=6 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=7 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=8 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=9 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=10 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=11 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=12 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=14 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=16 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=17 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=18 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=19 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=20 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=21 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=24 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L2 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L3 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L3 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L4 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L4 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L4 op=3 validate=00000000 passes=1 draw=00000000 px=80406080
+A1 stage=0 color L4 op=4 validate=00000000 passes=1 draw=00000000 px=80100c08
+A1 stage=0 color L4 op=5 validate=00000000 passes=1 draw=00000000 px=80201810
+A1 stage=0 color L4 op=6 validate=00000000 passes=1 draw=00000000 px=80403020
+A1 stage=0 color L4 op=7 validate=00000000 passes=1 draw=00000000 px=80808090
+A1 stage=0 color L4 op=8 validate=00000000 passes=1 draw=00000000 px=80010111
+A1 stage=0 color L4 op=9 validate=00000000 passes=1 draw=00000000 px=80010121
+A1 stage=0 color L4 op=10 validate=00000000 passes=1 draw=00000000 px=80000000
+A1 stage=0 color L4 op=11 validate=00000000 passes=1 draw=00000000 px=80707488
+A1 stage=0 color L4 op=12 validate=00000000 passes=1 draw=00000000 px=80404048
+A1 stage=0 color L4 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L4 op=14 validate=00000000 passes=1 draw=00000000 px=80405872
+A1 stage=0 color L4 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L4 op=16 validate=00000000 passes=1 draw=00000000 px=80404048
+A1 stage=0 color L4 op=17 validate=00000000 passes=1 draw=00000000 px=80100c08
+A1 stage=0 color L4 op=18 validate=00000000 passes=1 draw=00000000 px=80605050
+A1 stage=0 color L4 op=19 validate=00000000 passes=1 draw=00000000 px=80908c88
+A1 stage=0 color L4 op=20 validate=00000000 passes=1 draw=00000000 px=80605050
+A1 stage=0 color L4 op=21 validate=00000000 passes=1 draw=00000000 px=80b0d4f8
+A1 stage=0 color L4 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L4 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 color L4 op=24 validate=00000000 passes=1 draw=00000000 px=6e6e6e6e
+A1 stage=0 color L4 op=25 validate=00000000 passes=1 draw=00000000 px=80304c88
+A1 stage=0 color L4 op=26 validate=00000000 passes=1 draw=00000000 px=80405048
+A1 stage=0 alpha L1 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=3 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=4 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=5 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=6 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=7 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=8 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=9 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=10 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=11 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=12 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=14 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=16 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=17 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=18 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=19 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=20 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=21 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=24 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L1 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=3 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=4 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=5 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=6 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=7 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=8 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=9 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=10 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=11 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=12 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=14 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=16 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=17 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=18 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=19 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=20 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=21 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=24 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L2 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L3 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L3 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L4 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L4 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L4 op=3 validate=00000000 passes=1 draw=00000000 px=20402010
+A1 stage=0 alpha L4 op=4 validate=00000000 passes=1 draw=00000000 px=10402010
+A1 stage=0 alpha L4 op=5 validate=00000000 passes=1 draw=00000000 px=20402010
+A1 stage=0 alpha L4 op=6 validate=00000000 passes=1 draw=00000000 px=40402010
+A1 stage=0 alpha L4 op=7 validate=00000000 passes=1 draw=00000000 px=a0402010
+A1 stage=0 alpha L4 op=8 validate=00000000 passes=1 draw=00000000 px=21402010
+A1 stage=0 alpha L4 op=9 validate=00000000 passes=1 draw=00000000 px=41402010
+A1 stage=0 alpha L4 op=10 validate=00000000 passes=1 draw=00000000 px=60402010
+A1 stage=0 alpha L4 op=11 validate=00000000 passes=1 draw=00000000 px=90402010
+A1 stage=0 alpha L4 op=12 validate=00000000 passes=1 draw=00000000 px=50402010
+A1 stage=0 alpha L4 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L4 op=14 validate=00000000 passes=1 draw=00000000 px=2c402010
+A1 stage=0 alpha L4 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L4 op=16 validate=00000000 passes=1 draw=00000000 px=50402010
+A1 stage=0 alpha L4 op=17 validate=00000000 passes=1 draw=00000000 px=10402010
+A1 stage=0 alpha L4 op=18 validate=00000000 passes=1 draw=00000000 px=90402010
+A1 stage=0 alpha L4 op=19 validate=00000000 passes=1 draw=00000000 px=90402010
+A1 stage=0 alpha L4 op=20 validate=00000000 passes=1 draw=00000000 px=90402010
+A1 stage=0 alpha L4 op=21 validate=00000000 passes=1 draw=00000000 px=90402010
+A1 stage=0 alpha L4 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L4 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A1 stage=0 alpha L4 op=24 validate=00000000 passes=1 draw=00000000 px=6e402010
+A1 stage=0 alpha L4 op=25 validate=00000000 passes=1 draw=00000000 px=20402010
+A1 stage=0 alpha L4 op=26 validate=00000000 passes=1 draw=00000000 px=26402010
+A2 stage=0 color L1 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=3 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=4 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=5 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=6 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=7 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=8 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=9 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=10 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=11 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=12 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=14 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=16 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=17 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=18 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=19 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=20 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=21 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=24 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L1 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=3 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=4 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=5 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=6 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=7 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=8 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=9 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=10 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=11 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=12 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=14 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=16 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=17 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=18 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=19 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=20 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=21 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=24 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L2 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L3 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L3 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L4 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L4 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L4 op=3 validate=00000000 passes=1 draw=00000000 px=80406080
+A2 stage=0 color L4 op=4 validate=00000000 passes=1 draw=00000000 px=80100c08
+A2 stage=0 color L4 op=5 validate=00000000 passes=1 draw=00000000 px=80201810
+A2 stage=0 color L4 op=6 validate=00000000 passes=1 draw=00000000 px=80403020
+A2 stage=0 color L4 op=7 validate=00000000 passes=1 draw=00000000 px=80808090
+A2 stage=0 color L4 op=8 validate=00000000 passes=1 draw=00000000 px=80010111
+A2 stage=0 color L4 op=9 validate=00000000 passes=1 draw=00000000 px=80010121
+A2 stage=0 color L4 op=10 validate=00000000 passes=1 draw=00000000 px=80000000
+A2 stage=0 color L4 op=11 validate=00000000 passes=1 draw=00000000 px=80707488
+A2 stage=0 color L4 op=12 validate=00000000 passes=1 draw=00000000 px=80404048
+A2 stage=0 color L4 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L4 op=14 validate=00000000 passes=1 draw=00000000 px=80405872
+A2 stage=0 color L4 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L4 op=16 validate=00000000 passes=1 draw=00000000 px=80404048
+A2 stage=0 color L4 op=17 validate=00000000 passes=1 draw=00000000 px=80100c08
+A2 stage=0 color L4 op=18 validate=00000000 passes=1 draw=00000000 px=80605050
+A2 stage=0 color L4 op=19 validate=00000000 passes=1 draw=00000000 px=80908c88
+A2 stage=0 color L4 op=20 validate=00000000 passes=1 draw=00000000 px=80605050
+A2 stage=0 color L4 op=21 validate=00000000 passes=1 draw=00000000 px=80b0d4f8
+A2 stage=0 color L4 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L4 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 color L4 op=24 validate=00000000 passes=1 draw=00000000 px=6e6e6e6e
+A2 stage=0 color L4 op=25 validate=00000000 passes=1 draw=00000000 px=80304c88
+A2 stage=0 color L4 op=26 validate=00000000 passes=1 draw=00000000 px=80405048
+A2 stage=0 alpha L1 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=3 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=4 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=5 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=6 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=7 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=8 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=9 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=10 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=11 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=12 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=14 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=16 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=17 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=18 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=19 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=20 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=21 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=24 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L1 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=3 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=4 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=5 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=6 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=7 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=8 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=9 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=10 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=11 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=12 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=14 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=16 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=17 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=18 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=19 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=20 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=21 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=24 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L2 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L3 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L3 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L4 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L4 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L4 op=3 validate=00000000 passes=1 draw=00000000 px=20402010
+A2 stage=0 alpha L4 op=4 validate=00000000 passes=1 draw=00000000 px=10402010
+A2 stage=0 alpha L4 op=5 validate=00000000 passes=1 draw=00000000 px=20402010
+A2 stage=0 alpha L4 op=6 validate=00000000 passes=1 draw=00000000 px=40402010
+A2 stage=0 alpha L4 op=7 validate=00000000 passes=1 draw=00000000 px=a0402010
+A2 stage=0 alpha L4 op=8 validate=00000000 passes=1 draw=00000000 px=21402010
+A2 stage=0 alpha L4 op=9 validate=00000000 passes=1 draw=00000000 px=41402010
+A2 stage=0 alpha L4 op=10 validate=00000000 passes=1 draw=00000000 px=60402010
+A2 stage=0 alpha L4 op=11 validate=00000000 passes=1 draw=00000000 px=90402010
+A2 stage=0 alpha L4 op=12 validate=00000000 passes=1 draw=00000000 px=50402010
+A2 stage=0 alpha L4 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L4 op=14 validate=00000000 passes=1 draw=00000000 px=2c402010
+A2 stage=0 alpha L4 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L4 op=16 validate=00000000 passes=1 draw=00000000 px=50402010
+A2 stage=0 alpha L4 op=17 validate=00000000 passes=1 draw=00000000 px=10402010
+A2 stage=0 alpha L4 op=18 validate=00000000 passes=1 draw=00000000 px=90402010
+A2 stage=0 alpha L4 op=19 validate=00000000 passes=1 draw=00000000 px=90402010
+A2 stage=0 alpha L4 op=20 validate=00000000 passes=1 draw=00000000 px=90402010
+A2 stage=0 alpha L4 op=21 validate=00000000 passes=1 draw=00000000 px=90402010
+A2 stage=0 alpha L4 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L4 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A2 stage=0 alpha L4 op=24 validate=00000000 passes=1 draw=00000000 px=6e402010
+A2 stage=0 alpha L4 op=25 validate=00000000 passes=1 draw=00000000 px=20402010
+A2 stage=0 alpha L4 op=26 validate=00000000 passes=1 draw=00000000 px=26402010
+A3 stage=1 color L1 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=3 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=4 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=5 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=6 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=7 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=8 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=9 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=10 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=11 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=12 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=14 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=16 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=17 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=18 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=19 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=20 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=21 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=24 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L1 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=3 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=4 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=5 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=6 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=7 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=8 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=9 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=10 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=11 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=12 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=14 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=16 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=17 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=18 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=19 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=20 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=21 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=24 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L2 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L3 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L3 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L4 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L4 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L4 op=3 validate=00000000 passes=1 draw=00000000 px=80406080
+A3 stage=1 color L4 op=4 validate=00000000 passes=1 draw=00000000 px=80100c08
+A3 stage=1 color L4 op=5 validate=00000000 passes=1 draw=00000000 px=80201810
+A3 stage=1 color L4 op=6 validate=00000000 passes=1 draw=00000000 px=80403020
+A3 stage=1 color L4 op=7 validate=00000000 passes=1 draw=00000000 px=80808090
+A3 stage=1 color L4 op=8 validate=00000000 passes=1 draw=00000000 px=80010111
+A3 stage=1 color L4 op=9 validate=00000000 passes=1 draw=00000000 px=80010121
+A3 stage=1 color L4 op=10 validate=00000000 passes=1 draw=00000000 px=80000000
+A3 stage=1 color L4 op=11 validate=00000000 passes=1 draw=00000000 px=80707488
+A3 stage=1 color L4 op=12 validate=00000000 passes=1 draw=00000000 px=80404048
+A3 stage=1 color L4 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L4 op=14 validate=00000000 passes=1 draw=00000000 px=80405872
+A3 stage=1 color L4 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L4 op=16 validate=00000000 passes=1 draw=00000000 px=80404048
+A3 stage=1 color L4 op=17 validate=00000000 passes=1 draw=00000000 px=80100c08
+A3 stage=1 color L4 op=18 validate=00000000 passes=1 draw=00000000 px=80605050
+A3 stage=1 color L4 op=19 validate=00000000 passes=1 draw=00000000 px=80908c88
+A3 stage=1 color L4 op=20 validate=00000000 passes=1 draw=00000000 px=80605050
+A3 stage=1 color L4 op=21 validate=00000000 passes=1 draw=00000000 px=80b0d4f8
+A3 stage=1 color L4 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L4 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 color L4 op=24 validate=00000000 passes=1 draw=00000000 px=6e6e6e6e
+A3 stage=1 color L4 op=25 validate=00000000 passes=1 draw=00000000 px=80304c88
+A3 stage=1 color L4 op=26 validate=00000000 passes=1 draw=00000000 px=80405048
+A3 stage=1 alpha L1 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=3 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=4 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=5 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=6 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=7 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=8 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=9 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=10 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=11 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=12 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=14 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=16 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=17 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=18 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=19 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=20 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=21 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=24 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L1 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=3 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=4 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=5 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=6 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=7 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=8 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=9 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=10 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=11 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=12 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=14 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=16 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=17 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=18 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=19 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=20 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=21 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=24 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L2 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L3 op=25 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L3 op=26 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L4 op=1 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L4 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L4 op=3 validate=00000000 passes=1 draw=00000000 px=20402010
+A3 stage=1 alpha L4 op=4 validate=00000000 passes=1 draw=00000000 px=10402010
+A3 stage=1 alpha L4 op=5 validate=00000000 passes=1 draw=00000000 px=20402010
+A3 stage=1 alpha L4 op=6 validate=00000000 passes=1 draw=00000000 px=40402010
+A3 stage=1 alpha L4 op=7 validate=00000000 passes=1 draw=00000000 px=a0402010
+A3 stage=1 alpha L4 op=8 validate=00000000 passes=1 draw=00000000 px=21402010
+A3 stage=1 alpha L4 op=9 validate=00000000 passes=1 draw=00000000 px=41402010
+A3 stage=1 alpha L4 op=10 validate=00000000 passes=1 draw=00000000 px=60402010
+A3 stage=1 alpha L4 op=11 validate=00000000 passes=1 draw=00000000 px=90402010
+A3 stage=1 alpha L4 op=12 validate=00000000 passes=1 draw=00000000 px=50402010
+A3 stage=1 alpha L4 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L4 op=14 validate=00000000 passes=1 draw=00000000 px=2c402010
+A3 stage=1 alpha L4 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L4 op=16 validate=00000000 passes=1 draw=00000000 px=50402010
+A3 stage=1 alpha L4 op=17 validate=00000000 passes=1 draw=00000000 px=10402010
+A3 stage=1 alpha L4 op=18 validate=00000000 passes=1 draw=00000000 px=90402010
+A3 stage=1 alpha L4 op=19 validate=00000000 passes=1 draw=00000000 px=90402010
+A3 stage=1 alpha L4 op=20 validate=00000000 passes=1 draw=00000000 px=90402010
+A3 stage=1 alpha L4 op=21 validate=00000000 passes=1 draw=00000000 px=90402010
+A3 stage=1 alpha L4 op=22 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L4 op=23 validate=00000000 passes=1 draw=00000000 px=80402010
+A3 stage=1 alpha L4 op=24 validate=00000000 passes=1 draw=00000000 px=6e402010
+A3 stage=1 alpha L4 op=25 validate=00000000 passes=1 draw=00000000 px=20402010
+A3 stage=1 alpha L4 op=26 validate=00000000 passes=1 draw=00000000 px=26402010
+A6 stage=1 color L1 op=1 validate=00000000 passes=1 draw=00000000 px=20406080
+A6 stage=1 color L1 op=2 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=3 validate=00000000 passes=1 draw=00000000 px=80402010
+A6 stage=1 color L1 op=4 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=5 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=6 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=7 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=8 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=9 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=10 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=11 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=12 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=13 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=14 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=15 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=16 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=17 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=18 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=19 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=20 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=21 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=22 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=23 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=24 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=25 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L1 op=26 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=1 validate=00000000 passes=1 draw=00000000 px=20406080
+A6 stage=1 color L2 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A6 stage=1 color L2 op=3 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=4 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=5 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=6 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=7 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=8 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=9 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=10 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=11 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=12 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=13 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=14 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=15 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=16 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=17 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=18 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=19 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=20 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=21 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=22 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=23 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=24 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=25 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L2 op=26 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L3 op=25 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L3 op=26 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L4 op=1 validate=00000000 passes=1 draw=00000000 px=20406080
+A6 stage=1 color L4 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A6 stage=1 color L4 op=3 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L4 op=4 validate=00000000 passes=1 draw=00000000 px=80100c08
+A6 stage=1 color L4 op=5 validate=00000000 passes=1 draw=00000000 px=80201810
+A6 stage=1 color L4 op=6 validate=00000000 passes=1 draw=00000000 px=80403020
+A6 stage=1 color L4 op=7 validate=00000000 passes=1 draw=00000000 px=80808090
+A6 stage=1 color L4 op=8 validate=00000000 passes=1 draw=00000000 px=80010111
+A6 stage=1 color L4 op=9 validate=00000000 passes=1 draw=00000000 px=80010121
+A6 stage=1 color L4 op=10 validate=00000000 passes=1 draw=00000000 px=80000000
+A6 stage=1 color L4 op=11 validate=00000000 passes=1 draw=00000000 px=80707488
+A6 stage=1 color L4 op=12 validate=00000000 passes=1 draw=00000000 px=80404048
+A6 stage=1 color L4 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A6 stage=1 color L4 op=14 validate=00000000 passes=1 draw=00000000 px=80405872
+A6 stage=1 color L4 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A6 stage=1 color L4 op=16 validate=00000000 passes=1 draw=00000000 px=80405872
+A6 stage=1 color L4 op=17 validate=00000000 passes=1 draw=00000000 px=80100c08
+A6 stage=1 color L4 op=18 validate=00000000 passes=1 draw=00000000 px=80605050
+A6 stage=1 color L4 op=19 validate=00000000 passes=1 draw=00000000 px=80908c88
+A6 stage=1 color L4 op=20 validate=00000000 passes=1 draw=00000000 px=80605050
+A6 stage=1 color L4 op=21 validate=00000000 passes=1 draw=00000000 px=80b0d4f8
+A6 stage=1 color L4 op=22 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L4 op=23 validate=00000000 passes=1 draw=00000000 px=80406080
+A6 stage=1 color L4 op=24 validate=00000000 passes=1 draw=00000000 px=6e6e6e6e
+A6 stage=1 color L4 op=25 validate=00000000 passes=1 draw=00000000 px=80304c88
+A6 stage=1 color L4 op=26 validate=00000000 passes=1 draw=00000000 px=80405048
+A6 stage=1 alpha L1 op=1 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=2 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=3 validate=00000000 passes=1 draw=00000000 px=80402010
+A6 stage=1 alpha L1 op=4 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=5 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=6 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=7 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=8 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=9 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=10 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=11 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=12 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=13 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=14 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=15 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=16 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=17 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=18 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=19 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=20 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=21 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=22 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=23 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=24 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=25 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L1 op=26 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=1 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A6 stage=1 alpha L2 op=3 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=4 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=5 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=6 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=7 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=8 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=9 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=10 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=11 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=12 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=13 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=14 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=15 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=16 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=17 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=18 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=19 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=20 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=21 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=22 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=23 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=24 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=25 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L2 op=26 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L3 op=25 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L3 op=26 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L4 op=1 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L4 op=2 validate=00000000 passes=1 draw=00000000 px=80402010
+A6 stage=1 alpha L4 op=3 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L4 op=4 validate=00000000 passes=1 draw=00000000 px=10402010
+A6 stage=1 alpha L4 op=5 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L4 op=6 validate=00000000 passes=1 draw=00000000 px=40402010
+A6 stage=1 alpha L4 op=7 validate=00000000 passes=1 draw=00000000 px=a0402010
+A6 stage=1 alpha L4 op=8 validate=00000000 passes=1 draw=00000000 px=21402010
+A6 stage=1 alpha L4 op=9 validate=00000000 passes=1 draw=00000000 px=41402010
+A6 stage=1 alpha L4 op=10 validate=00000000 passes=1 draw=00000000 px=60402010
+A6 stage=1 alpha L4 op=11 validate=00000000 passes=1 draw=00000000 px=90402010
+A6 stage=1 alpha L4 op=12 validate=00000000 passes=1 draw=00000000 px=50402010
+A6 stage=1 alpha L4 op=13 validate=00000000 passes=1 draw=00000000 px=80402010
+A6 stage=1 alpha L4 op=14 validate=00000000 passes=1 draw=00000000 px=2c402010
+A6 stage=1 alpha L4 op=15 validate=00000000 passes=1 draw=00000000 px=80402010
+A6 stage=1 alpha L4 op=16 validate=00000000 passes=1 draw=00000000 px=2c402010
+A6 stage=1 alpha L4 op=17 validate=00000000 passes=1 draw=00000000 px=10402010
+A6 stage=1 alpha L4 op=18 validate=00000000 passes=1 draw=00000000 px=90402010
+A6 stage=1 alpha L4 op=19 validate=00000000 passes=1 draw=00000000 px=90402010
+A6 stage=1 alpha L4 op=20 validate=00000000 passes=1 draw=00000000 px=90402010
+A6 stage=1 alpha L4 op=21 validate=00000000 passes=1 draw=00000000 px=90402010
+A6 stage=1 alpha L4 op=22 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L4 op=23 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L4 op=24 validate=00000000 passes=1 draw=00000000 px=6e402010
+A6 stage=1 alpha L4 op=25 validate=00000000 passes=1 draw=00000000 px=20402010
+A6 stage=1 alpha L4 op=26 validate=00000000 passes=1 draw=00000000 px=26402010
+A4a PREMODULATE(TEXTURE,DIFFUSE) tex0 tex1 | MODULATE(TEXTURE,CURRENT) validate=00000000 passes=1 draw=00000000 px=80100804
+A4b MODULATE(TEXTURE,DIFFUSE) tex0 tex1 | MODULATE(TEXTURE,CURRENT) validate=00000000 passes=1 draw=00000000 px=80100804
+A4c PREMODULATE(TEXTURE,DIFFUSE) tex0 tex1 | SELECTARG1(CURRENT) validate=00000000 passes=1 draw=00000000 px=80201008
+A4d PREMODULATE(DIFFUSE,DIFFUSE) tex1 | SELECTARG1(CURRENT) validate=00000000 passes=1 draw=00000000 px=80100401
+A4e PREMODULATE(TEXTURE,DIFFUSE) tex0 | SELECTARG1(CURRENT) validate=00000000 passes=1 draw=00000000 px=80201008
+A4f PREMODULATE(TEXTURE,DIFFUSE) tex0 tex1 | stage 1 disabled validate=00000000 passes=1 draw=00000000 px=80201008
+A5 ps_2_0 texld s0 unbound validate=00000000 passes=1 draw=00000000 px=00000000
+A5 ps_2_0 texld s0 white validate=00000000 passes=1 draw=00000000 px=ffffffff
+A5 ps_1_1 tex t0 unbound validate=00000000 passes=1 draw=00000000 px=00000000
+A5 ps_1_1 tex t0 white validate=00000000 passes=1 draw=00000000 px=ffffffff
+# part B rt=A32B32G32R32F
+B0 pointer draw=00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000
+B0 systemmem-vb draw=00000000 pos n=0 at=-1,-1 0.0000 0.0000 0.0000
+B0 default-vb draw=00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000
+B set=T XYZB3 vb=0 idx=0 v=0 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB3 vb=0 idx=0 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB3 vb=0 idx=0 v=2 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB3 vb=0 idx=0 v=3 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB3 vb=0 idx=0 v=4 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB3 vb=0 idx=0 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB3 vb=0 idx=0 v=6 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB3 vb=0 idx=0 v=7 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB3 vb=0 idx=0 pv=8876086c
+B set=T XYZB3 vb=1 idx=0 v=0 draw=00000000,00000000 pos n=1 at=59,31 1.5000 3.0000 3.0000 | nrm n=1 at=59,31 0.0000 0.0000 1.0000
+B set=T XYZB3 vb=1 idx=0 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB3 vb=1 idx=0 v=2 draw=00000000,00000000 pos n=1 at=56,25 1.0000 4.0000 3.0000 | nrm n=1 at=56,25 0.0000 0.0000 1.0000
+B set=T XYZB3 vb=1 idx=0 v=3 draw=00000000,00000000 pos n=1 at=61,34 1.7000 2.6000 3.0000 | nrm n=1 at=61,34 0.0000 0.0000 1.0000
+B set=T XYZB3 vb=1 idx=0 v=4 draw=00000000,00000000 pos n=1 at=47,41 -0.5000 1.5000 2.0000 | nrm n=1 at=47,41 0.6000 0.8000 0.0000
+B set=T XYZB3 vb=1 idx=0 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB3 vb=1 idx=0 v=6 draw=00000000,00000000 pos n=1 at=44,34 -1.0000 2.5000 2.0000 | nrm n=1 at=44,34 0.6000 0.8000 0.0000
+B set=T XYZB3 vb=1 idx=0 v=7 draw=00000000,00000000 pos n=1 at=48,43 -0.3000 1.1000 2.0000 | nrm n=1 at=48,43 0.6000 0.8000 0.0000
+B set=T XYZB3 vb=1 idx=0 pv=8876086c
+B set=T XYZB3 vb=2 idx=0 v=0 draw=00000000,00000000 pos n=1 at=61,34 1.7500 2.5000 3.3750 | nrm n=1 at=61,34 0.0000 0.0000 1.2500
+B set=T XYZB3 vb=2 idx=0 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB3 vb=2 idx=0 v=2 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 4.5000 | nrm n=1 at=62,37 0.0000 0.0000 2.0000
+B set=T XYZB3 vb=2 idx=0 v=3 draw=00000000,00000000 pos n=1 at=58,29 1.3000 3.4000 2.4000 | nrm n=1 at=58,29 0.0000 0.0000 0.6000
+B set=T XYZB3 vb=2 idx=0 v=4 draw=00000000,00000000 pos n=1 at=45,44 -0.7500 1.0000 2.5000 | nrm n=1 at=45,44 0.5250 0.8000 0.0000
+B set=T XYZB3 vb=2 idx=0 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB3 vb=2 idx=0 v=6 draw=00000000,00000000 pos n=1 at=37,47 -2.0000 0.5000 4.0000 | nrm n=1 at=37,47 0.3000 0.8000 0.0000
+B set=T XYZB3 vb=2 idx=0 v=7 draw=00000000,00000000 pos n=1 at=51,38 0.1000 1.9000 1.2000 | nrm n=1 at=51,38 0.7200 0.8000 0.0000
+B set=T XYZB3 vb=2 idx=0 pv=8876086c
+B set=T XYZB3 vb=3 idx=0 v=0 draw=00000000,00000000 pos n=1 at=63,31 2.1250 3.0000 3.6875 | nrm n=1 at=63,31 0.0000 0.0000 1.1250
+B set=T XYZB3 vb=3 idx=0 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB3 vb=3 idx=0 v=2 draw=00000000,00000000 pos n=1 at=81,12 5.0000 6.0000 7.0000 | nrm n=1 at=81,12 0.0000 0.0000 1.0000
+B set=T XYZB3 vb=3 idx=0 v=3 draw=00000000,00000000 pos n=1 at=37,56 -2.0000 -1.0000 -0.3500 | nrm n=1 at=37,56 0.0000 0.0000 1.7000
+B set=T XYZB3 vb=3 idx=0 v=4 draw=00000000,00000000 pos n=1 at=49,41 -0.1250 1.5000 2.7500 | nrm n=1 at=49,41 0.5625 0.8000 0.0000
+B set=T XYZB3 vb=3 idx=0 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB3 vb=3 idx=0 v=6 draw=00000000,00000000 pos n=1 at=69,22 3.0000 4.5000 6.0000 | nrm n=1 at=69,22 0.6000 0.8000 0.0000
+B set=T XYZB3 vb=3 idx=0 v=7 draw=00000000,00000000 pos n=1 at=16,66 -5.4000 -2.5000 -1.0000 | nrm n=1 at=16,66 0.3900 0.8000 0.0000
+B set=T XYZB3 vb=3 idx=0 pv=8876086c
+B set=T XYZB3 vb=256 idx=0 v=0 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB3 vb=256 idx=0 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB3 vb=256 idx=0 v=2 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB3 vb=256 idx=0 v=3 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB3 vb=256 idx=0 v=4 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB3 vb=256 idx=0 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB3 vb=256 idx=0 v=6 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB3 vb=256 idx=0 v=7 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB3 vb=256 idx=0 pv=8876086c
+B set=T XYZB4_UBYTE4 vb=1 idx=0 v=0 draw=00000000,00000000 pos n=1 at=59,31 1.5000 3.0000 3.0000 | nrm n=1 at=59,31 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=1 idx=0 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=1 idx=0 v=2 draw=00000000,00000000 pos n=1 at=56,25 1.0000 4.0000 3.0000 | nrm n=1 at=56,25 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=1 idx=0 v=3 draw=00000000,00000000 pos n=1 at=61,34 1.7000 2.6000 3.0000 | nrm n=1 at=61,34 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=1 idx=0 v=4 draw=00000000,00000000 pos n=1 at=47,41 -0.5000 1.5000 2.0000 | nrm n=1 at=47,41 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=1 idx=0 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=1 idx=0 v=6 draw=00000000,00000000 pos n=1 at=44,34 -1.0000 2.5000 2.0000 | nrm n=1 at=44,34 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=1 idx=0 v=7 draw=00000000,00000000 pos n=1 at=48,43 -0.3000 1.1000 2.0000 | nrm n=1 at=48,43 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=1 idx=0 pv=8876086c
+B set=T XYZB4_UBYTE4 vb=2 idx=0 v=0 draw=00000000,00000000 pos n=1 at=61,34 1.7500 2.5000 3.3750 | nrm n=1 at=61,34 0.0000 0.0000 1.2500
+B set=T XYZB4_UBYTE4 vb=2 idx=0 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=2 idx=0 v=2 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 4.5000 | nrm n=1 at=62,37 0.0000 0.0000 2.0000
+B set=T XYZB4_UBYTE4 vb=2 idx=0 v=3 draw=00000000,00000000 pos n=1 at=58,29 1.3000 3.4000 2.4000 | nrm n=1 at=58,29 0.0000 0.0000 0.6000
+B set=T XYZB4_UBYTE4 vb=2 idx=0 v=4 draw=00000000,00000000 pos n=1 at=45,44 -0.7500 1.0000 2.5000 | nrm n=1 at=45,44 0.5250 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=2 idx=0 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=2 idx=0 v=6 draw=00000000,00000000 pos n=1 at=37,47 -2.0000 0.5000 4.0000 | nrm n=1 at=37,47 0.3000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=2 idx=0 v=7 draw=00000000,00000000 pos n=1 at=51,38 0.1000 1.9000 1.2000 | nrm n=1 at=51,38 0.7200 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=2 idx=0 pv=8876086c
+B set=T XYZB4_UBYTE4 vb=3 idx=0 v=0 draw=00000000,00000000 pos n=1 at=63,31 2.1250 3.0000 3.6875 | nrm n=1 at=63,31 0.0000 0.0000 1.1250
+B set=T XYZB4_UBYTE4 vb=3 idx=0 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=3 idx=0 v=2 draw=00000000,00000000 pos n=1 at=81,12 5.0000 6.0000 7.0000 | nrm n=1 at=81,12 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=3 idx=0 v=3 draw=00000000,00000000 pos n=1 at=37,56 -2.0000 -1.0000 -0.3500 | nrm n=1 at=37,56 0.0000 0.0000 1.7000
+B set=T XYZB4_UBYTE4 vb=3 idx=0 v=4 draw=00000000,00000000 pos n=1 at=49,41 -0.1250 1.5000 2.7500 | nrm n=1 at=49,41 0.5625 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=3 idx=0 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=3 idx=0 v=6 draw=00000000,00000000 pos n=1 at=69,22 3.0000 4.5000 6.0000 | nrm n=1 at=69,22 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=3 idx=0 v=7 draw=00000000,00000000 pos n=1 at=16,66 -5.4000 -2.5000 -1.0000 | nrm n=1 at=16,66 0.3900 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=3 idx=0 pv=8876086c
+B set=T XYZB4_UBYTE4 vb=1 idx=1 v=0 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=1 idx=1 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=1 idx=1 v=2 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=1 idx=1 v=3 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=1 idx=1 v=4 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=1 idx=1 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=1 idx=1 v=6 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=1 idx=1 v=7 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=1 idx=1 pv=8876086c
+B set=T XYZB4_UBYTE4 vb=2 idx=1 v=0 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=2 idx=1 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=2 idx=1 v=2 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=2 idx=1 v=3 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=2 idx=1 v=4 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=2 idx=1 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=2 idx=1 v=6 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=2 idx=1 v=7 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=2 idx=1 pv=8876086c
+B set=T XYZB4_UBYTE4 vb=3 idx=1 v=0 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=3 idx=1 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=3 idx=1 v=2 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=3 idx=1 v=3 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=T XYZB4_UBYTE4 vb=3 idx=1 v=4 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=3 idx=1 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=3 idx=1 v=6 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=3 idx=1 v=7 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=T XYZB4_UBYTE4 vb=3 idx=1 pv=8876086c
+B set=P XYZB3 vb=0 idx=0 v=0 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB3 vb=0 idx=0 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB3 vb=0 idx=0 v=2 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB3 vb=0 idx=0 v=3 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB3 vb=0 idx=0 v=4 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB3 vb=0 idx=0 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB3 vb=0 idx=0 v=6 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB3 vb=0 idx=0 v=7 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB3 vb=0 idx=0 pv=8876086c
+B set=P XYZB3 vb=1 idx=0 v=0 draw=00000000,00000000 pos n=1 at=57,36 1.0909 2.1818 2.1818 | nrm n=1 at=57,36 0.0000 0.0000 1.0000
+B set=P XYZB3 vb=1 idx=0 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB3 vb=1 idx=0 v=2 draw=00000000,00000000 pos n=1 at=54,36 0.5714 2.2857 1.7143 | nrm n=1 at=54,36 0.0000 0.0000 1.0000
+B set=P XYZB3 vb=1 idx=0 v=3 draw=00000000,00000000 pos n=1 at=59,37 1.3878 2.1224 2.4490 | nrm n=1 at=59,37 0.0000 0.0000 1.0000
+B set=P XYZB3 vb=1 idx=0 v=4 draw=00000000,00000000 pos n=1 at=47,42 -0.4000 1.2000 1.6000 | nrm n=1 at=47,42 0.6000 0.8000 0.0000
+B set=P XYZB3 vb=1 idx=0 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB3 vb=1 idx=0 v=6 draw=00000000,00000000 pos n=1 at=46,40 -0.6667 1.6667 1.3333 | nrm n=1 at=46,40 0.6000 0.8000 0.0000
+B set=P XYZB3 vb=1 idx=0 v=7 draw=00000000,00000000 pos n=1 at=48,44 -0.2609 0.9565 1.7391 | nrm n=1 at=48,44 0.6000 0.8000 0.0000
+B set=P XYZB3 vb=1 idx=0 pv=8876086c
+B set=P XYZB3 vb=2 idx=0 v=0 draw=00000000,00000000 pos n=1 at=59,37 1.4737 2.1053 2.8421 | nrm n=1 at=59,37 0.0000 0.0000 1.2500
+B set=P XYZB3 vb=2 idx=0 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB3 vb=2 idx=0 v=2 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 4.5000 | nrm n=1 at=62,37 0.0000 0.0000 2.0000
+B set=P XYZB3 vb=2 idx=0 v=3 draw=00000000,00000000 pos n=1 at=55,36 0.8525 2.2295 1.5738 | nrm n=1 at=55,36 0.0000 0.0000 0.6000
+B set=P XYZB3 vb=2 idx=0 v=4 draw=00000000,00000000 pos n=1 at=46,44 -0.6667 0.8889 2.2222 | nrm n=1 at=46,44 0.5250 0.8000 0.0000
+B set=P XYZB3 vb=2 idx=0 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB3 vb=2 idx=0 v=6 draw=00000000,00000000 pos n=1 at=37,47 -2.0000 0.5000 4.0000 | nrm n=1 at=37,47 0.3000 0.8000 0.0000
+B set=P XYZB3 vb=2 idx=0 v=7 draw=00000000,00000000 pos n=1 at=50,41 0.0741 1.4074 0.8889 | nrm n=1 at=50,41 0.7200 0.8000 0.0000
+B set=P XYZB3 vb=2 idx=0 pv=8876086c
+B set=P XYZB3 vb=3 idx=0 v=0 draw=00000000,00000000 pos n=1 at=61,34 1.7895 2.5263 3.1053 | nrm n=1 at=61,34 0.0000 0.0000 1.1250
+B set=P XYZB3 vb=3 idx=0 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB3 vb=3 idx=0 v=2 draw=00000000,00000000 pos n=1 at=81,12 5.0000 6.0000 7.0000 | nrm n=1 at=81,12 0.0000 0.0000 1.0000
+B set=P XYZB3 vb=3 idx=0 v=3 draw=00000000,00000000 pos n=1 at=42,54 -1.3115 -0.6557 -0.2295 | nrm n=1 at=42,54 0.0000 0.0000 1.7000
+B set=P XYZB3 vb=3 idx=0 v=4 draw=00000000,00000000 pos n=1 at=49,42 -0.1111 1.3333 2.4444 | nrm n=1 at=49,42 0.5625 0.8000 0.0000
+B set=P XYZB3 vb=3 idx=0 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB3 vb=3 idx=0 v=6 draw=00000000,00000000 pos n=1 at=69,22 3.0000 4.5000 6.0000 | nrm n=1 at=69,22 0.6000 0.8000 0.0000
+B set=P XYZB3 vb=3 idx=0 v=7 draw=00000000,00000000 pos n=1 at=25,62 -4.0000 -1.8519 -0.7407 | nrm n=1 at=25,62 0.3900 0.8000 0.0000
+B set=P XYZB3 vb=3 idx=0 pv=8876086c
+B set=P XYZB3 vb=256 idx=0 v=0 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB3 vb=256 idx=0 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB3 vb=256 idx=0 v=2 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB3 vb=256 idx=0 v=3 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB3 vb=256 idx=0 v=4 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB3 vb=256 idx=0 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB3 vb=256 idx=0 v=6 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB3 vb=256 idx=0 v=7 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB3 vb=256 idx=0 pv=8876086c
+B set=P XYZB4_UBYTE4 vb=1 idx=0 v=0 draw=00000000,00000000 pos n=1 at=57,36 1.0909 2.1818 2.1818 | nrm n=1 at=57,36 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=1 idx=0 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=1 idx=0 v=2 draw=00000000,00000000 pos n=1 at=54,36 0.5714 2.2857 1.7143 | nrm n=1 at=54,36 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=1 idx=0 v=3 draw=00000000,00000000 pos n=1 at=59,37 1.3878 2.1224 2.4490 | nrm n=1 at=59,37 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=1 idx=0 v=4 draw=00000000,00000000 pos n=1 at=47,42 -0.4000 1.2000 1.6000 | nrm n=1 at=47,42 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=1 idx=0 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=1 idx=0 v=6 draw=00000000,00000000 pos n=1 at=46,40 -0.6667 1.6667 1.3333 | nrm n=1 at=46,40 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=1 idx=0 v=7 draw=00000000,00000000 pos n=1 at=48,44 -0.2609 0.9565 1.7391 | nrm n=1 at=48,44 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=1 idx=0 pv=8876086c
+B set=P XYZB4_UBYTE4 vb=2 idx=0 v=0 draw=00000000,00000000 pos n=1 at=59,37 1.4737 2.1053 2.8421 | nrm n=1 at=59,37 0.0000 0.0000 1.2500
+B set=P XYZB4_UBYTE4 vb=2 idx=0 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=2 idx=0 v=2 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 4.5000 | nrm n=1 at=62,37 0.0000 0.0000 2.0000
+B set=P XYZB4_UBYTE4 vb=2 idx=0 v=3 draw=00000000,00000000 pos n=1 at=55,36 0.8525 2.2295 1.5738 | nrm n=1 at=55,36 0.0000 0.0000 0.6000
+B set=P XYZB4_UBYTE4 vb=2 idx=0 v=4 draw=00000000,00000000 pos n=1 at=46,44 -0.6667 0.8889 2.2222 | nrm n=1 at=46,44 0.5250 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=2 idx=0 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=2 idx=0 v=6 draw=00000000,00000000 pos n=1 at=37,47 -2.0000 0.5000 4.0000 | nrm n=1 at=37,47 0.3000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=2 idx=0 v=7 draw=00000000,00000000 pos n=1 at=50,41 0.0741 1.4074 0.8889 | nrm n=1 at=50,41 0.7200 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=2 idx=0 pv=8876086c
+B set=P XYZB4_UBYTE4 vb=3 idx=0 v=0 draw=00000000,00000000 pos n=1 at=61,34 1.7895 2.5263 3.1053 | nrm n=1 at=61,34 0.0000 0.0000 1.1250
+B set=P XYZB4_UBYTE4 vb=3 idx=0 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=3 idx=0 v=2 draw=00000000,00000000 pos n=1 at=81,12 5.0000 6.0000 7.0000 | nrm n=1 at=81,12 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=3 idx=0 v=3 draw=00000000,00000000 pos n=1 at=42,54 -1.3115 -0.6557 -0.2295 | nrm n=1 at=42,54 0.0000 0.0000 1.7000
+B set=P XYZB4_UBYTE4 vb=3 idx=0 v=4 draw=00000000,00000000 pos n=1 at=49,42 -0.1111 1.3333 2.4444 | nrm n=1 at=49,42 0.5625 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=3 idx=0 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=3 idx=0 v=6 draw=00000000,00000000 pos n=1 at=69,22 3.0000 4.5000 6.0000 | nrm n=1 at=69,22 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=3 idx=0 v=7 draw=00000000,00000000 pos n=1 at=25,62 -4.0000 -1.8519 -0.7407 | nrm n=1 at=25,62 0.3900 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=3 idx=0 pv=8876086c
+B set=P XYZB4_UBYTE4 vb=1 idx=1 v=0 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=1 idx=1 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=1 idx=1 v=2 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=1 idx=1 v=3 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=1 idx=1 v=4 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=1 idx=1 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=1 idx=1 v=6 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=1 idx=1 v=7 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=1 idx=1 pv=8876086c
+B set=P XYZB4_UBYTE4 vb=2 idx=1 v=0 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=2 idx=1 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=2 idx=1 v=2 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=2 idx=1 v=3 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=2 idx=1 v=4 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=2 idx=1 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=2 idx=1 v=6 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=2 idx=1 v=7 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=2 idx=1 pv=8876086c
+B set=P XYZB4_UBYTE4 vb=3 idx=1 v=0 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=3 idx=1 v=1 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=3 idx=1 v=2 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=3 idx=1 v=3 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B set=P XYZB4_UBYTE4 vb=3 idx=1 v=4 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=3 idx=1 v=5 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=3 idx=1 v=6 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=3 idx=1 v=7 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B set=P XYZB4_UBYTE4 vb=3 idx=1 pv=8876086c
+B tween vb=255 factor=0.25 v=0 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B tween vb=255 factor=0.25 v=1 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B tween vb=255 factor=0.25 pv=8876086c
+B tween vb=0 factor=0.25 v=0 draw=00000000,00000000 pos n=1 at=62,37 2.0000 2.0000 3.0000 | nrm n=1 at=62,37 0.0000 0.0000 1.0000
+B tween vb=0 factor=0.25 v=1 draw=00000000,00000000 pos n=1 at=50,47 0.0000 0.5000 2.0000 | nrm n=1 at=50,47 0.6000 0.8000 0.0000
+B tween vb=0 factor=0.25 pv=8876086c
+C point rhw=1.00 draw=00000000 n=1 at=40,60 0.2500 0.7500 0.0000
+C point rhw=2.00 draw=00000000 n=1 at=40,60 0.2500 0.7500 0.0000
+C point rhw=0.50 draw=00000000 n=1 at=40,60 0.2500 0.7500 0.0000
+C point rhw=0.00 draw=00000000 n=1 at=40,60 0.2500 0.7500 0.0000
+C point rhw=-1.00 draw=00000000 n=0 at=-1,-1 0.0000 0.0000 0.0000
+C triangle rhw3=1.00 draw=00000000 n=3240 at=10,10 -0.0000 -0.0000 0.0000 px30,30=0.2500 0.2500 0.0000 1.0000
+C triangle rhw3=4.00 draw=00000000 n=3240 at=10,10 -0.0000 -0.0000 0.0000 px30,30=0.1429 0.5714 0.0000 1.0000
+C triangle rhw3=0.00 draw=00000000 n=3240 at=10,10 -0.0000 -0.0000 0.0000 px30,30=0.2500 0.2500 0.0000 1.0000
+C triangle rhw3=-1.00 draw=00000000 n=855 at=10,0 0.0000 0.1000 0.0000 px30,30=0.0000 0.0000 0.0000 0.0000
+# ffprobe done

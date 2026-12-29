@@ -1,0 +1,105 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.32157,0.32549,0.34118,1.00000",
+      "srgb:0.12549,0.12941,0.13725,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "v-right.svg",
+          "name": "v-right",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:1.00000,1.00000"
+              }
+            }
+          ],
+          "opacity-specializations": [
+            {
+              "value": 0.42
+            },
+            {
+              "appearance": "tinted",
+              "value": 0.84
+            },
+            {
+              "appearance": "dark",
+              "value": 0.63
+            }
+          ]
+        },
+        {
+          "image-name": "v-left.svg",
+          "name": "v-left",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:1.00000,1.00000"
+              }
+            }
+          ],
+          "opacity-specializations": [
+            {
+              "value": 0.5
+            },
+            {
+              "appearance": "tinted",
+              "value": 0.84
+            },
+            {
+              "appearance": "dark",
+              "value": 0.75
+            }
+          ]
+        },
+        {
+          "image-name": "m.svg",
+          "name": "m",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:1.00000,1.00000"
+              }
+            }
+          ],
+          "opacity-specializations": [
+            {
+              "value": 0.62
+            },
+            {
+              "appearance": "tinted",
+              "value": 0.96
+            },
+            {
+              "appearance": "dark",
+              "value": 0.9299999999999999
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.6
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

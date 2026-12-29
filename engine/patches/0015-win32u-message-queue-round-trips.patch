@@ -1,0 +1,329 @@
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -2890,16 +2890,99 @@
+         ERR( "unknown message type %x\n", msg->message );
+     set_thread_dpi_awareness_context( context );
+     return ret;
++}
++
++/* VMMate (patch 0015): a window timer set by its own thread is told to the server lazily.
++ * Qt's event loop sets a 0 ms (= 10 ms) timer whenever it is woken with posted events and
++ * kills it right after delivering them, before it could ever fire: two server round trips
++ * per wake-up, ~500 of OBS's requests per second at idle. The timer is
++ * kept here until anything could observe it (the thread blocks, or retrieves or polls its
++ * messages 1 ms or more later), and a kill before that costs nothing. Only timers the
++ * server is known not to have (killed by this thread before) are deferred, so a kill of a
++ * deferred timer never has to reach the server; any other timer call sends it first.
++ * One slot per thread. Rust destination: VMMate's message queue (native track). */
++static __thread struct
++{
++    HWND      hwnd;      /* pending timer, if hwnd */
++    UINT_PTR  id;
++    UINT      rate;
++    ULONG_PTR lparam;
++    UINT64    set_tick;
++    HWND      absent_hwnd; /* a timer the server does not have (killed by this thread) */
++    UINT_PTR  absent_id;
++} deferred_timer;
++
++static void flush_deferred_timer(void)
++{
++    if (!deferred_timer.hwnd) return;
++    SERVER_START_REQ( set_win_timer )
++    {
++        req->win    = wine_server_user_handle( deferred_timer.hwnd );
++        req->msg    = WM_TIMER;
++        req->id     = deferred_timer.id;
++        req->rate   = deferred_timer.rate;
++        req->lparam = deferred_timer.lparam;
++        wine_server_call( req );
++    }
++    SERVER_END_REQ;
++    if (deferred_timer.absent_hwnd == deferred_timer.hwnd && deferred_timer.absent_id == deferred_timer.id)
++        deferred_timer.absent_hwnd = 0;
++    deferred_timer.hwnd = 0;
+ }
+ 
++/* before the thread's queue is observed: send a deferred timer that may be due by now
++ * (all of them when `always`, e.g. before blocking) */
++static void flush_due_timer( BOOL always )
++{
++    if (deferred_timer.hwnd && (always || get_tick_count() - deferred_timer.set_tick >= 1))
++        flush_deferred_timer();
++}
++
++static BOOL defer_timer( HWND hwnd, UINT_PTR id, UINT rate, ULONG_PTR lparam )
++{
++    /* only the shortest timers: sent late (the first time the queue is observed after 1 ms
++       or more), one fires at most rate ms later than it would have, within a tick */
++    if (!hwnd || rate > USER_TIMER_MINIMUM) return FALSE;
++    if (deferred_timer.hwnd && (deferred_timer.hwnd != hwnd || deferred_timer.id != id)) return FALSE;
++    if (!deferred_timer.hwnd && (deferred_timer.absent_hwnd != hwnd || deferred_timer.absent_id != id))
++        return FALSE;
++    if (!is_current_thread_window( hwnd )) return FALSE;
++    deferred_timer.hwnd = hwnd;
++    deferred_timer.id = id;
++    deferred_timer.rate = rate;
++    deferred_timer.lparam = lparam;
++    deferred_timer.set_tick = get_tick_count();
++    return TRUE;
++}
++
++static BOOL kill_deferred_timer( HWND hwnd, UINT_PTR id )
++{
++    if (!hwnd || deferred_timer.hwnd != hwnd || deferred_timer.id != id) return FALSE;
++    deferred_timer.hwnd = 0;  /* the server never had it */
++    return TRUE;
++}
++
++static void timer_known_absent( HWND hwnd, UINT_PTR id )
++{
++    deferred_timer.absent_hwnd = hwnd;
++    deferred_timer.absent_id = id;
++}
++
+ /***********************************************************************
+  *           check_queue_bits
+  *
+  * returns TRUE and the queue wake bits and changed bits if we can skip a server request
+  * returns FALSE if we need to make a server request to update the queue masks or bits
++ *
++ * VMMate (patch 0015): a peek (any_masks) does not need the server to hold its masks: they
++ * only matter while the thread waits on its queue, and every wait sets its own first
++ * (process_driver_events). Upstream made each peek that followed a wait (and each wait
++ * that followed a peek) a server round trip just to flip the masks between the two
++ * states: with Qt's event loop, ~1200 of OBS's ~2700 requests per second at idle.
++ * Rust destination: VMMate's message queue in shared memory.
+  */
+ static BOOL check_queue_bits( UINT wake_mask, UINT changed_mask, UINT signal_bits, UINT clear_bits,
+-                              UINT *wake_bits, UINT *changed_bits, BOOL internal )
++                              UINT *wake_bits, UINT *changed_bits, BOOL internal, BOOL any_masks )
+ {
+     struct object_lock lock = OBJECT_LOCK_INIT;
+     const queue_shm_t *queue_shm;
+@@ -2910,8 +2993,8 @@
+     {
+         if (internal) skip = !(queue_shm->internal_bits & QS_HARDWARE);
+         /* if the masks need an update */
+-        else if (queue_shm->wake_mask != wake_mask) skip = FALSE;
+-        else if (queue_shm->changed_mask != changed_mask) skip = FALSE;
++        else if (!any_masks && queue_shm->wake_mask != wake_mask) skip = FALSE;
++        else if (!any_masks && queue_shm->changed_mask != changed_mask) skip = FALSE;
+         /* or if some bits need to be cleared, or queue is signaled */
+         else if (queue_shm->wake_bits & signal_bits) skip = FALSE;
+         else if (queue_shm->changed_bits & clear_bits) skip = FALSE;
+@@ -2974,9 +3057,10 @@
+ 
+         thread_info->client_info.msg_source = prev_source;
+         wake_mask = filter->mask & (QS_SENDMESSAGE | QS_SMRESULT);
++        flush_due_timer( FALSE );
+ 
+         if (check_queue_bits( wake_mask, filter->mask, wake_mask | signal_bits, filter->mask | clear_bits,
+-                              &wake_bits, &changed_bits, filter->internal ))
++                              &wake_bits, &changed_bits, filter->internal, TRUE ))
+             res = STATUS_PENDING;
+         else SERVER_START_REQ( get_message )
+         {
+@@ -3361,11 +3445,70 @@
+     }
+ 
+     return is_queue_signaled();
++}
++
++/* VMMate (patch 0015): the queue's current wake masks, when its shared memory is fresh
++ * (the server saw this thread recently, the hung-queue rule of check_queue_masks). */
++static BOOL get_fresh_queue_masks( UINT *wake_mask, UINT *changed_mask )
++{
++    struct object_lock lock = OBJECT_LOCK_INIT;
++    const queue_shm_t *queue_shm;
++    BOOL fresh = FALSE;
++    UINT status;
++
++    while ((status = get_shared_queue( &lock, &queue_shm )) == STATUS_PENDING)
++    {
++        *wake_mask = queue_shm->wake_mask;
++        *changed_mask = queue_shm->changed_mask;
++        fresh = get_tick_count() - (UINT64)queue_shm->access_time / 10000 < 3000;
++    }
++    if (status) return FALSE;
++    return fresh;
++}
++
++/* VMMate (patch 0015): driver events for a thread that polls its queue (PeekMessage,
++ * GetQueueStatus, GetInputState, ...) rather than waits on it. Upstream sets the wake masks
++ * to 0 here, one server round trip each time a poll follows a wait and again when the next
++ * wait restores them: ~600 of OBS's ~2700 requests per second at idle.
++ * The masks only matter while the thread waits on its queue object, and every wait sets
++ * its own first (wait_message), so a poll keeps the current ones: the server is called
++ * only to report drained driver events or to refresh a stale queue (hung detection).
++ * Callers treat the queue as not signaled, as the zero masks made it.
++ * Rust destination: VMMate's message queue in shared memory (native track). */
++static void poll_driver_events( UINT events_mask )
++{
++    UINT wake_mask = 0, changed_mask = 0;
++    BOOL drained = FALSE, fresh;
++
++    if (check_internal_bits( QS_DRIVER )) drained = user_driver->pProcessEvents( events_mask );
++
++    fresh = get_fresh_queue_masks( &wake_mask, &changed_mask );
++    if (drained || !fresh)
++    {
++        SERVER_START_REQ( set_queue_mask )
++        {
++            req->poll_events = drained;
++            req->wake_mask = wake_mask;
++            req->changed_mask = changed_mask;
++            wine_server_call( req );
++        }
++        SERVER_END_REQ;
++    }
++
++    /* process every pending internal hardware messages */
++    if (check_internal_bits( QS_HARDWARE ))
++    {
++        struct peek_message_filter filter = {.internal = TRUE};
++        MSG msg;
++        peek_message( &msg, &filter );
++    }
+ }
+ 
+ void check_for_events( UINT flags )
+ {
+-    if (!process_driver_events( flags, 0, 0 ) && !(flags & QS_PAINT)) flush_window_surfaces( TRUE );
++    flush_due_timer( FALSE );
++    poll_driver_events( flags );
++    if (!(flags & QS_PAINT)) flush_window_surfaces( TRUE );
+ }
+ 
+ /* monotonic timer tick for throttling driver event checks */
+@@ -3382,7 +3525,7 @@
+     if (get_user_thread_info()->last_driver_time != get_driver_check_time())
+     {
+         flush_window_surfaces( FALSE );
+-        process_driver_events( QS_ALLINPUT, 0, 0 );
++        poll_driver_events( QS_ALLINPUT );
+         get_user_thread_info()->last_driver_time = get_driver_check_time();
+     }
+ }
+@@ -3393,8 +3536,64 @@
+     if (timeout == INFINITE) return NULL;
+     time->QuadPart = (ULONGLONG)timeout * -10000;
+     return time;
++}
++
++/* VMMate (patch 0015): whether the queue is signaled for the given masks, from its shared
++ * memory, when that is fresh and no driver or hardware events need processing first. */
++static BOOL queue_signaled_for( UINT wake_mask, UINT changed_mask, BOOL *signaled )
++{
++    struct object_lock lock = OBJECT_LOCK_INIT;
++    const queue_shm_t *queue_shm;
++    BOOL usable = FALSE;
++    UINT status;
++
++    while ((status = get_shared_queue( &lock, &queue_shm )) == STATUS_PENDING)
++    {
++        usable = !(queue_shm->internal_bits & (QS_DRIVER | QS_HARDWARE)) &&
++                 get_tick_count() - (UINT64)queue_shm->access_time / 10000 < 3000;
++        *signaled = (queue_shm->wake_bits & wake_mask) || (queue_shm->changed_bits & changed_mask);
++    }
++    if (status) return FALSE;
++    return usable;
+ }
+ 
++/* VMMate (patch 0015): a zero-timeout message wait (MsgWaitForMultipleObjectsEx(..., 0,
++ * ...), Qt's event loop does one per iteration) answers the queue part from shared memory
++ * instead of first pointing the server's wake masks at it: that was a round trip there and
++ * another for the next blocking wait to point them back (~250 of OBS's requests per second
++ * at idle). The other handles are still waited on (timeout 0, alertable as
++ * asked); the queue handle's own state follows the masks of the last real wait, so its
++ * answer is replaced by the one for the requested masks. Nothing blocks, so the Win16 lock
++ * callbacks are not needed. Returns FALSE when the regular path must run.
++ * Rust destination: VMMate's message queue in shared memory (native track). */
++static BOOL poll_message_wait( DWORD count, const HANDLE *handles, DWORD wake_mask, DWORD changed_mask,
++                               DWORD flags, DWORD *result )
++{
++    LARGE_INTEGER zero = {{0}};
++    BOOL signaled = FALSE;
++    HANDLE event;
++    DWORD ret;
++
++    flush_due_timer( FALSE );
++    if (!count || (flags & MWMO_WAITALL) || !queue_signaled_for( wake_mask, changed_mask, &signaled ))
++        return FALSE;
++
++    if (!(changed_mask & QS_SMRESULT) && (event = get_user_thread_info()->idle_event)) NtSetEvent( event, NULL );
++
++    ret = NtWaitForMultipleObjects( count, handles, WaitAny, !!(flags & MWMO_ALERTABLE), &zero );
++    if (ret == count - 1 && !signaled) ret = WAIT_TIMEOUT;
++    else if (ret == WAIT_TIMEOUT && signaled) ret = count - 1;
++
++    if (HIWORD(ret)) /* is it an error code? */
++    {
++        RtlSetLastWin32Error( RtlNtStatusToDosError(ret) );
++        ret = WAIT_FAILED;
++    }
++    if (ret == count - 1) get_user_thread_info()->last_driver_time = get_driver_check_time();
++    *result = ret;
++    return TRUE;
++}
++
+ /* wait for message or signaled handle */
+ static DWORD wait_message( DWORD count, const HANDLE *handles, DWORD timeout, DWORD wake_mask, DWORD changed_mask, DWORD flags )
+ {
+@@ -3406,6 +3605,9 @@
+     HANDLE event;
+     DWORD ret;
+ 
++    if (!timeout && poll_message_wait( count, handles, wake_mask, changed_mask, flags, &ret )) return ret;
++    flush_due_timer( TRUE );
++
+     if ((abs = get_nt_timeout( &time, timeout )))
+     {
+         NtQuerySystemTime( &now );
+@@ -3760,7 +3962,7 @@
+         UINT wake_bits, changed_bits;
+ 
+         if (check_queue_bits( wake_mask, wake_mask, wake_mask, wake_mask,
+-                              &wake_bits, &changed_bits, FALSE ))
++                              &wake_bits, &changed_bits, FALSE, FALSE ))
+             wake_bits = wake_bits & wake_mask;
+         else SERVER_START_REQ( set_queue_mask )
+         {
+@@ -4460,6 +4662,9 @@
+ 
+     timeout = min( max( USER_TIMER_MINIMUM, timeout ), USER_TIMER_MAXIMUM );
+ 
++    if (defer_timer( hwnd, id, timeout, (ULONG_PTR)winproc )) return id ? id : TRUE;
++    flush_deferred_timer();
++
+     SERVER_START_REQ( set_win_timer )
+     {
+         req->win    = wine_server_user_handle( hwnd );
+@@ -4471,6 +4676,8 @@
+         {
+             ret = reply->id;
+             if (!ret) ret = TRUE;
++            if (deferred_timer.absent_hwnd == hwnd && deferred_timer.absent_id == id)
++                deferred_timer.absent_hwnd = 0;
+         }
+         else ret = 0;
+     }
+@@ -4516,6 +4723,9 @@
+ BOOL WINAPI NtUserKillTimer( HWND hwnd, UINT_PTR id )
+ {
+     BOOL ret;
++
++    if (kill_deferred_timer( hwnd, id )) return TRUE;
++    flush_deferred_timer();
+ 
+     SERVER_START_REQ( kill_win_timer )
+     {
+@@ -4525,6 +4735,8 @@
+         ret = !wine_server_call_err( req );
+     }
+     SERVER_END_REQ;
++    /* whether it existed or not, the server has no such timer now */
++    if (hwnd) timer_known_absent( hwnd, id );
+     return ret;
+ }
+ 

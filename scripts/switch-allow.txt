@@ -1,0 +1,119 @@
+# switch-plumbing.py (c): VMMATE_ names an engine-side crate reads that the controller does not
+# forward, one per line: NAME or PREFIX*, then the reason. A reason that starts with
+# "KNOWN MISS" is a switch that should reach the engine and does not: the check prints it as KNOWN (not a
+# failure) until we add it to a forward list or decide it stays out; then drop the line (none now).
+# The check never edits a forward list. Found by SW1 on origin/main 957cdfc6 (2026-11-06); the kill and
+# feature switches among them and the 16 of engine/ patches are forwarded since (runtime.rs
+# forward_d3d_profile, policy.rs passes_through and PASS_THROUGH_DIGITS).
+
+# Not misses: engine-internal debug knobs of vmmate-nt, -ntmem and -server, debug-only and set by hand (a direct
+# engine run, or an A/B engine copy's own environment); never forwarded by the controller (decided
+# 2026-11-06: the controller forwards every kill switch and default-off feature switch, not these)
+VMMATE_SRV_SAVE_TEXT  debug-only, set by hand: =1 NtSaveKey writes Wine's text again (vmmate-server reg/hivefile.rs)
+VMMATE_SERVER_WATCH  debug-only, set by hand: =0 turns vmmate-nt's wineserver watch off (config.rs)
+VMMATE_NT_OBJ_BELL  debug-only, set by hand: 0|1|2 doorbell mode of vmmate-nt's object queue (obj/mod.rs)
+VMMATE_SPARES  debug-only, set by hand: =0 turns vmmate-ntmem's spare processes off (spare.rs)
+VMMATE_NT_TEST_STALL  test hook, only in builds with vmmate-nt's test-stall feature: =1 stalls a ring read mid-copy (sync/iocp.rs, kernel-diet k9l)
+
+# Not misses: the DLL side of a choice the controller makes by DLL overrides
+VMMATE_D3D8  =wine inside vmmate-d3d: a fallback for processes started outside the controller; the controller routes d3d8: wine by the DLL override (runtime.rs D3d9), so this DLL does not load
+VMMATE_D3D9  =wine inside vmmate-d3d: as VMMATE_D3D8, for d3d9 (runtime.rs D3d9 routes by override)
+VMMATE_DDRAW  =wine inside vmmate-d3d: as VMMATE_D3D8, for ddraw
+
+# Not misses: diagnostics and counters for direct engine runs (engine-probes, perf-cliff, winetests), not A/B switches
+VMMATE_VK_HIDE  test-only, non-macOS builds of vmmate-vkdrv: makes lavapipe look like MoltenVK for the Linux harness (profile.rs); macOS builds ignore it
+VMMATE_D3D_FULL_SYNC  the recorder's full-sync reference side of its equivalence test (vmmate-d3d recorder.rs)
+VMMATE_D3D_DESKTOP_GDI  desktop-display debug override of the winemagic window layer (vmmate-d3d com.rs); not documented as an A/B switch
+VMMATE_MEDIA_TRACE  decoder error trace on stderr (vmmate-media)
+VMMATE_MEDIA_PROFILE  per-call timings on stderr (vmmate-media unix.rs)
+VMMATE_NT_AFD_STATS  vmmate-nt AFD counters at exit
+VMMATE_NT_COUNT  vmmate-nt per-syscall counting (patch 0059 diagnostics)
+VMMATE_NT_FAULT_LOG  vmmate-nt fault-rule log
+VMMATE_NT_LOG  vmmate-nt log lines on stderr
+VMMATE_NT_MSGQ_STATS  vmmate-nt message queue counters at exit
+VMMATE_NT_PORT_STATS  vmmate-nt completion port counters (test runs take the ring path)
+VMMATE_NT_QSTATS  vmmate-nt queue counters at exit
+VMMATE_NT_STATS  vmmate-nt counters directory (switched on per environment, never from a manifest: openwine.rs)
+VMMATE_NT_TRACE  vmmate-nt binary A/B tracer directory (patch 0059); steamlogin.rs refuses it for Steam on purpose
+VMMATE_NT_TRACE_MB  the tracer's size cap, with VMMATE_NT_TRACE
+VMMATE_RUST_VM_STATS  vmmate-ntmem VM counters at exit (measurements)
+VMMATE_SRV_STATS  vmmate-server counters on stderr
+VMMATE_SRV_SPIN_US  vmmate-server spin cap (tuning for server benchmarks run directly)
+VMMATE_SRV_OVERLOAD_SPIN_US  vmmate-server overload spin (tuning, as VMMATE_SRV_SPIN_US)
+VMMATE_SRV_SAVE_SECS  vmmate-server hive save interval (tests)
+VMMATE_SRV_SAVE_SYNC  vmmate-server synchronous saves into an out dir (tests)
+VMMATE_APPX_TRACE  vmmate-appx call trace
+VMMATE_COREMSG_TRACE  vmmate-coremsg call trace
+VMMATE_DCOMP_TRACE  vmmate-dcomp call trace
+VMMATE_GL_TRACE  winemagic GL drawable trace on stderr
+VMMATE_SPPC_TRACE  vmmate-sppc store trace
+VMMATE_UIANIM_TRACE  vmmate-uianimation call trace
+
+# Not misses: test hooks and paths
+VMMATE_GPU_HOST  path of the vmmate-gpu-host binary for dev runs (else next to winemagic.so); a host path is never taken from the controller's environment
+VMMATE_TEST_SURFACES  winemagic test hook (=1 only in its tests)
+VMMATE_TEST_WATCHDOG_S  winemagic test watchdog
+VMMATE_TEST_LOCK_SLEEP_US  vmmate-nt test hook: lifebench rustkill sleeps inside NtSetEvent's lock, set by hand
+VMMATE_GPUCAPS_NO_ATOMIC64  forces the M1 no-atomic64 answer in GPU capability tests
+VMMATE_GPUCAPS_NO_HWLD  forces the hwld self-test's false answer in GPU capability tests (vmmate-gpu selftest.rs; the kill switch is VMMATE_MSL_OPT_HWLD=0, forwarded)
+VMMATE_GPU_SO_SERIAL_PAGE  vmmate-gpu stream_output tests' private GS/stream-output token page (/mvgso.* only, read with VMMATE_GPU_SO_SERIAL=1); never forwarded, so engines always share the host's /mvgso.v1
+VMMATE_INPUT_FAKE  fixed in-process fake pads (tests; vmmate-xinput)
+VMMATE_D12N_BENCH  test-only: gates the ignored vmmate-gpu d12n::gpu_s3b native_frame_cost_split GPU microbench; never an engine switch
+
+# engine/ patches (switch-plumbing engine pass): debug-only, set by hand
+VMMATE_DEBUG_KILL  debug-only, set by hand: kill-path debug log (arm64ec 0032)
+VMMATE_MSYNC_LEDGER  debug-only, set by hand: msync ledger checks (arm64ec 0031)
+VMMATE_MSYNC_POISON_STACK  debug-only, set by hand: msync stack poisoning (0177)
+VMMATE_MSYNC_START_IDX  debug-only, set by hand: msyncmap probe start index (arm64ec 0029)
+VMMATE_MSYNC_STATS  debug-only, set by hand: msync counters (arm64ec 0031)
+VMMATE_REGFAST_STATS  debug-only, set by hand: registry mirror counters (0040)
+VMMATE_TEST_ABORT_STALL_MS  debug-only, set by hand: lifestall probe stand-in for a slow pthread_exit (arm64ec 0029)
+VMMATE_USERFAST_VERIFY  debug-only, set by hand: user mirror verify mode (0049)
+
+# engine/ patches: internal handoffs and paths, not switches
+VMMATE_SPARE  the spare launcher hands a spare its request descriptor (0045, warm.rs): set inside the engine, never a switch
+VMMATE_NTLM  path of the ntlm_auth helper for dev runs (0179); a host path is never taken from the controller
+
+
+# vmmate-d3dcompiler (B19, DC1): default-off module switches; add them to the controller's forward
+# list when build-module.py ships the module
+VMMATE_D3DCOMPILER_CACHE  KNOWN MISS: DC1's compile cache (needs VMMATE_D3DCOMPILER=1); forwarded once the module ships
+VMMATE_D3DCOMPILER_BACKEND  KNOWN MISS: DC1 backend choice wine|app; forwarded once the module ships
+VMMATE_D3DCOMPILER_CACHE_DIR  KNOWN MISS: DC1 cache root (default %LOCALAPPDATA%\vmmate\d3dcompiler); forward only as a per-prefix path, never one dir shared by prefixes
+VMMATE_D3DCOMPILER_CACHE_MB  KNOWN MISS: DC1 cache size bound (default 256); forwarded once the module ships
+VMMATE_D3DCOMPILER_CACHE_STATS  KNOWN MISS: DC1 counters line at process exit; forwarded once the module ships
+# IO1 part a: default-off counters switch; add it to a forward list (policy.rs passes_through) so a queue line can set it
+VMMATE_IO_STATS  KNOWN MISS: =1 vmmate-nt counts the overlapped plain-file I/O Wine serves synchronously (io.* columns of the ntstats file; crates/vmmate-nt/src/io)
+# Not misses: test overrides of the Rust dnsapi unix side (crates/vmmate-dnsapi), never forwarded: an
+# app's environment must not choose the library dnsapi.so loads or the resolver file it reads
+VMMATE_DNSAPI_WINE_SO  read only with the test-overrides cargo feature (never in the engine build): test override of the path of Wine's own dnsapi unix side (vmmate-dnsapi unix.rs); the engine loads dnsapi_wine.so beside dnsapi.so
+VMMATE_DNSAPI_RESOLV_CONF  read only with the test-overrides cargo feature (never in the engine build): test override of the resolver file (vmmate-dnsapi conf.rs); the engine reads /etc/resolv.conf
+
+# Controller-side switches whose crate is a library of the controller only (never loaded by the engine)
+VMMATE_STORE_GUARD  controller only: read by crates/vmmate/src/storeguard.rs through vmmate-storeguard (store guard, LS3); never an engine switch
+# Not misses: controller-side switches a host crate defines (the controller reads them itself; nothing in Wine does)
+VMMATE_OMAHA_HOST_X64  read by the controller (runtime.rs apply_host_machine through vmmate-omaha; on unless =0); the engine gets VMMATE_HOST_MACHINE=x64 for that msiexec run instead
+VMMATE_LICENCE  read by the menu-bar app and the controller (vmmate-key store.rs on), development builds only: licence keys and the trial; no engine process reads it
+VMMATE_LICENCE_TEST_KEY  test only, read by the same two in debug builds (vmmate-key store.rs trusted): a throwaway licence public key; no engine process reads it
+
+# Not a switch: the job scripts' secret-scrub override, named in vmmate-envscrub only as the constant the
+# scripts share; the controller ignores it on purpose (no Windows app may see a secret) and never forwards it
+VMMATE_ENV_ALLOW  job scripts' override (detach.sh, with-lock.sh, queue-runner.py); never read by the controller or the engine
+
+# Not misses: build-time variables (option_env!), read by the compiler, never at run time
+VMMATE_XVOL_CHECK_PARENT  test only, read by vmmate-volumes (crates/vmmate-xvol lib.rs CHECK_PARENT_ENV): makes an ad-hoc debug helper run its parent check too (helper.rs); it can only add the check; the helper is not an engine process
+VMMATE_XVOL_PARENT_REQUIREMENT  build time only: scripts/package.sh compiles the release parent requirement into vmmate-volumes (crates/vmmate-xvol lib.rs); the helper is not an engine process
+VMMATE_LICENCE_TEST_BUILD_KEY  build time only, test copies (vmmate-key store.rs TEST_BUILD_KEY): a throwaway licence public key; a release build with it does not compile
+
+# Not a switch: a constant string that only looks like one
+VMMATE_TTS_DEFAULT  not a switch: vmmate-speech's voice id (VoiceInformation.Id, crates/vmmate-speech/src/lib.rs VOICE_ID), never read from the environment
+
+# Set by the controller, not forwarded: patch 0273 in engine/patches
+VMMATE_GAMEMODE  set by the controller: runtime.rs apply_gamemode pushes VMMATE_GAMEMODE=1 into a run's environment unless the controller's own VMMATE_GAMEMODE=0 (on by default; read by vmmate-gamemode and winemac patch 0273); GameController's mach names still need the controller's explicit =1
+VMMATE_W64DIFF_OUT  test-only, set by scripts/d3d-w64-diff.sh: read by the w64diff_native_streams crate test (vmmate-d3d-ndll ctx/w64diff.rs), never by an engine run
+VMMATE_W64DIFF_SEEDS  test-only, set by scripts/d3d-w64-diff.sh: read by the w64diff_native_streams crate test (vmmate-d3d-ndll ctx/w64diff.rs), never by an engine run
+VMMATE_W64DIFF_OPS  test-only, set by scripts/d3d-w64-diff.sh: read by the w64diff_native_streams crate test (vmmate-d3d-ndll ctx/w64diff.rs), never by an engine run
+VMMATE_W64DIFF_FPCR  test-only, set by scripts/d3d-w64-diff.sh: read by the w64diff_native_streams crate test (vmmate-d3d-ndll ctx/w64diff.rs), never by an engine run
+
+# Not misses: test-harness markers
+VMMATE_NOCRASH_ACTIVE  set by scripts/nocrash.sh for the processes it wraps; read only by vmmate-x86 tests (jit/mod.rs ec_tail_jump child, testkit.rs) to keep nocrash's crash ports, never an engine switch

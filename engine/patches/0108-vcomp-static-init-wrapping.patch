@@ -1,0 +1,82 @@
+vmmate engine patch 0108: vcomp's static loop scheduling with explicit two's-complement
+wrapping. _vcomp_for_static_init and _vcomp_for_static_init_i8 compute iteration counts and bounds in signed int /
+LONG64, which overflows for loops spanning most of the range (0x7ffffffe .. -0x80000000, 0 .. -0x80000000): undefined
+behaviour. GCC (the Rosetta engines' PE compiler) wraps, which the tests' own reference implementation reproduces on x86_64; clang (the
+native engine's llvm-mingw) folds it differently (loops 1 instead of 17459217, lastchunk off). The differences and
+products now go through the unsigned type and back, and only the quotient is signed, which is the same arithmetic
+made defined. vcomp:vcomp x86_64 14 -> 2 failing checks (left: ARM64EC export identity, C11); i386 12 -> 6 (the
+test's own reference implementation has the same undefined arithmetic, and the i386 GCC that built it folds
+0 .. -0x80000000 in a way no wrapping rule reproduces). Glue.
+
+--- a/dlls/vcomp/main.c
++++ b/dlls/vcomp/main.c
+@@ -1169,12 +1169,16 @@
+         return;
+     }
+ 
++    /* vmmate: patch 0108. Two's-complement wrapping made explicit (through the unsigned type):
++     * in signed arithmetic the overflow of a loop spanning most of the range is undefined, and
++     * clang (the arm64 engine's PE compiler) folds it differently from GCC, which wraps (what
++     * the tests' reference reproduces on x86_64; vcomp:vcomp, native-only). */
+     if (first < last)
+-        iterations = 1 + (last - first) / step;
++        iterations = 1 + (unsigned int)((int)((unsigned int)last - (unsigned int)first) / step);
+     else
+     {
+-        iterations = 1 + (first - last) / step;
+-        step *= -1;
++        iterations = 1 + (unsigned int)((int)((unsigned int)first - (unsigned int)last) / step);
++        step = -step;
+     }
+ 
+     if (chunksize < 1)
+@@ -1185,10 +1189,10 @@
+     remaining   = num_chunks - per_thread * num_threads;
+ 
+     *loops      = per_thread + (thread_num < remaining);
+-    *begin      = first + thread_num * chunksize * step;
+-    *end        = *begin + (chunksize - 1) * step;
+-    *next       = chunksize * num_threads * step;
+-    *lastchunk  = first + (num_chunks - 1) * chunksize * step;
++    *begin      = (unsigned int)first + (unsigned int)thread_num * (unsigned int)chunksize * (unsigned int)step;
++    *end        = (unsigned int)*begin + ((unsigned int)chunksize - 1) * (unsigned int)step;
++    *next       = (unsigned int)chunksize * (unsigned int)num_threads * (unsigned int)step;
++    *lastchunk  = (unsigned int)first + ((unsigned int)num_chunks - 1) * (unsigned int)chunksize * (unsigned int)step;
+ }
+ 
+ void CDECL _vcomp_for_static_init_i8(LONG64 first, LONG64 last, LONG64 step, LONG64 chunksize, ULONG64 *loops,
+@@ -1241,12 +1245,16 @@
+         return;
+     }
+ 
++    /* vmmate: patch 0108. Two's-complement wrapping made explicit (through the unsigned type):
++     * in signed arithmetic the overflow of a loop spanning most of the range is undefined, and
++     * clang (the arm64 engine's PE compiler) folds it differently from GCC, which wraps (what
++     * the tests' reference reproduces on x86_64; vcomp:vcomp, native-only). */
+     if (first < last)
+-        iterations = 1 + (last - first) / step;
++        iterations = 1 + (ULONG64)((LONG64)((ULONG64)last - (ULONG64)first) / step);
+     else
+     {
+-        iterations = 1 + (first - last) / step;
+-        step *= -1;
++        iterations = 1 + (ULONG64)((LONG64)((ULONG64)first - (ULONG64)last) / step);
++        step = -step;
+     }
+ 
+     if (chunksize < 1)
+@@ -1258,10 +1266,10 @@
+     remaining   = num_chunks - per_thread * num_threads;
+ 
+     *loops      = per_thread + (thread_num < remaining);
+-    *begin      = first + thread_num * chunksize * step;
+-    *end        = *begin + (chunksize - 1) * step;
+-    *next       = chunksize * num_threads * step;
+-    *lastchunk  = first + (num_chunks - 1) * chunksize * step;
++    *begin      = (ULONG64)first + (ULONG64)thread_num * (ULONG64)chunksize * (ULONG64)step;
++    *end        = (ULONG64)*begin + ((ULONG64)chunksize - 1) * (ULONG64)step;
++    *next       = (ULONG64)chunksize * (ULONG64)num_threads * (ULONG64)step;
++    *lastchunk  = (ULONG64)first + ((ULONG64)num_chunks - 1) * (ULONG64)chunksize * (ULONG64)step;
+ }
+ 
+ void CDECL _vcomp_for_static_end(void)

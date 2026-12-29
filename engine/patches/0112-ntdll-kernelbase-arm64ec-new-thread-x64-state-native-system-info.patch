@@ -1,0 +1,54 @@
+vmmate engine patch 0112 (after patch 0111): the last x64-visible differences of kernel32:process on
+the native arm64 engine.
+1. dlls/ntdll/signal_arm64ec.c NtGetContextThread: a thread that has not started yet (the RtlUserThreadStart case of
+   patch 0109) reports the x64 start state Windows reports: EFlags without the reserved bit 0x2 (0x200 for a
+   fresh thread, flags a debugger set are kept) and the default x87 control word 0x27f
+   (an ARM64EC thread's x87 state lives in the emulator, which starts every thread with it); process.c 3858/3860,
+   4006/4008.
+2. dlls/kernelbase/memory.c GetNativeSystemInfo: in an x64 (ARM64EC) process it is GetSystemInfo, as Microsoft
+   documents for x64 programs on ARM64 systems with x64 emulation ("it will return information as if the system is
+   ... x64"); IsWow64Process2 still reports the native machine (process.c 2393/2396).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -744,7 +744,16 @@
+      * otherwise nothing is translated. */
+     if (!status && (context->ContextFlags & CONTEXT_AMD64_CONTROL) == CONTEXT_AMD64_CONTROL &&
+         thread_start_ec && context->Rip == thread_start_ec)
++    {
+         context->Rip = thread_start_x64;
++        /* vmmate engine patch 0112: and the x64 start state Windows reports for a new thread:
++         * EFlags without the reserved bit 0x2 (0x200 for a fresh thread; flags a debugger set are
++         * kept) and the default x87 control word (the x87 state of an ARM64EC thread lives in the
++         * emulator, which starts every thread with 0x27f). */
++        context->EFlags &= ~0x2;
++        if ((context->ContextFlags & CONTEXT_AMD64_FLOATING_POINT) == CONTEXT_AMD64_FLOATING_POINT)
++            context->FltSave.ControlWord = 0x27f;
++    }
+     return status;
+ }
+ 
+--- a/dlls/kernelbase/memory.c
++++ b/dlls/kernelbase/memory.c
+@@ -207,6 +207,12 @@
+  */
+ void WINAPI DECLSPEC_HOTPATCH GetNativeSystemInfo( SYSTEM_INFO *si )
+ {
++#ifdef __arm64ec__
++    /* vmmate engine patch 0112: an x64 program on an ARM64 system gets the system as x64, since x64
++     * emulation is supported (Microsoft's GetNativeSystemInfo documentation); IsWow64Process2
++     * still reports the native machine. */
++    GetSystemInfo( si );
++#else
+     SYSTEM_BASIC_INFORMATION basic_info;
+     SYSTEM_CPU_INFORMATION cpu_info;
+ 
+@@ -230,6 +236,7 @@
+         return;
+ 
+     fill_system_info( si, &basic_info, &cpu_info );
++#endif
+ }
+ 
+ 

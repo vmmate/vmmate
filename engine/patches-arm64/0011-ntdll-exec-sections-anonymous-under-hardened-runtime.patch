@@ -1,0 +1,79 @@
+From: vmmate
+Subject: ntdll: native code sections of PE images in anonymous pages when the file cannot be executable
+
+The shipped loader is notarized, so it runs under the hardened runtime. There macOS refuses
+PROT_EXEC on pages mapped from an unsigned file whatever the entitlements (measured on 27.2:
+mprotect R->RX on a file mapping fails with EACCES even with allow-unsigned-executable-memory or
+disable-executable-page-protection; anonymous RW->RX works). Every ARM64/ARM64X module's .text
+then stayed non-executable ("failed to set 60000020 protection ... noexec filesystem?") and
+wineboot livelocked in the W^X fault handler.
+
+When set_vprot cannot make a native (IMAGE_FILE_MACHINE_ARM64, which includes ARM64X) code
+section executable, its host pages are replaced by anonymous pages with the same contents
+(relocations included) and the protection is set again. i386/x86-64 images run under VMMate's
+emulator from readable pages and stay file-backed, without the ERR. Unhardened (dev) loaders
+never reach this path: the first set_vprot succeeds.
+
+Cost: the native code pages of each loaded module become private memory of the process instead
+of shared file pages (docs/designs/packaging.md).
+
+OPT-LAUNCH (docs/designs/opt-launch-shared-image.md step 2): before the copy, the section
+is mapped read-execute from the engine module's signed carrier (lib/wine/aarch64-carriers/
+<name>.vmmcar), whose signature the kernel validates: no copy, pages shared between processes.
+Rust decides and falls back (VMMATE_IMG_CARRIER=0, no carrier, code other than the view's,
+relocated, other view); a failed mapping that lost the section's bytes fails the section.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -311,7 +311,20 @@
+     assert( !(size & host_page_mask) );
+ 
+     return mmap( start, size, prot, MAP_PRIVATE | MAP_ANON | MAP_FIXED | flags, -1, 0 );
++}
++
++#if defined(__APPLE__) && defined(__aarch64__)
++/* VMMate: replace the host pages covering [addr, addr+size) by anonymous pages with the same
++ * contents (see map_image_into_view: a hardened process cannot execute pages of an unsigned file),
++ * copied once (crates/vmmate-ntmem execcopy.rs). They are left read-write for set_vprot. */
++static BOOL vmm_exec_anon_copy( void *addr, size_t size )
++{
++    char *start = (char *)((UINT_PTR)addr & ~host_page_mask);
++    size_t len = (((char *)addr + size - start) + host_page_mask) & ~host_page_mask;
++
++    return vmm_exec_copy( start, len );
+ }
++#endif
+ 
+ /* allocate anonymous mmap() memory at any address */
+ void *anon_mmap_alloc( size_t size, int prot )
+@@ -3481,8 +3494,30 @@
+         if (sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) vprot |= VPROT_EXEC;
+ 
+         if (!set_vprot( view, ptr + sec[i].VirtualAddress, size, vprot ) && (vprot & VPROT_EXEC))
++        {
++#if defined(__APPLE__) && defined(__aarch64__)
++            /* VMMate: under the hardened runtime (the notarized loader) macOS refuses PROT_EXEC on
++             * pages of an unsigned file, whatever the entitlements. Native (ARM64/ARM64X) code
++             * sections (ARM64, and hybrid ARM64X/ARM64EC images, whose header may say AMD64) get
++             * anonymous pages with the same contents, relocations included; the emulator runs
++             * plain i386/x86-64 code from readable pages, so those stay file-backed. */
++            if (nt->FileHeader.Machine == IMAGE_FILE_MACHINE_ARM64 || image_info->is_hybrid)
++            {
++                /* first from the module's signed carrier: shared file pages (vmmate-ntmem carrier.rs);
++                 * -1: the mapping failed and the section's bytes are gone */
++                int carrier = vmm_exec_map_section( fd, ptr, sec[i].VirtualAddress, size );
++
++                if (carrier > 0 && set_vprot( view, ptr + sec[i].VirtualAddress, size, vprot ))
++                    continue;
++                if (carrier >= 0 && vmm_exec_anon_copy( ptr + sec[i].VirtualAddress, size ) &&
++                    set_vprot( view, ptr + sec[i].VirtualAddress, size, vprot ))
++                    continue;
++            }
++            else continue;
++#endif
+             ERR( "failed to set %08x protection on %s section %.8s, noexec filesystem?\n",
+                  sec[i].Characteristics, debugstr_us(nt_name), sec[i].Name );
++        }
+     }
+ 
+ #ifdef VALGRIND_LOAD_PDB_DEBUGINFO

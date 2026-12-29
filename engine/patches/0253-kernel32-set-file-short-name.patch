@@ -1,0 +1,75 @@
+vmmate engine patch 0253 (LGPL-2.1-or-later, like the files it changes):
+kernel32: SetFileShortNameW / SetFileShortNameA. Office imports SetFileShortNameW; Wine did not export it,
+so the loader bound its unimplemented-function stub and ended in EXCEPTION_WINE_STUB ("Call ... to
+unimplemented function KERNEL32.dll.SetFileShortNameW, aborting") before its first window.
+
+- Short (8.3) names under Wine are derived from the long name and never stored, so none can be set: after
+  Windows' argument checks (NULL/empty name: ERROR_INVALID_PARAMETER; NULL/INVALID_HANDLE_VALUE handle:
+  ERROR_INVALID_HANDLE) the call fails as on an NTFS volume with 8.3 names disabled
+  (ERROR_SHORT_NAMES_NOT_ENABLED_ON_VOLUME), a failure callers already handle.
+
+diff -ru a/dlls/kernel32/file.c b/dlls/kernel32/file.c
+--- a/dlls/kernel32/file.c	2026-11-04 01:03:35
++++ b/dlls/kernel32/file.c	2026-11-04 01:03:35
+@@ -533,3 +533,47 @@
+     WARN("(%s): return = HFILE_ERROR error= %d\n", name,ofs->nErrCode );
+     return HFILE_ERROR;
+ }
++
++
++/* VMMate (patch 0253): SetFileShortNameW/A. Short (8.3) names under Wine are derived from the
++ * long name, never stored, so none can be set: after Windows' argument checks the call fails as
++ * on an NTFS volume with 8.3 names disabled (ERROR_SHORT_NAMES_NOT_ENABLED_ON_VOLUME), which
++ * callers handle. Without the exports Office bound Wine's unimplemented-function stub and
++ * ended in EXCEPTION_WINE_STUB before its first window. */
++
++/***********************************************************************
++ *           SetFileShortNameW   (KERNEL32.@)
++ */
++BOOL WINAPI SetFileShortNameW( HANDLE file, LPCWSTR name )
++{
++    TRACE( "%p %s\n", file, debugstr_w(name) );
++
++    if (!name || !*name)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    if (!file || file == INVALID_HANDLE_VALUE)
++    {
++        SetLastError( ERROR_INVALID_HANDLE );
++        return FALSE;
++    }
++    SetLastError( ERROR_SHORT_NAMES_NOT_ENABLED_ON_VOLUME );
++    return FALSE;
++}
++
++/***********************************************************************
++ *           SetFileShortNameA   (KERNEL32.@)
++ */
++BOOL WINAPI SetFileShortNameA( HANDLE file, LPCSTR name )
++{
++    WCHAR *nameW;
++
++    if (!name)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    if (!(nameW = FILE_name_AtoW( name, FALSE ))) return FALSE;
++    return SetFileShortNameW( file, nameW );
++}
+diff -ru a/dlls/kernel32/kernel32.spec b/dlls/kernel32/kernel32.spec
+--- a/dlls/kernel32/kernel32.spec	2026-11-04 01:03:35
++++ b/dlls/kernel32/kernel32.spec	2026-11-04 01:03:35
+@@ -1446,8 +1446,8 @@
+ # @ stub SetFileIoOverlappedRange
+ @ stdcall -import SetFilePointer(long long ptr long)
+ @ stdcall -import SetFilePointerEx(long int64 ptr long)
+-# @ stub SetFileShortNameA
+-# @ stub SetFileShortNameW
++@ stdcall SetFileShortNameA(long str)
++@ stdcall SetFileShortNameW(long wstr)
+ @ stdcall -import SetFileTime(long ptr ptr ptr)
+ @ stdcall -import SetFileValidData(ptr int64)
+ @ stdcall SetFirmwareEnvironmentVariableA(str str ptr long)

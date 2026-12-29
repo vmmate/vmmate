@@ -1,0 +1,124 @@
+--- a/dlls/win32u/freetype.c
++++ b/dlls/win32u/freetype.c
+@@ -1382,9 +1382,60 @@
+ }
+ 
+ #elif defined(__APPLE__)
++
++/* VMMate: listing the host's fonts through CoreText leaves ~3 MB of Foundation/CoreText
++ * objects in every GUI process. The first process of a wineserver lists
++ * them and records the files, in the order it added them, in a volatile registry value;
++ * later processes add the same files in the same order without CoreText (same faces).
++ * Rust destination: VMMate's font provider (the controller lists the environment's fonts
++ * natively, native track). */
++#define HOST_FONTS_MAX (512 * 1024)
++
++struct host_font_list
++{
++    char  *data;
++    SIZE_T len;
++};
++
++static HKEY open_host_fonts_key( DWORD *disposition )
++{
++    HKEY fonts, key = 0;
++
++    if ((fonts = reg_open_hkcu_key( "Software\\Wine\\Fonts" )))
++    {
++        key = reg_create_ascii_key( fonts, "HostFonts", REG_OPTION_VOLATILE, disposition );
++        NtClose( fonts );
++    }
++    return key;
++}
++
++static BOOL load_recorded_mac_fonts( HKEY key )
++{
++    const ULONG max = FIELD_OFFSET( KEY_VALUE_PARTIAL_INFORMATION, Data[HOST_FONTS_MAX] );
++    KEY_VALUE_PARTIAL_INFORMATION *info;
++    const char *p, *end, *nul;
++    ULONG size;
++
++    if (!(info = malloc( max ))) return FALSE;
++    size = query_reg_ascii_value( key, "Files", info, max );
++    if (!size || info->Type != REG_BINARY)
++    {
++        free( info );
++        return FALSE;
++    }
++    for (p = (const char *)info->Data, end = p + size; p < end && (nul = memchr( p, 0, end - p )); p = nul + 1)
++    {
++        if (p == nul) continue;
++        TRACE( "font file %s (recorded)\n", p );
++        AddFontToList( NULL, p, NULL, 0, ADDFONT_EXTERNAL_FONT );
++    }
++    free( info );
++    return TRUE;
++}
+ 
+ static void load_mac_font_callback(const void *value, void *context)
+ {
++    struct host_font_list *list = context;
+     CFURLRef url = value;
+     CFStringRef pathStr;
+     CFIndex len;
+@@ -1399,12 +1450,26 @@
+     {
+         TRACE("font file %s\n", path);
+         AddFontToList(NULL, path, NULL, 0, ADDFONT_EXTERNAL_FONT);
++        if (list->data)
++        {
++            SIZE_T n = strlen( path ) + 1;
++            if (list->len + n <= HOST_FONTS_MAX)
++            {
++                memcpy( list->data + list->len, path, n );
++                list->len += n;
++            }
++            else
++            {
++                free( list->data ); /* too many to record: later processes list them again */
++                list->data = NULL;
++            }
++        }
+     }
+     free( path );
+     CFRelease(pathStr);
+ }
+ 
+-static void load_mac_fonts(void)
++static void list_mac_fonts( struct host_font_list *list )
+ {
+     CFStringRef removeDupesKey;
+     CFBooleanRef removeDupesValue;
+@@ -1471,10 +1536,31 @@
+ 
+     CFRelease(descs);
+ 
+-    CFSetApplyFunction(urls, load_mac_font_callback, NULL);
++    CFSetApplyFunction(urls, load_mac_font_callback, list);
+     CFRelease(urls);
+ }
+ 
++static void load_mac_fonts(void)
++{
++    static const WCHAR filesW[] = {'F','i','l','e','s',0};
++    struct host_font_list list = { 0 };
++    DWORD disposition = 0;
++    HKEY key = open_host_fonts_key( &disposition );
++
++    if (key && disposition != REG_CREATED_NEW_KEY && load_recorded_mac_fonts( key ))
++    {
++        NtClose( key );
++        return;
++    }
++    /* the first process lists and records them; a process that finds the list not
++       written yet lists them without recording */
++    if (key && disposition == REG_CREATED_NEW_KEY) list.data = malloc( HOST_FONTS_MAX );
++    list_mac_fonts( &list );
++    if (list.data) set_reg_value( key, filesW, REG_BINARY, list.data, list.len );
++    free( list.data );
++    if (key) NtClose( key );
++}
++
+ #endif
+ 
+ 

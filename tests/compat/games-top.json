@@ -1,0 +1,736 @@
+{
+ "_doc": "top-games set (docs/compat/top-games.md): the 'testable now' (class a) titles of the ranked top-40 Mac-wanted Windows games that games-v1/v2 do not cover yet. Same schema as games-v1.json / games-v2.json (steam, exe, args, args_<runtime>, settings, scene, ready_s, hold_s, motion, runtimes, licence, native_mac, variant_of), plus: size_gb (the download's size in GB, store figure or a conservative estimate, size_src says which; steam-prep refuses unless free space >= sum(size_gb) + 15 GiB), exe_verify (series and pass refuse the entry while it is set: (the exe path is from public docs, not checked on disk: confirm after steam-prep, then remove the key), stop_at (a label for the reader only, nothing reads it: the scene ends at the publisher's login or account-link screen; never sign up or sign in), args_note, and top {rank, class, owner_lanes, needs, notes}. Run with games-v1.py (its Steam flow): GV1_MANIFEST=tests/compat/games-top.json GV1_STEAM_BASE=gtop-steam games-v1.py steam-prep --games <ids>, then series. Steam titles are vmmate-only (test-account policy); CrossOver's column comes from the CodeWeavers/AppleGamingWiki ratings in top-games.md. Entries are ordered by size, smallest first; skip = approval pending. The host had ~29 GB free on 2026-11-03: only wukong-bench fits the guard today, the rest need disk freed first; every run under gpu-tests, never mid-block. v1 games test (docs/designs/v1-release-plan-2026-11.md): the nine entries name vmmate's Direct3D for d3d9, d3d11 and d3d12 (a pass counts only with those launch options in its record) and a hold_s of at least ready_s + 60 + warm-up + segment + 120 (games-v1 hold_s()). agent_play (absent on every entry until phase 3, 20 Nov): the only titles agent input (series --play, drive) may reach; steam-prep writes a controller guard (base_guard) only for them.",
+ "games": [
+  {
+   "id": "dd2-cc",
+   "name": "Dragon's Dogma 2 Character Creator & Storage",
+   "engine": "RE Engine (Capcom)",
+   "api": "D3D12",
+   "arch": "x64",
+   "steam": {
+    "appid": 2674810,
+    "installdir": "Dragons Dogma 2 Character Creator & Storage"
+   },
+   "exe": "DD2CCS.exe",
+   "exe_verify": true,
+   "args": [],
+   "vmmate": {
+    "d3d9": "vmmate",
+    "d3d11": "vmmate",
+    "d3d12": "vmmate"
+   },
+   "settings": "defaults; 1920x1080 window set on the first run",
+   "scene": {
+    "what": "the character creator's opening scene (no input)",
+    "warmup_s": 60,
+    "segment_s": 60
+   },
+   "ready_s": 300,
+   "hold_s": 600,
+   "runtimes": [
+    "vmmate"
+   ],
+   "licence": {
+    "kind": "Steam demo/benchmark EULA (shown by Steam or the game at first launch; accept per licences.md, log app, build, text sha256)",
+    "publish": "internal",
+    "reason": "Steam title tested on vmmate only (test account); publisher EULA not reviewed for publishing"
+   },
+   "native_mac": "no",
+   "v1_test": "extra, outside the nine (v1 plan 'Free titles only'): the cheap D3D12 proof on a Steam launch before larger downloads; exe and installdir from SteamDB's app config (2674810), checked on disk after steam-prep",
+   "size_gb": 7,
+   "size_src": "store"
+  },
+  {
+   "id": "wukong-bench",
+   "name": "Black Myth: Wukong Benchmark Tool",
+   "engine": "Unreal Engine 5 (Nanite, Lumen)",
+   "api": "D3D12",
+   "arch": "x64",
+   "steam": {
+    "appid": 3132990,
+    "installdir": "BlackMythWukongBenchmarkTool"
+   },
+   "exe": "b1\\Binaries\\Win64\\b1-Win64-Shipping.exe",
+   "exe_note": "confirmed 2026-11-17 (base steam-wukong, build 15365379): Steam starts b1_benchmark.exe, which starts this exe with the argument b1",
+   "process_names": [
+    "b1_benchmark.exe"
+   ],
+   "args": [
+    "-dx12"
+   ],
+   "vmmate": {
+    "d3d9": "vmmate",
+    "d3d11": "vmmate",
+    "d3d12": "vmmate"
+   },
+   "args_note": "-dx11 for the DX11 variant; the tool shows a data-consent screen on first start, so a person must dismiss it and click Start Benchmark",
+   "settings": "1920x1080, the tool's default (High) preset, upscaling off (TSR 100 %), frame generation off",
+   "scene": {
+    "what": "the tool's built-in benchmark flythrough (ends by itself, prints avg/min/max FPS)",
+    "warmup_s": 20,
+    "segment_s": 150,
+    "exits": true
+   },
+   "motion": "built-in flythrough after one click",
+   "ready_s": 420,
+   "hold_s": 900,
+   "runtimes": [
+    "vmmate"
+   ],
+   "licence": {
+    "kind": "Steam demo/benchmark EULA (shown by Steam or the game at first launch; accept per licences.md, log app, build, text sha256)",
+    "publish": "internal",
+    "reason": "Steam title tested on vmmate only (test account); publisher EULA not reviewed for publishing"
+   },
+   "native_mac": "no",
+   "top": {
+    "rank": 10,
+    "class": "a",
+    "owner_lanes": [
+     "b3-dx12"
+    ],
+    "needs": [
+     "add the free licence on the Steam store page (no money; an appmanifest download without it stays at StateFlags 1026, d3d12-gate pending list)"
+    ],
+    "notes": "9 GB; Denuvo DRM in the tool (not anti-cheat); d3d12-gate pending item"
+   },
+   "size_gb": 9,
+   "size_src": "store"
+  },
+  {
+   "id": "wukong-bench-dx11",
+   "variant_of": "wukong-bench",
+   "name": "Black Myth: Wukong Benchmark Tool (-dx11)",
+   "api": "D3D11",
+   "args": [
+    "-dx11"
+   ],
+   "top": {
+    "rank": 10,
+    "class": "a",
+    "owner_lanes": [
+     "d3d-default"
+    ],
+    "needs": [
+     "add the free licence on the Steam store page (no money; an appmanifest download without it stays at StateFlags 1026, d3d12-gate pending list)"
+    ]
+   }
+  },
+  {
+   "id": "ff16-demo",
+   "name": "FINAL FANTASY XVI DEMO",
+   "engine": "Square Enix in-house (FF XVI)",
+   "api": "D3D12",
+   "arch": "x64",
+   "steam": {
+    "appid": 2738000,
+    "installdir": "FINAL FANTASY XVI DEMO"
+   },
+   "exe": "ffxvi.exe",
+   "exe_verify": true,
+   "args": [],
+   "vmmate": {
+    "d3d9": "vmmate",
+    "d3d11": "vmmate",
+    "d3d12": "vmmate"
+   },
+   "settings": "defaults; 1920x1080 window set in the demo's options on the first run",
+   "scene": {
+    "what": "the prologue's opening real-time cutscene (no input)",
+    "warmup_s": 90,
+    "segment_s": 90
+   },
+   "ready_s": 420,
+   "hold_s": 780,
+   "runtimes": [
+    "vmmate"
+   ],
+   "licence": {
+    "kind": "Steam demo/benchmark EULA (shown by Steam or the game at first launch; accept per licences.md, log app, build, text sha256)",
+    "publish": "internal",
+    "reason": "Steam title tested on vmmate only (test account); publisher EULA not reviewed for publishing"
+   },
+   "native_mac": "no",
+   "top": {
+    "rank": 21,
+    "class": "a",
+    "owner_lanes": [
+     "x86-avx",
+     "b3-dx12"
+    ],
+    "needs": [
+     "add the free licence on the Steam store page (no money; an appmanifest download without it stays at StateFlags 1026, d3d12-gate pending list)"
+    ],
+    "notes": "hard AVX2 requirement (crashes at start without it): the x86-avx acceptance title; 20 GB"
+   },
+   "size_gb": 20,
+   "size_src": "store"
+  },
+  {
+   "id": "sf6-demo",
+   "name": "Street Fighter 6 Demo",
+   "engine": "RE Engine (Capcom)",
+   "api": "D3D12",
+   "arch": "x64",
+   "steam": {
+    "appid": 2154900,
+    "installdir": "Street Fighter 6 Demo"
+   },
+   "exe": "StreetFighter6.exe",
+   "exe_verify": true,
+   "args": [],
+   "vmmate": {
+    "d3d9": "vmmate",
+    "d3d11": "vmmate",
+    "d3d12": "vmmate"
+   },
+   "settings": "defaults; 1920x1080 window",
+   "scene": {
+    "what": "title screen attract loop (no input), then Fighting Ground vs CPU via the play script",
+    "warmup_s": 45,
+    "segment_s": 60
+   },
+   "ready_s": 300,
+   "hold_s": 585,
+   "runtimes": [
+    "vmmate"
+   ],
+   "licence": {
+    "kind": "Steam demo/benchmark EULA (shown by Steam or the game at first launch; accept per licences.md, log app, build, text sha256)",
+    "publish": "internal",
+    "reason": "Steam title tested on vmmate only (test account); publisher EULA not reviewed for publishing"
+   },
+   "native_mac": "no",
+   "top": {
+    "rank": 27,
+    "class": "a",
+    "owner_lanes": [
+     "b3-dx12",
+     "perf-quickwins"
+    ],
+    "needs": [
+     "add the free licence on the Steam store page (no money; an appmanifest download without it stays at StateFlags 1026, d3d12-gate pending list)"
+    ],
+    "notes": "60 fps-locked fighter: frame pacing and input latency, not peak FPS"
+   },
+   "size_gb": 20,
+   "size_src": "estimate (store lists none)"
+  },
+  {
+   "id": "re4-demo",
+   "name": "Resident Evil 4 Chainsaw Demo",
+   "engine": "RE Engine (Capcom)",
+   "api": "D3D12",
+   "arch": "x64",
+   "steam": {
+    "appid": 2231770,
+    "installdir": "RE4 Chainsaw Demo"
+   },
+   "exe": "re4demo.exe",
+   "exe_verify": true,
+   "args": [],
+   "vmmate": {
+    "d3d9": "vmmate",
+    "d3d11": "vmmate",
+    "d3d12": "vmmate"
+   },
+   "settings": "defaults (the demo's auto preset), ray tracing off; 1920x1080 window",
+   "scene": {
+    "what": "the demo's opening (village approach, real-time, no input)",
+    "warmup_s": 60,
+    "segment_s": 60
+   },
+   "ready_s": 300,
+   "hold_s": 600,
+   "runtimes": [
+    "vmmate"
+   ],
+   "licence": {
+    "kind": "Steam demo/benchmark EULA (shown by Steam or the game at first launch; accept per licences.md, log app, build, text sha256)",
+    "publish": "internal",
+    "reason": "Steam title tested on vmmate only (test account); publisher EULA not reviewed for publishing"
+   },
+   "native_mac": "the full RE4 has a native Mac port (Apple-silicon, 2023): the demo is the Windows build; use the Mac port as an FPS reference",
+   "top": {
+    "rank": 26,
+    "class": "a",
+    "owner_lanes": [
+     "b3-dx12"
+    ],
+    "needs": [
+     "add the free licence on the Steam store page (no money; an appmanifest download without it stays at StateFlags 1026, d3d12-gate pending list)"
+    ],
+    "notes": "also the cheapest paid RE Engine title ($9.99) if the demo is not enough"
+   },
+   "size_gb": 20,
+   "size_src": "estimate (store lists none)"
+  },
+  {
+   "id": "digimon-demo",
+   "name": "Digimon Story Time Stranger Demo",
+   "engine": "Bandai Namco in-house (unverified)",
+   "api": "D3D12 (unverified)",
+   "arch": "x64",
+   "steam": {
+    "appid": 3815860,
+    "installdir": "Digimon Story Time Stranger Demo"
+   },
+   "exe": "Digimon Story Time Stranger.exe",
+   "exe_verify": true,
+   "args": [],
+   "vmmate": {
+    "d3d9": "vmmate",
+    "d3d11": "vmmate",
+    "d3d12": "vmmate"
+   },
+   "settings": "defaults",
+   "scene": {
+    "what": "title screen and the opening (no input)",
+    "warmup_s": 60,
+    "segment_s": 60
+   },
+   "ready_s": 300,
+   "hold_s": 600,
+   "runtimes": [
+    "vmmate"
+   ],
+   "licence": {
+    "kind": "Steam demo/benchmark EULA (shown by Steam or the game at first launch; accept per licences.md, log app, build, text sha256)",
+    "publish": "internal",
+    "reason": "Steam title tested on vmmate only (test account); publisher EULA not reviewed for publishing"
+   },
+   "native_mac": "no",
+   "top": {
+    "rank": 36,
+    "class": "a",
+    "owner_lanes": [
+     "x86-avx",
+     "perf-quickwins"
+    ],
+    "needs": [
+     "add the free licence on the Steam store page (no money; an appmanifest download without it stays at StateFlags 1026, d3d12-gate pending list)"
+    ],
+    "notes": "needs AVX; without it the game shows a false 'Insufficient memory or disk space' (pass4 §D); 27 GB"
+   },
+   "size_gb": 27,
+   "size_src": "store"
+  },
+  {
+   "id": "tf2",
+   "name": "Team Fortress 2 (2024 x64 update)",
+   "engine": "Source (x64)",
+   "api": "D3D9",
+   "arch": "x64",
+   "steam": {
+    "appid": 440,
+    "installdir": "Team Fortress 2"
+   },
+   "exe": "tf_win64.exe",
+   "args": [
+    "-game",
+    "tf",
+    "-steam",
+    "-insecure",
+    "-novid",
+    "-windowed",
+    "-w",
+    "1920",
+    "-h",
+    "1080",
+    "+mat_vsync",
+    "0",
+    "+fps_max",
+    "0",
+    "+sv_lan",
+    "1",
+    "+map",
+    "ctf_2fort",
+    "+tf_bot_quota",
+    "6",
+    "+tf_bot_quota_mode",
+    "fill"
+   ],
+   "vmmate": {
+    "d3d9": "vmmate",
+    "d3d11": "vmmate",
+    "d3d12": "vmmate"
+   },
+   "settings": "1920x1080 window, vsync off, fps_max 0, offline listen server ctf_2fort with 6 bots",
+   "scene": {
+    "what": "ctf_2fort class-select / spawn view with bots",
+    "warmup_s": 60,
+    "segment_s": 60
+   },
+   "ready_s": 240,
+   "hold_s": 540,
+   "runtimes": [
+    "vmmate"
+   ],
+   "licence": {
+    "kind": "free-to-play title EULA + Steam Subscriber Agreement",
+    "publish": "internal",
+    "reason": "Steam title, vmmate only; online service terms; no account sign-up (stops at the publisher's login)"
+   },
+   "native_mac": "32-bit Mac build only; the 2024 x64 update is not on macOS",
+   "top": {
+    "rank": 13,
+    "class": "a",
+    "owner_lanes": [
+     "d3d-default",
+     "perf-quickwins"
+    ],
+    "needs": [
+     "owned on the test account (confirmed 2026-11-03)"
+    ]
+   },
+   "size_gb": 30,
+   "size_src": "estimate (store says 15 GB, pre-x64 update; sub-0 depots 30+)"
+  },
+  {
+   "id": "mhwilds-demo",
+   "name": "Monster Hunter Wilds Prologue Demo",
+   "engine": "RE Engine (Capcom)",
+   "api": "D3D12",
+   "arch": "x64",
+   "steam": {
+    "appid": 4379380,
+    "installdir": "MonsterHunterWildsDemo"
+   },
+   "exe": "MonsterHunterWildsDemo.exe",
+   "exe_verify": true,
+   "args": [],
+   "vmmate": {
+    "d3d9": "vmmate",
+    "d3d11": "vmmate",
+    "d3d12": "vmmate"
+   },
+   "settings": "defaults (the demo's own auto preset); set 1920x1080 window in its options on the first run",
+   "scene": {
+    "what": "title screen and the prologue's opening real-time cutscene (no input)",
+    "warmup_s": 120,
+    "segment_s": 90
+   },
+   "ready_s": 420,
+   "hold_s": 810,
+   "runtimes": [
+    "vmmate"
+   ],
+   "licence": {
+    "kind": "Steam demo/benchmark EULA (shown by Steam or the game at first launch; accept per licences.md, log app, build, text sha256)",
+    "publish": "internal",
+    "reason": "Steam title tested on vmmate only (test account); publisher EULA not reviewed for publishing"
+   },
+   "native_mac": "no",
+   "top": {
+    "rank": 9,
+    "class": "a",
+    "owner_lanes": [
+     "b3-dx12",
+     "x86-avx"
+    ],
+    "needs": [
+     "add the free licence on the Steam store page (no money; an appmanifest download without it stays at StateFlags 1026, d3d12-gate pending list)"
+    ],
+    "notes": "~25 GB. The separate free MH Wilds Benchmark (built-in scored flythrough) is better once its app id is confirmed (3065170 resolves to the old beta)"
+   },
+   "size_gb": 30,
+   "size_src": "estimate (benchmark reports 25-30 GB)"
+  },
+  {
+   "id": "tf2-vk",
+   "variant_of": "tf2",
+   "name": "Team Fortress 2 (x64, -vulkan: DXVK-native renderer)",
+   "api": "Vulkan",
+   "args": [
+    "-game",
+    "tf",
+    "-steam",
+    "-insecure",
+    "-novid",
+    "-vulkan",
+    "-windowed",
+    "-w",
+    "1920",
+    "-h",
+    "1080",
+    "+mat_vsync",
+    "0",
+    "+fps_max",
+    "0",
+    "+sv_lan",
+    "1",
+    "+map",
+    "ctf_2fort",
+    "+tf_bot_quota",
+    "6",
+    "+tf_bot_quota_mode",
+    "fill"
+   ],
+   "top": {
+    "rank": 13,
+    "class": "a",
+    "owner_lanes": [
+     "d3d-default"
+    ],
+    "needs": [
+     "same as tf2"
+    ],
+    "notes": "the title's other API: winevulkan + MoltenVK; a variant, not counted as a title"
+   }
+  },
+  {
+   "id": "stellarblade-demo",
+   "name": "Stellar Blade Demo",
+   "engine": "Unreal Engine 4",
+   "api": "D3D12",
+   "arch": "x64",
+   "steam": {
+    "appid": 3564860,
+    "installdir": "Stellar Blade Demo"
+   },
+   "exe": "SB\\Binaries\\Win64\\SB-Win64-Shipping.exe",
+   "exe_verify": true,
+   "args": [
+    "-dx12"
+   ],
+   "vmmate": {
+    "d3d9": "vmmate",
+    "d3d11": "vmmate",
+    "d3d12": "vmmate"
+   },
+   "settings": "defaults; 1920x1080 window",
+   "scene": {
+    "what": "opening cutscene (real-time) of the demo",
+    "warmup_s": 90,
+    "segment_s": 60
+   },
+   "ready_s": 420,
+   "hold_s": 750,
+   "runtimes": [
+    "vmmate"
+   ],
+   "licence": {
+    "kind": "Steam demo/benchmark EULA (shown by Steam or the game at first launch; accept per licences.md, log app, build, text sha256)",
+    "publish": "internal",
+    "reason": "Steam title tested on vmmate only (test account); publisher EULA not reviewed for publishing"
+   },
+   "native_mac": "no",
+   "top": {
+    "rank": 31,
+    "class": "a",
+    "owner_lanes": [
+     "b3-dx12",
+     "perf-quickwins"
+    ],
+    "needs": [
+     "add the free licence on the Steam store page (no money; an appmanifest download without it stays at StateFlags 1026, d3d12-gate pending list)"
+    ],
+    "notes": "75 GB per the store page: run it alone and delete it after; Denuvo Anti-Tamper ('5 systems a day' activation limit: one fork per day)"
+   },
+   "size_gb": 75,
+   "size_src": "store"
+  },
+  {
+   "id": "cs2",
+   "name": "Counter-Strike 2",
+   "engine": "Source 2",
+   "api": "D3D11",
+   "arch": "x64",
+   "steam": {
+    "appid": 730,
+    "installdir": "Counter-Strike Global Offensive"
+   },
+   "exe": "game\\bin\\win64\\cs2.exe",
+   "args": [
+    "-insecure",
+    "-novid",
+    "-windowed",
+    "-w",
+    "1920",
+    "-h",
+    "1080",
+    "+fps_max",
+    "0",
+    "+map",
+    "de_dust2",
+    "+bot_quota",
+    "4"
+   ],
+   "vmmate": {
+    "d3d9": "vmmate",
+    "d3d11": "vmmate",
+    "d3d12": "vmmate"
+   },
+   "settings": "1920x1080 window, default video preset, fps_max 0, offline listen server on de_dust2 with 4 bots (-insecure: VAC off, no matchmaking)",
+   "scene": {
+    "what": "de_dust2 spawn view with bots (offline practice); the first run compiles shaders: discard it",
+    "warmup_s": 90,
+    "segment_s": 60
+   },
+   "ready_s": 300,
+   "hold_s": 630,
+   "runtimes": [
+    "vmmate"
+   ],
+   "licence": {
+    "kind": "free-to-play title EULA + Steam Subscriber Agreement",
+    "publish": "internal",
+    "reason": "Steam title, vmmate only; online service terms; no account sign-up (stops at the publisher's login)"
+   },
+   "native_mac": "no (CS:GO had one; CS2 has none)",
+   "top": {
+    "rank": 1,
+    "class": "a",
+    "owner_lanes": [
+     "d3d-default",
+     "perf-quickwins",
+     "afdfast"
+    ],
+    "needs": [
+     "free licence approved 2026-11-03 (add it on the store page)"
+    ],
+    "notes": "~35 GB download: one heavy title per prep (disk budget ~75 GB)"
+   },
+   "size_gb": 85,
+   "size_src": "store (85 GB; the install is ~35-60 GB)"
+  },
+  {
+   "id": "ow2",
+   "name": "Overwatch 2 (Steam, to the Battle.net link prompt)",
+   "engine": "Blizzard in-house",
+   "api": "D3D11",
+   "arch": "x64",
+   "steam": {
+    "appid": 2357570,
+    "installdir": "Overwatch"
+   },
+   "exe": "Overwatch.exe",
+   "exe_verify": true,
+   "args": [],
+   "settings": "defaults",
+   "scene": {
+    "what": "start-up, shader warm-up and the Battle.net account-link prompt; stop there (gameplay needs a provided Battle.net account)",
+    "warmup_s": 60,
+    "segment_s": 45
+   },
+   "stop_at": "login",
+   "ready_s": 600,
+   "runtimes": [
+    "vmmate"
+   ],
+   "licence": {
+    "kind": "free-to-play title EULA + Steam Subscriber Agreement",
+    "publish": "internal",
+    "reason": "Steam title, vmmate only; online service terms; no account sign-up (stops at the publisher's login)"
+   },
+   "native_mac": "no",
+   "top": {
+    "rank": 6,
+    "class": "pending approval",
+    "owner_lanes": [
+     "x86-avx",
+     "store-tier"
+    ],
+    "needs": [
+     "add the free licence on the Steam store page (no money; an appmanifest download without it stays at StateFlags 1026, d3d12-gate pending list)"
+    ],
+    "notes": "Warden-style user-mode anti-cheat: Blizzard 2018 'not bannable' for emulation"
+   },
+   "size_gb": 50,
+   "size_src": "store",
+   "skip": "approval pending (decided 2026-11-03: outside the approved free-licence set; Marvel Rivals' 2025 Mac bans could risk the account, Warframe adds ~40 GB of updater downloads)"
+  },
+  {
+   "id": "marvelrivals",
+   "name": "Marvel Rivals (to the login screen)",
+   "engine": "Unreal Engine 5",
+   "api": "D3D12",
+   "arch": "x64",
+   "steam": {
+    "appid": 2767030,
+    "installdir": "MarvelRivals"
+   },
+   "exe": "MarvelGame\\Marvel\\Binaries\\Win64\\Marvel-Win64-Shipping.exe",
+   "exe_verify": true,
+   "args": [],
+   "settings": "defaults",
+   "scene": {
+    "what": "the NetEase launcher, then the game's title/EULA screen; stop there: no account sign-up, no online play",
+    "warmup_s": 60,
+    "segment_s": 45
+   },
+   "stop_at": "login",
+   "ready_s": 480,
+   "runtimes": [
+    "vmmate"
+   ],
+   "licence": {
+    "kind": "free-to-play title EULA + Steam Subscriber Agreement",
+    "publish": "internal",
+    "reason": "Steam title, vmmate only; online service terms; no account sign-up (stops at the publisher's login)"
+   },
+   "native_mac": "no",
+   "top": {
+    "rank": 11,
+    "class": "pending approval",
+    "owner_lanes": [
+     "b3-dx12",
+     "store-tier"
+    ],
+    "needs": [
+     "add the free licence on the Steam store page (no money; an appmanifest download without it stays at StateFlags 1026, d3d12-gate pending list)"
+    ],
+    "notes": "NetEase anti-cheat: unknown on Mac (AWACY 'Running' on Linux), test before labelling; 70 GB; Mac players were banned in 2025 then unbanned: never go online"
+   },
+   "size_gb": 70,
+   "size_src": "store",
+   "skip": "approval pending (decided 2026-11-03: outside the approved free-licence set; Marvel Rivals' 2025 Mac bans could risk the account, Warframe adds ~40 GB of updater downloads)"
+  },
+  {
+   "id": "warframe",
+   "name": "Warframe (to the login screen)",
+   "engine": "Evolution (Digital Extremes)",
+   "api": "D3D11",
+   "arch": "x64",
+   "steam": {
+    "appid": 230410,
+    "installdir": "Warframe"
+   },
+   "exe": "Warframe.x64.exe",
+   "exe_verify": true,
+   "args": [],
+   "settings": "defaults (DX11; DX12 is an in-game option)",
+   "scene": {
+    "what": "the launcher's update pass, then the login screen (rendered 3D backdrop); stop there: no account",
+    "warmup_s": 60,
+    "segment_s": 45
+   },
+   "stop_at": "login",
+   "ready_s": 900,
+   "runtimes": [
+    "vmmate"
+   ],
+   "licence": {
+    "kind": "free-to-play title EULA + Steam Subscriber Agreement",
+    "publish": "internal",
+    "reason": "Steam title, vmmate only; online service terms; no account sign-up (stops at the publisher's login)"
+   },
+   "native_mac": "no",
+   "top": {
+    "rank": 14,
+    "class": "pending approval",
+    "owner_lanes": [
+     "d3d-default",
+     "store-tier"
+    ],
+    "needs": [
+     "add the free licence on the Steam store page (no money; an appmanifest download without it stays at StateFlags 1026, d3d12-gate pending list)"
+    ],
+    "notes": "the launcher (Tools\\Launcher.exe) downloads ~40 GB on first start; needs SSE4.2"
+   },
+   "size_gb": 75,
+   "size_src": "store",
+   "skip": "approval pending (decided 2026-11-03: outside the approved free-licence set; Marvel Rivals' 2025 Mac bans could risk the account, Warframe adds ~40 GB of updater downloads)"
+  }
+ ]
+}

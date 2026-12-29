@@ -1,0 +1,18 @@
+# Vendored from crates.io ogg 0.8.0 for vmmate (VMMATE-PATCH.md): the registry manifest without
+# the async feature (tokio-io, futures, bytes) and the dev-dependencies, which vmmate never builds.
+
+[package]
+name = "ogg"
+version = "0.8.0"
+authors = ["est31 <MTest31@outlook.com>"]
+description = "Ogg container decoder and encoder written in pure Rust"
+documentation = "https://docs.rs/ogg/0.8.0"
+readme = "README.md"
+keywords = ["ogg", "decoder", "encoder", "xiph"]
+license = "BSD-3-Clause"
+repository = "https://github.com/RustAudio/ogg"
+
+[lib]
+name = "ogg"
+[dependencies.byteorder]
+version = "1.0"

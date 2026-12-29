@@ -1,0 +1,118 @@
+vmmate engine patch 0106: Wine's mount manager does not reach the Mac on a guest's request
+(defence in depth: guest native code can call __wine_unix_call on these entry points itself, and the macOS sandbox
+profile is the boundary; this removes the mount manager as a ready-made path). Wine's mountmgr.sys
+runs in winedevice.exe under the lean and wine services profiles, and under the default rust profile when the Rust
+device host cannot start (vmmate-svchost win.rs: then Wine's drivers start); a guest-created driver service with
+that image dies at IoCreateDevice while vmmate's device host owns \Device\MountPointManager. Its unix side talked to
+the Mac's Keychain (credentials), Spotlight (symbol files), DiskArbitration (every mounted Mac volume became a drive
+letter), SystemConfiguration (DHCP options, host name, proxy) and the file system (drive letters and shell folders
+linked to Mac paths). vmmate's own mount manager already refuses all of these; now Wine's refuses them too,
+whoever calls its unix side:
+- cred.c: the not-supported stubs (advapi32 keeps credentials in the environment's registry; credentials and symbol
+  queries never reach Keychain or Spotlight);
+- unixlib.c: no DiskArbitration watch; add_drive refuses; set_dosdev_symlink refuses except COM/LPT ports to a
+  macOS serial node /dev/cu.* or /dev/tty.* (HKLM\Software\Wine\Ports); set_shell_folder refuses a link (turning one back into a folder is allowed);
+- diskarb.c: dhcp_request returns STATUS_NOT_SUPPORTED (its outputs zeroed first: the caller reads them);
+- mountmgr.c: IOCTL_MOUNTMGR_DEFINE_UNIX_DRIVE is refused before any drive state is made.
+Left: check_device_access and the volume queries still stat/statfs paths of drives that already exist (the
+controller's). Glue.
+
+--- a/dlls/mountmgr.sys/cred.c
++++ b/dlls/mountmgr.sys/cred.c
+@@ -42,7 +42,10 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(mountmgr);
+ 
+-#ifdef __APPLE__
++/* vmmate: patch 0106. Nothing here reaches the Mac: no Keychain (advapi32 keeps credentials in
++ * the environment's registry when the mount manager has no store) and no Spotlight query for
++ * symbol files; the not-supported stubs below. */
++#if 0 /* was: __APPLE__ */
+ 
+ #define TICKSPERSEC        10000000
+ #define SECSPERDAY         86400
+--- a/dlls/mountmgr.sys/unixlib.c
++++ b/dlls/mountmgr.sys/unixlib.c
+@@ -184,7 +184,8 @@
+ 
+ static NTSTATUS run_loop( void *args )
+ {
+-    run_diskarbitration_loop();
++    /* vmmate: patch 0106. The Mac's disks and volumes are not the environment's: no
++     * DiskArbitration watch (it added every mounted Mac volume as a drive letter). */
+     run_dbus_loop();
+     return STATUS_SUCCESS;
+ }
+@@ -225,6 +226,9 @@
+     struct stat dev_st, drive_st;
+     int drive, first, last, avail = 0;
+ 
++    /* vmmate: patch 0106. Drive letters are the controller's decision: never a Mac path. */
++    if (params) return STATUS_ACCESS_DENIED;
++
+     if (stat( params->device, &dev_st ) == -1 || !is_valid_device( &dev_st )) return STATUS_NO_SUCH_DEVICE;
+ 
+     if (!(path = get_dosdevices_path( "a::" ))) return STATUS_NO_MEMORY;
+@@ -316,7 +320,16 @@
+     const struct set_dosdev_symlink_params *params = args;
+     char *path;
+     NTSTATUS status = STATUS_SUCCESS;
++    unsigned int port;
+ 
++    /* vmmate: patch 0106. dosdevices links are the controller's, except serial and parallel
++     * ports to a macOS serial device node (HKLM\Software\Wine\Ports, e.g.
++     * COM3=/dev/cu.usbserial-...): never a disk or any other node. */
++    if (!((sscanf( params->dev, "com%u", &port ) == 1 || sscanf( params->dev, "lpt%u", &port ) == 1)
++          && params->dest && (!strncmp( params->dest, "/dev/cu.", 8 ) || !strncmp( params->dest, "/dev/tty.", 9 ))
++          && !strchr( params->dest + 5, '/' )))
++        return STATUS_ACCESS_DENIED;
++
+     if (!(path = get_dosdevices_path( params->dev ))) return STATUS_NO_MEMORY;
+ 
+     if (params->dest && params->dest[0])
+@@ -516,6 +529,10 @@
+     char *folder = NULL, *backup = NULL, *homelink = NULL;
+     NTSTATUS status = STATUS_SUCCESS;
+ 
++    /* vmmate: patch 0106. User shell folders never link to the Mac (patch 0105, winecfg);
++     * turning a link back into a plain folder (link NULL) stays allowed. */
++    if (link) return STATUS_ACCESS_DENIED;
++
+     if (link && (!strcmp( link, "$HOME" ) || !strncmp( link, "$HOME/", 6 )) && (home = getenv( "HOME" )))
+     {
+         link += 5;
+--- a/dlls/mountmgr.sys/diskarb.c
++++ b/dlls/mountmgr.sys/diskarb.c
+@@ -299,7 +299,7 @@
+ NTSTATUS dhcp_request( void *args )
+ {
+     const struct dhcp_request_params *params = args;
+-    CFStringRef service_id = find_service_id( params->unix_name );
++    CFStringRef service_id;
+     CFDictionaryRef dict;
+     CFDataRef value;
+     DWORD ret = 0;
+@@ -309,6 +309,11 @@
+     params->req->size   = 0;
+     *params->ret_size = 0;
+ 
++    /* vmmate: patch 0106. The Mac's network configuration (DHCP options, host name, domain,
++     * proxy) is not the environment's (the outputs above are set: the caller reads them). */
++    if (params) return STATUS_NOT_SUPPORTED;
++    service_id = find_service_id( params->unix_name );
++
+     if (!service_id) return 0;
+     if (!(dict = SCDynamicStoreCopyDHCPInfo( NULL, service_id )))
+     {
+--- a/dlls/mountmgr.sys/mountmgr.c
++++ b/dlls/mountmgr.sys/mountmgr.c
+@@ -226,6 +226,9 @@
+     const char *mount_point = NULL, *device = NULL;
+     WCHAR letter = towlower( input->letter );
+ 
++    /* vmmate: patch 0106. Drive letters are the controller's decision: a guest cannot map a Mac
++     * path (the unix side refuses it too, this refuses before any state is made). */
++    if (input) return STATUS_ACCESS_DENIED;
+     if (letter < 'a' || letter > 'z') return STATUS_INVALID_PARAMETER;
+     if (input->type > DRIVE_RAMDISK) return STATUS_INVALID_PARAMETER;
+     if (input->mount_point_offset > insize || input->device_offset > insize)

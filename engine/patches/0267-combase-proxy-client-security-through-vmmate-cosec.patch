@@ -1,0 +1,168 @@
+ED2 lane patch (docs/designs/proxy-client-security.md): combase's IClientSecurity on a COM proxy
+(ProxyCliSec_QueryBlanket/SetBlanket/CopyProxy, Wine and CrossOver 26.3 stubs returning E_NOTIMPL) asks vmmate-cosec
+(crates/vmmate-cosec, Rust, vmmate_cosec.dll in system32 / syswow64) with VMMATE_COSEC=1. Microsoft Edge Update's
+/handoff sets a blanket on its local server's IGoogleUpdate3 proxy and treats E_NOTIMPL as fatal, so the Edge enterprise
+MSI failed with 1627. The module validates the arguments as Windows does and records the blanket per
+interface proxy; the glue only finds which interface proxy pProxy is, builds a CopyProxy copy with Wine's own proxy
+machinery, and reports a destroyed proxy manager. Without the switch or the module the stubs run as before. Glue only.
+Licence: LGPL-2.1-or-later (Wine's combase; the patch is Wine code; the Rust module is reached by GetProcAddress only).
+
+--- a/dlls/combase/marshal.c
++++ b/dlls/combase/marshal.c
+@@ -1341,6 +1341,98 @@
+     Proxy_DisconnectObject
+ };
+ 
++static HRESULT ifproxy_get_public_ref(struct ifproxy * This);
++static void ifproxy_destroy(struct ifproxy * This);
++static HRESULT proxy_manager_create_ifproxy(
++    struct proxy_manager * This, const STDOBJREF *stdobjref, REFIID riid,
++    IRpcChannelBuffer * channel, struct ifproxy ** iif_out);
++
++/* vmmate (engine patch): IClientSecurity on a proxy. Wine's ProxyCliSec methods are stubs (E_NOTIMPL), and
++ * Omaha-based updaters (Edge's MicrosoftEdgeUpdate /handoff) treat a failed CoSetProxyBlanket as fatal.
++ * With VMMATE_COSEC=1 the blanket rules are vmmate-cosec (crates/vmmate-cosec, Rust): it validates the
++ * arguments as Windows does and records the blanket per interface proxy. This glue only finds which
++ * interface proxy pProxy is, builds a CopyProxy copy with Wine's own proxy machinery, and reports a
++ * destroyed manager. Without the switch or the module: the stubs, as before. */
++static HRESULT (CDECL *vmm_cosec_query)(void *, IUnknown *, unsigned int, unsigned int, DWORD *, DWORD *,
++                                        OLECHAR **, DWORD *, DWORD *, void **, DWORD *);
++static HRESULT (CDECL *vmm_cosec_set)(void *, IUnknown *, unsigned int, unsigned int, DWORD, DWORD, OLECHAR *,
++                                      DWORD, DWORD, void *, DWORD);
++static HRESULT (CDECL *vmm_cosec_copy)(void *, IUnknown *, unsigned int, unsigned int, IUnknown **,
++                                       HRESULT (CDECL *)(void *, IUnknown **), void *);
++static void (CDECL *vmm_cosec_forget)(void *);
++static INIT_ONCE vmm_cosec_once = INIT_ONCE_STATIC_INIT;
++
++static BOOL WINAPI vmm_cosec_init(INIT_ONCE *once, void *param, void **context)
++{
++    WCHAR value[8];
++    DWORD len = GetEnvironmentVariableW(L"VMMATE_COSEC", value, ARRAY_SIZE(value));
++    unsigned int (CDECL *version)(void);
++    HMODULE module;
++
++    if (len != 1 || value[0] != '1') return TRUE;
++    if (!(module = LoadLibraryExW(L"vmmate_cosec.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32))) return TRUE;
++    version = (void *)GetProcAddress(module, "vmmate_cosec_version");
++    if (version && version() == 1)
++    {
++        vmm_cosec_forget = (void *)GetProcAddress(module, "vmmate_cosec_forget");
++        vmm_cosec_copy = (void *)GetProcAddress(module, "vmmate_cosec_copy");
++        vmm_cosec_set = (void *)GetProcAddress(module, "vmmate_cosec_set");
++        vmm_cosec_query = (void *)GetProcAddress(module, "vmmate_cosec_query");
++    }
++    if (!vmm_cosec_query || !vmm_cosec_set || !vmm_cosec_copy || !vmm_cosec_forget)
++    {
++        vmm_cosec_query = NULL;
++        FreeLibrary(module);
++    }
++    return TRUE;
++}
++
++static BOOL vmm_cosec_on(void)
++{
++    InitOnceExecuteOnce(&vmm_cosec_once, vmm_cosec_init, NULL, NULL);
++    return vmm_cosec_query != NULL;
++}
++
++/* 0: not an interface proxy of This (a local interface), 1: its IUnknown, 2: an interface proxy */
++static unsigned int vmm_cosec_kind(struct proxy_manager *This, IUnknown *proxy, struct ifproxy **found)
++{
++    struct ifproxy *ifproxy;
++    unsigned int kind = 0;
++
++    if (proxy && (void *)proxy == &This->IMultiQI_iface) return 1;
++    EnterCriticalSection(&This->cs);
++    LIST_FOR_EACH_ENTRY(ifproxy, &This->interfaces, struct ifproxy, entry)
++    {
++        if (proxy && ifproxy->iface == (void *)proxy)
++        {
++            if (found) *found = ifproxy;
++            kind = IsEqualIID(&ifproxy->iid, &IID_IUnknown) ? 1 : 2;
++            break;
++        }
++    }
++    LeaveCriticalSection(&This->cs);
++    return kind;
++}
++
++/* a private copy of interface proxy src: a new ifproxy on the same IPID with its own channel and public references */
++static HRESULT CDECL vmm_cosec_make_copy(void *context, IUnknown **copy)
++{
++    struct ifproxy *src = context, *ifproxy;
++    struct proxy_manager *This = src->parent;
++    IRpcChannelBuffer *chan;
++    HRESULT hr;
++
++    hr = rpc_create_clientchannel(&src->stdobjref.oxid, &src->stdobjref.ipid, &This->oxid_info, &src->iid,
++                                  This->dest_context, This->dest_context_data, &chan, This->parent);
++    if (hr == S_OK)
++        hr = proxy_manager_create_ifproxy(This, &src->stdobjref, &src->iid, chan, &ifproxy);
++    if (hr == S_OK && FAILED(hr = ifproxy_get_public_ref(ifproxy)))
++        ifproxy_destroy(ifproxy);
++    if (hr == S_OK)
++        *copy = ifproxy->iface;
++    return hr;
++}
++
+ static HRESULT WINAPI ProxyCliSec_QueryInterface(IClientSecurity *iface, REFIID riid, void **ppvObject)
+ {
+     struct proxy_manager *This = impl_from_IClientSecurity( iface );
+@@ -1369,6 +1461,12 @@
+                                                void **pAuthInfo,
+                                                DWORD *pCapabilities)
+ {
++    struct proxy_manager *This = impl_from_IClientSecurity( iface );
++
++    if (vmm_cosec_on())
++        return vmm_cosec_query(This, pProxy, vmm_cosec_kind(This, pProxy, NULL), This->dest_context, pAuthnSvc,
++                               pAuthzSvc, ppServerPrincName, pAuthnLevel, pImpLevel, pAuthInfo, pCapabilities);
++
+     FIXME("(%p, %p, %p, %p, %p, %p, %p, %p): stub\n", pProxy, pAuthnSvc,
+           pAuthzSvc, ppServerPrincName, pAuthnLevel, pImpLevel, pAuthInfo,
+           pCapabilities);
+@@ -1399,6 +1497,12 @@
+                                              void *pAuthInfo,
+                                              DWORD Capabilities)
+ {
++    struct proxy_manager *This = impl_from_IClientSecurity( iface );
++
++    if (vmm_cosec_on())
++        return vmm_cosec_set(This, pProxy, vmm_cosec_kind(This, pProxy, NULL), This->dest_context, AuthnSvc,
++                             AuthzSvc, pServerPrincName, AuthnLevel, ImpLevel, pAuthInfo, Capabilities);
++
+     FIXME("%p, %ld, %ld, %s, %ld, %ld, %p, %#lx: stub\n", pProxy, AuthnSvc, AuthzSvc,
+           pServerPrincName == COLE_DEFAULT_PRINCIPAL ? "<default principal>" : debugstr_w(pServerPrincName),
+           AuthnLevel, ImpLevel, pAuthInfo, Capabilities);
+@@ -1408,6 +1512,15 @@
+ static HRESULT WINAPI ProxyCliSec_CopyProxy(IClientSecurity *iface,
+                                             IUnknown *pProxy, IUnknown **ppCopy)
+ {
++    struct proxy_manager *This = impl_from_IClientSecurity( iface );
++    struct ifproxy *src = NULL;
++
++    if (vmm_cosec_on())
++    {
++        unsigned int kind = vmm_cosec_kind(This, pProxy, &src);
++        return vmm_cosec_copy(This, pProxy, kind, This->dest_context, ppCopy, vmm_cosec_make_copy, src);
++    }
++
+     FIXME("(%p, %p): stub\n", pProxy, ppCopy);
+     *ppCopy = NULL;
+     return E_NOTIMPL;
+@@ -1922,10 +2035,15 @@
+ static void proxy_manager_destroy(struct proxy_manager * This)
+ {
+     struct list * cursor;
++    BOOL pending;
+ 
+     TRACE("oxid = %s, oid = %s\n", wine_dbgstr_longlong(This->oxid),
+         wine_dbgstr_longlong(This->oid));
+ 
++    /* vmmate: drop the interface proxies' blankets (only once the module is loaded) */
++    if (InitOnceBeginInitialize(&vmm_cosec_once, INIT_ONCE_CHECK_ONLY, &pending, NULL) && !pending && vmm_cosec_query)
++        vmm_cosec_forget(This);
++
+     if (This->parent)
+     {
+         EnterCriticalSection(&This->parent->cs);

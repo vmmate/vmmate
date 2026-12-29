@@ -1,0 +1,95 @@
+{
+ "title": "cavestory",
+ "note": "Cave Story (freeware): Z on the title (New game); arrows walk, Z jumps; Escape opens its quit dialog, Escape again closes it.",
+ "validated": false,
+ "steps": [
+  {
+   "at": 0,
+   "phase": "menu"
+  },
+  {
+   "at": 2,
+   "key": "z"
+  },
+  {
+   "at": 5,
+   "key": "z"
+  },
+  {
+   "at": 8,
+   "phase": "play"
+  },
+  {
+   "at": 9,
+   "key": "right",
+   "hold_ms": 1500,
+   "probe": true
+  },
+  {
+   "at": 12,
+   "key": "z"
+  },
+  {
+   "at": 13,
+   "key": "right",
+   "hold_ms": 2000
+  },
+  {
+   "at": 16,
+   "key": "z"
+  },
+  {
+   "at": 17,
+   "key": "left",
+   "hold_ms": 1200,
+   "probe": true
+  },
+  {
+   "at": 20,
+   "key": "right",
+   "hold_ms": 3000
+  },
+  {
+   "at": 24,
+   "key": "z"
+  },
+  {
+   "at": 26,
+   "key": "escape",
+   "phase": "menu"
+  },
+  {
+   "at": 29,
+   "key": "escape",
+   "phase": "play"
+  },
+  {
+   "at": 31,
+   "key": "right",
+   "hold_ms": 3000
+  },
+  {
+   "at": 35,
+   "key": "z"
+  },
+  {
+   "at": 37,
+   "key": "right",
+   "hold_ms": 3000
+  },
+  {
+   "at": 41,
+   "key": "z"
+  },
+  {
+   "at": 43,
+   "key": "left",
+   "hold_ms": 1500
+  },
+  {
+   "at": 46,
+   "key": "right",
+   "hold_ms": 4000
+  }
+ ]
+}

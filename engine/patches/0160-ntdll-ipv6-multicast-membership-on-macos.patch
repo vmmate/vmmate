@@ -1,0 +1,37 @@
+vmmate engine patch (steam-robust lane patch 0001 before the merge): IPV6_ADD_MEMBERSHIP and IPV6_DROP_MEMBERSHIP
+work on macOS. Wine handles them only #ifdef IPV6_ADD_MEMBERSHIP / IPV6_DROP_MEMBERSHIP, the Linux names; macOS
+(like the BSDs) names the same options IPV6_JOIN_GROUP / IPV6_LEAVE_GROUP (RFC 3493), so the cases were compiled out
+and setsockopt(IPPROTO_IPV6, IPV6_ADD_MEMBERSHIP) failed with STATUS_NOT_SUPPORTED = WSAEOPNOTSUPP (10045). Every
+Steam start hit it: steam.exe's LAN discovery (dual-stack UDP 27036 joining an ff02:: group) fell back to IPv4 only,
+and steamwebhelper's (Chromium's) mDNS listener on [::]:5353 failed, which CEF logged as "Unknown error 10045 mapped
+to net::ERR_FAILED". The option struct is the same on both sides (struct ipv6_mreq: in6_addr, 32-bit interface
+index, 20 bytes; the kernel checks the length). On a loopback-namespace socket (patches 0034/0035, AF_UNIX
+underneath) the IPv6 option fails in the kernel and 0035 answers success, as for every other IP-level option there
+and as IP_ADD_MEMBERSHIP already did: there is no multicast in the namespace and no packet leaves it.
+LGPL-2.1-or-later, like the file it changes. Bridge; Rust destination: vmmate's socket layer.
+
+--- a/dlls/ntdll/unix/socket.c
++++ b/dlls/ntdll/unix/socket.c
+@@ -2346,6 +2346,11 @@
+ #ifdef IPV6_ADD_MEMBERSHIP
+         case IOCTL_AFD_WINE_SET_IPV6_ADD_MEMBERSHIP:
+             return do_setsockopt( handle, io, IPPROTO_IPV6, IPV6_ADD_MEMBERSHIP, in_buffer, in_size );
++#elif defined(IPV6_JOIN_GROUP)
++        /* vmmate: the same option under its RFC 3493 name (macOS has no IPV6_ADD_MEMBERSHIP);
++         * struct ipv6_mreq has Windows' layout (in6_addr, then a 32-bit interface index) */
++        case IOCTL_AFD_WINE_SET_IPV6_ADD_MEMBERSHIP:
++            return do_setsockopt( handle, io, IPPROTO_IPV6, IPV6_JOIN_GROUP, in_buffer, in_size );
+ #endif
+
+         case IOCTL_AFD_WINE_GET_IPV6_DONTFRAG:
+@@ -2409,6 +2414,10 @@
+ #ifdef IPV6_DROP_MEMBERSHIP
+         case IOCTL_AFD_WINE_SET_IPV6_DROP_MEMBERSHIP:
+             return do_setsockopt( handle, io, IPPROTO_IPV6, IPV6_DROP_MEMBERSHIP, in_buffer, in_size );
++#elif defined(IPV6_LEAVE_GROUP)
++        /* vmmate: the same option under its RFC 3493 name (macOS has no IPV6_DROP_MEMBERSHIP) */
++        case IOCTL_AFD_WINE_SET_IPV6_DROP_MEMBERSHIP:
++            return do_setsockopt( handle, io, IPPROTO_IPV6, IPV6_LEAVE_GROUP, in_buffer, in_size );
+ #endif
+
+         case IOCTL_AFD_WINE_GET_IPV6_MULTICAST_HOPS:

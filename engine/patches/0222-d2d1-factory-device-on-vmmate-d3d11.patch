@@ -1,0 +1,185 @@
+vmmate patch (on top of 0210/0213/0214): with VMMATE_D2D=ours (or fx) the factory's
+own device, behind every WIC bitmap, DC and HWND render target and the ID2D1Device they hand out, comes from
+vmmate's Direct3D 11 (vmmate_d3d.dll from system32: vmmate_d3d_arm64.dll in an aarch64 process, the name
+vmmate's d3d11.dll forwarders use) even when the process's d3d11.dll is Wine's. wined3d has no device on Apple
+Silicon (GL 4.1: "None of the requested D3D feature levels is supported"), so those targets failed with E_FAIL
+(e.g. Paint.NET creating a WIC bitmap render target or calling ID2D1Device6::CreateDeviceContext). A process that runs
+vmmate's Direct3D already gets the same module. The pointer is resolved once (pinned module); unset, or when
+the DLL or its export is missing, d3d11.dll's D3D11CreateDevice as before (then D3D10CreateDevice1).
+Devices the app passes (D2D1CreateDevice, ID2D1Factory1::CreateDevice, DXGI surface targets) are unchanged.
+A same-factory bitmap may live on the other Direct3D device (factory device
+vmmate's, the app's device context on Wine's d3d11, or the reverse): the bitmap-brush bind (brush.c) binds no view
+then, and vmm-fx's bitmap node (effect.c) returns E_NOTIMPL (Wine's path), instead of one implementation's
+ID3D11ShaderResourceView reaching the other (Wine's d3d11 asserts its vtable and aborts the process). The switch is
+ignored in Steam's client processes (steam.exe, steamwebhelper.exe, steamservice.exe, GameOverlayUI, steamerrorreporter,
+and any exe under a "\Steam\" directory outside "\steamapps\"; a module path that cannot be read whole counts as Steam's):
+the controller never forwards it to steam.exe, but a child inherits the Windows environment. vmmate_d2d_routes is shared with geometry.c (patch
+d2d1-geometry-booleans-through-vmmate-d2dgeom).
+Licence: LGPL-2.1-or-later (Wine's d2d1; the patch is Wine code).
+
+--- a/dlls/d2d1/brush.c
++++ b/dlls/d2d1/brush.c
+@@ -1555,8 +1555,26 @@
+     ID3D11DeviceContext *d3d_context;
+     HRESULT hr;
+ 
++    ID3D11ShaderResourceView *srv = bitmap->srv;
++    ID3D11Device *device;
++
++    /* vmmate (engine patch): a same-factory bitmap may live on another Direct3D device (with VMMATE_D2D=ours
++     * the factory's own device is vmmate's while an app's device context runs on Wine's d3d11): never bind a
++     * view of one device's implementation into the other's (Wine's d3d11 asserts the view's vtable and aborts
++     * the process). Unbound, the brush samples nothing, as Windows draws nothing for such a resource. */
++    if (srv)
++    {
++        ID3D11ShaderResourceView_GetDevice(srv, &device);
++        ID3D11Device_Release(device);
++        if (device != (ID3D11Device *)context->d3d_device)
++        {
++            WARN("Bitmap %p belongs to device %p, not %p.\n", bitmap, device, context->d3d_device);
++            srv = NULL;
++        }
++    }
++
+     ID3D11Device1_GetImmediateContext(context->d3d_device, &d3d_context);
+-    ID3D11DeviceContext_PSSetShaderResources(d3d_context, brush_idx, 1, &bitmap->srv);
++    ID3D11DeviceContext_PSSetShaderResources(d3d_context, brush_idx, 1, &srv);
+ 
+     sampler_state = &context->sampler_states
+             [interpolation_mode % D2D_SAMPLER_INTERPOLATION_MODE_COUNT]
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -1003,6 +1003,9 @@
+         const D2D1_LAYER_PARAMETERS1 *params, ID2D1Layer *layer);
+ void d2d_command_list_pop_layer(struct d2d_command_list *command_list);
+ 
++/* vmmate (engine patch, factory.c): VMMATE_D2D=ours|fx outside Steam's client processes. */
++BOOL vmmate_d2d_routes(void);
++
+ static inline BOOL d2d_array_reserve(void **elements, size_t *capacity, size_t count, size_t size)
+ {
+     size_t new_capacity, max_capacity;
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -5154,6 +5154,19 @@
+             hr = E_NOTIMPL;
+             goto done;
+         }
++        /* Another device's view (a same-factory bitmap of the factory's own device drawn into an app's
++         * device context, or the reverse) never reaches the renderer: Wine's d2d1 path. */
++        {
++            ID3D11Device *device;
++
++            ID3D11ShaderResourceView_GetDevice(impl->srv, &device);
++            ID3D11Device_Release(device);
++            if (device != (ID3D11Device *)b->context->d3d_device)
++            {
++                hr = E_NOTIMPL;
++                goto done;
++            }
++        }
+         node.kind = VMM_FX_BITMAP;
+         node.srv = impl->srv;
+         node.width = impl->pixel_size.width;
+--- a/dlls/d2d1/factory.c
++++ b/dlls/d2d1/factory.c
+@@ -379,6 +379,90 @@
+     *state_block = (ID2D1DrawingStateBlock *)&object->ID2D1DrawingStateBlock1_iface;
+ 
+     return S_OK;
++}
++
++/* vmmate (engine patch): with VMMATE_D2D=ours (or fx) the factory's own device comes from vmmate's
++ * Direct3D 11 (vmmate_d3d.dll, Metal) even when the process's d3d11.dll is Wine's: wined3d cannot make
++ * a device on Apple Silicon ("None of the requested D3D feature levels is supported"), so every WIC,
++ * DC and HWND render target failed with E_FAIL. The DLL is the one vmmate's d3d11.dll forwarders of
++ * this architecture name, so a process that already runs vmmate's Direct3D gets the same module.
++ * Unset, or when the DLL is missing, d3d11.dll's D3D11CreateDevice as before. */
++static BOOL vmmate_d2d_steam_process(void)
++{
++    static const WCHAR *const names[] = {L"steam.exe", L"steamwebhelper.exe", L"steamservice.exe",
++            L"gameoverlayui.exe", L"gameoverlayui64.exe", L"steamerrorreporter.exe", L"steamerrorreporter64.exe"};
++    const DWORD size = 32768;
++    WCHAR *path = malloc(size * sizeof(WCHAR)), *p;
++    const WCHAR *base;
++    DWORD len;
++    BOOL ret = TRUE;
++    unsigned int i;
++
++    /* Fails closed: a path we cannot read whole counts as Steam's. */
++    if (!path)
++        return TRUE;
++    len = GetModuleFileNameW(NULL, path, size);
++    if (len && len < size)
++    {
++        ret = FALSE;
++        for (p = path; *p; ++p)
++            *p = towlower(*p);
++        base = wcsrchr(path, '\\') ? wcsrchr(path, '\\') + 1 : path;
++        for (i = 0; i < ARRAY_SIZE(names); ++i)
++            if (!wcscmp(base, names[i]))
++                ret = TRUE;
++        /* Anything else in Steam's own install tree (bin\cef, the overlay and reporter helpers), but not
++         * the games under steamapps. */
++        if (wcsstr(path, L"\\steam\\") && !wcsstr(path, L"\\steamapps\\"))
++            ret = TRUE;
++    }
++    free(path);
++    return ret;
++}
++
++/* VMMATE_D2D=ours|fx, except in Steam's client processes: the controller never forwards the switch to
++ * steam.exe, but a child inherits the Windows environment, and Steam's client must not load DLLs from the
++ * guest-writable system32. */
++BOOL vmmate_d2d_routes(void)
++{
++    WCHAR value[8];
++    DWORD len = GetEnvironmentVariableW(L"VMMATE_D2D", value, ARRAY_SIZE(value));
++
++    return len && len < ARRAY_SIZE(value) && (!wcsicmp(value, L"ours") || !wcsicmp(value, L"fx"))
++            && !vmmate_d2d_steam_process();
++}
++
++static PFN_D3D11_CREATE_DEVICE d2d_d3d11_create_device(void)
++{
++#if defined(__aarch64__) && !defined(__arm64ec__)
++    static const WCHAR name[] = L"vmmate_d3d_arm64.dll";
++#else
++    static const WCHAR name[] = L"vmmate_d3d.dll";
++#endif
++    static PFN_D3D11_CREATE_DEVICE create;
++    PFN_D3D11_CREATE_DEVICE found = NULL;
++    HMODULE module;
++
++    if ((found = ReadPointerAcquire((void **)&create)))
++        return found;
++    if (vmmate_d2d_routes())
++    {
++        /* Pinned: the factory device may outlive any one factory. */
++        if ((module = LoadLibraryExW(name, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32)))
++        {
++            if (!(found = (void *)GetProcAddress(module, "D3D11CreateDevice")))
++                FreeLibrary(module);
++        }
++        if (found)
++            TRACE("Factory devices from %s.\n", debugstr_w(name));
++        else
++            WARN("VMMATE_D2D: %s unavailable (error %lu), using d3d11.dll.\n", debugstr_w(name), GetLastError());
++    }
++    if (!found)
++        found = D3D11CreateDevice;
++    /* A racing thread computed the same answer; its module reference stays pinned too. */
++    InterlockedCompareExchangePointer((void **)&create, found, NULL);
++    return ReadPointerAcquire((void **)&create);
+ }
+ 
+ static HRESULT d2d_factory_get_device(struct d2d_factory *factory, ID3D10Device1 **device)
+@@ -396,7 +480,7 @@
+     ID3D11Device *d3d11_device;
+     HRESULT hr = S_OK;
+ 
+-    if (!factory->device && SUCCEEDED(D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL,
++    if (!factory->device && SUCCEEDED(d2d_d3d11_create_device()(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL,
+             D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAY_SIZE(levels), D3D11_SDK_VERSION, &d3d11_device, NULL, NULL)))
+     {
+         /* A D3D11 device answers ID3D10Device1 once a device context state emulates it (a probe

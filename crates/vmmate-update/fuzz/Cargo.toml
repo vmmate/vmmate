@@ -1,0 +1,66 @@
+# cargo-fuzz targets for vmmate-update (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). Feed and archive bytes come off the network;
+# the signature (feed) and the signed size and sha256 (archive) come first, so these targets fuzz
+# the code behind each line of defence as if the one before it had fallen.
+#   ./run-fuzz.sh --cloud [secs]     Linux: debug assertions (-a), seeds first
+#   ./run-fuzz.sh [secs]             Mac: the release builds in target/aarch64-apple-darwin
+# Targets (a1-fuzz-farm's, ported to main's API without any change to src):
+#   update_feed  the real envelope check against the release keys (feed::verify_with and
+#                compatdb::verify: nothing fuzzed verifies), src/feed.rs itself (#[path]) behind a
+#                stand-in key that accepts one fixed signature (the payload checks: product,
+#                channel, sequence and replay floor, validity, release fields, revocation, the
+#                archive URL), the URL rules, key parsing and version strings.
+#   update_zip   the strict extractor (src/zip.rs) into an empty scratch directory: whatever it
+#                accepts stays inside it. On macOS it is the crate's own zip (libcompression, libz);
+#                elsewhere src/zip.rs is included with a stand-in `sys` (miniz_oxide raw inflate
+#                behind libcompression's stream API, a table CRC-32). So Linux fuzzes the stand-ins,
+#                never Security.framework or libcompression: run update_zip once on the Mac.
+# Bodies: ../tests/fuzz_bodies (shared with tests/*_seeds.rs, which run every seed on stable).
+# Seeds: seeds/update_feed and seeds/update_zip, made by seeds/gen-update-seeds.py.
+# Host-only code: no i686 pass (the updater ships in the 64-bit app only).
+[package]
+name = "vmmate-update-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-or-later"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-update = { path = ".." }
+libc = "=0.2.177"
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.145"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+miniz_oxide = { version = "=0.8.9", default-features = false, features = ["with-alloc"] }
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[test]]
+name = "update_feed_seeds"
+harness = false
+
+[[test]]
+name = "update_zip_seeds"
+harness = false
+
+[[bin]]
+name = "update_feed"
+path = "fuzz_targets/update_feed.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "update_zip"
+path = "fuzz_targets/update_zip.rs"
+test = false
+doc = false
+bench = false

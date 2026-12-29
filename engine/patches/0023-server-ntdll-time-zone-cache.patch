@@ -1,0 +1,398 @@
+--- a/server/registry.c
++++ b/server/registry.c
+@@ -937,6 +937,14 @@
+ }
+ 
+ /* query information about a key or a subkey */
++/* VMMate: private enum_key class (never reaches the server from NtQueryKey, whose client
++ * side accepts only the documented classes): the key's subtree content hash in `modif`.
++ * ntdll's time zone cache (patch 0023) validates its record with it, so a change anywhere
++ * under `Time Zones` (a value, a key, a volatile key) invalidates the record at once.
++ * Rust destination: VMMate's registry service (native track). */
++#define VMMATE_KEY_TREE_HASH 0x4d56
++static unsigned long long tree_hash( const struct key *key, unsigned long long h );
++
+ static void enum_key( struct key *key, int index, int info_class, struct enum_key_reply *reply )
+ {
+     int i;
+@@ -960,6 +968,14 @@
+             return;
+         }
+         key = key->subkeys[index];
++    }
++
++    if (info_class == VMMATE_KEY_TREE_HASH)
++    {
++        reply->modif = tree_hash( key, 0x747a );
++        reply->subkeys = key->last_subkey + 1;
++        reply->values = key->last_value + 1;
++        return;
+     }
+ 
+     namelen = key->obj.name->len;
+@@ -1869,6 +1885,33 @@
+     w = 0;
+     if (len) memcpy( &w, p, len );
+     return hash_mix( h, w );
++}
++
++/* VMMate: the content of a key and everything under it, volatile keys included, as the
++ * registry API reads it (names, classes, link flag, values; not the times). ~0.1 ms for
++ * `Time Zones` (230 keys) under Rosetta. Never 0. */
++static unsigned long long tree_hash( const struct key *key, unsigned long long h )
++{
++    int i;
++
++    h = hash_mix( h, 0x6b6579 );
++    h = hash_mix( h, key->flags & (KEY_VOLATILE | KEY_SYMLINK) );
++    h = hash_data( h, key->class, key->class ? key->classlen : 0 );
++    for (i = 0; i <= key->last_value; i++)
++    {
++        const struct key_value *value = &key->values[i];
++        h = hash_data( h, value->name, value->namelen );
++        h = hash_mix( h, value->type );
++        h = hash_data( h, value->data, value->data ? value->len : 0 );
++    }
++    for (i = 0; i <= key->last_subkey; i++)
++    {
++        const struct key *sub = key->subkeys[i];
++        h = hash_data( h, sub->obj.name->name, sub->obj.name->len );
++        h = tree_hash( sub, h );
++    }
++    h = hash_mix( h, 0x656e64 );
++    return h ? h : 1;
+ }
+ 
+ static unsigned long long hash_subkeys( const struct key *key, const struct key *base, unsigned long long h )
+--- a/dlls/ntdll/unix/system.c
++++ b/dlls/ntdll/unix/system.c
+@@ -83,6 +83,7 @@
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(ntdll);
++WINE_DECLARE_DEBUG_CHANNEL(tzcache);
+ 
+ #pragma pack(push,1)
+ 
+@@ -2923,18 +2924,300 @@
+     return min;
+ }
+ 
++/* VMMate: the time zone result cached across processes (patch 0023).
++ * Every process computes the same answer while kernelbase attaches: the host zone rules and
++ * the first localtime (~2 ms under Rosetta), then a scan of the `Time Zones` key (~800
++ * wineserver round trips), then kernelbase loads tzres.dll for the display names. A record
++ * in HKLM\Software\Wine\Vmmate "Time Zone" (REG_BINARY) holds the result with everything it
++ * depends on: the host zone identity (TZ and the zone files libc loads), the `Time Zones`
++ * subtree content hash from wineserver (patch 0023's private enum_key class) and the window
++ * in which the local year and Wine's bias cannot change; display names per languages and
++ * tzres.dll identity, reported back by kernelbase (patch 0024). Building, validating and
++ * searching records is Rust (crates/vmmate-ntmem/src/tz.rs); this is the registry glue. A
++ * miss of any kind runs Wine's code unchanged; a record is only written after a miss, when
++ * the subtree did not change while Wine's code read it. Trace channel +tzcache.
++ * Rust destination: VMMate's registry service and locale/time zone provider. */
++#include "vmmate_ntmem.h"
++
++#define VMM_KEY_TREE_HASH 0x4d56   /* wineserver's private enum_key class (patch 0023) */
++#define VMM_TZ_NAMES_CLASS 0x4d56  /* private NtSetSystemInformation class (kernelbase, 0024) */
++#define VMM_TZ_NAMES_MAGIC 0x4e54564d  /* "MVTN" */
++
++/* exchanged with kernelbase; the 168 bytes from `machine` are a record's names entry */
++struct vmm_tz_names
++{
++    UINT32 magic;
++    UINT32 op;          /* 1 get, 2 put */
++    UINT32 result;      /* 1: names returned / stored */
++    UINT32 reserved;
++    UINT32 machine;     /* set here: 64, or 32 for WoW64 (its own system_dir) */
++    UINT32 lang[5];     /* thread, user and system locale; user and system UI language */
++    UINT64 tzres_size;  /* system_dir\tzres.dll */
++    INT64  tzres_mtime;
++    WCHAR  std_name[32];
++    WCHAR  dlt_name[32];
++    WCHAR  key_name[128];
++};
++C_ASSERT( sizeof(struct vmm_tz_names) == 440 );
++C_ASSERT( sizeof(RTL_DYNAMIC_TIME_ZONE_INFORMATION) == 432 );
++
++static struct
++{
++    int tried;           /* looked up (once per process) */
++    int recorded;        /* a record write was attempted after the miss */
++    ULONGLONG host;      /* identities at the lookup; tree 0: no cache (old wineserver, no key) */
++    ULONGLONG tree;
++    time_t from, until;  /* window of `tzi` (until 0: none) */
++    RTL_DYNAMIC_TIME_ZONE_INFORMATION tzi;
++    ULONG rec_len;       /* the record behind `tzi` */
++    UINT8 rec[VMM_TZ_RECORD_MAX];
++} vmm_tz;
++
++/* one record for 64-bit and WoW64 processes (KEY_WOW64_64KEY); `Time Zones` is opened as
++ * Wine's scan and kernelbase open it in the same process (WoW64: through the Wow6432Node link) */
++static const char vmm_tz_cache_key[] = "\\Registry\\Machine\\Software\\Wine\\Vmmate";
++static const char vmm_tz_zones[] = "\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones";
++
++static NTSTATUS vmm_open_key( HANDLE *key, const char *path, HANDLE root, ACCESS_MASK access, ULONG attributes, BOOL create )
++{
++    WCHAR buf[160];
++    UNICODE_STRING name;
++    OBJECT_ATTRIBUTES attr;
++    size_t len = strlen( path );
++
++    if (len >= ARRAY_SIZE(buf)) return STATUS_NAME_TOO_LONG;
++    ascii_to_unicode( buf, path, len + 1 );
++    init_unicode_string( &name, buf );
++    InitializeObjectAttributes( &attr, &name, attributes, root, NULL );
++    if (create) return NtCreateKey( key, access, &attr, 0, NULL, REG_OPTION_NON_VOLATILE, NULL );
++    return NtOpenKey( key, access, &attr );
++}
++
++/* content hash of the subtree at `path` (0 if unavailable) */
++static ULONGLONG vmm_tz_tree( const char *path, ULONG attributes )
++{
++    HANDLE key;
++    ULONGLONG ret = 0;
++
++    if (vmm_open_key( &key, path, 0, KEY_READ, attributes, FALSE )) return 0;
++    SERVER_START_REQ( enum_key )
++    {
++        req->hkey       = wine_server_obj_handle( key );
++        req->index      = -1;
++        req->info_class = VMM_KEY_TREE_HASH;
++        if (!wine_server_call( req )) ret = reply->modif;
++    }
++    SERVER_END_REQ;
++    NtClose( key );
++    return ret;
++}
++
++static ULONG vmm_tz_read( UINT8 *out, ULONG size )
++{
++    char buf[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data) + VMM_TZ_RECORD_MAX];
++    KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)buf;
++    WCHAR nameW[] = {'T','i','m','e',' ','Z','o','n','e',0};
++    UNICODE_STRING name;
++    HANDLE key;
++    ULONG len = 0;
++
++    if (vmm_open_key( &key, vmm_tz_cache_key, 0, KEY_READ | KEY_WOW64_64KEY, 0, FALSE )) return 0;
++    init_unicode_string( &name, nameW );
++    if (!NtQueryValueKey( key, &name, KeyValuePartialInformation, buf, sizeof(buf), &len ) &&
++        info->Type == REG_BINARY && info->DataLength <= size)
++    {
++        memcpy( out, info->Data, info->DataLength );
++        len = info->DataLength;
++    }
++    else len = 0;
++    NtClose( key );
++    return len;
++}
++
++static BOOL vmm_tz_write( const UINT8 *rec, ULONG len )
++{
++    WCHAR nameW[] = {'T','i','m','e',' ','Z','o','n','e',0};
++    UNICODE_STRING name;
++    HANDLE key;
++    BOOL ret;
++
++    if (vmm_open_key( &key, vmm_tz_cache_key, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, 0, TRUE )) return FALSE;
++    init_unicode_string( &name, nameW );
++    ret = !NtSetValueKey( key, &name, 0, REG_BINARY, rec, len );
++    NtClose( key );
++    return ret;
++}
++
++/* called with timezone_mutex held: the cached result, if one is valid now */
++static BOOL vmm_tz_lookup( RTL_DYNAMIC_TIME_ZONE_INFORMATION *tzi, time_t now )
++{
++    int64_t from, until;
++    const char *env;
++
++    if (vmm_tz.until && now >= vmm_tz.from && now < vmm_tz.until)
++    {
++        *tzi = vmm_tz.tzi;
++        return TRUE;
++    }
++    if (vmm_tz.tried) return FALSE;
++    vmm_tz.tried = 1;
++    if ((env = getenv( "VMMATE_TZ_CACHE" )) && !strcmp( env, "0" )) return FALSE;  /* A/B: Wine's code */
++    if (!(vmm_tz.tree = vmm_tz_tree( vmm_tz_zones, 0 ))) return FALSE;
++    vmm_tz.host = vmm_tz_host_id();
++    vmm_tz.rec_len = vmm_tz_read( vmm_tz.rec, sizeof(vmm_tz.rec) );
++    if (!vmm_tz_record_check( vmm_tz.rec, vmm_tz.rec_len, vmm_tz.host, vmm_tz.tree, now,
++                              (UINT8 *)&vmm_tz.tzi, sizeof(vmm_tz.tzi), &from, &until ))
++    {
++        TRACE_(tzcache)( "miss (record %u bytes)\n", (unsigned int)vmm_tz.rec_len );
++        vmm_tz.rec_len = 0;
++        return FALSE;
++    }
++    vmm_tz.from = from;
++    vmm_tz.until = until;
++    *tzi = vmm_tz.tzi;
++    /* no ctime here: the first TRACE of a channel evaluates its arguments, and localtime would load the zone rules this avoids */
++    TRACE_(tzcache)( "hit %s, valid until %lld\n", debugstr_w(tzi->TimeZoneKeyName), (long long)vmm_tz.until );
++    return TRUE;
++}
++
++/* called with timezone_mutex held, after Wine's code computed `tzi` at `now` on a miss */
++static void vmm_tz_record( const RTL_DYNAMIC_TIME_ZONE_INFORMATION *tzi, time_t now )
++{
++    int64_t until;
++    size_t len;
++
++    if (!vmm_tz.tree || vmm_tz.recorded) return;
++    vmm_tz.recorded = 1;
++    if (!vmm_tz_window( now, &until ))
++    {
++        TRACE_(tzcache)( "not recorded: within a day of a zone change\n" );
++        return;
++    }
++    if (vmm_tz_tree( vmm_tz_zones, 0 ) != vmm_tz.tree)
++    {
++        TRACE_(tzcache)( "not recorded: Time Zones changed meanwhile\n" );
++        return;
++    }
++    len = vmm_tz_record_make( vmm_tz.rec, sizeof(vmm_tz.rec), vmm_tz.host, vmm_tz.tree, now, until,
++                              (const UINT8 *)tzi, sizeof(*tzi) );
++    if (!len || !vmm_tz_write( vmm_tz.rec, len ))
++    {
++        TRACE_(tzcache)( "not recorded\n" );
++        return;
++    }
++    vmm_tz.rec_len = len;
++    vmm_tz.tzi = *tzi;
++    vmm_tz.from = now;
++    vmm_tz.until = until;
++    TRACE_(tzcache)( "recorded %s, valid until %lld\n", debugstr_w(tzi->TimeZoneKeyName), (long long)vmm_tz.until );
++}
++
++/* whether kernelbase's display names for `key_name` come only from tzres.dll in system_dir:
++ * MUI_Std/MUI_Dlt absent, not resource references, or "@tzres.dll,-N" (no environment
++ * variables, no other module) */
++static BOOL vmm_tz_mui_plain( const WCHAR *key_name )
++{
++    static const char *values[] = { "MUI_Std", "MUI_Dlt" };
++    char buf[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data) + 256];
++    KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)buf;
++    WCHAR nameW[16];
++    UNICODE_STRING name;
++    OBJECT_ATTRIBUTES attr;
++    HANDLE zones, key;
++    unsigned int i, j, n;
++    ULONG len;
++    NTSTATUS status;
++    BOOL ok = TRUE;
++
++    if (vmm_open_key( &zones, vmm_tz_zones, 0, KEY_READ, 0, FALSE )) return FALSE;
++    init_unicode_string( &name, key_name );
++    InitializeObjectAttributes( &attr, &name, 0, zones, NULL );
++    if (!key_name[0] || NtOpenKey( &key, KEY_READ, &attr ))
++    {
++        NtClose( zones );
++        return FALSE;
++    }
++    for (i = 0; ok && i < ARRAY_SIZE(values); i++)
++    {
++        const WCHAR *v = (const WCHAR *)info->Data;
++        static const char dll[] = "@tzres.dll,-";
++
++        ascii_to_unicode( nameW, values[i], strlen( values[i] ) + 1 );
++        init_unicode_string( &name, nameW );
++        status = NtQueryValueKey( key, &name, KeyValuePartialInformation, buf, sizeof(buf) - sizeof(WCHAR), &len );
++        if (status)
++        {
++            /* absent is plain; anything else (too long to check) is not */
++            if (status != STATUS_OBJECT_NAME_NOT_FOUND) ok = FALSE;
++            continue;
++        }
++        n = info->DataLength / sizeof(WCHAR);
++        ((WCHAR *)info->Data)[n] = 0;
++        for (j = 0; j < n && v[j]; j++) if (v[j] == '%') ok = FALSE;
++        if (!ok || (info->Type != REG_SZ && info->Type != REG_EXPAND_SZ) || !n || v[0] != '@') continue;
++        for (j = 0; ok && dll[j]; j++)
++            if (j >= n || (v[j] | (dll[j] >= 'a' ? 0x20 : 0)) != (WCHAR)dll[j]) ok = FALSE;
++        for (n = 0; ok && v[j + n]; n++) if (v[j + n] < '0' || v[j + n] > '9') ok = FALSE;
++        if (!n) ok = FALSE;
++    }
++    NtClose( key );
++    NtClose( zones );
++    return ok;
++}
++
++static NTSTATUS vmm_tz_names( struct vmm_tz_names *n )
++{
++    UINT32 machine = is_wow64() ? 32 : 64;
++    size_t len;
++
++    if (n->magic != VMM_TZ_NAMES_MAGIC) return STATUS_INVALID_PARAMETER;
++    n->result = 0;
++    n->std_name[31] = n->dlt_name[31] = n->key_name[127] = 0;
++    mutex_lock( &timezone_mutex );
++    n->machine = machine;
++    if (!vmm_tz.rec_len || !vmm_tz.until || time( NULL ) >= vmm_tz.until ||
++        wcscmp( n->key_name, vmm_tz.tzi.TimeZoneKeyName ))
++        goto done;
++    if (n->op == 1)
++    {
++        if (vmm_tz_names_get( vmm_tz.rec, vmm_tz.rec_len, (const UINT8 *)&n->machine, (UINT8 *)n->std_name ))
++            n->result = 1;
++        TRACE_(tzcache)( "names %s for %08x %04x\n", n->result ? "hit" : "miss", machine, n->lang[0] );
++    }
++    else if (n->op == 2 && vmm_tz_tree( vmm_tz_zones, 0 ) == vmm_tz.tree && vmm_tz_mui_plain( n->key_name ))
++    {
++        len = vmm_tz_names_put( vmm_tz.rec, vmm_tz.rec_len, sizeof(vmm_tz.rec), (const UINT8 *)&n->machine );
++        if (len && vmm_tz_write( vmm_tz.rec, len ))
++        {
++            vmm_tz.rec_len = len;
++            n->result = 1;
++        }
++        TRACE_(tzcache)( "names %s for %08x %04x: %s / %s\n", n->result ? "recorded" : "not recorded",
++                         machine, n->lang[0], debugstr_w(n->std_name), debugstr_w(n->dlt_name) );
++    }
++done:
++    mutex_unlock( &timezone_mutex );
++    return STATUS_SUCCESS;
++}
++
+ static void get_timezone_info( RTL_DYNAMIC_TIME_ZONE_INFORMATION *tzi )
+ {
+     static RTL_DYNAMIC_TIME_ZONE_INFORMATION cached_tzi;
+     static int current_year = -1, current_bias = 65535;
+     struct tm *tm;
+     char tz_name[16];
+-    time_t year_start, year_end, tmp, dlt = 0, std = 0;
++    time_t year_start, year_end, tmp, dlt = 0, std = 0, now;
+     int is_dst, bias;
+ 
+     mutex_lock( &timezone_mutex );
+ 
+     year_start = time(NULL);
++    if (vmm_tz_lookup( tzi, year_start ))
++    {
++        mutex_unlock( &timezone_mutex );
++        return;
++    }
++    now = year_start;
+     tm = gmtime(&year_start);
+     bias = (LONG)(mktime(tm) - year_start) / 60;
+ 
+@@ -3035,6 +3318,7 @@
+ 
+     find_reg_tz_info(tzi, tz_name, current_year + 1900);
+     cached_tzi = *tzi;
++    vmm_tz_record( tzi, now );
+     mutex_unlock( &timezone_mutex );
+ }
+ 
+@@ -4129,6 +4413,11 @@
+  */
+ NTSTATUS WINAPI NtSetSystemInformation( SYSTEM_INFORMATION_CLASS class, void *info, ULONG length )
+ {
++    if (class == VMM_TZ_NAMES_CLASS && length == sizeof(struct vmm_tz_names))
++    {
++        if (!info) return STATUS_ACCESS_VIOLATION;
++        return vmm_tz_names( info );
++    }
+     FIXME( "(0x%08x,%p,0x%08x) stub\n", class, info, length );
+     return STATUS_SUCCESS;
+ }

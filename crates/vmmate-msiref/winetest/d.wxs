@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MSI1 probe product D (build.sh: wixl -a x64; Component.Attributes set to 264 = 64-bit + SharedDllRefCount with msibuild, wixl 0.103 ignores the attribute) -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="{DD5C3F51-0000-4000-8000-000000001451}" Name="VmmProbeD" Language="1033" Version="1.0.0" Manufacturer="vmmate" UpgradeCode="{22222222-DDDD-4000-8000-000000000004}">
+    <Package InstallerVersion="200" Compressed="yes" Platform="x64" InstallScope="perMachine"/>
+    <Media Id="1" Cabinet="p.cab" EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="System64Folder">
+        <Component Id="CD" Guid="{11111111-DDDD-4000-8000-000000000004}" Win64="yes">
+          <File Id="FD" Name="vmm_probe_counted.dll" Source="shared-D.dll" KeyPath="yes"/>
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Level="1"><ComponentRef Id="CD"/></Feature>
+  </Product>
+</Wix>

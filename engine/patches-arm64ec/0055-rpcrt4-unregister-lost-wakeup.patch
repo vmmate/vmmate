@@ -1,0 +1,85 @@
+vmmate patch: hang fix, glue only.
+RpcServerUnregisterIf(WaitForCallsToComplete=TRUE) could wait forever. It read CurrentCalls under server_cs,
+set Delete, and only then called CreateEventW (a wineserver round trip) to store CallsCompletedEvent, while
+RPCRT4_release_server_interface decremented CurrentCalls and read Delete without the lock. A call that ended
+inside this window could (a) see Delete unset and neither free nor signal (interface leaked), (b) see Delete set
+and CallsCompletedEvent still NULL and free without SetEvent, after which the unregister stored the event into
+freed memory, or (c) have its decrement reach 0 so the unregister read CurrentCalls as 0 and freed cif, after
+which the worker read Delete from freed memory and could free it again (a use-after-free that can double-free).
+Every path left the unregister waiting on an event nobody would set. COM hits it on apartment teardown: the worker
+answers the last RemRelease before it drops its interface reference, and the MTA's CoUninitialize unregisters
+IRemUnknown with wait right after (vmmate-cosec's proxy test hung this way under Wine 9.0 in cloud pregates,
+x86_64 and i686; the same code is in CrossOver 26.3 and upstream master). Now the event is created before
+server_cs is taken and stored before Delete is set, and the decrement and the Delete check hold server_cs:
+the last call copies the event handle into a local, frees the interface, then signals its local copy once. Evidence
+(injected-delay A/B, stacks): engine/README.md, section "Lane patch RPC1". Rust destination: none yet;
+an RPC runtime in Rust would retire this patch.
+
+--- a/dlls/rpcrt4/rpc_server.c
++++ b/dlls/rpcrt4/rpc_server.c
+@@ -159,14 +159,20 @@ static RpcServerInterface* RPCRT4_find_i
+ 
+ static void RPCRT4_release_server_interface(RpcServerInterface *sif)
+ {
+-  if (!InterlockedDecrement(&sif->CurrentCalls) &&
+-      sif->Delete) {
+-    /* sif must have been removed from server_interfaces before
+-     * CallsCompletedEvent is set */
+-    if (sif->CallsCompletedEvent)
+-      SetEvent(sif->CallsCompletedEvent);
+-    free(sif);
+-  }
++  HANDLE event = NULL;
++  BOOL last;
++
++  /* vmmate: lane patch (RPC1, FLK-RPC1). The last call's decrement and its Delete check hold server_cs, as
++   * RpcServerUnregisterIf does while it reads CurrentCalls and sets Delete: an unregister either finds no call
++   * in flight or has stored CallsCompletedEvent before the last call ends, so the wakeup is never lost. */
++  EnterCriticalSection(&server_cs);
++  last = !InterlockedDecrement(&sif->CurrentCalls) && sif->Delete;
++  if (last) event = sif->CallsCompletedEvent;
++  LeaveCriticalSection(&server_cs);
++  if (!last) return;
++  /* sif was removed from server_interfaces before Delete was set */
++  free(sif);
++  if (event) SetEvent(event);
+ }
+ 
+ static RpcPktHdr *handle_bind_error(RpcConnection *conn, RPC_STATUS error)
+@@ -1202,7 +1208,7 @@ RPC_STATUS WINAPI RpcServerRegisterIf3(
+ RPC_STATUS WINAPI RpcServerUnregisterIf( RPC_IF_HANDLE IfSpec, UUID* MgrTypeUuid, UINT WaitForCallsToComplete )
+ {
+   PRPC_SERVER_INTERFACE If = IfSpec;
+-  HANDLE event = NULL;
++  HANDLE event = NULL, new_event = NULL;
+   BOOL found = FALSE;
+   BOOL completed = TRUE;
+   RpcServerInterface *cif;
+@@ -1211,6 +1217,9 @@ RPC_STATUS WINAPI RpcServerUnregisterIf(
+   TRACE("(IfSpec == (RPC_IF_HANDLE)^%p (%s), MgrTypeUuid == %s, WaitForCallsToComplete == %u)\n",
+     IfSpec, debugstr_guid(&If->InterfaceId.SyntaxGUID), debugstr_guid(MgrTypeUuid), WaitForCallsToComplete);
+ 
++  /* vmmate: lane patch (RPC1). The event exists before the interface is marked for deletion: no wineserver
++   * round trip inside the window in which the last call can end. */
++  if (WaitForCallsToComplete) new_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+   EnterCriticalSection(&server_cs);
+   LIST_FOR_EACH_ENTRY(cif, &server_interfaces, RpcServerInterface, entry) {
+     if (((!IfSpec && !(cif->Flags & RPC_IF_AUTOLISTEN)) ||
+@@ -1220,15 +1229,15 @@ RPC_STATUS WINAPI RpcServerUnregisterIf(
+       TRACE("unregistering cif %p\n", cif);
+       if (cif->CurrentCalls) {
+         completed = FALSE;
++        cif->CallsCompletedEvent = event = new_event;
+         cif->Delete = TRUE;
+-        if (WaitForCallsToComplete)
+-          cif->CallsCompletedEvent = event = CreateEventW(NULL, FALSE, FALSE, NULL);
+       }
+       found = TRUE;
+       break;
+     }
+   }
+   LeaveCriticalSection(&server_cs);
++  if (new_event && !event) CloseHandle(new_event);
+ 
+   if (!found) {
+     ERR("not found for object %s\n", debugstr_guid(MgrTypeUuid));

@@ -1,0 +1,58 @@
+vmmate engine patch 0142 (vnet lane patch 0006 before the merge): SIO_GET_INTERFACE_LIST
+(IOCTL_AFD_WINE_GET_INTERFACE_LIST, dlls/ntdll/unix/socket.c) walked the host's interfaces with getifaddrs and
+handed the app the Mac's addresses (Wi-Fi, VPN, bridges). In a loopback-namespace environment it now answers
+from the environment's view (crates/vmmate-ntmem netns.rs vmm_netns_ifaces_v4): 127.0.0.1/8 and, unless
+VMMATE_VIRTUAL_ADAPTER=0, the virtual adapter's 192.0.2.2/24 (broadcast 192.0.2.255); without the namespace the
+host walk is unchanged. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ntdll/unix/socket.c
++++ b/dlls/ntdll/unix/socket.c
+@@ -2000,6 +2000,48 @@
+         }
+ 
+         case IOCTL_AFD_WINE_GET_INTERFACE_LIST:
++        {
++            /* vmmate (patch 0142): in a namespace environment the interfaces are the
++             * environment's (loopback, the virtual adapter), never the host's */
++            struct vmm_if4 vmm_ifs[4];
++            int vmm_count = vmm_netns_ifaces_v4( vmm_ifs, ARRAY_SIZE(vmm_ifs) );
++
++            if (vmm_count >= 0)
++            {
++                INTERFACE_INFO *info = out_buffer;
++                ULONG ret_size = vmm_count * sizeof(*info);
++                int i;
++
++                if ((status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, &options )))
++                    return status;
++                if (needs_close) close( fd );
++                if (out_size < ret_size)
++                {
++                    file_complete_async( handle, options, event, apc, apc_user, io, STATUS_BUFFER_TOO_SMALL, 0 );
++                    return STATUS_PENDING;
++                }
++                memset( out_buffer, 0, ret_size );
++                for (i = 0; i < vmm_count && i < ARRAY_SIZE(vmm_ifs); i++)
++                {
++                    in_addr_t addr, mask;
++
++                    memcpy( &addr, vmm_ifs[i].addr, 4 );
++                    memcpy( &mask, vmm_ifs[i].mask, 4 );
++                    info[i].iiFlags = vmm_ifs[i].flags;
++                    info[i].iiAddress.AddressIn.sin_family = WS_AF_INET;
++                    info[i].iiAddress.AddressIn.sin_addr.WS_s_addr = addr;
++                    info[i].iiNetmask.AddressIn.sin_family = WS_AF_INET;
++                    info[i].iiNetmask.AddressIn.sin_addr.WS_s_addr = mask;
++                    if (vmm_ifs[i].flags & WS_IFF_BROADCAST)
++                    {
++                        info[i].iiBroadcastAddress.AddressIn.sin_family = WS_AF_INET;
++                        info[i].iiBroadcastAddress.AddressIn.sin_addr.WS_s_addr = addr | ~mask;
++                    }
++                }
++                file_complete_async( handle, options, event, apc, apc_user, io, STATUS_SUCCESS, ret_size );
++                return STATUS_PENDING;
++            }
++        }
+         {
+ #ifdef HAVE_GETIFADDRS
+             INTERFACE_INFO *info = out_buffer;

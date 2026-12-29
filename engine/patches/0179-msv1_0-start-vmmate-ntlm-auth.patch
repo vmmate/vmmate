@@ -1,0 +1,88 @@
+vmmate lane patch (board2 lane): msv1_0 starts vmmate's NTLM helper.
+Wine's NTLM package runs Samba's ntlm_auth (posix_spawnp from PATH) for every InitializeSecurityContext and
+AcceptSecurityContext. A Mac has none, so every NTLM and Negotiate logon failed with STATUS_UNSUCCESSFUL
+(secur32 ntlm and negotiate tests: 17 failing checks per arch; apps: proxy and intranet sign-in, SSPI over RPC).
+The engine now ships bin/vmmate-ntlm-auth (crates/vmmate-ntlm: the ntlmssp-client-1 and squid-2.5-ntlmssp
+helper protocols, NTLMv2 per MS-NLMP, native arm64). This patch finds it from this library's own path
+(<prefix>/lib/wine/<arch>-unix/msv1_0.so -> <prefix>/bin/vmmate-ntlm-auth) and starts it with ntlm_auth's
+arguments and only stdin, stdout and stderr (POSIX_SPAWN_CLOEXEC_DEFAULT: none of the Wine process's other
+descriptors). With VMMATE_NTLM=0, or no helper next to the engine, posix_spawnp("ntlm_auth") runs as before.
+Glue only. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/msv1_0/unixlib.c
++++ b/dlls/msv1_0/unixlib.c
+@@ -29,6 +29,8 @@
+ #include <fcntl.h>
+ #include <errno.h>
+ #include <spawn.h>
++#include <string.h>
++#include <dlfcn.h>
+ #include <sys/wait.h>
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+@@ -156,6 +158,31 @@
+     if (com_buf) free( com_buf->buffer );
+     free( com_buf );
+     return STATUS_SUCCESS;
++}
++
++/* VMMate: vmmate's NTLM helper (crates/vmmate-ntlm) is <prefix>/bin/vmmate-ntlm-auth, where this
++ * library is <prefix>/lib/wine/<arch>-unix/msv1_0.so. It speaks ntlm_auth's helper protocols, so it
++ * is started in its place; VMMATE_NTLM=0 keeps Samba's ntlm_auth from PATH. NULL when not found. */
++static char *vmmate_ntlm_helper(void)
++{
++    static const char name[] = "/bin/vmmate-ntlm-auth";
++    const char *s = getenv( "VMMATE_NTLM" );
++    Dl_info info;
++    char *path, *p;
++    int i;
++
++    if (s && !strcmp( s, "0" )) return NULL;
++    if (!dladdr( (void *)vmmate_ntlm_helper, &info ) || !info.dli_fname || info.dli_fname[0] != '/') return NULL;
++    if (!(path = malloc( strlen( info.dli_fname ) + sizeof(name) ))) return NULL;
++    strcpy( path, info.dli_fname );
++    for (i = 0; i < 4; i++)
++    {
++        if (!(p = strrchr( path, '/' )) || p == path) { free( path ); return NULL; }
++        *p = 0;
++    }
++    strcat( path, name );
++    if (access( path, X_OK )) { free( path ); return NULL; }
++    return path;
+ }
+ 
+ static NTSTATUS ntlm_fork( void *args )
+@@ -165,6 +192,7 @@
+     posix_spawn_file_actions_t file_actions;
+     int pipe_in[2], pipe_out[2], err;
+     NTSTATUS status = STATUS_SUCCESS;
++    char *helper;
+ 
+ #ifdef HAVE_PIPE2
+     if (pipe2( pipe_in, O_CLOEXEC ) < 0)
+@@ -198,8 +226,24 @@
+     posix_spawn_file_actions_addclose( &file_actions, pipe_in[0] );
+     posix_spawn_file_actions_addclose( &file_actions, pipe_in[1] );
+ 
+-    if ((err = posix_spawnp( &ctx->pid, params->argv[0], &file_actions, NULL, params->argv, environ )))
++    if ((helper = vmmate_ntlm_helper()))
+     {
++        posix_spawnattr_t attr;
++
++        posix_spawnattr_init( &attr );
++#ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
++        /* VMMate: the helper gets its stdin, stdout and stderr only, none of the Wine process's other
++         * descriptors (the dup2 targets above are kept; stderr is inherited explicitly) */
++        posix_spawnattr_setflags( &attr, POSIX_SPAWN_CLOEXEC_DEFAULT );
++        posix_spawn_file_actions_addinherit_np( &file_actions, 2 );
++#endif
++        err = posix_spawn( &ctx->pid, helper, &file_actions, &attr, params->argv, environ );
++        posix_spawnattr_destroy( &attr );
++        free( helper );
++    }
++    else err = posix_spawnp( &ctx->pid, params->argv[0], &file_actions, NULL, params->argv, environ );
++    if (err)
++    {
+         ctx->pid = -1;
+         write( pipe_in[1], "BH\n", 3 );
+         ERR_(winediag)( "Can't start ntlm_auth (%s). "

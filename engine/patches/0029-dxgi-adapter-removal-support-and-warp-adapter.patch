@@ -1,0 +1,64 @@
+--- a/dlls/dxgi/dxgi.spec
++++ b/dlls/dxgi/dxgi.spec
+@@ -2,5 +2,6 @@
+ @ stdcall CreateDXGIFactory1(ptr ptr)
+ @ stdcall CreateDXGIFactory2(long ptr ptr)
+ @ stdcall DXGID3D10CreateDevice(ptr ptr ptr long ptr long ptr)
++@ stdcall DXGIDeclareAdapterRemovalSupport()
+ @ stdcall DXGID3D10RegisterLayers(ptr long)
+ @ stdcall DXGIGetDebugInterface1(long ptr ptr)
+--- a/dlls/dxgi/dxgi_main.c
++++ b/dlls/dxgi/dxgi_main.c
+@@ -239,7 +239,25 @@
+     dxgi_main.layer_count += layer_count;
+ 
+     wined3d_mutex_unlock();
++
++    return S_OK;
++}
++
++/***********************************************************************
++ *           DXGIDeclareAdapterRemovalSupport    (DXGI.@)
++ *
++ * VMMate: Windows 10 1803+ export. Paint.NET 5 calls it at start-up and
++ * dies with EntryPointNotFoundException without it. The first call succeeds, later
++ * ones return DXGI_ERROR_ALREADY_EXISTS as on Windows; adapters are never removed here.
++ */
++HRESULT WINAPI DXGIDeclareAdapterRemovalSupport(void)
++{
++    static LONG declared;
+ 
++    TRACE("\n");
++
++    if (InterlockedCompareExchange(&declared, 1, 0))
++        return DXGI_ERROR_ALREADY_EXISTS;
+     return S_OK;
+ }
+ 
+--- a/dlls/dxgi/factory.c
++++ b/dlls/dxgi/factory.c
+@@ -439,9 +439,22 @@
+ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumWarpAdapter(IWineDXGIFactory *iface,
+         REFIID iid, void **adapter)
+ {
+-    FIXME("iface %p, iid %s, adapter %p stub!\n", iface, debugstr_guid(iid), adapter);
++    IDXGIAdapter1 *adapter1;
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    /* VMMate: semi-stub. There is no software rasterizer, so the WARP adapter is the
++     * first hardware adapter; devices created on it render on the GPU. Paint.NET 5 builds
++     * its GPU list with this call and exits on E_NOTIMPL. */
++    FIXME("iface %p, iid %s, adapter %p semi-stub, returning adapter 0.\n", iface, debugstr_guid(iid), adapter);
++
++    if (!adapter)
++        return DXGI_ERROR_INVALID_CALL;
++    *adapter = NULL;
++    if (FAILED(hr = dxgi_factory_EnumAdapters1(iface, 0, &adapter1)))
++        return hr;
++    hr = IDXGIAdapter1_QueryInterface(adapter1, iid, adapter);
++    IDXGIAdapter1_Release(adapter1);
++    return hr;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE dxgi_factory_CheckFeatureSupport(IWineDXGIFactory *iface,

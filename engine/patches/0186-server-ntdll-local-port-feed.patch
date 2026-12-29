@@ -1,0 +1,347 @@
+server, ntdll: a local completion port stays local when a file is bound to it (K3 port feed; lane patch number, renumber at merge)
+
+docs/designs/k3-sync.md 5.1. Before, binding a file to one of vmmate-nt's local completion ports
+(FileCompletionInformation) promoted the port to a server port, so every packet cost wineserver requests:
+remove_completion (a second one when it had to wait) and get_thread_completion. Firefox's and VSCodium's
+Chromium IPC binds its pipes to its message pump's port: remove_completion + get_thread_completion were
+30-37 % of all their requests (ref1 r16: Firefox 34.5k of 118k, VSCodium 37.2k of 99k, start + 10 s idle).
+
+Now NtSetInformationFile(FileCompletionInformation) asks vmm_sync_port_feed first: for a local port it
+returns the port's feed, a private server port that vmmate-nt makes once and only it removes from, and the
+file is bound to that. The port stays local. Its removers wait on the port and on the feed (the feed's msync
+record, a mixed wait), and when the feed has packets they come over in one request, the new
+vmm_remove_completions (up to 64 packets, in order; the server resets the feed's sync when it is empty).
+A removal with a zero timeout only looks at the feed's record, without any request. Promotion (a duplicate
+into another process, a job) makes the feed the port's server object, through a handle duplicated with the
+access the promotion gives; the port's queued packets go in front of the feed's, in order (the same request
+carries packets to put in front of the queue, all or none; also used for fetched packets the port cannot
+queue).
+
+Server: request vmm_remove_completions (protocol.def, generated files; SERVER_PROTOCOL_VERSION 1809 -> 1811,
+vmmate-server's WINE_PROTOCOL with it). ntdll: the port host table's fetch, put_front and dup entries, the FileCompletionInformation
+hook. Switch: VMMATE_NT_PORTFEED=0 (bound ports are promoted as before); VMMATE_NT_OFF=NtCreateIoCompletion
+turns local ports off altogether.
+Glue; Rust: crates/vmmate-nt/src/sync/iocp.rs (feed, fetch_into, remove).
+--- a/server/protocol.def
++++ b/server/protocol.def
+@@ -4285,4 +4285,18 @@
+     unsigned int   done;           /* requests run */
+     unsigned int   failed;         /* requests that failed, the last one not counted */
+     VARARG(reply,bytes);           /* the last request's union generic_reply, then its reply data */
++@END
++
++/* VMMate (K3, docs/designs/k3-sync.md 5.1): take up to the reply's room of packets from a completion
++ * port in one round trip: the feed of a completion port that lives in its process (vmmate-nt), which
++ * only that process removes from. Each packet: ckey, cvalue, information (8 bytes each), status, 4
++ * bytes of padding. Packets in the request go back in front of the queue first, in order (all or
++ * none): the ones the process could not take, or a promoted port's own. */
++@REQ(vmm_remove_completions)
++    obj_handle_t   handle;         /* port handle */
++    VARARG(front,bytes);           /* packets to put in front of the queue */
++@REPLY
++    unsigned int   count;          /* packets returned */
++    unsigned int   depth;          /* packets left */
++    VARARG(packets,bytes);         /* the packets */
+ @END
+--- a/server/completion.c
++++ b/server/completion.c
+@@ -454,3 +454,82 @@
+ 
+     release_object( completion );
+ }
++
++/* VMMate (K3, docs/designs/k3-sync.md 5.1): the queued packets of a local port's feed, in order, in
++ * one round trip; the request's packets go in front of the queue first */
++DECL_HANDLER(vmm_remove_completions)
++{
++    struct completion *completion = get_completion_obj( current->process, req->handle, IO_COMPLETION_MODIFY_STATE );
++    struct vmm_packet { apc_param_t ckey, cvalue, information; unsigned int status, pad; } *out;
++    const struct vmm_packet *in = get_req_data();
++    data_size_t room, nin = get_req_data_size() / sizeof(*in);
++    unsigned int n = 0;
++    struct list *entry, front;
++    struct completion_wait *wait;
++
++    if (!completion) return;
++    if (get_req_data_size() % sizeof(*in))
++    {
++        set_error( STATUS_INVALID_PARAMETER );
++        release_object( completion );
++        return;
++    }
++    if (nin)
++    {
++        /* all or none: every message first, then the queue's front */
++        list_init( &front );
++        for (n = 0; n < nin; n++)
++        {
++            struct comp_msg *msg = mem_alloc( sizeof(*msg) );
++
++            if (!msg)
++            {
++                while ((entry = list_head( &front )))
++                {
++                    list_remove( entry );
++                    free( LIST_ENTRY( entry, struct comp_msg, queue_entry ) );
++                }
++                release_object( completion );
++                return;
++            }
++            msg->ckey = in[n].ckey;
++            msg->cvalue = in[n].cvalue;
++            msg->information = in[n].information;
++            msg->status = in[n].status;
++            list_add_tail( &front, &msg->queue_entry );
++        }
++        list_move_head( &completion->queue, &front );
++        completion->depth += nin;
++        n = 0;
++        /* a promoted port's removers (as add_completion) */
++        LIST_FOR_EACH_ENTRY( wait, &completion->wait_queue, struct completion_wait, wait_queue_entry )
++        {
++            wake_up( &wait->obj, 1 );
++            if (list_empty( &completion->queue )) break;
++        }
++        if (!list_empty( &completion->queue )) signal_sync( completion->sync );
++    }
++    room = get_reply_max_size() / sizeof(*out);
++    if (room > completion->depth) room = completion->depth;
++    if (room && (out = set_reply_data_size( room * sizeof(*out) )))
++    {
++        while (n < room && (entry = list_head( &completion->queue )))
++        {
++            struct comp_msg *msg = LIST_ENTRY( entry, struct comp_msg, queue_entry );
++
++            list_remove( entry );
++            completion->depth--;
++            out[n].ckey = msg->ckey;
++            out[n].cvalue = msg->cvalue;
++            out[n].information = msg->information;
++            out[n].status = msg->status;
++            out[n].pad = 0;
++            free( msg );
++            n++;
++        }
++    }
++    if (list_empty( &completion->queue )) reset_sync( completion->sync );
++    reply->count = n;
++    reply->depth = completion->depth;
++    release_object( completion );
++}
+--- a/include/wine/server_protocol.h
++++ b/include/wine/server_protocol.h
+@@ -6177,6 +6177,25 @@
+     unsigned int   done;
+     unsigned int   failed;
+     /* VARARG(reply,bytes); */
++};
++
++/* VMMate (K3, docs/designs/k3-sync.md 5.1): take up to the reply's room of packets from a completion
++ * port in one round trip: the feed of a completion port that lives in its process (vmmate-nt), which
++ * only that process removes from. Each packet: ckey, cvalue, information (8 bytes each), status, 4
++ * bytes of padding. Packets in the request go back in front of the queue first, in order (all or
++ * none): the ones the process could not take, or a promoted port's own. */
++struct vmm_remove_completions_request
++{
++    struct request_header __header;
++    obj_handle_t   handle;
++    /* VARARG(front,bytes); */
++};
++struct vmm_remove_completions_reply
++{
++    struct reply_header __header;
++    unsigned int   count;
++    unsigned int   depth;
++    /* VARARG(packets,bytes); */
+ };
+ 
+ 
+@@ -6489,6 +6508,7 @@
+     REQ_d3dkmt_mutex_acquire,
+     REQ_d3dkmt_mutex_release,
+     REQ_vmm_batch,
++    REQ_vmm_remove_completions,
+     REQ_NB_REQUESTS
+ };
+ 
+@@ -6803,6 +6823,7 @@
+     struct d3dkmt_mutex_acquire_request d3dkmt_mutex_acquire_request;
+     struct d3dkmt_mutex_release_request d3dkmt_mutex_release_request;
+     struct vmm_batch_request vmm_batch_request;
++    struct vmm_remove_completions_request vmm_remove_completions_request;
+ };
+ union generic_reply
+ {
+@@ -7115,8 +7136,9 @@
+     struct d3dkmt_mutex_acquire_reply d3dkmt_mutex_acquire_reply;
+     struct d3dkmt_mutex_release_reply d3dkmt_mutex_release_reply;
+     struct vmm_batch_reply vmm_batch_reply;
++    struct vmm_remove_completions_reply vmm_remove_completions_reply;
+ };
+ 
+-#define SERVER_PROTOCOL_VERSION 1809
++#define SERVER_PROTOCOL_VERSION 1811
+ 
+ #endif /* __WINE_WINE_SERVER_PROTOCOL_H */
+--- a/server/request_handlers.h
++++ b/server/request_handlers.h
+@@ -314,6 +314,7 @@
+ DECL_HANDLER(d3dkmt_mutex_acquire);
+ DECL_HANDLER(d3dkmt_mutex_release);
+ DECL_HANDLER(vmm_batch);
++DECL_HANDLER(vmm_remove_completions);
+ 
+ typedef void (*req_handler)( const void *req, void *reply );
+ static const req_handler req_handlers[REQ_NB_REQUESTS] =
+@@ -625,6 +626,7 @@
+     (req_handler)req_d3dkmt_mutex_acquire,
+     (req_handler)req_d3dkmt_mutex_release,
+     (req_handler)req_vmm_batch,
++    (req_handler)req_vmm_remove_completions,
+ };
+ 
+ C_ASSERT( sizeof(abstime_t) == 8 );
+@@ -2381,3 +2383,8 @@
+ C_ASSERT( offsetof(struct vmm_batch_reply, done) == 8 );
+ C_ASSERT( offsetof(struct vmm_batch_reply, failed) == 12 );
+ C_ASSERT( sizeof(struct vmm_batch_reply) == 16 );
++C_ASSERT( offsetof(struct vmm_remove_completions_request, handle) == 12 );
++C_ASSERT( sizeof(struct vmm_remove_completions_request) == 16 );
++C_ASSERT( offsetof(struct vmm_remove_completions_reply, count) == 8 );
++C_ASSERT( offsetof(struct vmm_remove_completions_reply, depth) == 12 );
++C_ASSERT( sizeof(struct vmm_remove_completions_reply) == 16 );
+--- a/server/request_trace.h
++++ b/server/request_trace.h
+@@ -3520,6 +3520,19 @@
+     fprintf( stderr, " done=%08x", req->done );
+     fprintf( stderr, ", failed=%08x", req->failed );
+     dump_varargs_bytes( ", reply=", cur_size );
++}
++
++static void dump_vmm_remove_completions_request( const struct vmm_remove_completions_request *req )
++{
++    fprintf( stderr, " handle=%04x", req->handle );
++    dump_varargs_bytes( ", front=", cur_size );
++}
++
++static void dump_vmm_remove_completions_reply( const struct vmm_remove_completions_reply *req )
++{
++    fprintf( stderr, " count=%08x", req->count );
++    fprintf( stderr, ", depth=%08x", req->depth );
++    dump_varargs_bytes( ", packets=", cur_size );
+ }
+ 
+ typedef void (*dump_func)( const void *req );
+@@ -3833,6 +3846,7 @@
+     (dump_func)dump_d3dkmt_mutex_acquire_request,
+     (dump_func)dump_d3dkmt_mutex_release_request,
+     (dump_func)dump_vmm_batch_request,
++    (dump_func)dump_vmm_remove_completions_request,
+ };
+ 
+ static const dump_func reply_dumpers[REQ_NB_REQUESTS] =
+@@ -4144,6 +4158,7 @@
+     (dump_func)dump_d3dkmt_mutex_acquire_reply,
+     NULL,
+     (dump_func)dump_vmm_batch_reply,
++    (dump_func)dump_vmm_remove_completions_reply,
+ };
+ 
+ static const char * const req_names[REQ_NB_REQUESTS] =
+@@ -4455,6 +4470,7 @@
+     "d3dkmt_mutex_acquire",
+     "d3dkmt_mutex_release",
+     "vmm_batch",
++    "vmm_remove_completions",
+ };
+ 
+ static const struct
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -3523,12 +3523,67 @@
+ {
+     return (ULONG_PTR)keyed_event;
+ }
++
++/* VMMate: patch 0186 (K3, k3-sync.md 5.1), a local port's feed: the server port's queued packets in
++ * one request */
++static uint32_t vmm_port_fetch( uint64_t h, void *out, uint32_t max, uint32_t *count )
++{
++    unsigned int ret;
+ 
++    *count = 0;
++    SERVER_START_REQ( vmm_remove_completions )
++    {
++        req->handle = wine_server_obj_handle( (HANDLE)(ULONG_PTR)h );
++        wine_server_set_reply( req, out, max * 32 );
++        if (!(ret = wine_server_call( req ))) *count = reply->count;
++    }
++    SERVER_END_REQ;
++    return ret;
++}
++
++/* VMMate: patch 0186, packets back in front of a feed's queue (the same request with no reply room) */
++static uint32_t vmm_port_put_front( uint64_t h, const void *pkts, uint32_t n )
++{
++    unsigned int ret;
++
++    SERVER_START_REQ( vmm_remove_completions )
++    {
++        req->handle = wine_server_obj_handle( (HANDLE)(ULONG_PTR)h );
++        wine_server_add_data( req, pkts, n * 32 );
++        ret = wine_server_call( req );
++    }
++    SERVER_END_REQ;
++    return ret;
++}
++
++/* VMMate: patch 0186, a promoted port's own handle of its feed, with the access promotion gives (the
++ * request itself: a port has no fd to share, and promotion may run where NtDuplicateObject's fd cache
++ * lock is held) */
++static uint32_t vmm_port_dup( uint64_t h, uint32_t access, uint64_t *out )
++{
++    unsigned int ret;
++
++    *out = 0;
++    SERVER_START_REQ( dup_handle )
++    {
++        req->src_process = wine_server_obj_handle( NtCurrentProcess() );
++        req->src_handle  = wine_server_obj_handle( (HANDLE)(ULONG_PTR)h );
++        req->dst_process = wine_server_obj_handle( NtCurrentProcess() );
++        req->access      = access;
++        req->attributes  = 0;
++        req->options     = 0;
++        if (!(ret = wine_server_call( req ))) *out = reply->handle;
++    }
++    SERVER_END_REQ;
++    return ret;
++}
++
+ void vmm_port_host_init(void)
+ {
+     static const struct vmm_sync_port_host host =
+     {
+         sizeof(struct vmm_sync_port_host), vmm_port_create, vmm_port_post, vmm_port_default_keyed,
++        vmm_port_fetch, vmm_port_put_front, vmm_port_dup,
+     };
+     vmm_sync_port_init( &host );
+ }
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -5975,11 +5975,15 @@
+         if (len >= sizeof(FILE_COMPLETION_INFORMATION))
+         {
+             FILE_COMPLETION_INFORMATION *info = ptr;
++            /* VMMate: patch 0186 (K3, k3-sync.md 5.1), a local port stays local: the file
++             * completes to its feed, a server port only K3 removes from */
++            obj_handle_t feed = vmm_sync_is_local( info->CompletionPort )
++                ? (obj_handle_t)vmm_sync_port_feed( (ULONG_PTR)info->CompletionPort ) : 0;
+ 
+             SERVER_START_REQ( set_completion_info )
+             {
+                 req->handle   = wine_server_obj_handle( handle );
+-                req->chandle  = wine_server_obj_handle( info->CompletionPort );
++                req->chandle  = feed ? feed : wine_server_obj_handle( info->CompletionPort );
+                 req->ckey     = info->CompletionKey;
+                 status = wine_server_call( req );
+             }

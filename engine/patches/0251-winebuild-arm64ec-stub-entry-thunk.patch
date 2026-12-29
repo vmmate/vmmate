@@ -1,0 +1,44 @@
+vmmate engine patch 0251 (LGPL-2.1-or-later, like the file it changes):
+winebuild gives every ARM64EC unimplemented-function stub an entry thunk word (the stub is its own entry thunk).
+x64 code calling a stub export of an ARM64X builtin (Office's Integrator.exe -> sppc!SLInstallLicense) went
+through the export thunk into EC code whose preceding 4 bytes were the previous stub's `b`, so xtajit64 found no
+entry thunk and jumped in with the x64 stack: sp 8 mod 16, and the stub's first store
+(`stp x19, x30, [sp, #0x10]` in __wine_spec_unimplemented_stub) took macOS's SP-alignment fault, reported as a
+NULL read; every dispatch faulted again until "stack overflow" and the process hung.
+
+- output_stubs, CPU_ARM64EC: the stub's COMDAT section starts with `.word 1` (entry thunk offset 0 | 1) right
+  before its label. native_call / the JIT's ec_call then enter it with an aligned sp and lr = the x64 return
+  address (or x64_ret_stub for a misaligned caller); the stub needs no arguments and never returns, and since it
+  ends in `b`, __wine_spec_unimplemented_stub's saved lr is the x64 return address: EXCEPTION_WINE_STUB
+  (0x80000100, module and function name) unwinds straight into the x64 caller's handlers.
+- Every DLL with stubs needs a relink to pick it up (the reference build does).
+- Probe: tests/engine/arm64ec_x64_stub.c (x64 __try/__except around slc!SLConsumeRight, slc!SLGetSLIDList):
+  before AV c0000005 at __wine_spec_unimplemented_stub+4; after "STUBPROBE PASS" (first exception 0x80000100, names).
+
+diff --git a/tools/winebuild/import.c b/tools/winebuild/import.c
+--- a/tools/winebuild/import.c
++++ b/tools/winebuild/import.c
+@@ -1041,7 +1041,22 @@
+ 
+         name = get_link_name( odp );
+         exp_name = odp->name ? odp->name : odp->export_name;
+-        output_function_header( name, 0 );
++        if (target.cpu == CPU_ARM64EC)
++        {
++            /* vmmate engine patch 0251: x64 code reaches an ARM64EC stub through its export thunk,
++             * and the emulator finds the function's entry thunk from the 4 bytes before it
++             * (offset | 1). Without one those bytes are the previous stub's branch, so the stub
++             * ran with the x64 stack (sp 8 mod 16, return address still pushed) and faulted on
++             * its first store instead of raising EXCEPTION_WINE_STUB. The stub takes no
++             * arguments and never returns, so it is its own entry thunk (offset 0): entered with
++             * an aligned sp and lr = the x64 return address, it unwinds straight to the caller. */
++            output( ".section .text,\"xr\",discard,%s\n", arm64_name(name) );
++            output( "\t.def %s\n\t.scl 2\n\t.type 32\n\t.endef\n", arm64_name(name) );
++            output( "\t.balign 4\n" );
++            output( "\t.word 1\n" );
++            output( "%s:\n", arm64_name(name) );
++        }
++        else output_function_header( name, 0 );
+ 
+         switch (target.cpu)
+         {

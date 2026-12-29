@@ -1,0 +1,213 @@
+vmmate engine patch 0140: with the virtual network adapter
+the environment's network configuration is the view's, never the host's, and its default
+route behaves as on Windows without letting anything out.
+- dlls/dnsapi/libresolv.c: in a loopback-namespace environment DnsQueryConfig's server list is the virtual adapter's
+  gateway 192.0.2.1 (none without the adapter) and the search list is empty: GetNetworkParams and
+  GetAdaptersAddresses no longer report the Mac's resolvers or search domains (host configuration stays hidden).
+  Real resolver queries are host sockets in dnsapi.so, which the sandbox profile denies (no IP).
+- dlls/ws2_32/unixlib.c: the machine's own host and computer names resolve to 192.0.2.2 in getaddrinfo and
+  gethostbyname (localhost stays 127.0.0.1).
+- server/sock.c: a UDP connect to an IPv4 unicast address off the machine (plain or v4-mapped; not multicast or
+  broadcast; vmm_netns_offlink_v4) succeeds (the default route): the socket is connected
+  to the namespace's sink, so its sends are lost; its peer is the address asked for, its local address 192.0.2.2.
+The decisions live in crates/vmmate-ntmem netns.rs (vmm_netns_dns_v4, vmm_netns_own_v4, vmm_netns_virtual_on/_v4,
+exported by ntdll.so). LGPL-2.1-or-later, like the files it changes.
+
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -3097,11 +3097,46 @@
+              * peer sees 127.0.0.1:<port> as on Windows */
+             int len = vmm_netns_dest( (const uint8_t *)addr, params->addr_len, sock->type == WS_SOCK_DGRAM,
+                                       (uint8_t *)&unix_addr, sizeof(unix_addr) );
+-            if (len < 0)
++            /* vmmate (patch 0140): with the virtual adapter's default route, a UDP connect to
++             * an address off the machine succeeds as on Windows: the socket goes to the namespace's
++             * sink (its sends are lost, nothing leaves), its peer is the address asked for, and its
++             * local address the adapter's 192.0.2.2. IPv4 unicast only: multicast and broadcast keep
++             * their own rules, and the view has no IPv6 default route */
++            if (len == -ENETUNREACH && sock->type == WS_SOCK_DGRAM
++                && vmm_netns_offlink_v4( (const uint8_t *)addr, params->addr_len )
++                && sockaddr_to_unix( addr, params->addr_len, &peer_addr ))
++            {
++                int err;
++                if (!sock->bound)
++                {
++                    union win_sockaddr any;
++                    int any_len = vmm_lo_any( sock, &any );
++                    if (vmm_lo_bind( sock, unix_fd, &any.addr, any_len )) return;
++                }
++                if ((err = vmm_netns_sink_connect( unix_fd )))
++                {
++                    set_error( sock_get_ntstatus( err ) );
++                    return;
++                }
++                if (sock->addr.addr.sa_family == WS_AF_INET && !sock->addr.in.sin_addr.WS_s_addr)
++                    vmm_netns_virtual_v4( (uint8_t *)&sock->addr.in.sin_addr );
++                else if (sock->addr.addr.sa_family == WS_AF_INET6
++                         && IN6_IS_ADDR_UNSPECIFIED( (struct in6_addr *)&sock->addr.in6.sin6_addr ))
++                {
++                    /* a dual-mode socket connected to a v4-mapped peer: ::ffff:192.0.2.2 */
++                    unsigned char *a = (unsigned char *)&sock->addr.in6.sin6_addr;
++                    a[10] = a[11] = 0xff;
++                    vmm_netns_virtual_v4( a + 12 );
++                }
++                ret = 0;
++            }
++            else if (len < 0)
+             {
+                 set_error( len == -EAFNOSUPPORT ? STATUS_INVALID_ADDRESS : sock_get_ntstatus( -len ) );
+                 return;
+             }
++            else
++            {
+             if (!sock->bound)
+             {
+                 union win_sockaddr any;
+@@ -3127,6 +3162,7 @@
+             }
+             if (ret < 0 && errno == ENOENT) errno = ECONNREFUSED;  /* nobody listens on that port */
+             if (!ret) vmm_connected_at_once = 1;
++            }
+         }
+         else
+         {
+--- a/dlls/ws2_32/unixlib.c
++++ b/dlls/ws2_32/unixlib.c
+@@ -752,6 +752,9 @@
+ 
+ /* VMMate patch 0035 (pro-tools gap G3): crates/vmmate-ntmem/src/netns.rs, exported by ntdll.so */
+ extern int32_t vmm_netns_own_name( const char *name );
++/* vmmate (patch 0140): the IPv4 address of the machine's own name (192.0.2.2 with the
++ * virtual adapter, 127.0.0.1 for localhost) */
++extern int32_t vmm_netns_own_v4( const char *name, uint8_t *out );
+ 
+ /* The answer for the machine's own name: the environment's interfaces, which are loopback only
+  * (vmmate-svchost's NSI view): 127.0.0.1 first (IPv4-only callers take the first entry), then ::1,
+@@ -779,7 +782,8 @@
+         sin->sin_len = sizeof(*sin);
+         sin->sin_family = AF_INET;
+         sin->sin_port = port;
+-        sin->sin_addr.s_addr = htonl( INADDR_LOOPBACK );
++        if (!vmm_netns_own_v4( node, (uint8_t *)&sin->sin_addr ))
++            sin->sin_addr.s_addr = htonl( INADDR_LOOPBACK );
+         ai[0].ai_family = AF_INET;
+         ai[0].ai_addrlen = sizeof(*sin);
+         ai[0].ai_addr = (struct sockaddr *)sin;
+@@ -1177,7 +1181,22 @@
+     const char *name = params->name;
+     char egress_ip[16];
+     int ret, egress;
++    uint8_t own[4];
+ 
++    /* vmmate (patch 0140): the machine's own name is answered from the view, as getaddrinfo is */
++    if (name && vmm_netns_own_v4( name, own ))
++    {
++        struct hostent own_host;
++        char *own_aliases[1] = { NULL }, *own_addrs[2] = { (char *)own, NULL };
++
++        own_host.h_name = (char *)name;
++        own_host.h_aliases = own_aliases;
++        own_host.h_addrtype = AF_INET;
++        own_host.h_length = 4;
++        own_host.h_addr_list = own_addrs;
++        return hostent_from_unix( &own_host, params->host, params->size );
++    }
++
+     if ((egress = vmmate_egress_resolve( name, egress_ip, sizeof(egress_ip) )) < 0)
+         return WSAHOST_NOT_FOUND;
+     if (egress > 0) name = egress_ip;
+--- a/dlls/dnsapi/libresolv.c
++++ b/dlls/dnsapi/libresolv.c
+@@ -27,6 +27,7 @@
+ #ifdef HAVE_RESOLV
+ #include <stdarg.h>
+ #include <string.h>
++#include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <sys/types.h>
+@@ -122,6 +123,33 @@
+     }
+ }
+ 
++/* vmmate (patch 0140): in a loopback-namespace environment the DNS configuration is the
++ * network view's, never the host's resolvers or search domains (crates/vmmate-ntmem netns.rs,
++ * exported by ntdll.so): -1 namespace off, 0 no server, 1 the virtual adapter's gateway */
++extern int32_t vmm_netns_dns_v4( uint8_t *out );
++
++static NTSTATUS vmm_dns_serverlist( const struct get_serverlist_params *params, const uint8_t *gw )
++{
++    DNS_ADDR_ARRAY *addrs = params->addrs;
++    DWORD needed = FIELD_OFFSET(DNS_ADDR_ARRAY, AddrArray[1]);
++    SOCKADDR_IN *sa;
++
++    if (!gw || params->family == WS_AF_INET6) return DNS_ERROR_NO_DNS_SERVERS;
++    if (!addrs || *params->len < needed)
++    {
++        *params->len = needed;
++        return !addrs ? ERROR_SUCCESS : ERROR_MORE_DATA;
++    }
++    *params->len = needed;
++    memset( addrs, 0, needed );
++    addrs->AddrCount = addrs->MaxCount = 1;
++    sa = (SOCKADDR_IN *)addrs->AddrArray[0].MaxSa;
++    sa->sin_family = WS_AF_INET;
++    memcpy( &sa->sin_addr.WS_s_addr, gw, 4 );
++    addrs->AddrArray[0].Data.DnsAddrUserDword[0] = sizeof(*sa);
++    return ERROR_SUCCESS;
++}
++
+ static NTSTATUS resolv_get_searchlist( void *args )
+ {
+     const struct get_searchlist_params *params = args;
+@@ -129,6 +157,19 @@
+     DWORD i, needed = 0;
+     WCHAR *ptr, *end;
+ 
++    if (vmm_netns_dns_v4( NULL ) >= 0)  /* vmmate: no host search domains */
++    {
++        needed = sizeof(WCHAR);
++        if (!list || *params->len < needed)
++        {
++            *params->len = needed;
++            return !list ? ERROR_SUCCESS : ERROR_MORE_DATA;
++        }
++        *params->len = needed;
++        *list = 0;
++        return ERROR_SUCCESS;
++    }
++
+     init_resolver();
+ 
+     for (i = 0; i < MAXDNSRCH + 1 && _res.dnsrch[i]; i++)
+@@ -166,10 +207,15 @@
+ static NTSTATUS resolv_get_serverlist( void *args )
+ {
+     const struct get_serverlist_params *params = args;
++    uint8_t vmm_gw[4];
++    int vmm_dns;
+     DNS_ADDR_ARRAY *addrs = params->addrs;
+     struct __res_state *state = &_res;
+     DWORD i, found, total, needed;
+     union res_sockaddr_union *buf;
++
++    vmm_dns = vmm_netns_dns_v4( vmm_gw );  /* vmmate: the view's DNS, never the host's */
++    if (vmm_dns >= 0) return vmm_dns_serverlist( params, vmm_dns ? vmm_gw : NULL );
+ 
+     init_resolver();
+ 
+@@ -239,9 +285,14 @@
+ static NTSTATUS resolv_get_serverlist( void *args )
+ {
+     const struct get_serverlist_params *params = args;
++    uint8_t vmm_gw[4];
++    int vmm_dns;
+     DNS_ADDR_ARRAY *addrs = params->addrs;
+     DWORD needed, found, i;
+ 
++    vmm_dns = vmm_netns_dns_v4( vmm_gw );  /* vmmate: the view's DNS, never the host's */
++    if (vmm_dns >= 0) return vmm_dns_serverlist( params, vmm_dns ? vmm_gw : NULL );
++
+     init_resolver();
+ 
+     if (!_res.nscount) return DNS_ERROR_NO_DNS_SERVERS;

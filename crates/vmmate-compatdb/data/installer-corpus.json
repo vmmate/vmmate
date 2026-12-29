@@ -1,0 +1,454 @@
+{
+ "format": 1,
+ "about": "Vendor installers and programs the installer-intel tests check (crates/vmmate-compatdb/src/intel_tests.rs). Never committed or redistributed: scripts/installer-corpus.py fetches each by URL, checks its sha256, extracts the members named in `from`, and the test reads them from VMMATE_INSTALLER_CORPUS (missing files are SKIP). Fetched for static inspection only, never run (docs/compat/licences.md).",
+ "files": [
+  {
+   "file": "winamp_latest_full.exe",
+   "url": "https://download.winamp.com/winamp/winamp_latest_full.exe",
+   "sha256": "d064eefc27c71fc8915e5cce8d20f635030f4654d917bc1c7ac3f7ad869181c0",
+   "size": 13033208,
+   "note": "Winamp 5.92.0 build 10042 (the URL is 'latest': a newer build fails the pin)",
+   "expect": {
+    "kind": "nsis",
+    "version": "3.08",
+    "product_version": "5.92.0 Build 10042",
+    "silent": [
+     [
+      "{file}",
+      "/S"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "DLS8Setup.8.7.3.exe",
+   "url": "https://download.dymo.com/dymo/Software/Win/DLS8Setup.8.7.3.exe",
+   "sha256": "d7b55a5e1431d5b44241bee91d1841a5cd1990480dfcb73c9f80f57dc6b9c803",
+   "size": 170653904,
+   "expect": {
+    "kind": "installshield",
+    "version": "23.0.428",
+    "flavor": "msi",
+    "product_version": "8.7.3.46663",
+    "silent": [
+     [
+      "{file}",
+      "/s",
+      "/v/qn"
+     ]
+    ],
+    "bundled": [
+     "vcredist_x86.exe",
+     "AceRedist.msi",
+     "msxml6_x64.msi"
+    ]
+   }
+  },
+  {
+   "file": "7z2409-x64.exe",
+   "url": "https://www.7-zip.org/a/7z2409-x64.exe",
+   "sha256": "bdd1a33de78618d16ee4ce148b849932c05d0015491c34887846d431d29f308e",
+   "size": 1637343,
+   "expect": {
+    "kind": "7zip-install",
+    "product_version": "24.09",
+    "silent": [
+     [
+      "{file}",
+      "/S"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "7z2409.exe",
+   "url": "https://www.7-zip.org/a/7z2409.exe",
+   "sha256": "e35e4374100b52e697e002859aefdd5533bcbf4118e5d2210fae6de318947c41",
+   "size": 1348869,
+   "expect": {
+    "kind": "7zip-install",
+    "product_version": "24.09",
+    "silent": [
+     [
+      "{file}",
+      "/S"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "7z2409-x64.msi",
+   "url": "https://www.7-zip.org/a/7z2409-x64.msi",
+   "sha256": "ec6af1ea0367d16dde6639a89a080a524cebc4d4bedfe00ed0cac4b865a918d8",
+   "size": 1987584,
+   "expect": {
+    "kind": "msi",
+    "version": "Windows Installer XML v2.0.3719.0 (candle/light)",
+    "product": "7-Zip 24.09 (x64 edition)",
+    "product_version": "24.09.00.0",
+    "platform": "x64",
+    "silent": [
+     [
+      "msiexec",
+      "/i",
+      "{file}",
+      "/qn",
+      "/norestart"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "inkscape-1.4.2-x64.exe",
+   "url": "https://media.inkscape.org/dl/resources/file/inkscape-1.4.2_2025-05-13_f4327f4-x64.exe",
+   "sha256": "55b0ab13bb3ef77fb9cff80e6cbe02913d6149e60ef4e9d86534ba3208a99bba",
+   "size": 103888288,
+   "expect": {
+    "kind": "nsis",
+    "version": "3.10",
+    "silent": [
+     [
+      "{file}",
+      "/S"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "inkscape-1.4.2-x64.msi",
+   "url": "https://media.inkscape.org/dl/resources/file/inkscape-1.4.2_2025-05-13_f4327f4-x64.msi",
+   "sha256": "cdb54ddf15fb8aba98c48072f93e5a7b9063fb30e33ccb6b1d3cb9b42ec0a508",
+   "size": 150474752,
+   "expect": {
+    "kind": "msi",
+    "version": "WiX Toolset (4.0.4.0)",
+    "product": "Inkscape",
+    "product_version": "1.4.2",
+    "platform": "x64",
+    "silent": [
+     [
+      "msiexec",
+      "/i",
+      "{file}",
+      "/qn",
+      "/norestart"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "Git-2.47.1-64-bit.exe",
+   "url": "https://github.com/git-for-windows/git/releases/download/v2.47.1.windows.1/Git-2.47.1-64-bit.exe",
+   "sha256": "25527923debc06515b3016f2d6bca0820656e8281a23be2f43bfb658bd5dda70",
+   "size": 69109976,
+   "expect": {
+    "kind": "inno",
+    "version": "6.3.0",
+    "product_version": "2.47.1",
+    "silent": [
+     [
+      "{file}",
+      "/SP-",
+      "/VERYSILENT",
+      "/SUPPRESSMSGBOXES",
+      "/NORESTART"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "VC_redist.x64.exe",
+   "url": "https://download.visualstudio.microsoft.com/download/pr/990c720a-46ce-4dc7-87b9-c2eb615d34b9/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe",
+   "sha256": "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
+   "size": 25635768,
+   "expect": {
+    "kind": "wix-burn",
+    "product_version": "14.44.35211.0",
+    "silent": [
+     [
+      "{file}",
+      "/install",
+      "/quiet",
+      "/norestart"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "vcredist2013_x86.exe",
+   "url": "https://download.microsoft.com/download/2/E/6/2E61CFA4-993B-4DD4-91DA-3737CD5CD6E3/vcredist_x86.exe",
+   "sha256": "a22895e55b26202eae166838edbe2ea6aad00d7ea600c11f8a31ede5cbce2048",
+   "size": 6503984,
+   "expect": {
+    "kind": "wix-burn",
+    "product_version": "12.0.30501.0",
+    "silent": [
+     [
+      "{file}",
+      "/install",
+      "/quiet",
+      "/norestart"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "vcredist2010_x86.exe",
+   "url": "https://download.microsoft.com/download/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/vcredist_x86.exe",
+   "sha256": "99dce3c841cc6028560830f7866c9ce2928c98cf3256892ef8e6cf755147b0d8",
+   "size": 8993744,
+   "expect": {
+    "kind": "ms-chainer",
+    "product_version": "10.0.40219.325",
+    "silent": [
+     [
+      "{file}",
+      "/q",
+      "/norestart"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "vcredist2008_x86.exe",
+   "url": "https://download.microsoft.com/download/5/D/8/5D8C65CB-C849-4025-8E95-C3966CAFD8AE/vcredist_x86.exe",
+   "sha256": "8742bcbf24ef328a72d2a27b693cc7071e38d3bb4b9b44dec42aa3d2c8d61d92",
+   "size": 4483040,
+   "expect": {
+    "kind": "ms-sfx",
+    "product_version": "9.0.30729.5677",
+    "silent": [
+     [
+      "{file}",
+      "/q"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "vcredist2005_x86.exe",
+   "url": "https://download.microsoft.com/download/8/B/4/8B42259F-5D70-43F4-AC2E-4B208FD8D66A/vcredist_x86.EXE",
+   "sha256": "8648c5fc29c44b9112fe52f9a33f80e7fc42d10f3b5b42b2121542a13e44adfd",
+   "size": 2710520,
+   "expect": {
+    "kind": "iexpress",
+    "runs": "msiexec /i vcredist.msi",
+    "silent": [
+     [
+      "{file}",
+      "/Q",
+      "/C",
+      "/T:{dir}"
+     ],
+     [
+      "msiexec",
+      "/i",
+      "{dir}\\vcredist.msi",
+      "/qn",
+      "/norestart"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "ndp48-x86-x64-allos-enu.exe",
+   "url": "https://download.visualstudio.microsoft.com/download/pr/7afca223-55d2-470a-8edc-6a1739ae3252/abd170b4b0ec15ad0222a809b761a036/ndp48-x86-x64-allos-enu.exe",
+   "sha256": "95889d6de3f2070c07790ad6cf2000d33d9a1bdfc6a381725ab82ab1c314fd53",
+   "size": 72721568,
+   "expect": {
+    "kind": "ms-box",
+    "product_version": "4.8.03761.00",
+    "silent": [
+     [
+      "{file}",
+      "/q",
+      "/norestart"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "directx_Jun2010_redist.exe",
+   "url": "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe",
+   "sha256": "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b",
+   "size": 100275120,
+   "expect": {
+    "kind": "iexpress",
+    "silent": [
+     [
+      "{file}",
+      "/Q",
+      "/T:{dir}"
+     ],
+     [
+      "{dir}\\DXSETUP.exe",
+      "/silent"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "xnafx40_redist.msi",
+   "url": "https://download.microsoft.com/download/A/C/2/AC2C903B-E6E8-42C2-9FD7-BEBAC362A930/xnafx40_redist.msi",
+   "sha256": "47260420773a20443fb1e38a89b7f39c5237a80a842de598e6c8f7f90a3bbd6d",
+   "size": 7054848,
+   "expect": {
+    "kind": "msi",
+    "product_version": "4.0.20823.0",
+    "platform": "x86",
+    "silent": [
+     [
+      "msiexec",
+      "/i",
+      "{file}",
+      "/qn",
+      "/norestart"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "oalinst.zip",
+   "url": "https://www.openal.org/downloads/oalinst.zip",
+   "sha256": "d165bcb7628fd950d14847585468cc11943b2a1da92a59a839d397c68f9d4b06",
+   "size": 590434
+  },
+  {
+   "file": "oalinst.exe",
+   "from": {
+    "archive": "oalinst.zip",
+    "tool": "zip",
+    "member": "oalinst.exe"
+   },
+   "sha256": "b8f39714d41e009f75efb183c37100f2cbabb71784bbd243be881ac5b42d86fd",
+   "expect": {
+    "kind": "oalinst",
+    "silent": [
+     [
+      "{file}",
+      "/s"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "ShareX-15.0.0-portable.zip",
+   "url": "https://github.com/ShareX/ShareX/releases/download/v15.0.0/ShareX-15.0.0-portable.zip",
+   "sha256": "c3bc97e9fb8d107e92cb494b50f842fccafbc9fd810588a1b635aee4dbe90bc1",
+   "size": 47026050
+  },
+  {
+   "file": "ShareX.exe",
+   "from": {
+    "archive": "ShareX-15.0.0-portable.zip",
+    "tool": "zip",
+    "member": "ShareX.exe"
+   },
+   "sha256": "0b679c46c2940edc09cff8ae0b0f4578aeda0346b9c402276b166aee4ec864be",
+   "note": ".NET Framework 4.8 app",
+   "expect": {
+    "needs": [
+     [
+      "dotnetfx",
+      "4.8"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "tmnationsforever_setup.exe",
+   "url": "https://nadeo-download.cdn.ubi.com/trackmaniaforever/tmnationsforever_setup.exe",
+   "sha256": "2f659138ed4409da404970841e18f03d29921beaf6a424824c8312ddb20f6355",
+   "size": 530600781,
+   "expect": {
+    "kind": "7z-sfx",
+    "runs": "TmNationsForever_Setup_Tmp.exe",
+    "silent": []
+   }
+  },
+  {
+   "file": "TmNationsForever_Setup_Tmp.exe",
+   "from": {
+    "archive": "tmnationsforever_setup.exe",
+    "tool": "7z",
+    "member": "TmNationsForever_Setup_Tmp.exe",
+    "also": [
+     "TmNationsForever_Setup_Tmp-1.bin"
+    ]
+   },
+   "sha256": "2ca148b935193b15a4fd4177bac5043061b0630c0d6617403d06fb0e8893ad72",
+   "expect": {
+    "kind": "inno",
+    "version": "5.2.3",
+    "silent": [
+     [
+      "{file}",
+      "/SP-",
+      "/VERYSILENT",
+      "/SUPPRESSMSGBOXES",
+      "/NORESTART"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "TmForever.exe",
+   "from": {
+    "archive": "TmNationsForever_Setup_Tmp.exe",
+    "tool": "innoextract",
+    "member": "app/TmForever.exe"
+   },
+   "sha256": "3847cf9f20bfc63914450060ed528c12104f743d96ad23d6e76abd178de8c84f",
+   "note": "freeware game (D3DX9 June 2006, OpenAL)",
+   "expect": {
+    "needs": [
+     [
+      "directx-jun2010",
+      null
+     ],
+     [
+      "openal",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "file": "Unigine_Heaven-4.0.exe",
+   "url": "https://assets.unigine.com/d/Unigine_Heaven-4.0.exe",
+   "sha256": "497865a09af205a7d2e8812bfc2dd54870216cc1e95541b63cef89a4433b0e5f",
+   "size": 259708359,
+   "expect": {
+    "kind": "inno",
+    "version": "6.0.0",
+    "product_version": "4.0",
+    "silent": [
+     [
+      "{file}",
+      "/SP-",
+      "/VERYSILENT",
+      "/SUPPRESSMSGBOXES",
+      "/NORESTART"
+     ]
+    ]
+   }
+  },
+  {
+   "file": "Heaven.exe",
+   "from": {
+    "archive": "Unigine_Heaven-4.0.exe",
+    "tool": "innoextract",
+    "member": "app/bin/Heaven.exe"
+   },
+   "sha256": "20b0a083a72444ac3d5b55216b21ac83ea4e3837860b87d988859dc4a3d224aa",
+   "expect": {
+    "needs": [
+     [
+      "vcredist2010-x86",
+      "2010"
+     ]
+    ]
+   }
+  }
+ ]
+}

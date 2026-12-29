@@ -1,0 +1,283 @@
+app-v11 lane patch (on top of 0213): Paint.NET 5 glue in d2d1, no rendering.
+- ID2D1RenderTarget::IsSupported on a device context (a FALSE stub): answers like the HWND render target does,
+  against the context's own properties: the target type (a device context's DEFAULT resolves to HARDWARE or
+  SOFTWARE by its adapter's DXGI_ADAPTER_FLAG_SOFTWARE), the current pixel format and alpha mode (no straight
+  alpha), the usage bits and the minimum feature level. Paint.NET asks IsSupported(HARDWARE) to tell hardware
+  contexts from software ones.
+- Drawing state: BeginDraw/EndDraw keep a `drawing` flag. Flush outside a draw returns D2DERR_WRONG_STATE (as
+  on Windows; Paint.NET calls Flush to test whether a context is drawing and expects S_OK or D2DERR_WRONG_STATE), and on a
+  command list target Flush and EndDraw report the error state instead of E_NOTIMPL (the list records until
+  Close). The d2d1 test_flush expectation after EndDraw follows (was S_OK or broken WRONG_STATE).
+- Built-in White Level Adjustment {44a1cadb-6cdd-4818-8ff4-26c1cfe95bdb} (InputWhiteLevel/OutputWhiteLevel,
+  80) and HDR Tone Map {7b0b748d-4610-4486-a90c-999d9a2e2b11} (InputMaxLuminance 4000, OutputMaxLuminance 300,
+  DisplayMode SDR) registered with their properties; Paint.NET creates a White Level Adjustment effect during
+  custom effect initialization. Nothing renders them yet (like the other registered stubs).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -219,6 +219,7 @@
+     D2D1_RENDER_TARGET_PROPERTIES desc;
+     D2D1_SIZE_U pixel_size;
+     struct d2d_clip_stack clip_stack;
++    BOOL drawing; /* vmmate (engine patch): between BeginDraw and EndDraw */
+ 
+     struct d2d_indexed_objects vertex_buffers;
+ };
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -1816,11 +1816,17 @@
+ 
+     /* VMMate: drawing is executed immediately, so Flush only presents and reports the
+      * context's error state, like EndDraw (it was E_NOTIMPL: Cinebench logged an error on
+-     * every paint). */
+-    if (context->target.type == D2D_TARGET_COMMAND_LIST)
++     * every paint). vmmate (engine patch): outside BeginDraw/EndDraw it fails with
++     * D2DERR_WRONG_STATE, as on Windows (Paint.NET 5 asks Flush whether a context is drawing:
++     * S_OK yes, D2DERR_WRONG_STATE no, anything else is thrown); on a command list target it
++     * reports the error state (recording has nothing to flush) instead of E_NOTIMPL. */
++    if (!context->drawing)
+     {
+-        FIXME("Unimplemented for command list target.\n");
+-        return E_NOTIMPL;
++        if (tag1)
++            *tag1 = 0;
++        if (tag2)
++            *tag2 = 0;
++        return D2DERR_WRONG_STATE;
+     }
+ 
+     if (tag1)
+@@ -1828,6 +1834,9 @@
+     if (tag2)
+         *tag2 = context->error.tag2;
+ 
++    if (context->target.type == D2D_TARGET_COMMAND_LIST)
++        return context->error.code;
++
+     if (context->ops && context->ops->device_context_present)
+     {
+         if (FAILED(hr = context->ops->device_context_present(context->outer_unknown)))
+@@ -2028,6 +2037,7 @@
+         d2d_command_list_begin_draw(context->target.command_list, context);
+ 
+     memset(&context->error, 0, sizeof(context->error));
++    context->drawing = TRUE;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_EndDraw(ID2D1DeviceContext6 *iface,
+@@ -2038,17 +2048,18 @@
+ 
+     TRACE("iface %p, tag1 %p, tag2 %p.\n", iface, tag1, tag2);
+ 
+-    if (context->target.type == D2D_TARGET_COMMAND_LIST)
+-    {
+-        FIXME("Unimplemented for command list target.\n");
+-        return E_NOTIMPL;
+-    }
++    context->drawing = FALSE;
+ 
+     if (tag1)
+         *tag1 = context->error.tag1;
+     if (tag2)
+         *tag2 = context->error.tag2;
+ 
++    /* vmmate (engine patch): a command list target only ends the drawing (the list records until
++     * Close); it was E_NOTIMPL, which Paint.NET 5's command-list drawing scopes throw. */
++    if (context->target.type == D2D_TARGET_COMMAND_LIST)
++        return context->error.code;
++
+     if (context->ops && context->ops->device_context_present)
+     {
+         if (FAILED(hr = context->ops->device_context_present(context->outer_unknown)))
+@@ -2126,12 +2137,65 @@
+     return D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+ }
+ 
++/* vmmate (engine patch): IsSupported answers against the context's own properties, as the HWND render
++ * target does: its type (a device context's DEFAULT is HARDWARE, or SOFTWARE on an adapter with
++ * DXGI_ADAPTER_FLAG_SOFTWARE such as WARP), its current pixel format and alpha mode (no straight alpha),
++ * its usage bits and the device's feature level. Paint.NET 5 asks IsSupported(HARDWARE) to tell a hardware
++ * context from a software one; the FALSE stub made every one of its device contexts "software". */
++static BOOL d2d_device_context_adapter_is_software(const struct d2d_device_context *context)
++{
++    DXGI_ADAPTER_DESC1 adapter_desc;
++    IDXGIAdapter1 *adapter1;
++    IDXGIAdapter *adapter;
++    BOOL software = FALSE;
++
++    if (!context->device || FAILED(IDXGIDevice_GetAdapter(context->device->dxgi_device, &adapter)))
++        return FALSE;
++    if (SUCCEEDED(IDXGIAdapter_QueryInterface(adapter, &IID_IDXGIAdapter1, (void **)&adapter1)))
++    {
++        if (SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter1, &adapter_desc)))
++            software = !!(adapter_desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE);
++        IDXGIAdapter1_Release(adapter1);
++    }
++    IDXGIAdapter_Release(adapter);
++    return software;
++}
++
+ static BOOL STDMETHODCALLTYPE d2d_device_context_IsSupported(ID2D1DeviceContext6 *iface,
+         const D2D1_RENDER_TARGET_PROPERTIES *desc)
+ {
+-    FIXME("iface %p, desc %p stub!\n", iface, desc);
++    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    const D2D1_RENDER_TARGET_PROPERTIES *target_desc = &context->desc;
++    D2D1_RENDER_TARGET_TYPE type;
+ 
+-    return FALSE;
++    TRACE("iface %p, desc %p.\n", iface, desc);
++
++    if (!desc)
++        return FALSE;
++
++    /* The context's own type; a device context (type DEFAULT) is hardware or software with its adapter. */
++    if ((type = target_desc->type) == D2D1_RENDER_TARGET_TYPE_DEFAULT)
++        type = d2d_device_context_adapter_is_software(context)
++                ? D2D1_RENDER_TARGET_TYPE_SOFTWARE : D2D1_RENDER_TARGET_TYPE_HARDWARE;
++    if (desc->type != D2D1_RENDER_TARGET_TYPE_DEFAULT && desc->type != type)
++        return FALSE;
++
++    /* The current pixel format (the target's, once one is set), as the HWND render target answers. */
++    if (desc->pixelFormat.alphaMode == D2D1_ALPHA_MODE_STRAIGHT)
++        return FALSE;
++    if (desc->pixelFormat.format != DXGI_FORMAT_UNKNOWN && target_desc->pixelFormat.format != DXGI_FORMAT_UNKNOWN
++            && desc->pixelFormat.format != target_desc->pixelFormat.format)
++        return FALSE;
++    if (desc->pixelFormat.alphaMode != D2D1_ALPHA_MODE_UNKNOWN
++            && target_desc->pixelFormat.alphaMode != D2D1_ALPHA_MODE_UNKNOWN
++            && desc->pixelFormat.alphaMode != target_desc->pixelFormat.alphaMode)
++        return FALSE;
++
++    if (desc->minLevel != D2D1_FEATURE_LEVEL_DEFAULT
++            && (D3D_FEATURE_LEVEL)desc->minLevel > ID3D11Device1_GetFeatureLevel(context->d3d_device))
++        return FALSE;
++
++    return (target_desc->usage & desc->usage) == desc->usage;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_ID2D1DeviceContext_CreateBitmap(ID2D1DeviceContext6 *iface,
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -2507,6 +2507,97 @@
+     </Inputs>                                                             \
+   </Effect>";
+ 
++/* vmmate (engine patch): the Windows 10 1809 HDR effects, registered with their properties (Windows'
++ * defaults) so effects built on them can be created; apps such as Paint.NET 5 create a White Level
++ * Adjustment effect during custom effect initialization (D2DERR_EFFECT_IS_NOT_REGISTERED
++ * otherwise). Nothing renders them yet, like the other stubs here. */
++static const GUID vmmate_clsid_white_level_adjustment =
++        { 0x44a1cadb, 0x6cdd, 0x4818, { 0x8f, 0xf4, 0x26, 0xc1, 0xcf, 0xe9, 0x5b, 0xdb } };
++static const WCHAR white_level_adjustment_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='White Level Adjustment'/> \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='White Level Adjustment'/> \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++    <Property name='InputWhiteLevel' type='float' />                      \
++    <Property name='OutputWhiteLevel' type='float' />                     \
++  </Effect>";
++
++struct white_level_adjustment_properties
++{
++    float input_white_level;
++    float output_white_level;
++};
++
++EFFECT_PROPERTY_RW(white_level_adjustment, input_white_level, FLOAT)
++EFFECT_PROPERTY_RW(white_level_adjustment, output_white_level, FLOAT)
++
++static const D2D1_PROPERTY_BINDING white_level_adjustment_bindings[] =
++{
++    { L"InputWhiteLevel", BINDING_RW(white_level_adjustment, input_white_level) },
++    { L"OutputWhiteLevel", BINDING_RW(white_level_adjustment, output_white_level) },
++};
++
++static HRESULT __stdcall white_level_adjustment_factory(IUnknown **effect)
++{
++    static const struct white_level_adjustment_properties properties =
++    {
++        .input_white_level = 80.0f, /* D2D1_SCENE_REFERRED_SDR_WHITE_LEVEL */
++        .output_white_level = 80.0f,
++    };
++    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
++}
++
++static const GUID vmmate_clsid_hdr_tone_map =
++        { 0x7b0b748d, 0x4610, 0x4486, { 0xa9, 0x0c, 0x99, 0x9d, 0x9a, 0x2e, 0x2b, 0x11 } };
++static const WCHAR hdr_tone_map_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='HDR Tone Map'/>     \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='HDR Tone Map'/>     \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++    <Property name='InputMaxLuminance' type='float' />                    \
++    <Property name='OutputMaxLuminance' type='float' />                   \
++    <Property name='DisplayMode' type='enum' />                           \
++  </Effect>";
++
++struct hdr_tone_map_properties
++{
++    float input_max_luminance;
++    float output_max_luminance;
++    UINT32 display_mode;
++};
++
++EFFECT_PROPERTY_RW(hdr_tone_map, input_max_luminance, FLOAT)
++EFFECT_PROPERTY_RW(hdr_tone_map, output_max_luminance, FLOAT)
++EFFECT_PROPERTY_RW(hdr_tone_map, display_mode, ENUM)
++
++static const D2D1_PROPERTY_BINDING hdr_tone_map_bindings[] =
++{
++    { L"InputMaxLuminance", BINDING_RW(hdr_tone_map, input_max_luminance) },
++    { L"OutputMaxLuminance", BINDING_RW(hdr_tone_map, output_max_luminance) },
++    { L"DisplayMode", BINDING_RW(hdr_tone_map, display_mode) },
++};
++
++static HRESULT __stdcall hdr_tone_map_factory(IUnknown **effect)
++{
++    static const struct hdr_tone_map_properties properties =
++    {
++        .input_max_luminance = 4000.0f,
++        .output_max_luminance = 300.0f,
++        .display_mode = 0, /* D2D1_HDRTONEMAP_DISPLAY_MODE_SDR */
++    };
++    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
++}
++
+ void d2d_effects_init_builtins(struct d2d_factory *factory)
+ {
+     static const struct builtin_description
+@@ -2584,6 +2675,8 @@
+         { &vmmate_clsid_vignette, vignette_description, stub_effect_factory },
+         { &vmmate_clsid_edge_detection, edge_detection_description, stub_effect_factory },
+         { &vmmate_clsid_lookup_table_3d, lookup_table_3d_description, stub_effect_factory },
++        { &vmmate_clsid_white_level_adjustment, X2(white_level_adjustment) },
++        { &vmmate_clsid_hdr_tone_map, X2(hdr_tone_map) },
+ #undef X2
+ #undef X
+     };
+--- a/dlls/d2d1/tests/d2d1.c
++++ b/dlls/d2d1/tests/d2d1.c
+@@ -10421,9 +10421,9 @@
+     ok(compare_colour(pixel, 0xff0000ff, 1), "Got unexpected colour 0x%08lx.\n", pixel);
+     release_resource_readback(&rb);
+ 
+-    /* After EndDraw, outside BeginDraw: no error to report. */
++    /* After EndDraw, outside BeginDraw: the wrong state (Paint.NET 5 tells drawing contexts by it). */
+     hr = ID2D1DeviceContext_Flush(context, NULL, NULL);
+-    ok(hr == S_OK || broken(hr == D2DERR_WRONG_STATE), "Got unexpected hr %#lx.\n", hr);
++    ok(hr == D2DERR_WRONG_STATE, "Got unexpected hr %#lx.\n", hr);
+ 
+     /* A failed operation: Flush reports its error and the tags in effect when it failed, as EndDraw does. */
+     ID2D1DeviceContext_GetTarget(context, &target);

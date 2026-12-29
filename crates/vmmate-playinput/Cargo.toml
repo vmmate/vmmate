@@ -1,0 +1,20 @@
+[package]
+name = "vmmate-playinput"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Test tool: scripted game input (SendInput to the game's window), so games-v2 play runs drive both runtimes alike (docs/designs/gameplay-both-runtimes.md). Never shipped."
+publish = false
+
+[[bin]]
+name = "vmmate-playinput"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "Test tool (SendInput to a game's window), never shipped; no Wine code."

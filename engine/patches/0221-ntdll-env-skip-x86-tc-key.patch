@@ -1,0 +1,25 @@
+vmmate lane patch (x86tso2, x86-emulator.md 10.16, x86-tso-cache.md 6.4): the x86 emulator's translation-cache
+secret is never imported into the Windows environment. The controller hands every confined process the
+environment's secret as VMMATE_X86_TC_KEY; Wine copied it, like every Unix variable, into the Windows
+environment block, where any guest program could read it with GetEnvironmentVariable or the PEB and use it to
+sign cache records for the environment's other processes. Skipped like VMMATE_STDERR_FD (is_ignored_env_var).
+Processes Wine starts still get it: they inherit the Unix environment (posix_spawn with environ), not the
+Windows block. A guest running code in the process can still read the Unix environment from memory: the key
+protects against files from other environments, other users and leftovers, not against the environment's own
+code (x86-emulator.md 10.16).
+Glue only: the secret and its use live in crates/vmmate (policy.rs) and crates/vmmate-x86 (jit/tc.rs).
+
+--- a/dlls/ntdll/unix/env.c
++++ b/dlls/ntdll/unix/env.c
+@@ -358,7 +358,10 @@
+             STARTS_WITH( var, "SDL_VIDEO_DRIVER=" ) ||
+             STARTS_WITH( var, "VK_" ) ||
+             /* VMMate: program stderr descriptor (patch 0169), never imported into Windows */
+-            STARTS_WITH( var, "VMMATE_STDERR_FD=" ));
++            STARTS_WITH( var, "VMMATE_STDERR_FD=" ) ||
++            /* VMMate: the x86 emulator's translation-cache secret (x86-emulator.md 10.16) stays
++             * in the Unix environment (children inherit it there), out of the Windows one */
++            STARTS_WITH( var, "VMMATE_X86_TC_KEY=" ));
+ }
+ 
+ 

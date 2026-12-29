@@ -1,0 +1,41 @@
+Engine patch 0189 (inst-v1 lane patch 0001 before the merge): kernelbase
+IsWow64Process2 answers AMD64 for the native machine of an ARM64 system to x86 and x64 (ARM64EC) code when
+VMMATE_HOST_MACHINE=x64 is set. The controller sets it for one run of an Inno Setup installer whose own rules admit
+only an x64 host (crates/vmmate/src/inno.rs: ArchitecturesAllowed "x64"/"x64os", or Inno Setup before 6.3):
+VS Code, Pinta, Stellarium stopped within a second ("This program does not support the version of Windows your
+computer is running", exit 1), as they do on Windows 11 on ARM; with the x64 answer they install their x64 program,
+which runs through the emulator. Without the variable nothing changes. Glue only: the decision is the controller's
+Rust code. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -1060,7 +1060,28 @@
+         return STATUS_SUCCESS;
+     }
+     else
+-        return set_ntstatus( RtlWow64GetProcessMachines( process, machine, native_machine ));
++    {
++        BOOL ret = set_ntstatus( RtlWow64GetProcessMachines( process, machine, native_machine ));
++#if defined(__i386__) || defined(__arm64ec__)
++        /* vmmate engine patch 0189: VMMATE_HOST_MACHINE=x64 (set by the controller for one run of an
++         * installer that admits only an x64 host, e.g. Inno Setup's exact "x64"/"x64os") reports the
++         * native machine of an ARM64 system as AMD64 to x86 and x64 code, as x64 Windows does; the
++         * installed x64 code runs through emulation either way. Without the variable, nothing changes. */
++        if (ret && native_machine && *native_machine == IMAGE_FILE_MACHINE_ARM64)
++        {
++            UNICODE_STRING host_name = RTL_CONSTANT_STRING( L"VMMATE_HOST_MACHINE" ), host_val;
++            WCHAR buf[8];
++
++            host_val.Buffer = buf;
++            host_val.Length = 0;
++            host_val.MaximumLength = sizeof(buf);
++            if (!RtlQueryEnvironmentVariable_U( NULL, &host_name, &host_val ) &&
++                host_val.Length == 3 * sizeof(WCHAR) && (buf[0] | 0x20) == 'x' && buf[1] == '6' && buf[2] == '4')
++                *native_machine = IMAGE_FILE_MACHINE_AMD64;
++        }
++#endif
++        return ret;
++    }
+ }
+ 
+ 

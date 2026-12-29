@@ -1,0 +1,101 @@
+vmmate patch 0042: SetScrollInfo(redraw = TRUE) no longer repaints a scroll bar
+whose range, page, position and enable flags are what they were when it was last repainted. Edit
+controls call it for every typed character; a themed scroll bar repaint is ~60 GDI calls (three
+9-grid StretchBlt sets, AlphaBlend, StretchDIBits, DC and bitmap churn): ~460 of the ~760 us a
+typed character cost a Wine edit control (docs/perf/tools/textbench.c). A change made with
+redraw = FALSE marks the bar stale (bit 0x2 of scroll_info.painted, cleared when the bar is
+drawn), so the next redraw = TRUE repaints it as before. Pixels and scroll state after every
+step of tests/engine/scrollpaint.c are identical to Wine's repaint, except that an app's drawing
+over an unchanged bar is no longer wiped. VMMATE_SCROLL_REPAINT=1 in a process's environment
+keeps Wine's behaviour. Not a bridge: a plain Wine change (upstreamable); Rust destination none.
+--- a/dlls/win32u/scroll.c
++++ b/dlls/win32u/scroll.c
+@@ -73,6 +73,7 @@
+ };
+ 
+ #define SCROLLBAR_MAGIC 0x5c6011ba
++#define VMM_SCROLL_STALE 0x2  /* VMMate patch 0042: changed without a repaint (see set_scroll_info) */
+ 
+ 
+ static struct scroll_info *get_scroll_info_ptr( HWND hwnd, int bar, BOOL alloc )
+@@ -449,7 +450,7 @@
+ 
+     if (bar != SB_HORZ && bar != SB_VERT) return FALSE;
+     if (!(info = get_scroll_info_ptr( hwnd, bar, FALSE ))) return FALSE;
+-    ret = info->painted;
++    ret = (info->painted & ~VMM_SCROLL_STALE) != 0;
+     release_scroll_info_ptr( info );
+     return ret;
+ }
+@@ -893,17 +894,39 @@
+ 
+     return (info->fMask & SIF_ALL) != 0;
+ }
++
++/* VMMate (patch 0042): SetScrollInfo( redraw = TRUE ) repainted the scroll bar
++ * even when nothing about it changed. Edit controls call it for every typed character, and a
++ * themed scroll bar repaint is ~60 GDI calls (three 9-grid StretchBlt sets, AlphaBlend,
++ * StretchDIBits): ~460 us of the ~760 us a typed character cost a Wine edit control. A scroll bar
++ * whose range, page, position and enable flags are what they were when it was last repainted
++ * here is not repainted again (its pixels would be the same); a change made with redraw = FALSE
++ * marks it stale (bit VMM_SCROLL_STALE of `painted`), so the next redraw = TRUE repaints it as
++ * before. VMMATE_SCROLL_REPAINT=1 in the process's environment keeps Wine's behaviour. */
+ 
++static BOOL scroll_repaint_always(void)
++{
++    static int always = -1;
++    if (always == -1)
++    {
++        const char *env = getenv( "VMMATE_SCROLL_REPAINT" );
++        always = env && env[0] == '1';
++    }
++    return always;
++}
++
+ static int set_scroll_info( HWND hwnd, int bar, const SCROLLINFO *info, BOOL redraw )
+ {
+-    struct scroll_info *scroll;
++    struct scroll_info *scroll, before;
+     UINT new_flags;
+     int action = 0, ret = 0;
++    BOOL changed, repaint;
+ 
+     /* handle invalid data structure */
+     if (!validate_scroll_info( info ) ||
+         !(scroll = get_scroll_info_ptr( hwnd, bar, TRUE )))
+         return 0;
++    before = *scroll;
+ 
+     if (TRACE_ON(scroll))
+     {
+@@ -1010,6 +1033,12 @@
+ 
+ done:
+     if (!(info->fMask & SIF_RETURNPREV)) ret = scroll->curVal;
++    changed = scroll->curVal != before.curVal || scroll->minVal != before.minVal ||
++              scroll->maxVal != before.maxVal || scroll->page != before.page ||
++              scroll->flags != before.flags;
++    repaint = redraw && (changed || (scroll->painted & VMM_SCROLL_STALE) || scroll_repaint_always());
++    if (repaint) scroll->painted &= ~VMM_SCROLL_STALE;
++    else if (changed) scroll->painted |= VMM_SCROLL_STALE;
+     release_scroll_info_ptr( scroll );
+     if (action & SA_SSI_HIDE)
+         show_scroll_bar( hwnd, bar, FALSE, FALSE );
+@@ -1018,7 +1047,7 @@
+         if (action & SA_SSI_SHOW && show_scroll_bar( hwnd, bar, TRUE, TRUE ))
+             return ret; /* NtUserSetWindowPos() already did the painting */
+ 
+-        if (redraw)
++        if (repaint)
+             refresh_scroll_bar( hwnd, bar, TRUE, TRUE );
+         else if (action & SA_SSI_REPAINT_ARROWS)
+             refresh_scroll_bar( hwnd, bar, TRUE, FALSE );
+@@ -1437,7 +1466,7 @@
+ 
+     if ((info = get_scroll_info_ptr( hwnd, bar, FALSE )))
+     {
+-        info->painted = painted;
++        info->painted = painted ? 1 : (info->painted & VMM_SCROLL_STALE); /* drawn: not stale */
+         release_scroll_info_ptr( info );
+     }
+ }

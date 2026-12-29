@@ -1,0 +1,185 @@
+From: vmmate
+Subject: ntdll + server: the process token opened again from a kept handle (glue for crates/vmmate-nt obj/tokopen.rs)
+
+TOK1 (docs/designs/tok1-token-open.md): Wine's msi.dll asks for the user SID on every registry lookup
+(registry.c get_user_sid: OpenProcessToken, GetTokenInformation(TokenUser), CloseHandle), ~935 times a
+second through an MSI install (open_token + get_token_sid, 63 % of the critical thread in
+server waits). Routing glue only; the logic is Rust (crates/vmmate-nt src/obj/tokopen.rs):
+- NtOpenProcessTokenEx: vmm_tokopen_open answers NtOpenProcessTokenEx(GetCurrentProcess(), R, 0) with a handle the program
+  closed while nothing an open depends on changed; otherwise the request goes out and
+  vmm_tokopen_opened records the server's answer, taken from the reply into a local (never re-read
+  from the caller's *handle, which another thread can write).
+- NtOpenThreadTokenEx: vmm_tokopen_thread answers STATUS_NO_TOKEN for the caller's own thread
+  (GetCurrentThread()) while no thread anywhere impersonates (0025's H_TOKEN_IMP is raised before any
+  thread token is set); kernelbase, advapi32, ntdll and the registry server ask it before the process
+  token. In verify mode the open goes to the server and vmm_tokopen_thread_done compares its status
+  with the prediction (tokopen-tverified, tokopen-vdiff).
+- NtClose: kept handles the token counters made stale close here first (never in the open, which the
+  registry server's token request can run under fd_cache_mutex: NtDuplicateObject), then
+  vmm_tokopen_close(wine_server_obj_handle(handle)) keeps a recorded process-token handle open
+  (STATUS_SUCCESS), or answers STATUS_INVALID_HANDLE for a second close, beside patch 0051's recycled events.
+- server.c vmmsrv_token (patch 0046, the registry server's token request): its two process-token
+  handles ask vmm_tokopen_close before the raw server close, so they stay kept (it cannot call NtClose:
+  its caller may hold fd_cache_mutex).
+- server/token.c token_set_sd: bumps the mirror's token epoch (K7b's vmm_ht_token_changed), because the
+  next open's access check reads the token's security descriptor; a constructor tells the mirror writer
+  (vmm_ht_token_sd_hooked), which then announces FEAT_TOKEN_SD: an ntdll keeps nothing on an older server.
+- server/handle.c get_handle: a token handle the program closed and its ntdll keeps (named
+  in the process's hidden slots of the mirror, index and generation) is closed to every request
+  (vmm_ht_hidden), so any call on it, another process's DuplicateHandle and a second close fail as on a
+  closed handle; close_handle lets through only a close from the owning process (or its queue) of one
+  its ntdll marked closing (the stale drain above).
+Default on, with K7b's query cache (VMMATE_TOKEN_FAST=0 or VMMATE_NT_OFF=NtOpenProcessTokenEx
+kills it; verify mode VMMATE_TOKEN_FAST=verify or VMMATE_NT_VERIFY=NtOpenProcessTokenEx). VMMATE_TOKEN_FAST set to any value (0 too)
+prints a 'vmmate-nt: tok1 pid N: ...' census line on stderr at exit (crates/vmmate-nt obj/tokopen.rs).
+Native series only, after patches-arm64ec 0025 (K7b's token counters) and 0051 (NtClose context): the
+server/token.c hunk replaces 0025's vmmate_nt.h include line, and the ntdll hunks use 0025's include, so
+the patch neither applies nor compiles without 0025. Never in the Rosetta series, whose
+server does not count token changes. scripts/tok1-token-mutators.py checks the patched server's token
+mutators against the hooks. The lead may renumber it at merge.
+Needs vmmate_nt.h with vmm_tokopen_* and libvmmate_ntmem.a from the same commit.
+Bridge; Rust destination: vmmate-nt's object manager (tokens, K8).
+
+diff --git a/dlls/ntdll/unix/security.c b/dlls/ntdll/unix/security.c
+--- a/dlls/ntdll/unix/security.c
++++ b/dlls/ntdll/unix/security.c
+@@ -164,4 +164,6 @@ NTSTATUS WINAPI NtOpenProcessTokenEx( HANDLE process, DWORD access, DWORD attrib
+ {
+     unsigned int ret;
++    struct vmm_tokopen_ticket vmm_t;  /* VMMate: TOK1 */
++    UINT vmm_h;
+ 
+     TRACE( "(%p,0x%08x,0x%08x,%p)\n", process, access, attributes, handle );
+@@ -169,4 +171,13 @@ NTSTATUS WINAPI NtOpenProcessTokenEx( HANDLE process, DWORD access, DWORD attrib
+     *handle = 0;
+ 
++    /* VMMate: TOK1 (crates/vmmate-nt/src/obj/tokopen.rs): a process-token handle the program closed
++     * is kept and given back while nothing an open depends on changed (stale ones close in NtClose:
++     * this open may run under fd_cache_mutex, from the registry server's token request) */
++    if (vmm_tokopen_open( wine_server_obj_handle( process ), access, attributes, &vmm_h, &vmm_t ))
++    {
++        *handle = wine_server_ptr_handle( vmm_h );
++        return STATUS_SUCCESS;
++    }
++
+     SERVER_START_REQ( open_token )
+     {
+@@ -177,6 +188,8 @@ NTSTATUS WINAPI NtOpenProcessTokenEx( HANDLE process, DWORD access, DWORD attrib
+         ret = wine_server_call( req );
+         if (!ret) *handle = wine_server_ptr_handle( reply->token );
++        vmm_h = ret ? 0 : reply->token;  /* VMMate: TOK1, never re-read from *handle (another thread may write it) */
+     }
+     SERVER_END_REQ;
++    vmm_tokopen_opened( &vmm_t, ret, vmm_h );  /* VMMate: TOK1 */
+     return ret;
+ }
+@@ -199,8 +212,11 @@ NTSTATUS WINAPI NtOpenThreadTokenEx( HANDLE thread, DWORD access, BOOLEAN self,
+ {
+     unsigned int ret;
++    UINT vmm_p;  /* VMMate: TOK1 */
+ 
+     TRACE( "(%p,0x%08x,%u,0x%08x,%p)\n", thread, access, self, attributes, handle );
+ 
+     *handle = 0;
++    /* VMMate: TOK1, the caller's own thread has no token while no thread impersonates */
++    if ((ret = vmm_tokopen_thread( wine_server_obj_handle( thread ), &vmm_p ))) return ret;
+ 
+     SERVER_START_REQ( open_token )
+@@ -215,4 +231,5 @@ NTSTATUS WINAPI NtOpenThreadTokenEx( HANDLE thread, DWORD access, BOOLEAN self,
+     }
+     SERVER_END_REQ;
++    vmm_tokopen_thread_done( vmm_p, ret );  /* VMMate: TOK1, verify mode compares */
+     return ret;
+ }
+diff --git a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -820,5 +820,6 @@ static char *vmmsrv_token( unsigned int *out_len )
+     if (NtOpenProcessTokenEx( GetCurrentProcess(), TOKEN_QUERY, 0, &proc ))
+     {
+-        vmmsrv_wine_close( wine_server_obj_handle( eff ));
++        if (!vmm_tokopen_close( wine_server_obj_handle( eff )))  /* VMMate: TOK1, kept open */
++            vmmsrv_wine_close( wine_server_obj_handle( eff ));
+         return NULL;
+     }
+@@ -863,6 +864,8 @@ static char *vmmsrv_token( unsigned int *out_len )
+         }
+     }
+-    vmmsrv_wine_close( wine_server_obj_handle( eff ));
+-    vmmsrv_wine_close( wine_server_obj_handle( proc ));
++    /* VMMate: TOK1, process-token handles stay open for the next open (no NtClose here: a caller
++     * such as NtDuplicateObject may hold fd_cache_mutex) */
++    if (!vmm_tokopen_close( wine_server_obj_handle( eff ))) vmmsrv_wine_close( wine_server_obj_handle( eff ));
++    if (!vmm_tokopen_close( wine_server_obj_handle( proc ))) vmmsrv_wine_close( wine_server_obj_handle( proc ));
+     *out_len = len;
+     return buf;
+@@ -4631,4 +4634,5 @@ NTSTATUS WINAPI GPT_IMPORT(NtClose)( HANDLE handle )
+     int fd, predicted;
+     unsigned int vmm_ps = 0;
++    UINT vmm_stale;
+ 
+     if (HandleToLong( handle ) >= ~5 && HandleToLong( handle ) <= ~0)
+@@ -4647,4 +4651,12 @@ NTSTATUS WINAPI GPT_IMPORT(NtClose)( HANDLE handle )
+     case 2: return STATUS_INVALID_HANDLE;
+     }
++    /* VMMate: TOK1, kept process-token handles the token counters made stale close here, before
++     * fd_cache_mutex (NtClose never runs under it) */
++    while ((vmm_stale = vmm_tokopen_stale())) NtClose( wine_server_ptr_handle( vmm_stale ));
++    switch (vmm_tokopen_close( wine_server_obj_handle( handle )))  /* VMMate: TOK1, a process-token handle is kept open */
++    {
++    case 1: return STATUS_SUCCESS;
++    case 2: return STATUS_INVALID_HANDLE;
++    }
+ 
+     /* hold fd_cache_mutex to prevent the fd from being added again between the
+diff --git a/server/handle.c b/server/handle.c
+--- a/server/handle.c
++++ b/server/handle.c
+@@ -133,4 +133,7 @@ static void vmm_shadow_entry( struct handle_table *table, int index )
+ #define VMM_HT_REGIONS 512
+ static struct handle_table *vmm_ht_tables[VMM_HT_REGIONS];
++/* VMMate: TOK1, set by close_handle around its get_handle: a close from the owning
++ * process (or its queue) may close a kept token handle the client marked closing, nothing else */
++static int vmm_ht_closing;
+ 
+ /* the mirror's type and flags of an object */
+@@ -690,4 +693,6 @@ static struct handle_entry *get_handle( struct process *process, obj_handle_t ha
+     entry = table->entries + index;
+     if (!entry->ptr) return NULL;
++    /* VMMate: TOK1, a token handle the process closed and keeps is closed to every request */
++    if (table->vmm_region >= 0 && vmm_ht_hidden( table->vmm_region, index, vmm_ht_closing )) return NULL;
+     return entry;
+ }
+@@ -791,5 +796,8 @@ unsigned int close_handle( struct process *process, obj_handle_t handle )
+     int index = handle_to_index( handle );
+ 
+-    if (!(entry = get_handle( process, handle ))) return STATUS_INVALID_HANDLE;
++    vmm_ht_closing = !current || current->process == process;  /* VMMate: TOK1 */
++    entry = get_handle( process, handle );
++    vmm_ht_closing = 0;
++    if (!entry) return STATUS_INVALID_HANDLE;
+     if (entry->access & RESERVED_CLOSE_PROTECT) return STATUS_HANDLE_NOT_CLOSABLE;
+     obj = entry->ptr;
+diff --git a/server/token.c b/server/token.c
+--- a/server/token.c
++++ b/server/token.c
+@@ -40,5 +40,12 @@
+ #include "request.h"
+ #include "security.h"
+-#include "vmmate_nt.h"
++#include "vmmate_nt.h"  /* VMMate: K7b (0025); TOK1 replaces this line so it never applies without 0025 */
++
++/* VMMate: TOK1, the handle mirror announces FEAT_TOKEN_SD only from a server whose token_set_sd bumps the
++ * token epoch (below) */
++static void __attribute__((constructor)) vmm_tok1_sd_hooked( void )
++{
++    vmm_ht_token_sd_hooked();
++}
+ 
+ #define MAX_SUBAUTH_COUNT 1
+@@ -175,4 +182,5 @@ static int token_set_sd( struct object *obj, const struct security_descriptor *s
+                          unsigned int set_info )
+ {
++    vmm_ht_token_changed( 0, 0 );  /* VMMate: TOK1, an open's access check may answer differently now */
+     return default_set_sd( obj, sd, set_info & ~LABEL_SECURITY_INFORMATION );
+ }

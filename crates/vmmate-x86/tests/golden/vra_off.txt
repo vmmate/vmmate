@@ -1,0 +1,855 @@
+default	0	18	3945ecad4d36109f	add %rcx,%rax
+default	1	18	18f3e50b298f278a	addl $0x7f,%edx
+default	2	18	0b1028007bd8c494	sub %r9,%r8
+default	3	90	294bdf7795b6363c	adc %ecx,%eax
+default	4	92	fdae42a60bd8fe99	sbb %dl,%al
+default	5	17	f68d2c7fcfc86d11	cmp %r10,%r11
+default	6	16	11dc066e5561d64d	and %rcx,%rax
+default	7	18	bc3494e0f27bc63e	or 0x18(%rbx),%rdx
+default	8	18	cb9d2e6ade86d41b	xor %eax,0x20(%rsi)
+default	9	19	6c04081c090092d5	test %cx,%ax
+default	10	23	ddfaf2a7301e5606	addw $0x1234,0x30(%rdi)
+default	11	94	28090f6107244ec4	incl 0x8(%rbx)
+default	12	93	7c65893eda9a27ac	dec %r12
+default	13	18	1e27c578387a602a	neg %rcx
+default	14	13	96a2ed278d44ee5b	not %r13d
+default	15	21	77bee0b6528be91d	shl %cl,%rax
+default	16	18	16da4a0ef4827335	shr $1,%edx
+default	17	18	f64212f6813d5087	sar $5,%r9
+default	18	36	a420251509763b16	rol %cl,%r8d
+default	19	19	9ebf8167c4b00ed9	shld $7,%rcx,%rax
+default	20	38	2bb0341262cd6c98	imul %rcx,%rax
+default	21	41	48e8056f739f67d6	imul $-3,0x10(%rbx),%edx
+default	22	38	fc637ce3fa7e412f	mul %rcx
+default	23	14	4fae505535216e5a	lea 0x10(%rax,%rcx,4),%rdx
+default	24	13	e41e146e08317f85	movzbl %cl,%eax
+default	25	14	ce80d25b1b1aec82	movswq 0x12(%rsi),%r10
+default	26	13	3da29893a5e6fb65	movslq %ecx,%rax
+default	27	59	c891e03583f02773	cmovl %rcx,%rax
+default	28	60	02b46765a141a5b9	setbe %al
+default	29	16	4a8df64bc5abee1f	xchg %rcx,%rax
+default	30	36	f8c0118e45e06649	xadd %rdx,0x40(%rbx)
+default	31	37	e363e5b24b31c28a	cmpxchg %rcx,0x48(%rbx)
+default	32	13	aa76089efe52faaf	bswap %r11
+default	33	25	19ec1d0a9a42ea73	bt %rcx,%rax
+default	34	25	a7fed9f86dbcdf51	bts $13,%edx
+default	35	29	576e8871d17cbf45	std; popcnt %rcx,%rax
+default	36	32	0e14de504296f23c	tzcnt %rcx,%rax
+default	37	31	49cd68dfe7105544	lzcnt %ecx,%eax
+default	38	14	15c9f699093db908	push %rcx
+default	39	15	05cf3334fb0f7d39	pop %rdx
+default	40	13	e33d133e481b08c0	mov %rax,0x50(%rdi)
+default	41	14	ee93831513a81254	movb $0x5a,0x51(%rdi)
+default	42	30	3f71e93f6661eb8d	addps %xmm1,%xmm0
+default	43	39	ac8459c8d6a93dd7	mulpd 0x60(%rbx),%xmm2
+default	44	29	ca15fdb03238c139	addsd %xmm3,%xmm4
+default	45	26	c8f4246a235aa9bf	sqrtsd %xmm5,%xmm6
+default	46	15	f6442756cb199a53	minps %xmm7,%xmm8
+default	47	13	638220ba8207cdb7	paddd %xmm1,%xmm0
+default	48	16	5d195efd852974ba	pshufb %xmm2,%xmm3
+default	49	22	5822615006fa15e8	pcmpeqb 0x70(%rsi),%xmm4
+default	50	13	36333ff1df82d031	pxor %xmm5,%xmm9
+default	51	13	29c8fe5e6ec977d3	unpcklps %xmm6,%xmm7
+default	52	13	e40cd471ef8df8e3	movdqu %xmm1,0x80(%rdi)
+default	53	14	eac92d7065d5d9d5	cvtsi2sd %rcx,%xmm2
+default	54	20	208a2d93cef4538a	cvttsd2si %xmm3,%rax
+default	55	25	ad391989aa4cf7f9	comisd %xmm4,%xmm5
+default	56	25	6bb2f30c3f6090d7	ucomiss %xmm6,%xmm7
+default	57	19	dafa07d640058f78	pmovmskb %xmm8,%eax
+default	58	86	7405b8083084fe86	div %rcx
+default	59	38	75b0ba7107896469	idivl 0x10(%rbx)
+default	60	26	ab5576e939127b1f	bsr %rcx,%rax
+default	61	29	878b5038ba78061e	and %r14d,%ecx; bsr %cx,%ax
+default	62	28	05ac98783ed47761	bsf 0x12(%rsi),%dx
+default	63	13	f0c4fa509178ba3b	cvtps2pd %xmm1,%xmm0
+default	64	22	4a04b2d1ebbd2f18	cvtpd2ps 0x60(%rbx),%xmm2
+default	65	61	792011ef7269be71	ldmxcsr 0x390(%rdi); cvtps2dq %xmm3,%xmm4
+default	66	31	75a307fda12c93b5	cvttpd2dq %xmm5,%xmm6
+default	67	75	74ab20d4719137b4	ldmxcsr 0x390(%rdi); cvtpd2dq %xmm7,%xmm7
+default	68	128	6f97a13bb98fd252	cmovs 0x40(%rbx),%rax; cmovc 0x48(%rbx),%rdx; lock cmpxchg16b 0x40(%rbx)
+default	69	13	2d39df397024c028	cqo
+default	70	13	097e5f8db825d68a	cwtl
+default	71	136	bfeba8268a4ae79a	lahf
+default	72	69	d1fd92491c1c5652	sahf
+default	73	25	9ff983899c28b039	pushfq
+default	74	34	b79105c05a3757e0	popfq
+default	75	23	426bacd0cff1f188	movsb
+default	76	19	789a26dd6c0490dd	stosq
+default	77	33	edab312fcd897387	cmpsw
+default	78	110	843e768904cb33f4	lock incq 0x8(%rbx)
+default	79	38	652586f93fee436d	lock cmpxchg %ecx,0x48(%rbx)
+default	80	211	99eb9d6c240d3703	fldcw 0x380(%rdi); fldl 0x10(%rbx); fstpl 0x20(%rbx); fnsave 0x300(%rdi)
+default	81	556	213da7148c5b224b	fldcw 0x380(%rdi); fldl 0x10(%rbx); faddl 0x18(%rbx); fstpl 0x20(%rbx); fnsave 0x300(%rdi)
+default	82	629	d7e7a1513b424f9c	fldcw 0x380(%rdi); flds 0x10(%rbx); fmuls 0x14(%rbx); fstps 0x20(%rbx); fnsave 0x300(%rdi)
+default	83	331	6e9a73a90a577c47	fldcw 0x380(%rdi); fldl 0x10(%rbx); fsqrt; fstpl 0x20(%rbx); fnsave 0x300(%rdi)
+default	84	158	bab71648e65beab3	fldcw 0x380(%rdi); fildl 0x10(%rbx); fistpl 0x20(%rbx); fnsave 0x300(%rdi)
+default	85	277	f4a5b3d6f516c0ba	fldcw 0x380(%rdi); fldl 0x10(%rbx); fcompl 0x18(%rbx); fnsave 0x300(%rdi)
+default	86	630	009e4ff0cfffc2ab	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fxch; fsubrp; fistpl 0x20(%rbx); fnsave 0x300(%rdi)
+default	87	147	b1aa509d3fc1225c	fldcw 0x380(%rdi); fldl 0x10(%rbx); fchs; fnsave 0x300(%rdi)
+default	88	401	ae7f6b57c4148e46	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fdivrp; fnsave 0x300(%rdi)
+default	89	452	4630e446dd27ec25	fldcw 0x388(%rdi); flds 0x10(%rbx); fadds 0x14(%rbx); fnsave 0x300(%rdi)
+default	90	352	40d061f86de46b24	fldcw 0x388(%rdi); fldl 0x10(%rbx); fdivl 0x18(%rbx); fnsave 0x300(%rdi)
+default	91	277	43ac3b4d15c596ab	fldcw 0x38c(%rdi); fldl 0x10(%rbx); fstps 0x20(%rbx); fnsave 0x300(%rdi)
+default	92	488	3fac15b4e7c27788	movabs $0x3ff0000010000000,%rax; mov %r15d,%ecx; and $1,%ecx; shl $29,%rcx; or %rcx,%rax; mov %r14,%rdx; shr $63,%rdx; shl $63,%rdx; movabs $0x3c30000000000000,%r8; or %r8,%rdx; xor %r9d,%r9d; test $2,%r14b; cmovnz %r9,%rdx; movabs $0x7ff0000000000000,%r10; mov %r13,%r11; and $4,%r11d; shl $49,%r11; or %r11,%r10; mov %r13,%r11; shr $63,%r11; shl $63,%r11; or %r11,%r10; mov %r13d,%ecx; and $0x38,%ecx; cmp $8,%ecx; cmove %r10,%rdx; cmp $0x10,%ecx; cmove %r10,%rax; mov %rax,0x10(%rbx); mov %rdx,0x18(%rbx); fldcw 0x388(%rdi); fldl 0x10(%rbx); faddl 0x18(%rbx); fnsave 0x300(%rdi)
+default	93	53	a874b21c37c53655	cvtps2dq %xmm1,%xmm0; stmxcsr 0x20(%rdi)
+default	94	50	bf3f0a8adf6a7fbe	ldmxcsr 0x394(%rdi); stmxcsr 0x24(%rdi)
+default	95	24	50735fdd1caf9a0e	and $0x3f,%ecx; movq %rcx,%xmm1; psrlw %xmm1,%xmm0
+default	96	24	f52bd68a8649a07f	and $0x3f,%ecx; movq %rcx,%xmm1; psrad %xmm1,%xmm3
+default	97	18	eb55a42bd688c6c6	psllq %xmm2,%xmm4
+default	98	86	ace3f28a0a94722e	movabs $0x7fa000017fa00001,%r10; movabs $0xffc00000ffc00000,%r9; mov %r13d,%ecx; and $0x18,%ecx; mov 0x200(%rbx),%rax; mov 0x208(%rbx),%rdx; cmp $8,%ecx; cmove %r10,%rax; cmove %r10,%rdx; cmp $0x10,%ecx; cmove %r9,%rax; cmove %r9,%rdx; mov %rax,0x200(%rbx); mov %rdx,0x208(%rbx); movups 0x200(%rbx),%xmm1; vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vinsertf128 $1,0x70(%rbx),%ymm2,%ymm2; vaddps %ymm1,%ymm2,%ymm3; vextractf128 $1,%ymm3,0x80(%rdi); pause; vextractf128 $1,%ymm3,0xa0(%rdi)
+default	99	56	ee48824963e23667	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vinsertf128 $1,0x70(%rbx),%ymm2,%ymm2; vinsertf128 $1,0x50(%rbx),%ymm3,%ymm3; vfmadd231pd %ymm1,%ymm2,%ymm3; vextractf128 $1,%ymm3,0x80(%rdi); vextractf128 $1,%ymm1,0x90(%rdi); pause; vextractf128 $1,%ymm3,0xa0(%rdi); vextractf128 $1,%ymm1,0xb0(%rdi)
+default	100	75	13764e088717bd52	mov 0x60(%rbx),%rax; movabs $0x7ff0000000000000,%r10; mov %r13,%r11; shr $63,%r11; shl $63,%r11; or %r11,%r10; mov %r13d,%ecx; and $0x18,%ecx; cmp $8,%ecx; cmove %r10,%rax; mov %rax,0x60(%rbx); vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vmovaps %ymm1,%ymm2; vsubpd %ymm1,%ymm1,%ymm1; vextractf128 $1,%ymm2,0x80(%rdi); vextractf128 $1,%ymm1,0x90(%rdi); pause; vextractf128 $1,%ymm2,0xa0(%rdi); vextractf128 $1,%ymm1,0xb0(%rdi)
+default	101	61	c44da6ea25760b41	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; add %rcx,%rax; vmulps %ymm1,%ymm1,%ymm4; vextractf128 $1,%ymm4,0x80(%rdi); pause; vextractf128 $1,%ymm4,0xa0(%rdi)
+default	102	21	7ffd40fee1ff6b63	vinsertf128 $1,0x60(%rbx),%ymm5,%ymm5; vxorps %ymm5,%ymm5,%ymm5; vextractf128 $1,%ymm5,0x80(%rdi); pause; vextractf128 $1,%ymm5,0xa0(%rdi)
+default	103	16	4b5360ebfdc1eb16	vinsertf128 $1,0x60(%rbx),%ymm6,%ymm6; vmovups %ymm6,0x80(%rdi)
+default	104	64	8cb6cf8624ea9d17	vinsertf128 $1,0x60(%rbx),%ymm6,%ymm6; vzeroupper; vaddpd %ymm6,%ymm7,%ymm8; vextractf128 $1,%ymm8,0x80(%rdi); pause; vextractf128 $1,%ymm8,0xa0(%rdi)
+default	105	31	8ca8d2741a1208d8	haddpd %xmm1,%xmm0
+default	106	42	3a974888d3bf363d	hsubps 0x60(%rbx),%xmm2
+default	107	15	671682a572a4b4f0	pmaddwd %xmm2,%xmm3
+default	108	24	72ee0ace72ee1d9f	pmulhw 0x60(%rbx),%xmm4
+default	109	15	0d28d395a1d68099	pmulhuw %xmm5,%xmm6
+default	110	15	7f3dc1f80b152c2f	insertps $0x5c,%xmm1,%xmm2
+default	111	16	b34767853ee9e9f2	insertps $0x23,0x64(%rbx),%xmm3
+default	112	13	c552bfcd6c17a68b	pmovsxbw %xmm1,%xmm2
+default	113	15	7ef035395e0075d7	pmovzxwq 0x62(%rbx),%xmm3
+default	114	13	0fb42a1ff0d95591	pminsd %xmm1,%xmm2
+default	115	22	6459d44dd7f3e6f3	pmulld 0x60(%rbx),%xmm3
+default	116	15	417a94110810838a	pmuldq %xmm4,%xmm5
+default	117	15	ba2d35bb7743d8c0	packusdw %xmm6,%xmm7
+default	118	14	511ac943c92b720a	pextrd $2,%xmm1,%eax
+default	119	14	9d7d2e719a0afd20	pextrb $9,%xmm2,0x80(%rdi)
+default	120	13	643b10ea43e15e01	pinsrq $1,%rcx,%xmm3
+default	121	14	8c251fdcd1ec30df	pinsrb $5,0x61(%rbx),%xmm4
+default	122	14	97864c874add707b	extractps $3,%xmm5,%edx
+default	123	14	7455f277ec03992b	blendps $0x5,%xmm1,%xmm2
+default	124	25	0a21180c1ebe840a	pblendw $0xa3,0x60(%rbx),%xmm3
+default	125	15	b450a0bc8f7f50c5	blendvpd %xmm0,%xmm4,%xmm5
+default	126	26	61cb51c209fc1684	psignw 0x60(%rbx),%xmm6
+default	127	14	2ef2c74ddd6e4761	crc32q 0x60(%rbx),%rax
+default	128	14	c83efbb0d12e08b5	crc32b %cl,%edx
+default	129	13	c81482415c3fc26c	shlx %ecx,%eax,%edx
+default	130	14	a7c84acfc7380582	sarx %rcx,0x60(%rbx),%r8
+default	131	58	9764c78522924673	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vinsertf128 $1,0x70(%rbx),%ymm2,%ymm2; vcvttpd2dq %ymm1,%xmm2; pause; vextractf128 $1,%ymm2,0x80(%rdi)
+default	132	81	4bd8d0774c0a729d	ldmxcsr 0x390(%rdi); vinsertf128 $1,0x70(%rbx),%ymm4,%ymm4; vcvtpd2dq %xmm3,%xmm4; pause; vextractf128 $1,%ymm4,0x80(%rdi)
+default	133	18	5ba7a9d201bb9102	vcvtps2pd %xmm1,%ymm2; vextractf128 $1,%ymm2,0x80(%rdi); pause; vextractf128 $1,%ymm2,0xa0(%rdi)
+default	134	20	614c3e23a79c68b2	vpmovsxwd 0x60(%rbx),%ymm2; vextractf128 $1,%ymm2,0x80(%rdi); pause; vextractf128 $1,%ymm2,0xa0(%rdi)
+default	135	23	ab015da3b872138f	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vpermq $0x93,%ymm1,%ymm2; vextractf128 $1,%ymm2,0x80(%rdi); pause; vextractf128 $1,%ymm2,0xa0(%rdi)
+default	136	505	970fd927f61d26df	fldcw 0x380(%rdi); flds 0x10(%rbx); fldl 0x18(%rbx); fmulp; fnsave 0x300(%rdi)
+default	137	499	c1a2e8f51a3dc30f	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); faddp; fnsave 0x300(%rdi)
+default	138	352	e3888fd89edfafd4	fldcw 0x380(%rdi); fldl 0x10(%rbx); fdivrl 0x18(%rbx); fnsave 0x300(%rdi)
+default	139	106	8c89a61c84154b57	fldcw 0x380(%rdi); flds 0x10(%rbx); fnsave 0x300(%rdi)
+default	140	277	58095c8d7bd2d5b3	fldcw 0x380(%rdi); fldl 0x10(%rbx); fstps 0x20(%rbx); fnsave 0x300(%rdi)
+default	141	252	9528a45c7843d2b3	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fstp %st(1); fnsave 0x300(%rdi)
+default	142	271	78065da1244717c6	fldcw 0x380(%rdi); fldl 0x10(%rbx); fcoms 0x18(%rbx); fnsave 0x300(%rdi)
+default	143	366	18437714eef6276c	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fucompp; fnsave 0x300(%rdi)
+default	144	286	dd800f6b5298e60b	mov 0x10(%rbx),%rax; mov 0x18(%rbx),%rdx; movabs $0x803fffffffffffff,%rcx; and %rcx,%rax; and %rcx,%rdx; movabs $0x4010000000000000,%rcx; or %rcx,%rax; movabs $0x3fe0000000000000,%rcx; or %rcx,%rdx; mov %rax,0x20(%rbx); mov %rdx,0x28(%rbx); fldcw 0x380(%rdi); fldl 0x28(%rbx); fldl 0x20(%rbx); fprem; fnsave 0x300(%rdi)
+default	145	284	353fea285ab71be6	fldcw 0x380(%rdi); fldl 0x18(%rbx); fldl 0x10(%rbx); fprem1; fnsave 0x300(%rdi)
+default	146	117	0f0b8190c09f31c1	pinsrb $5,%r14d,%xmm1; pshufd $0x1b,%xmm1,%xmm2; pcmpistri $0x00,%xmm2,%xmm1
+default	147	94	b1d447c857293a81	pinsrw $2,%r14d,%xmm3; pcmpistri $0x45,0x60(%rbx),%xmm3
+default	148	55	be3dbea72466249e	pinsrb $9,%r15d,%xmm4; movdqa %xmm4,%xmm5; pinsrb $3,%r14d,%xmm5; pcmpistri $0x38,%xmm4,%xmm5
+default	149	206	194484cf3060c1f2	movdqa %xmm2,%xmm1; psrldq $4,%xmm1; pinsrb $6,%r14d,%xmm1; pcmpistri $0x0c,%xmm2,%xmm1
+default	150	115	2efaf886331c485e	pinsrb $7,%r14d,%xmm7; vpcmpistri $0x16,%xmm6,%xmm7
+default	151	38	a67a2db8869da157	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vinsertf128 $1,0x70(%rbx),%ymm2,%ymm2; vpermd %ymm1,%ymm2,%ymm3; vextractf128 $1,%ymm3,0x80(%rdi); pause; vextractf128 $1,%ymm3,0xa0(%rdi)
+default	152	38	d83ee5b23adc8966	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vpermps 0x40(%rbx),%ymm1,%ymm1; vextractf128 $1,%ymm1,0x80(%rdi); pause; vextractf128 $1,%ymm1,0xa0(%rdi)
+default	153	359	aa5e164722f8772f	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fucomip %st(1),%st; fnsave 0x300(%rdi)
+default	154	354	163e4712c7435176	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fcomi %st(1),%st; fnsave 0x300(%rdi)
+default	155	289	830472b613de0e3e	fldcw 0x380(%rdi); fildll 0x10(%rbx); fstps 0x20(%rbx); fnsave 0x300(%rdi)
+default	156	455	d3c80d83295d433e	fldcw 0x380(%rdi); fldl 0x10(%rbx); fmull 0x18(%rbx); fnsave 0x300(%rdi)
+default	157	510	25a4973173229b90	fldcw 0x380(%rdi); fldl 0x10(%rbx); fld %st(0); fsubp; fnsave 0x300(%rdi)
+default	158	417	a709159e49bb5cfb	fldcw 0x380(%rdi); fldl 0x10(%rbx); fdivl 0x18(%rbx); fld %st(0); fnsave 0x300(%rdi)
+default	159	471	1c77fa200b487598	fldcw 0x380(%rdi); fldl 0x18(%rbx); fldl 0x10(%rbx); fdivl 0x18(%rbx); fxch %st(1); fnsave 0x300(%rdi)
+default	160	394	962c2dc93d044445	fldcw 0x380(%rdi); fldl 0x10(%rbx); fdivl 0x18(%rbx); fchs; fnsave 0x300(%rdi)
+default	161	16	442032b116fb5555	xlat
+default	162	43	757275b04452538a	rcr %cl,%eax
+default	163	36	a2ec43cb1b4faae4	rcll $5,0x20(%rbx)
+default	164	40	57eced4b774c7527	mul %cl
+default	165	41	6a44c5dbc66b57c1	imulb 0x10(%rbx)
+default	166	14	b4587449df0d3b36	roundsd $9,%xmm1,%xmm2
+default	167	16	ecad7da956d3896a	vroundps $10,%ymm3,%ymm4
+default	168	52	ad849e98bc58d7ea	movq %rcx,%mm1; cvtpi2ps %mm1,%xmm5
+default	169	92	0245de763c7e99ce	movq %rcx,%mm0; cvtps2pi %xmm6,%mm2; movq %mm2,0x20(%rdi)
+default	170	215	b2ef2035ddd3df5c	fldcw 0x380(%rdi); fldl 0x10(%rbx); fsin; fnsave 0x300(%rdi)
+default	171	241	333a7beb0ce59700	fldcw 0x380(%rdi); fldl 0x10(%rbx); fsincos; fnsave 0x300(%rdi)
+default	172	249	d97cf645d858dbe2	fldcw 0x380(%rdi); fldl 0x10(%rbx); fptan; fnsave 0x300(%rdi)
+default	173	700	aa7e1429d93b8045	fldcw 0x380(%rdi); fldl 0x10(%rbx); fmull 0x18(%rbx); fldl 0x10(%rbx); fcom %st(1); fnsave 0x300(%rdi)
+default	174	556	213da7148c5b224b	fldcw 0x380(%rdi); fldl 0x10(%rbx); faddl 0x18(%rbx); fstpl 0x20(%rbx); fnsave 0x300(%rdi)
+default	175	620	3081d971003b5c08	fldcw 0x380(%rdi); fldl 0x10(%rbx); fmull 0x18(%rbx); fsts 0x20(%rbx); fnsave 0x300(%rdi)
+default	176	588	698e03ae4ba950a9	fldcw 0x380(%rdi); fldl 0x10(%rbx); fmull 0x18(%rbx); fldl 0x10(%rbx); fst %st(1); fnsave 0x300(%rdi)
+default	177	16	6f93f265a031301a	psadbw %xmm1,%xmm2
+default	178	31	48cf68bce987b292	pmaddubsw 0x60(%rbx),%xmm3
+default	179	34	a991e14f8cea2b47	addsubpd %xmm4,%xmm5
+default	180	51	1b530ae3ccff7fbc	vmovups 0x40(%rbx),%ymm1; vmovups 0x60(%rbx),%ymm2; vaddsubps %ymm1,%ymm2,%ymm3; vextractf128 $1,%ymm3,0x90(%rdi); pause; vextractf128 $1,%ymm3,0xa0(%rdi)
+default	181	24	0f696fcac2238c62	bzhi %rcx,%rdx,%rax
+default	182	91	835f8caab9bddacc	mov %r15,%rcx; or $1,%rcx; mov %r14,%rdx; and %rcx,%rdx; shr $1,%rdx; div %rcx
+default	183	32	6bcbbbec77f3c2cf	roundsd $4,%xmm1,%xmm2
+default	184	14	d10c3cdb9656a46b	roundps $1,%xmm3,%xmm4
+default	185	25	364d1a4351f572d9	shrd $3,%ecx,%eax
+default	186	382	658179d3b31bd820	fldcw 0x380(%rdi); fldt 0x10(%rbx); fldl 0x18(%rbx); fcom %st(1); fnsave 0x300(%rdi)
+default	187	144	ce6dbecc8fd68daa	bzhi %rcx,%rdx,%rax; setl %r8b; setc %r9b
+default	188	16	fb6c6325c7e76a9e	vcvtpd2ps %xmm1,%xmm2
+default	189	22	3fa73bd12ba0c57f	vmovupd 0x40(%rbx),%ymm1; vcvtpd2ps %ymm1,%xmm2; vextractf128 $1,%ymm2,0x90(%rdi)
+default	190	15	294d40a3bd1b262a	vpbroadcastb %xmm1,%xmm2
+default	191	17	c7d7539c7836a8b9	vpbroadcastw 0x40(%rbx),%ymm3; vextractf128 $1,%ymm3,0x90(%rdi)
+default	192	15	79ea2eeeec688ef3	andn %rcx,%rdx,%rax
+default	193	22	dcb49049a561420b	andn 0x18(%rbx),%r9d,%r10d; setl %r8b; setc %r11b
+default	194	16	2ff8b7251581882a	mulx %rcx,%r8,%r9
+default	195	17	909155f0eb6fe3f1	mulx 0x18(%rbx),%r10d,%r11d
+default	196	23	9608fc1b72c9487e	vpsrld $22,%xmm1,%xmm1; vpsllvd %xmm1,%xmm2,%xmm3
+default	197	24	d638383e0f2646dd	vpsrlq $54,%xmm1,%xmm1; vpsrlvq %xmm1,%xmm2,%xmm3
+default	198	29	c433f082d82d2dca	vpsrld $22,%ymm1,%ymm1; vpsravd %ymm1,%ymm2,%ymm3; vextractf128 $1,%ymm3,0x90(%rdi)
+default	199	15	e6739085401e3e1c	movbe 0x18(%rbx),%rax
+default	200	15	b4d67b019bb50d8d	movbe %cx,0x20(%rbx)
+default	201	29	b9f6fa7a1e804a7e	std; popcnt 0x18(%rbx),%r9w
+default	202	32	550cdfd689ff29e8	std; ptest %xmm1,%xmm2
+default	203	39	9b41018eb5be0d0f	vmovups 0x40(%rbx),%ymm1; vmovups 0x60(%rbx),%ymm2; vptest %ymm1,%ymm2
+default	204	41	41ec7909fd90a6da	vmovups 0x40(%rbx),%ymm1; vandps %ymm1,%ymm2,%ymm2; vptest %ymm1,%ymm2
+default	205	39	61c99e6a979c8249	vmovups 0x40(%rbx),%ymm1; vperm2f128 $0x08,%ymm1,%ymm1,%ymm2; vptest %ymm2,%ymm1
+default	206	34	7295eef7db8eefa5	std; vtestps %xmm1,%xmm2
+default	207	41	71630da0f216ed46	vmovups 0x40(%rbx),%ymm1; vmovups 0x60(%rbx),%ymm2; vtestpd %ymm1,%ymm2
+default	208	40	70cf89c53c45b860	vmovups 0x60(%rbx),%ymm2; vtestps 0x40(%rbx),%ymm2
+default	209	34	d1ecb1a96e3d514a	std; lzcnt %rcx,%rax
+default	210	41	1c225dd7740d3afa	lzcnt 0x18(%rbx),%r9d; setc %r8b; setz %r10b
+default	211	13	017306170f5e7a1d	rorx $13,%rcx,%rax
+default	212	14	eadd5c2455b42b59	rorx $7,0x18(%rbx),%r11d
+default	213	21	6d4ef004a90b18ed	vmovups 0x40(%rbx),%ymm2; vpinsrw $3,%ecx,%xmm1,%xmm2; vextractf128 $1,%ymm2,0x90(%rdi)
+default	214	21	bfd1ed297983be46	vmovups 0x40(%rbx),%ymm3; vpinsrw $5,0x18(%rbx),%xmm3,%xmm3; vextractf128 $1,%ymm3,0x90(%rdi)
+default	215	22	b28d4ef611dc3bb2	vmovups 0x40(%rbx),%ymm1; vpermilpd $0x9,%ymm1,%ymm2; vextractf128 $1,%ymm2,0x90(%rdi)
+default	216	39	3bb30492d4040f04	vmovups 0x40(%rbx),%ymm1; vmovups 0x60(%rbx),%ymm3; vpermilpd %ymm3,%ymm1,%ymm2; vextractf128 $1,%ymm2,0x90(%rdi)
+default	217	30	a076beb7f8bd7ef5	vmovups 0x60(%rbx),%ymm2; vpermilpd 0x40(%rbx),%xmm1,%xmm2; vextractf128 $1,%ymm2,0x90(%rdi)
+default	218	29	18833d471cf44278	vmovups 0x40(%rbx),%ymm1; vmovmskps %ymm1,%eax
+default	219	27	17a3781944362f54	vmovups 0x40(%rbx),%ymm2; vmovmskpd %ymm2,%r9d
+default	220	74	987211508a86ef0e	ldmxcsr 0x394(%rdi); movups 0x3a0(%rdi),%xmm1; rcpps %xmm1,%xmm2
+default	221	80	4fa46e1c070dc266	ldmxcsr 0x394(%rdi); movups 0x3a0(%rdi),%xmm3; rsqrtps %xmm3,%xmm3
+default	222	117	1105c0611ed3cdcd	ldmxcsr 0x394(%rdi); vmovups 0x3a0(%rdi),%xmm1; vinsertf128 $1,0x40(%rbx),%ymm1,%ymm1; vrcpps %ymm1,%ymm2; vextractf128 $1,%ymm2,0x90(%rdi)
+default	223	15	9c143b4d429510ae	vcvtph2ps %xmm1,%xmm2
+default	224	17	e4ae8e0d5eef334d	vcvtph2ps 0x40(%rbx),%ymm2; vextractf128 $1,%ymm2,0x90(%rdi)
+default	225	33	644cc86967b5c8d7	vcvtps2ph $4,%xmm1,%xmm2
+default	226	36	478edb31b8ed8143	vmovups 0x40(%rbx),%ymm1; vcvtps2ph $0,%ymm1,0x90(%rdi)
+default	227	23	340d922b69fa6e46	vcvttps2dq %xmm1,%xmm2
+default	228	33	92b14ccbd024c10a	vhaddps %xmm1,%xmm3,%xmm2
+default	229	43	9792ec06ab47a693	vmovups 0x40(%rbx),%ymm1; vhaddps 0x60(%rbx),%ymm1,%ymm2; vextractf128 $1,%ymm2,0x90(%rdi)
+default	230	73	81cf68da054966a4	ldmxcsr 0x398(%rdi); mulps %xmm1,%xmm0; stmxcsr 0x20(%rdi); andl $-3,0x20(%rdi)
+default	231	73	81cf68da054966a4	ldmxcsr 0x398(%rdi); mulps %xmm1,%xmm0; stmxcsr 0x20(%rdi); andl $-3,0x20(%rdi)
+default	232	16	60ecef64378fd779	aesenc %xmm1,%xmm0
+default	233	24	7d90a299d03b1e67	aesenclast 0x60(%rbx),%xmm2
+default	234	16	24626b13371b1a8b	aesdec %xmm3,%xmm4
+default	235	15	3be9d47b6165db3b	aesdeclast %xmm5,%xmm6
+default	236	22	0f1d3dc697091140	aesimc 0x60(%rbx),%xmm7
+default	237	28	078a48cc490ce942	aeskeygenassist $0x1b,%xmm1,%xmm2
+default	238	15	49aa2025cb5aab4c	pclmulqdq $0x01,%xmm1,%xmm0
+default	239	23	29a56d1295d2bffb	pclmulqdq $0x11,0x60(%rbx),%xmm3
+default	240	19	9a8af04f4b7103bd	vaesenc %xmm1,%xmm2,%xmm3
+default	241	36	e39a836c85720f79	xadd %rdx,0x44(%rbx)
+default	242	36	13d2731633f56999	xadd %rdx,0x4c(%rbx)
+default	243	37	7c50d04bc584ff82	cmpxchg %rcx,0x4a(%rbx)
+default	244	37	c817fa1e4b4a0bd2	cmpxchg %rcx,0x4e(%rbx)
+default	245	38	8b3285ef43dfa889	lock cmpxchg %ecx,0x4b(%rbx)
+default	246	38	3bd14aac46f2c765	lock cmpxchg %ecx,0x4e(%rbx)
+default	247	40	aa98d3b6b4fd7587	lock btsl $13,0x44(%rbx)
+default	248	40	63c18ec2565caf77	lock btrq $45,0x40(%rbx)
+default	249	40	7d5f7d682db4d0d2	lock btcl $3,0x4e(%rbx)
+default	250	37	4f9a252ac285483a	cmpxchg %rcx,0x44(%rbx)
+default	251	38	804f8786253808b6	xor %edx,%edx; divl %ecx
+default	252	40	eb9a36e2cf02df0a	mov %ebx,%eax; cltd; idivl %ecx
+default	253	41	5a02631a4e919110	cqto; idivq %rcx
+default	254	40	2a8810384c43fd23	or $1,%ecx; mov %ecx,%edx; shr $1,%edx; divl %ecx
+default	255	40	cb13907fd2cea867	mov %ecx,%edx; sar $3,%edx; idivl %ecx
+default	256	89	ef04b52b1c3c0208	or $1,%rcx; mov %rcx,%rdx; shr $1,%rdx; divq 0x10(%rbx)
+default	257	21	bb88eb2670ea2c0e	xor %al,%al; cmp %r8,%r9
+default	258	21	46d6bd7d84c84b21	sub %ah,%ah; cmp %r8,%r9
+default	259	21	f3d7200e189d634e	xor %r9w,%r9w; cmp %r8,%r10
+default	260	18	14f3a4da7703d7b9	sub %edx,%edx
+default	261	18	1266410d8bae5bf2	xor %r12,%r12; cmp %r8,%r9
+default	262	13	27312cbbe4ab787e	pxor %xmm3,%xmm3
+default	263	21	d3b3930fa94e9702	or $5,%al; cmp %r8,%r9
+default	264	20	a2c2aca11697af3c	and $0xf0,%ah; cmp %r8,%r9
+default	265	21	582eacac5670bd92	xor $0x1234,%cx; cmp %r8,%r9
+default	266	20	8ca6812591e53270	add $3,%bh; cmp %r8,%r9
+default	267	20	bfea472c7819c611	add $0xff,%ch; cmp %r8,%r9
+default	268	21	878253fe1a768801	add %ah,%al; cmp %r8,%r9
+default	269	21	4e72f13edab28fbd	sub %dh,%cl; cmp %r8,%r9
+default	270	21	e598e5e52ca5f9c0	and %al,%dh; cmp %r8,%r9
+default	271	21	c91e7df7e8a3b6b2	or %dh,%ch; cmp %r8,%r9
+default	272	21	9ed776255cc7e761	add %ah,%ah; cmp %r8,%r9
+default	273	20	3114ebf632867dc1	incb %al; cmp %r8,%r9
+default	274	20	0ad886dd67b95888	decb %bh; cmp %r8,%r9
+default	275	20	c80db632ee9e4e7a	negw %dx; cmp %r8,%r9
+default	276	15	4f3a642d91fb3703	notb %ah
+default	277	14	3469064c341e8f06	mov %ah,%cl
+default	278	14	84562908a7d49533	movb $0,%dh
+default	279	15	0af17c2efa33ea78	movsbw %ah,%dx
+default	280	133	b790b0ab696fde1e	cmovs 0x40(%rbx),%rax; cmovc 0x48(%rbx),%rdx; lock cmpxchg16b 0x40(%rbx); setz %r11b
+default	281	128	693d3820e9956c5f	cmovs 0x40(%rbx),%rax; cmovc 0x48(%rbx),%rdx; cmpxchg16b 0x40(%rbx)
+default	282	108	fbb37895f807f9a8	add %rcx,%rax; fldl 0x10(%rbx); adc %rdx,%r8; fnsave 0x300(%rdi)
+default	283	415	3221e5ceb5c9e8eb	add %rcx,%rax; fldl 0x10(%rbx); fldl 0x18(%rbx); fcomi %st(1),%st; setb %dl; fnsave 0x300(%rdi)
+default	284	65	ce4f5276a0e6bfff	add %rcx,%rax; fnclex; adc %rdx,%r8; fnsave 0x300(%rdi)
+engine	0	17	eebaa4b2b96e4e37	add %rcx,%rax
+engine	1	17	6e439f8efeb572cf	addl $0x7f,%edx
+engine	2	17	47165dcf4ed2d6f6	sub %r9,%r8
+engine	3	90	294bdf7795b6363c	adc %ecx,%eax
+engine	4	92	fdae42a60bd8fe99	sbb %dl,%al
+engine	5	16	d1c9c764ba798d2e	cmp %r10,%r11
+engine	6	15	c2b8b30dd59b97b1	and %rcx,%rax
+engine	7	17	2fb7c847620081ea	or 0x18(%rbx),%rdx
+engine	8	17	1ed1f68ac344e812	xor %eax,0x20(%rsi)
+engine	9	19	1166c6185a049e0c	test %cx,%ax
+engine	10	23	ddfaf2a7301e5606	addw $0x1234,0x30(%rdi)
+engine	11	24	b37a71c6f58e27f6	incl 0x8(%rbx)
+engine	12	22	a89479cd465003a2	dec %r12
+engine	13	18	420f7cd7ab007a7a	neg %rcx
+engine	14	13	96a2ed278d44ee5b	not %r13d
+engine	15	21	77bee0b6528be91d	shl %cl,%rax
+engine	16	18	3ac2016e67088d85	shr $1,%edx
+engine	17	18	fe1326366291cef7	sar $5,%r9
+engine	18	165	18f87d161702fd9d	rol %cl,%r8d
+engine	19	19	96ee6e27e35b9069	shld $7,%rcx,%rax
+engine	20	38	4f97eb71d55386e8	imul %rcx,%rax
+engine	21	41	48e8056f739f67d6	imul $-3,0x10(%rbx),%edx
+engine	22	38	04349023dbd2bf9f	mul %rcx
+engine	23	14	4fae505535216e5a	lea 0x10(%rax,%rcx,4),%rdx
+engine	24	13	e41e146e08317f85	movzbl %cl,%eax
+engine	25	14	ce80d25b1b1aec82	movswq 0x12(%rsi),%r10
+engine	26	13	3da29893a5e6fb65	movslq %ecx,%rax
+engine	27	83	a65411c0a52fd829	cmovl %rcx,%rax
+engine	28	60	b5db2722f9fa21ba	setbe %al
+engine	29	16	4a8df64bc5abee1f	xchg %rcx,%rax
+engine	30	36	f8c0118e45e06649	xadd %rdx,0x40(%rbx)
+engine	31	37	e363e5b24b31c28a	cmpxchg %rcx,0x48(%rbx)
+engine	32	13	aa76089efe52faaf	bswap %r11
+engine	33	154	3fce7c88abc38358	bt %rcx,%rax
+engine	34	154	403d7249f5d9b542	bts $13,%edx
+engine	35	29	914d260cfdcb6af5	std; popcnt %rcx,%rax
+engine	36	34	81f18bd9da6e31d6	tzcnt %rcx,%rax
+engine	37	33	70c7c9f5d9550c8e	lzcnt %ecx,%eax
+engine	38	14	15c9f699093db908	push %rcx
+engine	39	15	05cf3334fb0f7d39	pop %rdx
+engine	40	13	e33d133e481b08c0	mov %rax,0x50(%rdi)
+engine	41	14	ee93831513a81254	movb $0x5a,0x51(%rdi)
+engine	42	30	3f71e93f6661eb8d	addps %xmm1,%xmm0
+engine	43	38	f32e4af20551b712	mulpd 0x60(%rbx),%xmm2
+engine	44	29	ca15fdb03238c139	addsd %xmm3,%xmm4
+engine	45	26	c8f4246a235aa9bf	sqrtsd %xmm5,%xmm6
+engine	46	15	f6442756cb199a53	minps %xmm7,%xmm8
+engine	47	13	638220ba8207cdb7	paddd %xmm1,%xmm0
+engine	48	16	5d195efd852974ba	pshufb %xmm2,%xmm3
+engine	49	21	e98a7c88c908bdfc	pcmpeqb 0x70(%rsi),%xmm4
+engine	50	13	36333ff1df82d031	pxor %xmm5,%xmm9
+engine	51	13	29c8fe5e6ec977d3	unpcklps %xmm6,%xmm7
+engine	52	13	e40cd471ef8df8e3	movdqu %xmm1,0x80(%rdi)
+engine	53	14	eac92d7065d5d9d5	cvtsi2sd %rcx,%xmm2
+engine	54	14	e07c3c010928bf90	cvttsd2si %xmm3,%rax
+engine	55	25	ad391989aa4cf7f9	comisd %xmm4,%xmm5
+engine	56	25	6bb2f30c3f6090d7	ucomiss %xmm6,%xmm7
+engine	57	19	dafa07d640058f78	pmovmskb %xmm8,%eax
+engine	58	86	1e0028ed3ff4b148	div %rcx
+engine	59	46	06b767f7121f5df5	idivl 0x10(%rbx)
+engine	60	18	0ed61b34a3eb832e	bsr %rcx,%rax
+engine	61	20	0c8f10b7763d2e54	and %r14d,%ecx; bsr %cx,%ax
+engine	62	19	08e6993aaa7c379f	bsf 0x12(%rsi),%dx
+engine	63	13	f0c4fa509178ba3b	cvtps2pd %xmm1,%xmm0
+engine	64	21	82d86ad3a7b41f19	cvtpd2ps 0x60(%rbx),%xmm2
+engine	65	37	03eef72d1a20fb99	ldmxcsr 0x390(%rdi); cvtps2dq %xmm3,%xmm4
+engine	66	15	d9075458b81ad71e	cvttpd2dq %xmm5,%xmm6
+engine	67	38	822114c23c883d1b	ldmxcsr 0x390(%rdi); cvtpd2dq %xmm7,%xmm7
+engine	68	257	ca1fa151f2320611	cmovs 0x40(%rbx),%rax; cmovc 0x48(%rbx),%rdx; lock cmpxchg16b 0x40(%rbx)
+engine	69	13	2d39df397024c028	cqo
+engine	70	13	097e5f8db825d68a	cwtl
+engine	71	136	bfeba8268a4ae79a	lahf
+engine	72	93	93a50a0c627a6756	sahf
+engine	73	25	9ff983899c28b039	pushfq
+engine	74	34	b79105c05a3757e0	popfq
+engine	75	23	426bacd0cff1f188	movsb
+engine	76	19	789a26dd6c0490dd	stosq
+engine	77	33	edab312fcd897387	cmpsw
+engine	78	40	b34f2ed1ffa0f918	lock incq 0x8(%rbx)
+engine	79	38	652586f93fee436d	lock cmpxchg %ecx,0x48(%rbx)
+engine	80	217	e62c208d298ef836	fldcw 0x380(%rdi); fldl 0x10(%rbx); fstpl 0x20(%rbx); fnsave 0x300(%rdi)
+engine	81	705	168305268b25777e	fldcw 0x380(%rdi); fldl 0x10(%rbx); faddl 0x18(%rbx); fstpl 0x20(%rbx); fnsave 0x300(%rdi)
+engine	82	793	37590560c3b7b716	fldcw 0x380(%rdi); flds 0x10(%rbx); fmuls 0x14(%rbx); fstps 0x20(%rbx); fnsave 0x300(%rdi)
+engine	83	461	00beba109de50a2c	fldcw 0x380(%rdi); fldl 0x10(%rbx); fsqrt; fstpl 0x20(%rbx); fnsave 0x300(%rdi)
+engine	84	161	34fb2b019d7f07da	fldcw 0x380(%rdi); fildl 0x10(%rbx); fistpl 0x20(%rbx); fnsave 0x300(%rdi)
+engine	85	282	4b0273fed585f7f2	fldcw 0x380(%rdi); fldl 0x10(%rbx); fcompl 0x18(%rbx); fnsave 0x300(%rdi)
+engine	86	846	33e86028f8c915ce	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fxch; fsubrp; fistpl 0x20(%rbx); fnsave 0x300(%rdi)
+engine	87	152	fc5a15144b59ff51	fldcw 0x380(%rdi); fldl 0x10(%rbx); fchs; fnsave 0x300(%rdi)
+engine	88	610	6b6c30d7d788d1ba	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fdivrp; fnsave 0x300(%rdi)
+engine	89	452	9776edd9c86868c3	fldcw 0x388(%rdi); flds 0x10(%rbx); fadds 0x14(%rbx); fnsave 0x300(%rdi)
+engine	90	355	d0fc2c870faabd4d	fldcw 0x388(%rdi); fldl 0x10(%rbx); fdivl 0x18(%rbx); fnsave 0x300(%rdi)
+engine	91	282	a0297191c55268a0	fldcw 0x38c(%rdi); fldl 0x10(%rbx); fstps 0x20(%rbx); fnsave 0x300(%rdi)
+engine	92	485	aed5e3b8b5641384	movabs $0x3ff0000010000000,%rax; mov %r15d,%ecx; and $1,%ecx; shl $29,%rcx; or %rcx,%rax; mov %r14,%rdx; shr $63,%rdx; shl $63,%rdx; movabs $0x3c30000000000000,%r8; or %r8,%rdx; xor %r9d,%r9d; test $2,%r14b; cmovnz %r9,%rdx; movabs $0x7ff0000000000000,%r10; mov %r13,%r11; and $4,%r11d; shl $49,%r11; or %r11,%r10; mov %r13,%r11; shr $63,%r11; shl $63,%r11; or %r11,%r10; mov %r13d,%ecx; and $0x38,%ecx; cmp $8,%ecx; cmove %r10,%rdx; cmp $0x10,%ecx; cmove %r10,%rax; mov %rax,0x10(%rbx); mov %rdx,0x18(%rbx); fldcw 0x388(%rdi); fldl 0x10(%rbx); faddl 0x18(%rbx); fnsave 0x300(%rdi)
+engine	93	29	05ec966b11e336d5	cvtps2dq %xmm1,%xmm0; stmxcsr 0x20(%rdi)
+engine	94	50	bf3f0a8adf6a7fbe	ldmxcsr 0x394(%rdi); stmxcsr 0x24(%rdi)
+engine	95	23	cfbb079b8b0a7202	and $0x3f,%ecx; movq %rcx,%xmm1; psrlw %xmm1,%xmm0
+engine	96	23	c3efe572e8d44373	and $0x3f,%ecx; movq %rcx,%xmm1; psrad %xmm1,%xmm3
+engine	97	18	eb55a42bd688c6c6	psllq %xmm2,%xmm4
+engine	98	79	d3b38562e87c5892	movabs $0x7fa000017fa00001,%r10; movabs $0xffc00000ffc00000,%r9; mov %r13d,%ecx; and $0x18,%ecx; mov 0x200(%rbx),%rax; mov 0x208(%rbx),%rdx; cmp $8,%ecx; cmove %r10,%rax; cmove %r10,%rdx; cmp $0x10,%ecx; cmove %r9,%rax; cmove %r9,%rdx; mov %rax,0x200(%rbx); mov %rdx,0x208(%rbx); movups 0x200(%rbx),%xmm1; vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vinsertf128 $1,0x70(%rbx),%ymm2,%ymm2; vaddps %ymm1,%ymm2,%ymm3; vextractf128 $1,%ymm3,0x80(%rdi); pause; vextractf128 $1,%ymm3,0xa0(%rdi)
+engine	99	58	31cb76b682e24c72	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vinsertf128 $1,0x70(%rbx),%ymm2,%ymm2; vinsertf128 $1,0x50(%rbx),%ymm3,%ymm3; vfmadd231pd %ymm1,%ymm2,%ymm3; vextractf128 $1,%ymm3,0x80(%rdi); vextractf128 $1,%ymm1,0x90(%rdi); pause; vextractf128 $1,%ymm3,0xa0(%rdi); vextractf128 $1,%ymm1,0xb0(%rdi)
+engine	100	73	531a8a87e9ac1cd5	mov 0x60(%rbx),%rax; movabs $0x7ff0000000000000,%r10; mov %r13,%r11; shr $63,%r11; shl $63,%r11; or %r11,%r10; mov %r13d,%ecx; and $0x18,%ecx; cmp $8,%ecx; cmove %r10,%rax; mov %rax,0x60(%rbx); vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vmovaps %ymm1,%ymm2; vsubpd %ymm1,%ymm1,%ymm1; vextractf128 $1,%ymm2,0x80(%rdi); vextractf128 $1,%ymm1,0x90(%rdi); pause; vextractf128 $1,%ymm2,0xa0(%rdi); vextractf128 $1,%ymm1,0xb0(%rdi)
+engine	101	61	da1e2c372da61811	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; add %rcx,%rax; vmulps %ymm1,%ymm1,%ymm4; vextractf128 $1,%ymm4,0x80(%rdi); pause; vextractf128 $1,%ymm4,0xa0(%rdi)
+engine	102	20	3473335c8632da31	vinsertf128 $1,0x60(%rbx),%ymm5,%ymm5; vxorps %ymm5,%ymm5,%ymm5; vextractf128 $1,%ymm5,0x80(%rdi); pause; vextractf128 $1,%ymm5,0xa0(%rdi)
+engine	103	15	d732e75891054b5d	vinsertf128 $1,0x60(%rbx),%ymm6,%ymm6; vmovups %ymm6,0x80(%rdi)
+engine	104	64	e6b63ab27d71b436	vinsertf128 $1,0x60(%rbx),%ymm6,%ymm6; vzeroupper; vaddpd %ymm6,%ymm7,%ymm8; vextractf128 $1,%ymm8,0x80(%rdi); pause; vextractf128 $1,%ymm8,0xa0(%rdi)
+engine	105	31	8ca8d2741a1208d8	haddpd %xmm1,%xmm0
+engine	106	41	1030346c6a413cb0	hsubps 0x60(%rbx),%xmm2
+engine	107	15	671682a572a4b4f0	pmaddwd %xmm2,%xmm3
+engine	108	23	777cdf5422647ece	pmulhw 0x60(%rbx),%xmm4
+engine	109	15	0d28d395a1d68099	pmulhuw %xmm5,%xmm6
+engine	110	15	7f3dc1f80b152c2f	insertps $0x5c,%xmm1,%xmm2
+engine	111	16	b34767853ee9e9f2	insertps $0x23,0x64(%rbx),%xmm3
+engine	112	13	c552bfcd6c17a68b	pmovsxbw %xmm1,%xmm2
+engine	113	15	7ef035395e0075d7	pmovzxwq 0x62(%rbx),%xmm3
+engine	114	13	0fb42a1ff0d95591	pminsd %xmm1,%xmm2
+engine	115	21	86d9f892d70600b6	pmulld 0x60(%rbx),%xmm3
+engine	116	15	417a94110810838a	pmuldq %xmm4,%xmm5
+engine	117	15	ba2d35bb7743d8c0	packusdw %xmm6,%xmm7
+engine	118	14	511ac943c92b720a	pextrd $2,%xmm1,%eax
+engine	119	14	9d7d2e719a0afd20	pextrb $9,%xmm2,0x80(%rdi)
+engine	120	13	643b10ea43e15e01	pinsrq $1,%rcx,%xmm3
+engine	121	14	8c251fdcd1ec30df	pinsrb $5,0x61(%rbx),%xmm4
+engine	122	14	97864c874add707b	extractps $3,%xmm5,%edx
+engine	123	14	e8a2eb52b85abdd5	blendps $0x5,%xmm1,%xmm2
+engine	124	24	1403d277f59a967f	pblendw $0xa3,0x60(%rbx),%xmm3
+engine	125	15	b450a0bc8f7f50c5	blendvpd %xmm0,%xmm4,%xmm5
+engine	126	25	ed5414fb479b2481	psignw 0x60(%rbx),%xmm6
+engine	127	14	2ef2c74ddd6e4761	crc32q 0x60(%rbx),%rax
+engine	128	14	c83efbb0d12e08b5	crc32b %cl,%edx
+engine	129	13	c81482415c3fc26c	shlx %ecx,%eax,%edx
+engine	130	14	a7c84acfc7380582	sarx %rcx,0x60(%rbx),%r8
+engine	131	57	27b653c9367a728b	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vinsertf128 $1,0x70(%rbx),%ymm2,%ymm2; vcvttpd2dq %ymm1,%xmm2; pause; vextractf128 $1,%ymm2,0x80(%rdi)
+engine	132	83	6d48da6398bbf13f	ldmxcsr 0x390(%rdi); vinsertf128 $1,0x70(%rbx),%ymm4,%ymm4; vcvtpd2dq %xmm3,%xmm4; pause; vextractf128 $1,%ymm4,0x80(%rdi)
+engine	133	19	9ca7b3a7262d8694	vcvtps2pd %xmm1,%ymm2; vextractf128 $1,%ymm2,0x80(%rdi); pause; vextractf128 $1,%ymm2,0xa0(%rdi)
+engine	134	21	37bb51352e445220	vpmovsxwd 0x60(%rbx),%ymm2; vextractf128 $1,%ymm2,0x80(%rdi); pause; vextractf128 $1,%ymm2,0xa0(%rdi)
+engine	135	23	b855ab30c032bf2c	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vpermq $0x93,%ymm1,%ymm2; vextractf128 $1,%ymm2,0x80(%rdi); pause; vextractf128 $1,%ymm2,0xa0(%rdi)
+engine	136	697	366bf56600229418	fldcw 0x380(%rdi); flds 0x10(%rbx); fldl 0x18(%rbx); fmulp; fnsave 0x300(%rdi)
+engine	137	700	0fc75b4e7d4aa128	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); faddp; fnsave 0x300(%rdi)
+engine	138	355	58a4112dc6d0f599	fldcw 0x380(%rdi); fldl 0x10(%rbx); fdivrl 0x18(%rbx); fnsave 0x300(%rdi)
+engine	139	109	032e3355810802b5	fldcw 0x380(%rdi); flds 0x10(%rbx); fnsave 0x300(%rdi)
+engine	140	282	8e2c9d381a996a78	fldcw 0x380(%rdi); fldl 0x10(%rbx); fstps 0x20(%rbx); fnsave 0x300(%rdi)
+engine	141	402	37e1e3d70994a05d	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fstp %st(1); fnsave 0x300(%rdi)
+engine	142	276	aa6da0bc382edf27	fldcw 0x380(%rdi); fldl 0x10(%rbx); fcoms 0x18(%rbx); fnsave 0x300(%rdi)
+engine	143	531	9dccfc9b8e01b314	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fucompp; fnsave 0x300(%rdi)
+engine	144	292	27d087f5515b81ae	mov 0x10(%rbx),%rax; mov 0x18(%rbx),%rdx; movabs $0x803fffffffffffff,%rcx; and %rcx,%rax; and %rcx,%rdx; movabs $0x4010000000000000,%rcx; or %rcx,%rax; movabs $0x3fe0000000000000,%rcx; or %rcx,%rdx; mov %rax,0x20(%rbx); mov %rdx,0x28(%rbx); fldcw 0x380(%rdi); fldl 0x28(%rbx); fldl 0x20(%rbx); fprem; fnsave 0x300(%rdi)
+engine	145	291	9b8e8e8d7c86e11e	fldcw 0x380(%rdi); fldl 0x18(%rbx); fldl 0x10(%rbx); fprem1; fnsave 0x300(%rdi)
+engine	146	114	44b8749343978569	pinsrb $5,%r14d,%xmm1; pshufd $0x1b,%xmm1,%xmm2; pcmpistri $0x00,%xmm2,%xmm1
+engine	147	94	b1d447c857293a81	pinsrw $2,%r14d,%xmm3; pcmpistri $0x45,0x60(%rbx),%xmm3
+engine	148	55	c60ed1e705baa30e	pinsrb $9,%r15d,%xmm4; movdqa %xmm4,%xmm5; pinsrb $3,%r14d,%xmm5; pcmpistri $0x38,%xmm4,%xmm5
+engine	149	206	e5baa6effb31aac2	movdqa %xmm2,%xmm1; psrldq $4,%xmm1; pinsrb $6,%r14d,%xmm1; pcmpistri $0x0c,%xmm2,%xmm1
+engine	150	115	36cc0bc61470c6ce	pinsrb $7,%r14d,%xmm7; vpcmpistri $0x16,%xmm6,%xmm7
+engine	151	38	df5ff7e84186a5ac	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vinsertf128 $1,0x70(%rbx),%ymm2,%ymm2; vpermd %ymm1,%ymm2,%ymm3; vextractf128 $1,%ymm3,0x80(%rdi); pause; vextractf128 $1,%ymm3,0xa0(%rdi)
+engine	152	37	1846e69bcb2b4dbc	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vpermps 0x40(%rbx),%ymm1,%ymm1; vextractf128 $1,%ymm1,0x80(%rdi); pause; vextractf128 $1,%ymm1,0xa0(%rdi)
+engine	153	562	90a1b255f0742409	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fucomip %st(1),%st; fnsave 0x300(%rdi)
+engine	154	557	e5ba971bab663968	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fcomi %st(1),%st; fnsave 0x300(%rdi)
+engine	155	292	d22af76859cfca8a	fldcw 0x380(%rdi); fildll 0x10(%rbx); fstps 0x20(%rbx); fnsave 0x300(%rdi)
+engine	156	455	51c50149bfef889e	fldcw 0x380(%rdi); fldl 0x10(%rbx); fmull 0x18(%rbx); fnsave 0x300(%rdi)
+engine	157	695	c2516829e7ab7722	fldcw 0x380(%rdi); fldl 0x10(%rbx); fld %st(0); fsubp; fnsave 0x300(%rdi)
+engine	158	597	d89a48290b9b9e24	fldcw 0x380(%rdi); fldl 0x10(%rbx); fdivl 0x18(%rbx); fld %st(0); fnsave 0x300(%rdi)
+engine	159	675	6164faf378a4f82c	fldcw 0x380(%rdi); fldl 0x18(%rbx); fldl 0x10(%rbx); fdivl 0x18(%rbx); fxch %st(1); fnsave 0x300(%rdi)
+engine	160	568	2648d26354b61e5f	fldcw 0x380(%rdi); fldl 0x10(%rbx); fdivl 0x18(%rbx); fchs; fnsave 0x300(%rdi)
+engine	161	16	442032b116fb5555	xlat
+engine	162	172	d966ebb8502f68b5	rcr %cl,%eax
+engine	163	165	0ea303449697c597	rcll $5,0x20(%rbx)
+engine	164	40	5fbe008b58a0f397	mul %cl
+engine	165	41	6a44c5dbc66b57c1	imulb 0x10(%rbx)
+engine	166	14	b4587449df0d3b36	roundsd $9,%xmm1,%xmm2
+engine	167	16	ecad7da956d3896a	vroundps $10,%ymm3,%ymm4
+engine	168	45	59d5be095f80e67e	movq %rcx,%mm1; cvtpi2ps %mm1,%xmm5
+engine	169	74	dddf5e685f59e332	movq %rcx,%mm0; cvtps2pi %xmm6,%mm2; movq %mm2,0x20(%rdi)
+engine	170	220	00819f80ba4aa72a	fldcw 0x380(%rdi); fldl 0x10(%rbx); fsin; fnsave 0x300(%rdi)
+engine	171	246	983fc41a0412dda8	fldcw 0x380(%rdi); fldl 0x10(%rbx); fsincos; fnsave 0x300(%rdi)
+engine	172	254	b442caa1a9b662ce	fldcw 0x380(%rdi); fldl 0x10(%rbx); fptan; fnsave 0x300(%rdi)
+engine	173	913	222f8ee519381ffa	fldcw 0x380(%rdi); fldl 0x10(%rbx); fmull 0x18(%rbx); fldl 0x10(%rbx); fcom %st(1); fnsave 0x300(%rdi)
+engine	174	705	168305268b25777e	fldcw 0x380(%rdi); fldl 0x10(%rbx); faddl 0x18(%rbx); fstpl 0x20(%rbx); fnsave 0x300(%rdi)
+engine	175	802	4299792ba31e56d7	fldcw 0x380(%rdi); fldl 0x10(%rbx); fmull 0x18(%rbx); fsts 0x20(%rbx); fnsave 0x300(%rdi)
+engine	176	791	025bb304613ab275	fldcw 0x380(%rdi); fldl 0x10(%rbx); fmull 0x18(%rbx); fldl 0x10(%rbx); fst %st(1); fnsave 0x300(%rdi)
+engine	177	16	6f93f265a031301a	psadbw %xmm1,%xmm2
+engine	178	30	6ed4684c9e44faeb	pmaddubsw 0x60(%rbx),%xmm3
+engine	179	34	a991e14f8cea2b47	addsubpd %xmm4,%xmm5
+engine	180	52	993699ea86e7176c	vmovups 0x40(%rbx),%ymm1; vmovups 0x60(%rbx),%ymm2; vaddsubps %ymm1,%ymm2,%ymm3; vextractf128 $1,%ymm3,0x90(%rdi); pause; vextractf128 $1,%ymm3,0xa0(%rdi)
+engine	181	24	eb81b86b4f9d7212	bzhi %rcx,%rdx,%rax
+engine	182	96	12ab6a36981888fd	mov %r15,%rcx; or $1,%rcx; mov %r14,%rdx; and %rcx,%rdx; shr $1,%rdx; div %rcx
+engine	183	32	6bcbbbec77f3c2cf	roundsd $4,%xmm1,%xmm2
+engine	184	14	d10c3cdb9656a46b	roundps $1,%xmm3,%xmm4
+engine	185	36	073ce5ad50ab1e50	shrd $3,%ecx,%eax
+engine	186	390	49003af769711461	fldcw 0x380(%rdi); fldt 0x10(%rbx); fldl 0x18(%rbx); fcom %st(1); fnsave 0x300(%rdi)
+engine	187	168	56d2629bbed957c6	bzhi %rcx,%rdx,%rax; setl %r8b; setc %r9b
+engine	188	16	e23d9a1fc650bb0d	vcvtpd2ps %xmm1,%xmm2
+engine	189	20	f396d3c9f3410ec2	vmovupd 0x40(%rbx),%ymm1; vcvtpd2ps %ymm1,%xmm2; vextractf128 $1,%ymm2,0x90(%rdi)
+engine	190	15	65057de3509d8271	vpbroadcastb %xmm1,%xmm2
+engine	191	17	5b4668eb583b9f8a	vpbroadcastw 0x40(%rbx),%ymm3; vextractf128 $1,%ymm3,0x90(%rdi)
+engine	192	15	72191baf0b141083	andn %rcx,%rdx,%rax
+engine	193	22	becbb57d6628f68b	andn 0x18(%rbx),%r9d,%r10d; setl %r8b; setc %r11b
+engine	194	16	2ff8b7251581882a	mulx %rcx,%r8,%r9
+engine	195	17	909155f0eb6fe3f1	mulx 0x18(%rbx),%r10d,%r11d
+engine	196	22	140234aa569fe7df	vpsrld $22,%xmm1,%xmm1; vpsllvd %xmm1,%xmm2,%xmm3
+engine	197	23	3e1fca4c358ff160	vpsrlq $54,%xmm1,%xmm1; vpsrlvq %xmm1,%xmm2,%xmm3
+engine	198	28	e292b6c5c1301671	vpsrld $22,%ymm1,%ymm1; vpsravd %ymm1,%ymm2,%ymm3; vextractf128 $1,%ymm3,0x90(%rdi)
+engine	199	15	e6739085401e3e1c	movbe 0x18(%rbx),%rax
+engine	200	15	b4d67b019bb50d8d	movbe %cx,0x20(%rbx)
+engine	201	29	b9f6fa7a1e804a7e	std; popcnt 0x18(%rbx),%r9w
+engine	202	32	3125287717790f98	std; ptest %xmm1,%xmm2
+engine	203	38	7b6d501f392f7a6a	vmovups 0x40(%rbx),%ymm1; vmovups 0x60(%rbx),%ymm2; vptest %ymm1,%ymm2
+engine	204	39	3fef73bcf183383d	vmovups 0x40(%rbx),%ymm1; vandps %ymm1,%ymm2,%ymm2; vptest %ymm1,%ymm2
+engine	205	38	ab29d0883d3317c9	vmovups 0x40(%rbx),%ymm1; vperm2f128 $0x08,%ymm1,%ymm1,%ymm2; vptest %ymm2,%ymm1
+engine	206	34	a61fccd710be06d5	std; vtestps %xmm1,%xmm2
+engine	207	40	53089149db6048cf	vmovups 0x40(%rbx),%ymm1; vmovups 0x60(%rbx),%ymm2; vtestpd %ymm1,%ymm2
+engine	208	40	2738850c4357075c	vmovups 0x60(%rbx),%ymm2; vtestps 0x40(%rbx),%ymm2
+engine	209	36	35a09292bed2b07c	std; lzcnt %rcx,%rax
+engine	210	43	6157e5535c1d0138	lzcnt 0x18(%rbx),%r9d; setc %r8b; setz %r10b
+engine	211	13	017306170f5e7a1d	rorx $13,%rcx,%rax
+engine	212	14	eadd5c2455b42b59	rorx $7,0x18(%rbx),%r11d
+engine	213	19	051f5d455a341702	vmovups 0x40(%rbx),%ymm2; vpinsrw $3,%ecx,%xmm1,%xmm2; vextractf128 $1,%ymm2,0x90(%rdi)
+engine	214	19	479427c6f21d6581	vmovups 0x40(%rbx),%ymm3; vpinsrw $5,0x18(%rbx),%xmm3,%xmm3; vextractf128 $1,%ymm3,0x90(%rdi)
+engine	215	21	fdfeae5d7f8bc90b	vmovups 0x40(%rbx),%ymm1; vpermilpd $0x9,%ymm1,%ymm2; vextractf128 $1,%ymm2,0x90(%rdi)
+engine	216	38	2cdc9e8f5716b04a	vmovups 0x40(%rbx),%ymm1; vmovups 0x60(%rbx),%ymm3; vpermilpd %ymm3,%ymm1,%ymm2; vextractf128 $1,%ymm2,0x90(%rdi)
+engine	217	28	af874fc1828ee737	vmovups 0x60(%rbx),%ymm2; vpermilpd 0x40(%rbx),%xmm1,%xmm2; vextractf128 $1,%ymm2,0x90(%rdi)
+engine	218	29	c8060b354b449c15	vmovups 0x40(%rbx),%ymm1; vmovmskps %ymm1,%eax
+engine	219	27	94e478403b316949	vmovups 0x40(%rbx),%ymm2; vmovmskpd %ymm2,%r9d
+engine	220	77	eda2808f8bd6a2ad	ldmxcsr 0x394(%rdi); movups 0x3a0(%rdi),%xmm1; rcpps %xmm1,%xmm2
+engine	221	80	fe9a704d3299fd58	ldmxcsr 0x394(%rdi); movups 0x3a0(%rdi),%xmm3; rsqrtps %xmm3,%xmm3
+engine	222	121	13555a52da3e3e35	ldmxcsr 0x394(%rdi); vmovups 0x3a0(%rdi),%xmm1; vinsertf128 $1,0x40(%rbx),%ymm1,%ymm1; vrcpps %ymm1,%ymm2; vextractf128 $1,%ymm2,0x90(%rdi)
+engine	223	15	e679017e7397fd9d	vcvtph2ps %xmm1,%xmm2
+engine	224	17	7d8701cbe7931295	vcvtph2ps 0x40(%rbx),%ymm2; vextractf128 $1,%ymm2,0x90(%rdi)
+engine	225	34	ef8ba5251c8dd2ba	vcvtps2ph $4,%xmm1,%xmm2
+engine	226	37	1f8fc5e404a1b5dc	vmovups 0x40(%rbx),%ymm1; vcvtps2ph $0,%ymm1,0x90(%rdi)
+engine	227	16	e356e419554fc834	vcvttps2dq %xmm1,%xmm2
+engine	228	34	412d77062946f267	vhaddps %xmm1,%xmm3,%xmm2
+engine	229	43	9d97f4f126b29e47	vmovups 0x40(%rbx),%ymm1; vhaddps 0x60(%rbx),%ymm1,%ymm2; vextractf128 $1,%ymm2,0x90(%rdi)
+engine	230	73	d56924bee6152554	ldmxcsr 0x398(%rdi); mulps %xmm1,%xmm0; stmxcsr 0x20(%rdi); andl $-3,0x20(%rdi)
+engine	231	73	d56924bee6152554	ldmxcsr 0x398(%rdi); mulps %xmm1,%xmm0; stmxcsr 0x20(%rdi); andl $-3,0x20(%rdi)
+engine	232	16	60ecef64378fd779	aesenc %xmm1,%xmm0
+engine	233	23	6871a7589a5b19aa	aesenclast 0x60(%rbx),%xmm2
+engine	234	16	24626b13371b1a8b	aesdec %xmm3,%xmm4
+engine	235	15	3be9d47b6165db3b	aesdeclast %xmm5,%xmm6
+engine	236	21	09a40d2b5e645231	aesimc 0x60(%rbx),%xmm7
+engine	237	28	078a48cc490ce942	aeskeygenassist $0x1b,%xmm1,%xmm2
+engine	238	15	49aa2025cb5aab4c	pclmulqdq $0x01,%xmm1,%xmm0
+engine	239	22	6b395cea3f8062a6	pclmulqdq $0x11,0x60(%rbx),%xmm3
+engine	240	19	aa522962d899391a	vaesenc %xmm1,%xmm2,%xmm3
+engine	241	36	e39a836c85720f79	xadd %rdx,0x44(%rbx)
+engine	242	36	13d2731633f56999	xadd %rdx,0x4c(%rbx)
+engine	243	37	7c50d04bc584ff82	cmpxchg %rcx,0x4a(%rbx)
+engine	244	37	c817fa1e4b4a0bd2	cmpxchg %rcx,0x4e(%rbx)
+engine	245	38	8b3285ef43dfa889	lock cmpxchg %ecx,0x4b(%rbx)
+engine	246	38	3bd14aac46f2c765	lock cmpxchg %ecx,0x4e(%rbx)
+engine	247	169	0b89e17472259b6c	lock btsl $13,0x44(%rbx)
+engine	248	169	8896172ca5dcdbfc	lock btrq $45,0x40(%rbx)
+engine	249	169	355d2bad5ef44a89	lock btcl $3,0x4e(%rbx)
+engine	250	37	4f9a252ac285483a	cmpxchg %rcx,0x44(%rbx)
+engine	251	44	bfb05dd7719c5206	xor %edx,%edx; divl %ecx
+engine	252	47	98913779c8090fbc	mov %ebx,%eax; cltd; idivl %ecx
+engine	253	38	8a21013924d42d31	cqto; idivq %rcx
+engine	254	48	d07e020d7b8daedb	or $1,%ecx; mov %ecx,%edx; shr $1,%edx; divl %ecx
+engine	255	52	e03f9d3b55338732	mov %ecx,%edx; sar $3,%edx; idivl %ecx
+engine	256	94	65ab0e1acd8e9d21	or $1,%rcx; mov %rcx,%rdx; shr $1,%rdx; divq 0x10(%rbx)
+engine	257	17	42bf50a90ec1a2b9	xor %al,%al; cmp %r8,%r9
+engine	258	17	e243ce938dc05b51	sub %ah,%ah; cmp %r8,%r9
+engine	259	17	87b345cacd37dc82	xor %r9w,%r9w; cmp %r8,%r10
+engine	260	16	a9dc09dc39425bbb	sub %edx,%edx
+engine	261	17	7a079c732add913d	xor %r12,%r12; cmp %r8,%r9
+engine	262	13	812ec915e2aedffe	pxor %xmm3,%xmm3
+engine	263	18	8ec94a7ab6b2395b	or $5,%al; cmp %r8,%r9
+engine	264	17	41b76e51b903298d	and $0xf0,%ah; cmp %r8,%r9
+engine	265	18	eee76e8eac4ff84f	xor $0x1234,%cx; cmp %r8,%r9
+engine	266	18	925e41a61e29aa50	add $3,%bh; cmp %r8,%r9
+engine	267	18	02a9432cab20b7f2	add $0xff,%ch; cmp %r8,%r9
+engine	268	18	d6259fb6d7e608e3	add %ah,%al; cmp %r8,%r9
+engine	269	18	78105cd3c13079b5	sub %dh,%cl; cmp %r8,%r9
+engine	270	18	69f6ae669d79b214	and %al,%dh; cmp %r8,%r9
+engine	271	19	7aeebbc7b0e30b8d	or %dh,%ch; cmp %r8,%r9
+engine	272	19	e824a3671e661681	add %ah,%ah; cmp %r8,%r9
+engine	273	18	30a5cd4f197a6ed5	incb %al; cmp %r8,%r9
+engine	274	18	9ee047e8d23e0138	decb %bh; cmp %r8,%r9
+engine	275	18	c9ebd1da7faf7871	negw %dx; cmp %r8,%r9
+engine	276	13	11fe5c13b4d34895	notb %ah
+engine	277	13	7800aa3d8582c34a	mov %ah,%cl
+engine	278	13	c3bea16b074d3571	movb $0,%dh
+engine	279	14	6e0e2015bc35d0a7	movsbw %ah,%dx
+engine	280	262	fd3bca6662591936	cmovs 0x40(%rbx),%rax; cmovc 0x48(%rbx),%rdx; lock cmpxchg16b 0x40(%rbx); setz %r11b
+engine	281	257	5453568efc16d310	cmovs 0x40(%rbx),%rax; cmovc 0x48(%rbx),%rdx; cmpxchg16b 0x40(%rbx)
+engine	282	110	9717b72958bf4069	add %rcx,%rax; fldl 0x10(%rbx); adc %rdx,%r8; fnsave 0x300(%rdi)
+engine	283	552	a1c9375588ab24e5	add %rcx,%rax; fldl 0x10(%rbx); fldl 0x18(%rbx); fcomi %st(1),%st; setb %dl; fnsave 0x300(%rdi)
+engine	284	64	896124a321e135a7	add %rcx,%rax; fnclex; adc %rdx,%r8; fnsave 0x300(%rdi)
+engine_carrier	0	17	eebaa4b2b96e4e37	add %rcx,%rax
+engine_carrier	1	17	6e439f8efeb572cf	addl $0x7f,%edx
+engine_carrier	2	17	47165dcf4ed2d6f6	sub %r9,%r8
+engine_carrier	3	23	9d8c4ea428125a59	adc %ecx,%eax
+engine_carrier	4	24	e09154a60532e251	sbb %dl,%al
+engine_carrier	5	16	d1c9c764ba798d2e	cmp %r10,%r11
+engine_carrier	6	15	c2b8b30dd59b97b1	and %rcx,%rax
+engine_carrier	7	19	ac7f020408a78a7e	or 0x18(%rbx),%rdx
+engine_carrier	8	21	2ad919f2981e5c0a	xor %eax,0x20(%rsi)
+engine_carrier	9	19	1166c6185a049e0c	test %cx,%ax
+engine_carrier	10	27	423aa8fb42e625f6	addw $0x1234,0x30(%rdi)
+engine_carrier	11	27	c129558778c4faf7	incl 0x8(%rbx)
+engine_carrier	12	25	516ddf84b5d5330b	dec %r12
+engine_carrier	13	18	420f7cd7ab007a7a	neg %rcx
+engine_carrier	14	17	8bc8a9948e37a818	not %r13d
+engine_carrier	15	25	4f3e0e05bb319bd4	shl %cl,%rax
+engine_carrier	16	18	3ac2016e67088d85	shr $1,%edx
+engine_carrier	17	18	fe1326366291cef7	sar $5,%r9
+engine_carrier	18	58	6290d51d9bb01d23	rol %cl,%r8d
+engine_carrier	19	19	96ee6e27e35b9069	shld $7,%rcx,%rax
+engine_carrier	20	38	4f97eb71d55386e8	imul %rcx,%rax
+engine_carrier	21	45	eb356622b02d5ed6	imul $-3,0x10(%rbx),%edx
+engine_carrier	22	38	04349023dbd2bf9f	mul %rcx
+engine_carrier	23	18	6543871660dc43d2	lea 0x10(%rax,%rcx,4),%rdx
+engine_carrier	24	17	960bc81a018c59aa	movzbl %cl,%eax
+engine_carrier	25	18	ff176ae6b9e6d182	movswq 0x12(%rsi),%r10
+engine_carrier	26	17	16e7a1afe766a24a	movslq %ecx,%rax
+engine_carrier	27	17	09356e5cc4d8f8c1	cmovl %rcx,%rax
+engine_carrier	28	18	4c6a1a123cd66ea3	setbe %al
+engine_carrier	29	20	5fd4a3c8fb3321ef	xchg %rcx,%rax
+engine_carrier	30	40	e4125335459074e1	xadd %rdx,0x40(%rbx)
+engine_carrier	31	41	a0ef667594634732	cmpxchg %rcx,0x48(%rbx)
+engine_carrier	32	17	02494b832562c368	bswap %r11
+engine_carrier	33	47	3c5e0fc780d008d3	bt %rcx,%rax
+engine_carrier	34	47	4fe86571f58e3d79	bts $13,%edx
+engine_carrier	35	29	914d260cfdcb6af5	std; popcnt %rcx,%rax
+engine_carrier	36	34	81f18bd9da6e31d6	tzcnt %rcx,%rax
+engine_carrier	37	33	70c7c9f5d9550c8e	lzcnt %ecx,%eax
+engine_carrier	38	18	7c6ee5628d0de938	push %rcx
+engine_carrier	39	19	459a3ad1dbf20ae9	pop %rdx
+engine_carrier	40	17	7ee518ac3fd0245f	mov %rax,0x50(%rdi)
+engine_carrier	41	18	56ef541c2c343f94	movb $0x5a,0x51(%rdi)
+engine_carrier	42	34	c038ad8f1319fef3	addps %xmm1,%xmm0
+engine_carrier	43	42	2d562ff03ef78e54	mulpd 0x60(%rbx),%xmm2
+engine_carrier	44	33	1b8a5aad51de87d7	addsd %xmm3,%xmm4
+engine_carrier	45	30	d6e15a26aec4dfb1	sqrtsd %xmm5,%xmm6
+engine_carrier	46	19	55de17f7b1bb4b63	minps %xmm7,%xmm8
+engine_carrier	47	17	1c2ec26718e4a710	paddd %xmm1,%xmm0
+engine_carrier	48	20	599d60cda640ed62	pshufb %xmm2,%xmm3
+engine_carrier	49	25	1c8890c76762e9b4	pcmpeqb 0x70(%rsi),%xmm4
+engine_carrier	50	17	f2075a266e5fbe1e	pxor %xmm5,%xmm9
+engine_carrier	51	17	e9fb80fbf2853e8c	unpcklps %xmm6,%xmm7
+engine_carrier	52	17	36cf202546e58c0c	movdqu %xmm1,0x80(%rdi)
+engine_carrier	53	18	5eacc7eebd4aeaad	cvtsi2sd %rcx,%xmm2
+engine_carrier	54	18	3daef2a922143430	cvttsd2si %xmm3,%rax
+engine_carrier	55	29	f67e52197bbf8a61	comisd %xmm4,%xmm5
+engine_carrier	56	29	d6b7ab56174bca07	ucomiss %xmm6,%xmm7
+engine_carrier	57	23	158131084a1405e0	pmovmskb %xmm8,%eax
+engine_carrier	58	90	ebfd1c2842583c1b	div %rcx
+engine_carrier	59	50	b976fef79fb3ebda	idivl 0x10(%rbx)
+engine_carrier	60	18	0ed61b34a3eb832e	bsr %rcx,%rax
+engine_carrier	61	20	0c8f10b7763d2e54	and %r14d,%ecx; bsr %cx,%ax
+engine_carrier	62	23	e1e48243e7d68f67	bsf 0x12(%rsi),%dx
+engine_carrier	63	17	ddbc6f76d7dcca04	cvtps2pd %xmm1,%xmm0
+engine_carrier	64	25	277d7f7befe1df21	cvtpd2ps 0x60(%rbx),%xmm2
+engine_carrier	65	41	0e82221714385e69	ldmxcsr 0x390(%rdi); cvtps2dq %xmm3,%xmm4
+engine_carrier	66	19	79bf4d08cffd805e	cvttpd2dq %xmm5,%xmm6
+engine_carrier	67	42	e4a86de6478c27d6	ldmxcsr 0x390(%rdi); cvtpd2dq %xmm7,%xmm7
+engine_carrier	68	40	6cfb066259577ebd	cmovs 0x40(%rbx),%rax; cmovc 0x48(%rbx),%rdx; lock cmpxchg16b 0x40(%rbx)
+engine_carrier	69	17	9082990b2482dc0f	cqo
+engine_carrier	70	17	ab5a6224566981cd	cwtl
+engine_carrier	71	34	4e36f1b350865262	lahf
+engine_carrier	72	31	63f30839a1942508	sahf
+engine_carrier	73	41	1aa042b6b80936ee	pushfq
+engine_carrier	74	108	da397dd5671f398d	popfq
+engine_carrier	75	27	66bd75912395f100	movsb
+engine_carrier	76	23	7317379be072dd3d	stosq
+engine_carrier	77	37	482ed91a17ad8d87	cmpsw
+engine_carrier	78	43	46e80ee3bbd31a69	lock incq 0x8(%rbx)
+engine_carrier	79	42	f0d3234a11aa6f7d	lock cmpxchg %ecx,0x48(%rbx)
+engine_carrier	80	221	ec4b02da8f15f8ae	fldcw 0x380(%rdi); fldl 0x10(%rbx); fstpl 0x20(%rbx); fnsave 0x300(%rdi)
+engine_carrier	81	709	51b421c1d334c7cc	fldcw 0x380(%rdi); fldl 0x10(%rbx); faddl 0x18(%rbx); fstpl 0x20(%rbx); fnsave 0x300(%rdi)
+engine_carrier	82	797	a63e820c208334d6	fldcw 0x380(%rdi); flds 0x10(%rbx); fmuls 0x14(%rbx); fstps 0x20(%rbx); fnsave 0x300(%rdi)
+engine_carrier	83	465	ed6b7027ca5f83f5	fldcw 0x380(%rdi); fldl 0x10(%rbx); fsqrt; fstpl 0x20(%rbx); fnsave 0x300(%rdi)
+engine_carrier	84	165	5db641976d945da2	fldcw 0x380(%rdi); fildl 0x10(%rbx); fistpl 0x20(%rbx); fnsave 0x300(%rdi)
+engine_carrier	85	286	342114308154629d	fldcw 0x380(%rdi); fldl 0x10(%rbx); fcompl 0x18(%rbx); fnsave 0x300(%rdi)
+engine_carrier	86	850	ce1680a1ed5bb439	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fxch; fsubrp; fistpl 0x20(%rbx); fnsave 0x300(%rdi)
+engine_carrier	87	156	61cf142b23d0d97e	fldcw 0x380(%rdi); fldl 0x10(%rbx); fchs; fnsave 0x300(%rdi)
+engine_carrier	88	614	f8cad44e0f949b47	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fdivrp; fnsave 0x300(%rdi)
+engine_carrier	89	456	010be8cca9dab824	fldcw 0x388(%rdi); flds 0x10(%rbx); fadds 0x14(%rbx); fnsave 0x300(%rdi)
+engine_carrier	90	359	9839446af5275a3a	fldcw 0x388(%rdi); fldl 0x10(%rbx); fdivl 0x18(%rbx); fnsave 0x300(%rdi)
+engine_carrier	91	286	d549e97501d2c76b	fldcw 0x38c(%rdi); fldl 0x10(%rbx); fstps 0x20(%rbx); fnsave 0x300(%rdi)
+engine_carrier	92	488	5206b4bf23da14c6	movabs $0x3ff0000010000000,%rax; mov %r15d,%ecx; and $1,%ecx; shl $29,%rcx; or %rcx,%rax; mov %r14,%rdx; shr $63,%rdx; shl $63,%rdx; movabs $0x3c30000000000000,%r8; or %r8,%rdx; xor %r9d,%r9d; test $2,%r14b; cmovnz %r9,%rdx; movabs $0x7ff0000000000000,%r10; mov %r13,%r11; and $4,%r11d; shl $49,%r11; or %r11,%r10; mov %r13,%r11; shr $63,%r11; shl $63,%r11; or %r11,%r10; mov %r13d,%ecx; and $0x38,%ecx; cmp $8,%ecx; cmove %r10,%rdx; cmp $0x10,%ecx; cmove %r10,%rax; mov %rax,0x10(%rbx); mov %rdx,0x18(%rbx); fldcw 0x388(%rdi); fldl 0x10(%rbx); faddl 0x18(%rbx); fnsave 0x300(%rdi)
+engine_carrier	93	33	cc69796b3b8068ca	cvtps2dq %xmm1,%xmm0; stmxcsr 0x20(%rdi)
+engine_carrier	94	54	1ddae9312347805d	ldmxcsr 0x394(%rdi); stmxcsr 0x24(%rdi)
+engine_carrier	95	23	cfbb079b8b0a7202	and $0x3f,%ecx; movq %rcx,%xmm1; psrlw %xmm1,%xmm0
+engine_carrier	96	23	c3efe572e8d44373	and $0x3f,%ecx; movq %rcx,%xmm1; psrad %xmm1,%xmm3
+engine_carrier	97	22	36c4dc7a460e4f26	psllq %xmm2,%xmm4
+engine_carrier	98	79	d3b38562e87c5892	movabs $0x7fa000017fa00001,%r10; movabs $0xffc00000ffc00000,%r9; mov %r13d,%ecx; and $0x18,%ecx; mov 0x200(%rbx),%rax; mov 0x208(%rbx),%rdx; cmp $8,%ecx; cmove %r10,%rax; cmove %r10,%rdx; cmp $0x10,%ecx; cmove %r9,%rax; cmove %r9,%rdx; mov %rax,0x200(%rbx); mov %rdx,0x208(%rbx); movups 0x200(%rbx),%xmm1; vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vinsertf128 $1,0x70(%rbx),%ymm2,%ymm2; vaddps %ymm1,%ymm2,%ymm3; vextractf128 $1,%ymm3,0x80(%rdi); pause; vextractf128 $1,%ymm3,0xa0(%rdi)
+engine_carrier	99	62	de10aca432310d67	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vinsertf128 $1,0x70(%rbx),%ymm2,%ymm2; vinsertf128 $1,0x50(%rbx),%ymm3,%ymm3; vfmadd231pd %ymm1,%ymm2,%ymm3; vextractf128 $1,%ymm3,0x80(%rdi); vextractf128 $1,%ymm1,0x90(%rdi); pause; vextractf128 $1,%ymm3,0xa0(%rdi); vextractf128 $1,%ymm1,0xb0(%rdi)
+engine_carrier	100	77	c069f13f66b9b804	mov 0x60(%rbx),%rax; movabs $0x7ff0000000000000,%r10; mov %r13,%r11; shr $63,%r11; shl $63,%r11; or %r11,%r10; mov %r13d,%ecx; and $0x18,%ecx; cmp $8,%ecx; cmove %r10,%rax; mov %rax,0x60(%rbx); vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vmovaps %ymm1,%ymm2; vsubpd %ymm1,%ymm1,%ymm1; vextractf128 $1,%ymm2,0x80(%rdi); vextractf128 $1,%ymm1,0x90(%rdi); pause; vextractf128 $1,%ymm2,0xa0(%rdi); vextractf128 $1,%ymm1,0xb0(%rdi)
+engine_carrier	101	65	998d6472a638f86b	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; add %rcx,%rax; vmulps %ymm1,%ymm1,%ymm4; vextractf128 $1,%ymm4,0x80(%rdi); pause; vextractf128 $1,%ymm4,0xa0(%rdi)
+engine_carrier	102	24	7121e4e868118670	vinsertf128 $1,0x60(%rbx),%ymm5,%ymm5; vxorps %ymm5,%ymm5,%ymm5; vextractf128 $1,%ymm5,0x80(%rdi); pause; vextractf128 $1,%ymm5,0xa0(%rdi)
+engine_carrier	103	19	d5b613331f961835	vinsertf128 $1,0x60(%rbx),%ymm6,%ymm6; vmovups %ymm6,0x80(%rdi)
+engine_carrier	104	68	92e48b1475f57aa8	vinsertf128 $1,0x60(%rbx),%ymm6,%ymm6; vzeroupper; vaddpd %ymm6,%ymm7,%ymm8; vextractf128 $1,%ymm8,0x80(%rdi); pause; vextractf128 $1,%ymm8,0xa0(%rdi)
+engine_carrier	105	35	ad2d8651fba70c48	haddpd %xmm1,%xmm0
+engine_carrier	106	45	73c265e09707ab60	hsubps 0x60(%rbx),%xmm2
+engine_carrier	107	19	4ff033d531c4cfb0	pmaddwd %xmm2,%xmm3
+engine_carrier	108	27	5328f3abb9615027	pmulhw 0x60(%rbx),%xmm4
+engine_carrier	109	19	b47a3c7506a88a61	pmulhuw %xmm5,%xmm6
+engine_carrier	110	19	4412dca7ed12e477	insertps $0x5c,%xmm1,%xmm2
+engine_carrier	111	20	e38fda3a193128d2	insertps $0x23,0x64(%rbx),%xmm3
+engine_carrier	112	17	b13dd81cd56689dc	pmovsxbw %xmm1,%xmm2
+engine_carrier	113	19	6d18f564e8bf8f97	pmovzxwq 0x62(%rbx),%xmm3
+engine_carrier	114	17	e5c072069553feee	pminsd %xmm1,%xmm2
+engine_carrier	115	25	debdfd076cbb35b6	pmulld 0x60(%rbx),%xmm3
+engine_carrier	116	19	cb7cfcc2313d7d52	pmuldq %xmm4,%xmm5
+engine_carrier	117	19	c1f5b4b6b9256338	packusdw %xmm6,%xmm7
+engine_carrier	118	18	26fb220e161a85fa	pextrd $2,%xmm1,%eax
+engine_carrier	119	18	3bb5da62fda19500	pextrb $9,%xmm2,0x80(%rdi)
+engine_carrier	120	17	27e54baf0b731e76	pinsrq $1,%rcx,%xmm3
+engine_carrier	121	18	01892c8cf5bccc6f	pinsrb $5,0x61(%rbx),%xmm4
+engine_carrier	122	18	48404ce5bc576b7b	extractps $3,%xmm5,%edx
+engine_carrier	123	18	b405cb2da9c616f5	blendps $0x5,%xmm1,%xmm2
+engine_carrier	124	28	684d784aa00e34f7	pblendw $0xa3,0x60(%rbx),%xmm3
+engine_carrier	125	19	da5dc236aa42dd45	blendvpd %xmm0,%xmm4,%xmm5
+engine_carrier	126	29	8b00875b13bdc144	psignw 0x60(%rbx),%xmm6
+engine_carrier	127	18	5a2188a06ccd10e9	crc32q 0x60(%rbx),%rax
+engine_carrier	128	18	a61b35c39dbe015d	crc32b %cl,%edx
+engine_carrier	129	17	d841e6fa7c06208b	shlx %ecx,%eax,%edx
+engine_carrier	130	18	fc8a21022a0e2c52	sarx %rcx,0x60(%rbx),%r8
+engine_carrier	131	61	0a0dc74a185d3043	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vinsertf128 $1,0x70(%rbx),%ymm2,%ymm2; vcvttpd2dq %ymm1,%xmm2; pause; vextractf128 $1,%ymm2,0x80(%rdi)
+engine_carrier	132	87	ba6b7812b969ee47	ldmxcsr 0x390(%rdi); vinsertf128 $1,0x70(%rbx),%ymm4,%ymm4; vcvtpd2dq %xmm3,%xmm4; pause; vextractf128 $1,%ymm4,0x80(%rdi)
+engine_carrier	133	23	31320b6e29fed284	vcvtps2pd %xmm1,%ymm2; vextractf128 $1,%ymm2,0x80(%rdi); pause; vextractf128 $1,%ymm2,0xa0(%rdi)
+engine_carrier	134	25	b556f68e51063225	vpmovsxwd 0x60(%rbx),%ymm2; vextractf128 $1,%ymm2,0x80(%rdi); pause; vextractf128 $1,%ymm2,0xa0(%rdi)
+engine_carrier	135	27	64e452cb5ce9ca44	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vpermq $0x93,%ymm1,%ymm2; vextractf128 $1,%ymm2,0x80(%rdi); pause; vextractf128 $1,%ymm2,0xa0(%rdi)
+engine_carrier	136	701	3fd3851a9533ac0c	fldcw 0x380(%rdi); flds 0x10(%rbx); fldl 0x18(%rbx); fmulp; fnsave 0x300(%rdi)
+engine_carrier	137	704	39822a2b7ae58d68	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); faddp; fnsave 0x300(%rdi)
+engine_carrier	138	359	ac96275121c735ee	fldcw 0x380(%rdi); fldl 0x10(%rbx); fdivrl 0x18(%rbx); fnsave 0x300(%rdi)
+engine_carrier	139	113	77750326dd3c0fab	fldcw 0x380(%rdi); flds 0x10(%rbx); fnsave 0x300(%rdi)
+engine_carrier	140	286	38ada98cdf0cec43	fldcw 0x380(%rdi); fldl 0x10(%rbx); fstps 0x20(%rbx); fnsave 0x300(%rdi)
+engine_carrier	141	406	b47f20a1ca8bb3ec	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fstp %st(1); fnsave 0x300(%rdi)
+engine_carrier	142	280	52f45cc37ed99210	fldcw 0x380(%rdi); fldl 0x10(%rbx); fcoms 0x18(%rbx); fnsave 0x300(%rdi)
+engine_carrier	143	535	35bb91f2e1715827	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fucompp; fnsave 0x300(%rdi)
+engine_carrier	144	294	6f6750fadf0387a2	mov 0x10(%rbx),%rax; mov 0x18(%rbx),%rdx; movabs $0x803fffffffffffff,%rcx; and %rcx,%rax; and %rcx,%rdx; movabs $0x4010000000000000,%rcx; or %rcx,%rax; movabs $0x3fe0000000000000,%rcx; or %rcx,%rdx; mov %rax,0x20(%rbx); mov %rdx,0x28(%rbx); fldcw 0x380(%rdi); fldl 0x28(%rbx); fldl 0x20(%rbx); fprem; fnsave 0x300(%rdi)
+engine_carrier	145	295	ce38f64b0bb20f37	fldcw 0x380(%rdi); fldl 0x18(%rbx); fldl 0x10(%rbx); fprem1; fnsave 0x300(%rdi)
+engine_carrier	146	114	44b8749343978569	pinsrb $5,%r14d,%xmm1; pshufd $0x1b,%xmm1,%xmm2; pcmpistri $0x00,%xmm2,%xmm1
+engine_carrier	147	98	4767b295be9cfef9	pinsrw $2,%r14d,%xmm3; pcmpistri $0x45,0x60(%rbx),%xmm3
+engine_carrier	148	55	c60ed1e705baa30e	pinsrb $9,%r15d,%xmm4; movdqa %xmm4,%xmm5; pinsrb $3,%r14d,%xmm5; pcmpistri $0x38,%xmm4,%xmm5
+engine_carrier	149	206	e5baa6effb31aac2	movdqa %xmm2,%xmm1; psrldq $4,%xmm1; pinsrb $6,%r14d,%xmm1; pcmpistri $0x0c,%xmm2,%xmm1
+engine_carrier	150	115	36cc0bc61470c6ce	pinsrb $7,%r14d,%xmm7; vpcmpistri $0x16,%xmm6,%xmm7
+engine_carrier	151	42	b7a2ce90c720a874	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vinsertf128 $1,0x70(%rbx),%ymm2,%ymm2; vpermd %ymm1,%ymm2,%ymm3; vextractf128 $1,%ymm3,0x80(%rdi); pause; vextractf128 $1,%ymm3,0xa0(%rdi)
+engine_carrier	152	41	ce8a5cb81f2fc2d9	vinsertf128 $1,0x60(%rbx),%ymm1,%ymm1; vpermps 0x40(%rbx),%ymm1,%ymm1; vextractf128 $1,%ymm1,0x80(%rdi); pause; vextractf128 $1,%ymm1,0xa0(%rdi)
+engine_carrier	153	566	261f07c5983387b1	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fucomip %st(1),%st; fnsave 0x300(%rdi)
+engine_carrier	154	561	b684f330c514be68	fldcw 0x380(%rdi); fldl 0x10(%rbx); fldl 0x18(%rbx); fcomi %st(1),%st; fnsave 0x300(%rdi)
+engine_carrier	155	296	9f9a4f4e5734ff8e	fldcw 0x380(%rdi); fildll 0x10(%rbx); fstps 0x20(%rbx); fnsave 0x300(%rdi)
+engine_carrier	156	459	288c4212d26d71de	fldcw 0x380(%rdi); fldl 0x10(%rbx); fmull 0x18(%rbx); fnsave 0x300(%rdi)
+engine_carrier	157	699	7dc601b2f8fb2c9e	fldcw 0x380(%rdi); fldl 0x10(%rbx); fld %st(0); fsubp; fnsave 0x300(%rdi)
+engine_carrier	158	601	7a6e5599bfd35d11	fldcw 0x380(%rdi); fldl 0x10(%rbx); fdivl 0x18(%rbx); fld %st(0); fnsave 0x300(%rdi)
+engine_carrier	159	679	fe51a02d3a8939df	fldcw 0x380(%rdi); fldl 0x18(%rbx); fldl 0x10(%rbx); fdivl 0x18(%rbx); fxch %st(1); fnsave 0x300(%rdi)
+engine_carrier	160	572	7d0aae5df706f114	fldcw 0x380(%rdi); fldl 0x10(%rbx); fdivl 0x18(%rbx); fchs; fnsave 0x300(%rdi)
+engine_carrier	161	20	8cf520cd40402eed	xlat
+engine_carrier	162	65	083822db1fd0819d	rcr %cl,%eax
+engine_carrier	163	58	d9188ef53a379561	rcll $5,0x20(%rbx)
+engine_carrier	164	40	5fbe008b58a0f397	mul %cl
+engine_carrier	165	45	56def69f9e9b3a91	imulb 0x10(%rbx)
+engine_carrier	166	18	12d9c2d9178e93c6	roundsd $9,%xmm1,%xmm2
+engine_carrier	167	20	272c688c5fddb3b2	vroundps $10,%ymm3,%ymm4
+engine_carrier	168	49	9f64fd3f55cbe4f6	movq %rcx,%mm1; cvtpi2ps %mm1,%xmm5
+engine_carrier	169	78	a19dd32c78af9b52	movq %rcx,%mm0; cvtps2pi %xmm6,%mm2; movq %mm2,0x20(%rdi)
+engine_carrier	170	224	edae8a445978c715	fldcw 0x380(%rdi); fldl 0x10(%rbx); fsin; fnsave 0x300(%rdi)
+engine_carrier	171	250	d9105db6e2e648f1	fldcw 0x380(%rdi); fldl 0x10(%rbx); fsincos; fnsave 0x300(%rdi)
+engine_carrier	172	258	99422e71078e9293	fldcw 0x380(%rdi); fldl 0x10(%rbx); fptan; fnsave 0x300(%rdi)
+engine_carrier	173	917	ae27211a2ed4196a	fldcw 0x380(%rdi); fldl 0x10(%rbx); fmull 0x18(%rbx); fldl 0x10(%rbx); fcom %st(1); fnsave 0x300(%rdi)
+engine_carrier	174	709	51b421c1d334c7cc	fldcw 0x380(%rdi); fldl 0x10(%rbx); faddl 0x18(%rbx); fstpl 0x20(%rbx); fnsave 0x300(%rdi)
+engine_carrier	175	806	1d0c96d285d1bd12	fldcw 0x380(%rdi); fldl 0x10(%rbx); fmull 0x18(%rbx); fsts 0x20(%rbx); fnsave 0x300(%rdi)
+engine_carrier	176	795	d83f8f16178c652f	fldcw 0x380(%rdi); fldl 0x10(%rbx); fmull 0x18(%rbx); fldl 0x10(%rbx); fst %st(1); fnsave 0x300(%rdi)
+engine_carrier	177	20	b24c614e241933da	psadbw %xmm1,%xmm2
+engine_carrier	178	34	9c3644176f4c54b8	pmaddubsw 0x60(%rbx),%xmm3
+engine_carrier	179	38	c758f19896ab3084	addsubpd %xmm4,%xmm5
+engine_carrier	180	56	1c5f537f1cc108f4	vmovups 0x40(%rbx),%ymm1; vmovups 0x60(%rbx),%ymm2; vaddsubps %ymm1,%ymm2,%ymm3; vextractf128 $1,%ymm3,0x90(%rdi); pause; vextractf128 $1,%ymm3,0xa0(%rdi)
+engine_carrier	181	24	eb81b86b4f9d7212	bzhi %rcx,%rdx,%rax
+engine_carrier	182	96	12ab6a36981888fd	mov %r15,%rcx; or $1,%rcx; mov %r14,%rdx; and %rcx,%rdx; shr $1,%rdx; div %rcx
+engine_carrier	183	36	39c757412a490aef	roundsd $4,%xmm1,%xmm2
+engine_carrier	184	18	61ddc9e8bd9366eb	roundps $1,%xmm3,%xmm4
+engine_carrier	185	36	073ce5ad50ab1e50	shrd $3,%ecx,%eax
+engine_carrier	186	394	d989c194ecc1ca7c	fldcw 0x380(%rdi); fldt 0x10(%rbx); fldl 0x18(%rbx); fcom %st(1); fnsave 0x300(%rdi)
+engine_carrier	187	172	e07c3b298aef2bf7	bzhi %rcx,%rdx,%rax; setl %r8b; setc %r9b
+engine_carrier	188	20	b816db08648149d5	vcvtpd2ps %xmm1,%xmm2
+engine_carrier	189	24	af203774faa6b5db	vmovupd 0x40(%rbx),%ymm1; vcvtpd2ps %ymm1,%xmm2; vextractf128 $1,%ymm2,0x90(%rdi)
+engine_carrier	190	19	eaed8d58215d30e9	vpbroadcastb %xmm1,%xmm2
+engine_carrier	191	21	500a390a2a49d33a	vpbroadcastw 0x40(%rbx),%ymm3; vextractf128 $1,%ymm3,0x90(%rdi)
+engine_carrier	192	15	72191baf0b141083	andn %rcx,%rdx,%rax
+engine_carrier	193	26	f478f29041ec00e3	andn 0x18(%rbx),%r9d,%r10d; setl %r8b; setc %r11b
+engine_carrier	194	20	c5da171a90852152	mulx %rcx,%r8,%r9
+engine_carrier	195	21	f7d2d19e17478cc9	mulx 0x18(%rbx),%r10d,%r11d
+engine_carrier	196	26	dbff49eebddb887f	vpsrld $22,%xmm1,%xmm1; vpsllvd %xmm1,%xmm2,%xmm3
+engine_carrier	197	27	e46e99a9056bebf8	vpsrlq $54,%xmm1,%xmm1; vpsrlvq %xmm1,%xmm2,%xmm3
+engine_carrier	198	32	7da54cdd260ed1ba	vpsrld $22,%ymm1,%ymm1; vpsravd %ymm1,%ymm2,%ymm3; vextractf128 $1,%ymm3,0x90(%rdi)
+engine_carrier	199	19	5d40de86f39568ac	movbe 0x18(%rbx),%rax
+engine_carrier	200	19	4436f12b5d4ef9bd	movbe %cx,0x20(%rbx)
+engine_carrier	201	33	84e55c572891211d	std; popcnt 0x18(%rbx),%r9w
+engine_carrier	202	32	3125287717790f98	std; ptest %xmm1,%xmm2
+engine_carrier	203	42	5ebc1cd930901d7a	vmovups 0x40(%rbx),%ymm1; vmovups 0x60(%rbx),%ymm2; vptest %ymm1,%ymm2
+engine_carrier	204	43	d88ee8e4d2662d95	vmovups 0x40(%rbx),%ymm1; vandps %ymm1,%ymm2,%ymm2; vptest %ymm1,%ymm2
+engine_carrier	205	42	5213f03820fc2e89	vmovups 0x40(%rbx),%ymm1; vperm2f128 $0x08,%ymm1,%ymm1,%ymm2; vptest %ymm2,%ymm1
+engine_carrier	206	34	a61fccd710be06d5	std; vtestps %xmm1,%xmm2
+engine_carrier	207	44	721e82743fa2c7f7	vmovups 0x40(%rbx),%ymm1; vmovups 0x60(%rbx),%ymm2; vtestpd %ymm1,%ymm2
+engine_carrier	208	44	992251b3886f0214	vmovups 0x60(%rbx),%ymm2; vtestps 0x40(%rbx),%ymm2
+engine_carrier	209	36	35a09292bed2b07c	std; lzcnt %rcx,%rax
+engine_carrier	210	47	d756c6698fd84d40	lzcnt 0x18(%rbx),%r9d; setc %r8b; setz %r10b
+engine_carrier	211	17	442de02e84e90a82	rorx $13,%rcx,%rax
+engine_carrier	212	18	f557b7bf76da5371	rorx $7,0x18(%rbx),%r11d
+engine_carrier	213	23	83e2ddfcf0e9ce02	vmovups 0x40(%rbx),%ymm2; vpinsrw $3,%ecx,%xmm1,%xmm2; vextractf128 $1,%ymm2,0x90(%rdi)
+engine_carrier	214	23	018178ef07d90e09	vmovups 0x40(%rbx),%ymm3; vpinsrw $5,0x18(%rbx),%xmm3,%xmm3; vextractf128 $1,%ymm3,0x90(%rdi)
+engine_carrier	215	25	bea24b02d9dc42d2	vmovups 0x40(%rbx),%ymm1; vpermilpd $0x9,%ymm1,%ymm2; vextractf128 $1,%ymm2,0x90(%rdi)
+engine_carrier	216	42	347e0e019de2baca	vmovups 0x40(%rbx),%ymm1; vmovups 0x60(%rbx),%ymm3; vpermilpd %ymm3,%ymm1,%ymm2; vextractf128 $1,%ymm2,0x90(%rdi)
+engine_carrier	217	32	408b740c5fe0ae60	vmovups 0x60(%rbx),%ymm2; vpermilpd 0x40(%rbx),%xmm1,%xmm2; vextractf128 $1,%ymm2,0x90(%rdi)
+engine_carrier	218	33	3cfadcf5ae9b8ad6	vmovups 0x40(%rbx),%ymm1; vmovmskps %ymm1,%eax
+engine_carrier	219	31	08c87746503fe7d1	vmovups 0x40(%rbx),%ymm2; vmovmskpd %ymm2,%r9d
+engine_carrier	220	81	8ba0744085ed890d	ldmxcsr 0x394(%rdi); movups 0x3a0(%rdi),%xmm1; rcpps %xmm1,%xmm2
+engine_carrier	221	84	1ed698c81fb3d580	ldmxcsr 0x394(%rdi); movups 0x3a0(%rdi),%xmm3; rsqrtps %xmm3,%xmm3
+engine_carrier	222	125	3e5546eb5666da6c	ldmxcsr 0x394(%rdi); vmovups 0x3a0(%rdi),%xmm1; vinsertf128 $1,0x40(%rbx),%ymm1,%ymm1; vrcpps %ymm1,%ymm2; vextractf128 $1,%ymm2,0x90(%rdi)
+engine_carrier	223	19	f14f2ab3e4871855	vcvtph2ps %xmm1,%xmm2
+engine_carrier	224	21	70c0eeb7c599b88d	vcvtph2ps 0x40(%rbx),%ymm2; vextractf128 $1,%ymm2,0x90(%rdi)
+engine_carrier	225	38	ed0298a4cd90c8e9	vcvtps2ph $4,%xmm1,%xmm2
+engine_carrier	226	41	7c458b3c9416485c	vmovups 0x40(%rbx),%ymm1; vcvtps2ph $0,%ymm1,0x90(%rdi)
+engine_carrier	227	20	e1cdd0e45da7702c	vcvttps2dq %xmm1,%xmm2
+engine_carrier	228	38	002c8ea6a0d82530	vhaddps %xmm1,%xmm3,%xmm2
+engine_carrier	229	47	9926b1b11480eba3	vmovups 0x40(%rbx),%ymm1; vhaddps 0x60(%rbx),%ymm1,%ymm2; vextractf128 $1,%ymm2,0x90(%rdi)
+engine_carrier	230	77	ba7645f6b463abf2	ldmxcsr 0x398(%rdi); mulps %xmm1,%xmm0; stmxcsr 0x20(%rdi); andl $-3,0x20(%rdi)
+engine_carrier	231	77	ba7645f6b463abf2	ldmxcsr 0x398(%rdi); mulps %xmm1,%xmm0; stmxcsr 0x20(%rdi); andl $-3,0x20(%rdi)
+engine_carrier	232	20	337bdc51b59ed121	aesenc %xmm1,%xmm0
+engine_carrier	233	27	5276a5e2ce7962c7	aesenclast 0x60(%rbx),%xmm2
+engine_carrier	234	20	1a702fad7dfcb7eb	aesdec %xmm3,%xmm4
+engine_carrier	235	19	bf635f3b1baab73b	aesdeclast %xmm5,%xmm6
+engine_carrier	236	25	624d055f3a8e6c61	aesimc 0x60(%rbx),%xmm7
+engine_carrier	237	32	142472ab3278770d	aeskeygenassist $0x1b,%xmm1,%xmm2
+engine_carrier	238	19	6c546b3f674545bc	pclmulqdq $0x01,%xmm1,%xmm0
+engine_carrier	239	26	fc38e32512753b53	pclmulqdq $0x11,0x60(%rbx),%xmm3
+engine_carrier	240	23	76267b118dd27b4a	vaesenc %xmm1,%xmm2,%xmm3
+engine_carrier	241	40	9b17a88a333f7531	xadd %rdx,0x44(%rbx)
+engine_carrier	242	40	c09fc3d08d54b491	xadd %rdx,0x4c(%rbx)
+engine_carrier	243	41	2df9aaa43a284f3a	cmpxchg %rcx,0x4a(%rbx)
+engine_carrier	244	41	b8ca4beaff18390a	cmpxchg %rcx,0x4e(%rbx)
+engine_carrier	245	42	18db729f433036a9	lock cmpxchg %ecx,0x4b(%rbx)
+engine_carrier	246	42	35947fdd7f9eba65	lock cmpxchg %ecx,0x4e(%rbx)
+engine_carrier	247	62	e1674cc7628527a6	lock btsl $13,0x44(%rbx)
+engine_carrier	248	62	df93998d503a5e76	lock btrq $45,0x40(%rbx)
+engine_carrier	249	62	4e5183e38226a2ff	lock btcl $3,0x4e(%rbx)
+engine_carrier	250	41	8c93849d6f793b22	cmpxchg %rcx,0x44(%rbx)
+engine_carrier	251	44	bfb05dd7719c5206	xor %edx,%edx; divl %ecx
+engine_carrier	252	51	260a6549b91c2087	mov %ebx,%eax; cltd; idivl %ecx
+engine_carrier	253	42	fefc4ecd124017ae	cqto; idivq %rcx
+engine_carrier	254	48	d07e020d7b8daedb	or $1,%ecx; mov %ecx,%edx; shr $1,%edx; divl %ecx
+engine_carrier	255	52	e03f9d3b55338732	mov %ecx,%edx; sar $3,%edx; idivl %ecx
+engine_carrier	256	94	65ab0e1acd8e9d21	or $1,%rcx; mov %rcx,%rdx; shr $1,%rdx; divq 0x10(%rbx)
+engine_carrier	257	17	42bf50a90ec1a2b9	xor %al,%al; cmp %r8,%r9
+engine_carrier	258	17	e243ce938dc05b51	sub %ah,%ah; cmp %r8,%r9
+engine_carrier	259	17	87b345cacd37dc82	xor %r9w,%r9w; cmp %r8,%r10
+engine_carrier	260	16	a9dc09dc39425bbb	sub %edx,%edx
+engine_carrier	261	17	7a079c732add913d	xor %r12,%r12; cmp %r8,%r9
+engine_carrier	262	17	5ba22a5f00b2a2c1	pxor %xmm3,%xmm3
+engine_carrier	263	18	8ec94a7ab6b2395b	or $5,%al; cmp %r8,%r9
+engine_carrier	264	17	41b76e51b903298d	and $0xf0,%ah; cmp %r8,%r9
+engine_carrier	265	18	eee76e8eac4ff84f	xor $0x1234,%cx; cmp %r8,%r9
+engine_carrier	266	18	925e41a61e29aa50	add $3,%bh; cmp %r8,%r9
+engine_carrier	267	18	02a9432cab20b7f2	add $0xff,%ch; cmp %r8,%r9
+engine_carrier	268	18	d6259fb6d7e608e3	add %ah,%al; cmp %r8,%r9
+engine_carrier	269	18	78105cd3c13079b5	sub %dh,%cl; cmp %r8,%r9
+engine_carrier	270	18	69f6ae669d79b214	and %al,%dh; cmp %r8,%r9
+engine_carrier	271	19	7aeebbc7b0e30b8d	or %dh,%ch; cmp %r8,%r9
+engine_carrier	272	19	e824a3671e661681	add %ah,%ah; cmp %r8,%r9
+engine_carrier	273	18	30a5cd4f197a6ed5	incb %al; cmp %r8,%r9
+engine_carrier	274	18	9ee047e8d23e0138	decb %bh; cmp %r8,%r9
+engine_carrier	275	18	c9ebd1da7faf7871	negw %dx; cmp %r8,%r9
+engine_carrier	276	17	c1bbf386a8601dda	notb %ah
+engine_carrier	277	17	88a7e074999a16fd	mov %ah,%cl
+engine_carrier	278	17	5619a3a28b4cb31a	movb $0,%dh
+engine_carrier	279	18	181d7fa2fb3ec757	movsbw %ah,%dx
+engine_carrier	280	42	f7055cb2360ce114	cmovs 0x40(%rbx),%rax; cmovc 0x48(%rbx),%rdx; lock cmpxchg16b 0x40(%rbx); setz %r11b
+engine_carrier	281	40	0c65e0cd6a96ec54	cmovs 0x40(%rbx),%rax; cmovc 0x48(%rbx),%rdx; cmpxchg16b 0x40(%rbx)
+engine_carrier	282	108	d65ab45d035f8432	add %rcx,%rax; fldl 0x10(%rbx); adc %rdx,%r8; fnsave 0x300(%rdi)
+engine_carrier	283	552	a1c9375588ab24e5	add %rcx,%rax; fldl 0x10(%rbx); fldl 0x18(%rbx); fcomi %st(1),%st; setb %dl; fnsave 0x300(%rdi)
+engine_carrier	284	62	24bf77c77f48a9d3	add %rcx,%rax; fnclex; adc %rdx,%r8; fnsave 0x300(%rdi)

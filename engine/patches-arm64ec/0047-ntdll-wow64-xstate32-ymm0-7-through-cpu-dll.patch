@@ -1,0 +1,198 @@
+vmmate engine patch arm64ec/0047 (x86-avx2 lane, M3; docs/designs/x86-avx.md §5 "Windows view (i386 WoW64)"): i386
+contexts in WoW64 processes carry YMM0-7 when the 32-bit CPU DLL reports it, routed through the CPU DLL, never through
+the host or the server. Default off: only vmmate's xtajit.dll with VMMATE_X86_XSTATE=all and an AVX CPUID profile
+reports it; any other CPU DLL (or none of the export) leaves everything as before.
+- exception.c (i386 build): the local XSTATE configuration of patch 0043 (standard layout, AVX 256 bytes at 576, 832
+  bytes) for 32-bit code too, switched on by the CPU DLL's private processor feature 0x766d0002, asked once through
+  NtWow64IsProcessorFeaturePresent (false outside WoW64). KUSER_SHARED_DATA.XState is untouched (same known
+  disagreement as 0043: code reading it directly finds no AVX).
+- wow64 syscall.c:
+  - the CPU DLL's optional export VmmateXStateFeatures;
+  - with i386 AVX state, the 32-bit exception frame gets a CONTEXT_EX + XSTATE laid out by wow64 itself (this native
+    ntdll's XSTATE configuration has no x86 state), filled by BTCpuGetContext;
+  - NtGetContextThread/NtSetContextThread from 32-bit code go through BTCpuGetContext/BTCpuSetContext, as on
+    Windows, so the CPU DLL serves CONTEXT_I386_XSTATE (xtajit.dll: this thread only; other threads' contexts carry
+    no YMM yet).
+- NtContinue and NtRaiseException already pass 32-bit contexts to BTCpuSetContext (unchanged).
+Review fix (x86-avx2): the exception frame's XSTATE comes from a context of wow64's own (CONTEXT_I386_XSTATE
+only) and only its XSTATE area is copied into the frame: the frame's ExtendedRegisters and other parts stay.
+Applies after patches-arm64ec/0046 (it extends 0043's exception.c block). Written, syntax-checked for i386, x86_64,
+aarch64 and arm64ec; not built yet (block rule: one build at block end).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/exception.c
++++ b/dlls/ntdll/exception.c
+@@ -569,7 +569,7 @@
+ }
+ 
+ 
+-#ifdef __arm64ec__
++#if defined(__arm64ec__) || defined(__i386__)
+ /* vmmate: patch (x86-avx M2, xstate-avx): the XSTATE configuration of the emulated x64 CPU.
+  * KUSER_SHARED_DATA's XState is the host's (empty on ARM64) and stays so, since native ARM64
+  * code and the unix side read it; x64 contexts in this process use this one when the emulator
+@@ -579,15 +579,38 @@
+  * Known disagreement: with AVX on, x64 code that reads KUSER_SHARED_DATA.XState itself
+  * still finds no AVX. Code using the Rtl/kernel32 XSTATE functions,
+  * CPUID and XGETBV sees AVX. */
+-extern ULONG64 arm64ec_xstate_features;
+ #define VMMATE_XSTATE_MASK_AVX ((ULONG64)1 << XSTATE_AVX)
++#ifdef __arm64ec__
++extern ULONG64 arm64ec_xstate_features;
++#define vmmate_xstate_avx() (arm64ec_xstate_features & VMMATE_XSTATE_MASK_AVX)
++#else
++/* vmmate: patch (x86-avx M3, xstate32): the same for 32-bit code in a WoW64 process on ARM64,
++ * whose KUSER_SHARED_DATA.XState is the host's (empty) too. The WoW64 CPU (vmmate xtajit.dll)
++ * says whether i386 contexts carry YMM0-7 (VMMATE_X86_XSTATE=all with an AVX CPUID profile)
++ * through its private processor feature 0x766d0002, asked once through
++ * NtWow64IsProcessorFeaturePresent (false outside WoW64 and with any other CPU DLL). The layout
++ * is x64's: Windows' 32-bit XSTATE has the 256-byte AVX component too, of which YMM0-7 count. */
++#define VMMATE_PF_XSTATE32_AVX 0x766d0002
++static ULONG64 vmmate_xstate_avx(void)
++{
++    static LONG state; /* 0 unknown, 1 off, 2 on */
++    LONG s = __atomic_load_n( &state, __ATOMIC_ACQUIRE );
++
++    if (!s)
++    {
++        s = NtWow64IsProcessorFeaturePresent( VMMATE_PF_XSTATE32_AVX ) ? 2 : 1;
++        __atomic_store_n( &state, s, __ATOMIC_RELEASE );
++    }
++    return s == 2 ? VMMATE_XSTATE_MASK_AVX : 0;
++}
++#endif
+ static XSTATE_CONFIGURATION arm64ec_xstate_config;
+ 
+ static const XSTATE_CONFIGURATION *xstate_configuration(void)
+ {
+     XSTATE_CONFIGURATION *c = &arm64ec_xstate_config;
+ 
+-    if (!(arm64ec_xstate_features & VMMATE_XSTATE_MASK_AVX)) return &user_shared_data->XState;
++    if (!vmmate_xstate_avx()) return &user_shared_data->XState;
+     if (!__atomic_load_n( &c->Size, __ATOMIC_ACQUIRE ))
+     {
+         /* (idempotent: concurrent first callers write the same values; Size last) */
+--- a/dlls/wow64/syscall.c
++++ b/dlls/wow64/syscall.c
+@@ -98,6 +98,9 @@
+ /* the function prototypes most likely differ from Windows */
+ static void *   (WINAPI *pBTCpuGetBopCode)(void);
+ static NTSTATUS (WINAPI *pBTCpuGetContext)(HANDLE,HANDLE,void *,void *);
++/* vmmate: patch (x86-avx M3, xstate32): the CPU DLL's optional XSTATE report (vmmate xtajit.dll) */
++static ULONG64  (WINAPI *pVmmateXStateFeatures)(void);
++#define VMMATE_XSTATE_MASK_AVX ((ULONG64)1 << 2)
+ static BOOLEAN  (WINAPI *pBTCpuIsProcessorFeaturePresent)(UINT);
+ static void     (WINAPI *pBTCpuProcessInit)(void);
+ static NTSTATUS (WINAPI *pBTCpuSetContext)(HANDLE,HANDLE,void *,void *);
+@@ -191,6 +194,53 @@
+ }
+ 
+ 
++/* vmmate: xstate32 (M3): i386 contexts carry YMM0-7 (the CPU DLL says so) */
++static BOOL xstate32_avx(void)
++{
++    return current_machine == IMAGE_FILE_MACHINE_I386 && pVmmateXStateFeatures &&
++           (pVmmateXStateFeatures() & VMMATE_XSTATE_MASK_AVX);
++}
++
++/* the CONTEXT_EX + XSTATE after an i386 context in an exception frame: InitializeContext's
++ * layout (CONTEXT_EX, the XSTATE area 64-byte aligned within 64 bytes after it: header + the
++ * 256-byte AVX component), as x86_64 Windows lays out a 32-bit one */
++#define XSTATE32_FRAME_EXTRA (sizeof(CONTEXT_EX32) + 63 + 64 + 256)
++
++/* lays out the CONTEXT_EX + XSTATE after `context` and returns the XSTATE area (header zeroed) */
++static BYTE *xstate32_layout( I386_CONTEXT *context )
++{
++    CONTEXT_EX32 *ex = (CONTEXT_EX32 *)(context + 1);
++    BYTE *xs = (BYTE *)(((ULONG_PTR)(ex + 1) + 63) & ~(ULONG_PTR)63);
++
++    ex->Legacy.Offset = ex->All.Offset = -(LONG)sizeof(*context);
++    ex->Legacy.Length = sizeof(*context);
++    ex->XState.Offset = xs - (BYTE *)ex;
++    ex->XState.Length = 64 + 256;
++    ex->All.Length = sizeof(*context) + ex->XState.Offset + ex->XState.Length;
++    memset( xs, 0, 64 + 256 );
++    return xs;
++}
++
++static void xstate32_frame( I386_CONTEXT *context )
++{
++    struct { I386_CONTEXT c; BYTE extra[XSTATE32_FRAME_EXTRA]; } tmp;
++    BYTE *xs = xstate32_layout( context ), *txs;
++
++    /* the thread's YMM0-7 from the CPU DLL, into a context of our own with only CONTEXT_I386_XSTATE:
++     * the frame's other parts (ExtendedRegisters included) stay what the caller put there. A
++     * raiser's own XSTATE (NtRaiseException from 32-bit code with CONTEXT_I386_XSTATE) is already
++     * the thread's: wow64_NtRaiseException gave it to BTCpuSetContext, which loaded it */
++    memset( &tmp.c, 0, sizeof(tmp.c) );
++    txs = xstate32_layout( &tmp.c );
++    *(ULONG64 *)txs = 1 << 2;  /* Mask: AVX requested (the CPU DLL keeps it only while in use) */
++    tmp.c.ContextFlags = CONTEXT_I386_XSTATE;
++    if (!pBTCpuGetContext( GetCurrentThread(), GetCurrentProcess(), NULL, &tmp.c ) &&
++        (tmp.c.ContextFlags & CONTEXT_I386_XSTATE) == CONTEXT_I386_XSTATE)
++        memcpy( xs, txs, 64 + 256 );
++    context->ContextFlags |= CONTEXT_I386_XSTATE;
++}
++
++
+ /**********************************************************************
+  *           call_user_exception_dispatcher
+  */
+@@ -237,6 +287,22 @@
+             flags = ctx.ContextFlags;
+             if (src_ex) flags |= CONTEXT_I386_XSTATE;
+ 
++            if (xstate32_avx())
++            {
++                /* vmmate: xstate32 (M3): the frame carries the 32-bit CPU's XSTATE (YMM0-7), laid
++                 * out here: this (native) ntdll's XSTATE configuration is the host's, which has no
++                 * x86 state, so its Rtl*ExtendedContext functions cannot lay out an i386 one */
++                context_length = sizeof(I386_CONTEXT) + XSTATE32_FRAME_EXTRA;
++                esp = LOWORD(ctx.SegSs) != ss32_sel ? NtCurrentTeb32()->SystemReserved1[0] : ctx.Esp;
++                stack = (struct exc_stack_layout32 *)ULongToPtr( (esp - offsetof(struct exc_stack_layout32, context) - context_length) & ~3 );
++                stack->rec_ptr     = PtrToUlong( &stack->rec );
++                stack->context_ptr = PtrToUlong( &stack->context );
++                stack->rec         = *rec;
++                stack->context     = ctx;
++                xstate32_frame( &stack->context );
++            }
++            else
++            {
+             RtlGetExtendedContextLength( flags, &context_length );
+ 
+             esp = LOWORD(ctx.SegSs) != ss32_sel ? NtCurrentTeb32()->SystemReserved1[0] : ctx.Esp;
+@@ -247,6 +313,7 @@
+             stack->context     = ctx;
+             RtlInitializeExtendedContext( &stack->context, flags, &context_ex );
+             if (src_ex) RtlCopyExtendedContext( context_ex, WOW64_CONTEXT_XSTATE, src_ex );
++            }
+ 
+             /* adjust Eip for breakpoints in software emulation (hardware exceptions already adjust Rip) */
+             if (rec->ExceptionCode == EXCEPTION_BREAKPOINT && (wow64info->CpuFlags & WOW64_CPUFLAGS_SOFTWARE))
+@@ -566,6 +633,9 @@
+     HANDLE handle = get_handle( &args );
+     WOW64_CONTEXT *context = get_ptr( &args );
+ 
++    /* vmmate: xstate32 (M3): through the CPU DLL, as Windows' wow64 does, so its YMM0-7 reach
++     * CONTEXT_I386_XSTATE contexts */
++    if (xstate32_avx()) return pBTCpuGetContext( handle, GetCurrentProcess(), NULL, context );
+     return RtlWow64GetThreadContext( handle, context );
+ }
+ 
+@@ -652,6 +722,8 @@
+     HANDLE handle = get_handle( &args );
+     WOW64_CONTEXT *context = get_ptr( &args );
+ 
++    /* vmmate: xstate32 (M3), as wow64_NtGetContextThread */
++    if (xstate32_avx()) return pBTCpuSetContext( handle, GetCurrentProcess(), NULL, context );
+     return RtlWow64SetThreadContext( handle, context );
+ }
+ 
+@@ -855,6 +927,7 @@
+     module = load_64bit_module( get_cpu_dll_name() );
+     GET_PTR( BTCpuGetBopCode );
+     GET_PTR( BTCpuGetContext );
++    GET_PTR( VmmateXStateFeatures );
+     GET_PTR( BTCpuIsProcessorFeaturePresent );
+     GET_PTR( BTCpuProcessInit );
+     GET_PTR( BTCpuThreadInit );

@@ -1,0 +1,1175 @@
+From: vmmate
+Subject: [PATCH] d2d1: command lists in effect graphs and as images, DrawImage composite modes (vmmate-d2dfx ABI 3)
+
+Lane patch 0009 (after 0001-0007; lead renumbers). Only while vmmate-d2dfx is on (VMMATE_D2D=fx or ours):
+- an ID2D1CommandList input of an effect becomes a SOURCE node; the renderer asks d2d1 (vmm_fx_raster ->
+  d2d_device_context_vmm_raster) to draw just the region the graph needs, through a second device context of the
+  same device (raster contexts nest <= 8);
+- DrawImage of a command list plays it back through an ID2D1CommandSink forwarding to the context (recorded
+  transforms composed with the current one, image rect clip; nesting <= 32);
+- DrawImage composite modes as D3D11 blend states (premultiplied Porter-Duff, inside the image's bounds);
+- an effect wrapped as a transform node (CreateTransformNodeFromEffect) flattened as that effect;
+- one effect input feeding several transform nodes (ConnectToEffectInput fan-out, as D2D allows): each node
+  keeps its own effect-input connection (Wine kept only the last node per input; Paint.NET's canvas graph lost
+  its input);
+- VMMATE_D2D_LIST_BOUNDS=0 (diagnostics): command-list sources drawn for whatever the graph needs.
+- guards (review of 70ec2e0c..9616eb17): a transform node's per-input arrays are bounded by the input count
+  read at AddNode (ConnectToEffectInput, SetSingleTransformNode refuse a count that changed: E_INVALIDARG);
+  a command list belongs to the device whose context made it: drawn, played back or rasterised on another
+  device it draws nothing (D2DERR_WRONG_RESOURCE_DOMAIN), and a gradient view of another device is never
+  bound (as for bitmaps); one per-thread budget (32 levels, 1M nested draws per outermost draw, kept in the
+  TLS slot value: no per-thread allocation) for nested playback, rasters and effect renders; a command list
+  drawn into itself while recording is refused; an app's own ID2D1CommandList implementation is skipped
+  (d2d_command_list_vmm_impl, no vtable assert).
+Paint.NET 5.1's canvas and controls draw through these. Design: docs/designs/d2d-effects.md section 10.
+Licence: LGPL-2.1-or-later (Wine's d2d1; the patch is Wine code).
+---
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -220,6 +220,13 @@
+     D2D1_SIZE_U pixel_size;
+     struct d2d_clip_stack clip_stack;
+     BOOL drawing; /* vmmate (engine patch): between BeginDraw and EndDraw */
++    /* vmmate (engine patch): DrawImage composite modes (blend state per D2D1_COMPOSITE_MODE, made on first use;
++     * vmm_composite is the mode of the draw in progress), and the device context command-list images are
++     * rasterised in when they feed an effect graph (made on first use, depth = nesting of such contexts). */
++    ID3D11BlendState *vmm_bs[D2D1_COMPOSITE_MODE_MASK_INVERT + 1];
++    D2D1_COMPOSITE_MODE vmm_composite;
++    ID2D1DeviceContext *vmm_raster_dc;
++    unsigned int vmm_raster_depth;
+ 
+     struct d2d_indexed_objects vertex_buffers;
+ };
+@@ -817,6 +824,10 @@
+     struct d2d_transform_node **inputs;
+     unsigned int input_count;
+     struct d2d_transform_node *output;
++    /* vmmate (engine patch): per input, the effect input connected to it (ConnectToEffectInput,
++     * SetSingleTransformNode), -1 for none. D2D lets one effect input feed several nodes; graph->inputs
++     * keeps only the last node per effect input. */
++    int *vmm_effect_inputs;
+ };
+ 
+ struct d2d_transform_node_connection
+@@ -863,8 +874,8 @@
+ 
+ /* vmmate: Direct2D effect graphs drawn by vmmate-d2dfx (crates/vmmate-d2dfx in VMMate,
+  * exported by vmmate_d3d.dll); off unless VMMATE_D2D=fx. Keep in step with
+- * crates/vmmate-d2dfx/src/abi.rs (ABI version 2). */
+-#define VMM_FX_ABI_VERSION 2
++ * crates/vmmate-d2dfx/src/abi.rs (ABI version 3). */
++#define VMM_FX_ABI_VERSION 3
+ #define VMM_FX_NO_INPUT (~0u)
+ enum vmm_fx_kind
+ {
+@@ -873,6 +884,7 @@
+     VMM_FX_DRAW = 3,
+     VMM_FX_OFFSET = 4,
+     VMM_FX_BOUNDS = 5,
++    VMM_FX_SOURCE = 6, /* ABI 3: an image d2d1 rasterises on request (a command list): object, params = bounds */
+ };
+ 
+ struct vmm_fx_node
+@@ -891,12 +903,18 @@
+     INT32 params[4];
+ };
+ 
++/* ABI 3: draws SOURCE node `object` for image-space pixel rect `rect` (l, t, r, b) into a new texture of that
++ * size; *srv gets a new reference to its view. Called before the renderer touches the device context. */
++typedef HRESULT (__stdcall *vmm_fx_raster_fn)(void *ctx, void *object, const INT32 *rect, void **srv);
++
+ struct vmm_fx_graph
+ {
+     UINT32 version;
+     UINT32 node_count;
+     const struct vmm_fx_node *nodes;
+     UINT32 output;
++    vmm_fx_raster_fn raster;
++    void *raster_ctx;
+ };
+ 
+ struct vmm_fx_target
+@@ -909,10 +927,30 @@
+ };
+ 
+ BOOL d2d_vmm_fx_on(void);
++/* vmmate (engine patch): one per-thread budget for the nesting of command-list playback, command-list rasters
++ * and effect renders (each may contain the others): at most VMM_NEST_MAX levels deep and VMM_WORK_MAX entries per
++ * outermost draw, so a list drawing a list twice at each level stays bounded. An entry is one nested
++ * list playback, list raster or effect render, not a drawing command: plain commands in a flat list cost nothing,
++ * and 1M nested draws per outermost draw leaves room for very large flat scenes, while a
++ * pathological tree (each level drawing the level below twice, 2^32 draws at depth 32) stops at 1M playbacks.
++ * A list raster or an effect render allocates a texture (up to 16384x16384 for a raster), so it costs
++ * VMM_RENDER_COST entries: at most VMM_WORK_MAX / VMM_RENDER_COST = 4096 of them per outermost draw, which is
++ * far above what an app's effect graph renders per frame (Paint.NET: tens) and keeps a pathological graph from
++ * allocating a million textures. Over budget: the entry is not drawn and one FIXME per outermost draw is logged
++ * (each refusal after that is a TRACE). */
++#define VMM_NEST_MAX 32
++#define VMM_WORK_MAX (1u << 20)
++#define VMM_RENDER_COST 256u
++BOOL d2d_vmm_nest_enter(UINT32 cost);
++void d2d_vmm_nest_leave(void);
+ HRESULT d2d_effect_vmm_render(struct d2d_device_context *context, ID2D1Image *image,
+         const struct vmm_fx_target *target, ID3D11Texture2D **texture, D2D1_RECT_L *rect);
+ void d2d_vmm_fx_device_released(IDXGIDevice *dxgi_device);
+ HRESULT d2d_effect_image_local_bounds(struct d2d_device_context *context, ID2D1Image *image, D2D1_RECT_F *bounds);
++void d2d_device_context_vmm_play(struct d2d_device_context *context, struct d2d_command_list *command_list,
++        const D2D1_POINT_2F *target_offset, const D2D1_RECT_F *image_rect);
++HRESULT d2d_device_context_vmm_raster(struct d2d_device_context *context, ID2D1CommandList *list,
++        const INT32 *rect, ID3D11ShaderResourceView **srv);
+ void d2d_effect_init_properties(struct d2d_effect *effect, struct d2d_effect_properties *properties);
+ HRESULT d2d_effect_properties_add(struct d2d_effect_properties *props, const WCHAR *name,
+         UINT32 index, D2D1_PROPERTY_TYPE type, const WCHAR *value);
+@@ -955,10 +993,16 @@
+     size_t objects_count;
+     size_t objects_capacity;
+     IUnknown **objects;
++
++    /* vmmate (engine patch): the device whose context made the list (identity only, no reference: a command
++     * list is a device resource; played back or rasterised only on that device) */
++    const struct d2d_device *vmm_device;
+ };
+ 
+ HRESULT d2d_command_list_create(ID2D1Factory *factory, struct d2d_command_list **command_list);
+ struct d2d_command_list *unsafe_impl_from_ID2D1CommandList(ID2D1CommandList *iface);
++/* vmmate (engine patch): our implementation behind iface, or NULL for a foreign object (no assert) */
++struct d2d_command_list *d2d_command_list_vmm_impl(ID2D1CommandList *iface);
+ /* vmmate (engine patch): command list content bounds (command_list.c) */
+ HRESULT d2d_command_list_vmm_bounds(struct d2d_command_list *command_list,
+         HRESULT (*image_bounds)(ID2D1Image *image, void *ctx, D2D1_RECT_F *bounds), void *ctx,
+--- a/dlls/d2d1/brush.c
++++ b/dlls/d2d1/brush.c
+@@ -269,9 +269,25 @@
+ 
+ static void d2d_gradient_bind(struct d2d_gradient *gradient, ID3D11Device1 *device, unsigned int brush_idx)
+ {
++    ID3D11ShaderResourceView *view = gradient->view;
+     ID3D11DeviceContext *context;
++    ID3D11Device *view_device;
++
++    /* vmmate (engine patch): a gradient of another device (same factory, a brush recorded in a command list
++     * played into another device's context) is never bound into this one (as for bitmaps,
++     * d2d_brush_bind_bitmap) */
++    if (view)
++    {
++        ID3D11ShaderResourceView_GetDevice(view, &view_device);
++        ID3D11Device_Release(view_device);
++        if (view_device != (ID3D11Device *)device)
++        {
++            WARN("Gradient %p belongs to device %p, not %p.\n", gradient, view_device, device);
++            view = NULL;
++        }
++    }
+     ID3D11Device1_GetImmediateContext(device, &context);
+-    ID3D11DeviceContext_PSSetShaderResources(context, 2 + brush_idx, 1, &gradient->view);
++    ID3D11DeviceContext_PSSetShaderResources(context, 2 + brush_idx, 1, &view);
+     ID3D11DeviceContext_Release(context);
+ }
+ 
+--- a/dlls/d2d1/command_list.c
++++ b/dlls/d2d1/command_list.c
+@@ -823,6 +823,15 @@
+     return CONTAINING_RECORD(iface, struct d2d_command_list, ID2D1CommandList_iface);
+ }
+ 
++/* vmmate (engine patch): an app may hand d2d1 its own ID2D1CommandList implementation (QueryInterface succeeds
++ * on any object): return NULL for it instead of asserting. */
++struct d2d_command_list *d2d_command_list_vmm_impl(ID2D1CommandList *iface)
++{
++    if (!iface || iface->lpVtbl != (ID2D1CommandListVtbl *)&d2d_command_list_vtbl)
++        return NULL;
++    return CONTAINING_RECORD(iface, struct d2d_command_list, ID2D1CommandList_iface);
++}
++
+ static void * d2d_command_list_require_space(struct d2d_command_list *command_list, size_t size)
+ {
+     struct d2d_command *command;
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -115,6 +115,54 @@
+     if (!stack->count)
+         return;
+     --stack->count;
++}
++
++/* vmmate (engine patch): the blend state of the draw in progress: source-over (context->bs) unless a DrawImage
++ * with another D2D1_COMPOSITE_MODE is being drawn. Premultiplied Porter-Duff factors as D2D documents them; the
++ * modes are applied inside the image's bounds only (D2D's unbounded modes also change the target outside them). */
++static ID3D11BlendState *d2d_device_context_vmm_blend(struct d2d_device_context *context)
++{
++    static const struct { D3D11_BLEND src, dst; } factors[] =
++    {
++        {D3D11_BLEND_ONE,            D3D11_BLEND_INV_SRC_ALPHA},  /* SOURCE_OVER */
++        {D3D11_BLEND_INV_DEST_ALPHA, D3D11_BLEND_ONE},            /* DESTINATION_OVER */
++        {D3D11_BLEND_DEST_ALPHA,     D3D11_BLEND_ZERO},           /* SOURCE_IN */
++        {D3D11_BLEND_ZERO,           D3D11_BLEND_SRC_ALPHA},      /* DESTINATION_IN */
++        {D3D11_BLEND_INV_DEST_ALPHA, D3D11_BLEND_ZERO},           /* SOURCE_OUT */
++        {D3D11_BLEND_ZERO,           D3D11_BLEND_INV_SRC_ALPHA},  /* DESTINATION_OUT */
++        {D3D11_BLEND_DEST_ALPHA,     D3D11_BLEND_INV_SRC_ALPHA},  /* SOURCE_ATOP */
++        {D3D11_BLEND_INV_DEST_ALPHA, D3D11_BLEND_SRC_ALPHA},      /* DESTINATION_ATOP */
++        {D3D11_BLEND_INV_DEST_ALPHA, D3D11_BLEND_INV_SRC_ALPHA},  /* XOR */
++        {D3D11_BLEND_ONE,            D3D11_BLEND_ONE},            /* PLUS */
++        {D3D11_BLEND_ONE,            D3D11_BLEND_ZERO},           /* SOURCE_COPY */
++        {D3D11_BLEND_ONE,            D3D11_BLEND_ZERO},           /* BOUNDED_SOURCE_COPY */
++        {D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_INV_SRC_ALPHA},  /* MASK_INVERT (alpha: source-over) */
++    };
++    D2D1_COMPOSITE_MODE mode = context->vmm_composite;
++    D3D11_BLEND_DESC desc;
++    HRESULT hr;
++
++    if (mode == D2D1_COMPOSITE_MODE_SOURCE_OVER || mode >= ARRAY_SIZE(factors))
++        return context->bs;
++    if (!context->vmm_bs[mode])
++    {
++        memset(&desc, 0, sizeof(desc));
++        desc.RenderTarget[0].BlendEnable = TRUE;
++        desc.RenderTarget[0].SrcBlend = factors[mode].src;
++        desc.RenderTarget[0].DestBlend = factors[mode].dst;
++        desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
++        desc.RenderTarget[0].SrcBlendAlpha = mode == D2D1_COMPOSITE_MODE_MASK_INVERT ? D3D11_BLEND_ONE : factors[mode].src;
++        desc.RenderTarget[0].DestBlendAlpha = factors[mode].dst;
++        desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
++        desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
++        if (FAILED(hr = ID3D11Device1_CreateBlendState(context->d3d_device, &desc, &context->vmm_bs[mode])))
++        {
++            WARN("Failed to create the blend state of composite mode %#x, hr %#lx.\n", mode, hr);
++            context->vmm_bs[mode] = NULL;
++            return context->bs;
++        }
++    }
++    return context->vmm_bs[mode];
+ }
+ 
+ static void d2d_device_context_draw(struct d2d_device_context *render_target, enum d2d_shape_type shape_type,
+@@ -175,7 +223,8 @@
+     ID3D11DeviceContext1_OMSetRenderTargets(context, 1, &render_target->target.bitmap->rtv, NULL);
+     if (brush)
+     {
+-        ID3D11DeviceContext1_OMSetBlendState(context, render_target->bs, NULL, D3D11_DEFAULT_SAMPLE_MASK);
++        ID3D11DeviceContext1_OMSetBlendState(context, d2d_device_context_vmm_blend(render_target),
++                NULL, D3D11_DEFAULT_SAMPLE_MASK);
+         d2d_brush_bind_resources(brush, render_target, 0);
+     }
+     else
+@@ -276,6 +325,13 @@
+             IDWriteRenderingParams_Release(context->text_rendering_params);
+         if (context->bs)
+             ID3D11BlendState_Release(context->bs);
++        for (i = 0; i < ARRAY_SIZE(context->vmm_bs); ++i)
++        {
++            if (context->vmm_bs[i])
++                ID3D11BlendState_Release(context->vmm_bs[i]);
++        }
++        if (context->vmm_raster_dc)
++            ID2D1DeviceContext_Release(context->vmm_raster_dc);
+         ID3D11RasterizerState_Release(context->rs);
+         ID3D11Buffer_Release(context->vb);
+         ID3D11Buffer_Release(context->ib);
+@@ -2835,7 +2891,10 @@
+     TRACE("iface %p, command_list %p.\n", iface, command_list);
+ 
+     if (SUCCEEDED(hr = d2d_command_list_create(context->factory, &object)))
++    {
++        object->vmm_device = context->device;
+         *command_list = &object->ID2D1CommandList_iface;
++    }
+ 
+     return hr;
+ }
+@@ -3254,6 +3313,8 @@
+         D2D1_COMPOSITE_MODE composite_mode)
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    struct d2d_command_list *impl;
++    ID2D1CommandList *list;
+     ID2D1Bitmap *bitmap;
+ 
+     TRACE("iface %p, image %p, target_offset %s, image_rect %s, interpolation_mode %#x, composite_mode %#x.\n",
+@@ -3271,24 +3332,71 @@
+ 
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+     {
++        /* vmmate (engine patch): a list drawing itself would play itself back forever */
++        if (image == (ID2D1Image *)&context->target.command_list->ID2D1CommandList_iface)
++        {
++            WARN("Command list %p drawn into itself, ignored.\n", image);
++            d2d_device_context_set_error(context, E_INVALIDARG);
++            return;
++        }
+         d2d_command_list_draw_image(context->target.command_list, image, target_offset, image_rect,
+                 interpolation_mode, composite_mode);
+         return;
+     }
+ 
+-    if (composite_mode != D2D1_COMPOSITE_MODE_SOURCE_OVER)
++    /* vmmate (engine patch): composite modes through blend states (d2d_device_context_vmm_blend) while the
++     * renderer is on; Wine's behaviour (source-over) otherwise. */
++    if (composite_mode != D2D1_COMPOSITE_MODE_SOURCE_OVER
++            && (!d2d_vmm_fx_on() || composite_mode > D2D1_COMPOSITE_MODE_MASK_INVERT))
+         FIXME("Unhandled composite mode %#x.\n", composite_mode);
++    else
++        context->vmm_composite = composite_mode;
+ 
+     if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1Bitmap, (void **)&bitmap)))
+     {
+         d2d_device_context_draw_bitmap(context, bitmap, NULL, 1.0f, interpolation_mode, image_rect, target_offset, NULL);
+ 
+         ID2D1Bitmap_Release(bitmap);
++        context->vmm_composite = D2D1_COMPOSITE_MODE_SOURCE_OVER;
+         return;
+     }
+ 
++    /* vmmate (engine patch): a command list drawn source-over is played back into this context (no intermediate);
++     * with another composite mode it goes through the renderer (rasterised, then blended), and played back
++     * source-over when that fails. Checked before the renderer: a command list as the whole graph would
++     * rasterise itself through a context that draws it again. */
++    list = NULL;
++    impl = NULL;
++    if (d2d_vmm_fx_on() && SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1CommandList, (void **)&list)))
++        impl = d2d_command_list_vmm_impl(list);
++    if (impl && composite_mode == D2D1_COMPOSITE_MODE_SOURCE_OVER)
++    {
++        context->vmm_composite = D2D1_COMPOSITE_MODE_SOURCE_OVER;
++        d2d_device_context_vmm_play(context, impl, target_offset, image_rect);
++        ID2D1CommandList_Release(list);
++        return;
++    }
++
+     if (d2d_device_context_draw_effect_vmm(context, image, target_offset, image_rect, interpolation_mode))
++    {
++        context->vmm_composite = D2D1_COMPOSITE_MODE_SOURCE_OVER;
++        if (list)
++            ID2D1CommandList_Release(list);
+         return;
++    }
++    context->vmm_composite = D2D1_COMPOSITE_MODE_SOURCE_OVER;
++
++    if (list)
++    {
++        if (impl)
++        {
++            FIXME("Command list %p drawn source-over, not with composite mode %#x.\n", list, composite_mode);
++            d2d_device_context_vmm_play(context, impl, target_offset, image_rect);
++        }
++        ID2D1CommandList_Release(list);
++        if (impl)
++            return;
++    }
+ 
+     FIXME("Unhandled image %p.\n", image);
+ }
+@@ -3730,7 +3838,402 @@
+             iface, image, blend_mode, debug_d2d_point_2f(target_offset), debug_d2d_rect_f(image_rect),
+             interpolation_mode);
+ }
++
++/* vmmate (engine patch): playback of a command list drawn as an image (ID2D1DeviceContext::DrawImage of an
++ * ID2D1CommandList; Paint.NET 5 draws its canvas and most controls so). ID2D1CommandList::Stream replays the
++ * recorded commands into this sink, which forwards each to the device context with the recorded transforms
++ * composed with the one current at DrawImage (target offset and image rect included). The drawing state and the
++ * clip stack depth are restored afterwards; the image rect clips the playback. */
++struct d2d_vmm_play_sink
++{
++    ID2D1CommandSink ID2D1CommandSink_iface;
++    struct d2d_device_context *context;
++    D2D1_MATRIX_3X2_F base;
++};
+ 
++static inline struct d2d_vmm_play_sink *impl_from_vmm_play_sink(ID2D1CommandSink *iface)
++{
++    return CONTAINING_RECORD(iface, struct d2d_vmm_play_sink, ID2D1CommandSink_iface);
++}
++
++static inline ID2D1DeviceContext6 *vmm_play_dc(ID2D1CommandSink *iface)
++{
++    return &impl_from_vmm_play_sink(iface)->context->ID2D1DeviceContext6_iface;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_QueryInterface(ID2D1CommandSink *iface, REFIID iid, void **out)
++{
++    if (IsEqualGUID(iid, &IID_ID2D1CommandSink) || IsEqualGUID(iid, &IID_IUnknown))
++    {
++        *out = iface;
++        return S_OK;
++    }
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++/* on the caller's stack for the duration of Stream */
++static ULONG STDMETHODCALLTYPE vmm_play_AddRef(ID2D1CommandSink *iface) { return 2; }
++static ULONG STDMETHODCALLTYPE vmm_play_Release(ID2D1CommandSink *iface) { return 1; }
++static HRESULT STDMETHODCALLTYPE vmm_play_BeginDraw(ID2D1CommandSink *iface) { return S_OK; }
++static HRESULT STDMETHODCALLTYPE vmm_play_EndDraw(ID2D1CommandSink *iface) { return S_OK; }
++
++static HRESULT STDMETHODCALLTYPE vmm_play_SetAntialiasMode(ID2D1CommandSink *iface, D2D1_ANTIALIAS_MODE mode)
++{
++    d2d_device_context_SetAntialiasMode(vmm_play_dc(iface), mode);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_SetTags(ID2D1CommandSink *iface, D2D1_TAG tag1, D2D1_TAG tag2)
++{
++    d2d_device_context_SetTags(vmm_play_dc(iface), tag1, tag2);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_SetTextAntialiasMode(ID2D1CommandSink *iface, D2D1_TEXT_ANTIALIAS_MODE mode)
++{
++    d2d_device_context_SetTextAntialiasMode(vmm_play_dc(iface), mode);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_SetTextRenderingParams(ID2D1CommandSink *iface,
++        IDWriteRenderingParams *params)
++{
++    d2d_device_context_SetTextRenderingParams(vmm_play_dc(iface), params);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_SetTransform(ID2D1CommandSink *iface, const D2D1_MATRIX_3X2_F *transform)
++{
++    struct d2d_vmm_play_sink *sink = impl_from_vmm_play_sink(iface);
++    D2D1_MATRIX_3X2_F m = *transform;
++
++    d2d_matrix_multiply(&m, &sink->base);
++    d2d_device_context_SetTransform(vmm_play_dc(iface), &m);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_SetPrimitiveBlend(ID2D1CommandSink *iface, D2D1_PRIMITIVE_BLEND blend)
++{
++    d2d_device_context_SetPrimitiveBlend(vmm_play_dc(iface), blend);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_SetUnitMode(ID2D1CommandSink *iface, D2D1_UNIT_MODE mode)
++{
++    d2d_device_context_SetUnitMode(vmm_play_dc(iface), mode);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_Clear(ID2D1CommandSink *iface, const D2D1_COLOR_F *color)
++{
++    d2d_device_context_Clear(vmm_play_dc(iface), color);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_DrawGlyphRun(ID2D1CommandSink *iface, D2D1_POINT_2F origin,
++        const DWRITE_GLYPH_RUN *run, const DWRITE_GLYPH_RUN_DESCRIPTION *desc, ID2D1Brush *brush,
++        DWRITE_MEASURING_MODE mode)
++{
++    d2d_device_context_ID2D1DeviceContext_DrawGlyphRun(vmm_play_dc(iface), origin, run, desc, brush, mode);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_DrawLine(ID2D1CommandSink *iface, D2D1_POINT_2F p0, D2D1_POINT_2F p1,
++        ID2D1Brush *brush, float width, ID2D1StrokeStyle *style)
++{
++    d2d_device_context_DrawLine(vmm_play_dc(iface), p0, p1, brush, width, style);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_DrawGeometry(ID2D1CommandSink *iface, ID2D1Geometry *geometry,
++        ID2D1Brush *brush, float width, ID2D1StrokeStyle *style)
++{
++    d2d_device_context_DrawGeometry(vmm_play_dc(iface), geometry, brush, width, style);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_DrawRectangle(ID2D1CommandSink *iface, const D2D1_RECT_F *rect,
++        ID2D1Brush *brush, float width, ID2D1StrokeStyle *style)
++{
++    d2d_device_context_DrawRectangle(vmm_play_dc(iface), rect, brush, width, style);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_DrawBitmap(ID2D1CommandSink *iface, ID2D1Bitmap *bitmap,
++        const D2D1_RECT_F *dst_rect, float opacity, D2D1_INTERPOLATION_MODE mode, const D2D1_RECT_F *src_rect,
++        const D2D1_MATRIX_4X4_F *perspective)
++{
++    d2d_device_context_ID2D1DeviceContext_DrawBitmap(vmm_play_dc(iface), bitmap, dst_rect, opacity, mode,
++            src_rect, perspective);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_DrawImage(ID2D1CommandSink *iface, ID2D1Image *image,
++        const D2D1_POINT_2F *offset, const D2D1_RECT_F *image_rect, D2D1_INTERPOLATION_MODE mode,
++        D2D1_COMPOSITE_MODE composite)
++{
++    d2d_device_context_DrawImage(vmm_play_dc(iface), image, offset, image_rect, mode, composite);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_DrawGdiMetafile(ID2D1CommandSink *iface, ID2D1GdiMetafile *metafile,
++        const D2D1_POINT_2F *offset)
++{
++    d2d_device_context_DrawGdiMetafile(vmm_play_dc(iface), metafile, offset);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_FillMesh(ID2D1CommandSink *iface, ID2D1Mesh *mesh, ID2D1Brush *brush)
++{
++    d2d_device_context_FillMesh(vmm_play_dc(iface), mesh, brush);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_FillOpacityMask(ID2D1CommandSink *iface, ID2D1Bitmap *mask,
++        ID2D1Brush *brush, const D2D1_RECT_F *dst_rect, const D2D1_RECT_F *src_rect)
++{
++    d2d_device_context_ID2D1DeviceContext_FillOpacityMask(vmm_play_dc(iface), mask, brush, dst_rect, src_rect);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_FillGeometry(ID2D1CommandSink *iface, ID2D1Geometry *geometry,
++        ID2D1Brush *brush, ID2D1Brush *opacity_brush)
++{
++    d2d_device_context_FillGeometry(vmm_play_dc(iface), geometry, brush, opacity_brush);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_FillRectangle(ID2D1CommandSink *iface, const D2D1_RECT_F *rect,
++        ID2D1Brush *brush)
++{
++    d2d_device_context_FillRectangle(vmm_play_dc(iface), rect, brush);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_PushAxisAlignedClip(ID2D1CommandSink *iface, const D2D1_RECT_F *rect,
++        D2D1_ANTIALIAS_MODE mode)
++{
++    d2d_device_context_PushAxisAlignedClip(vmm_play_dc(iface), rect, mode);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_PushLayer(ID2D1CommandSink *iface,
++        const D2D1_LAYER_PARAMETERS1 *params, ID2D1Layer *layer)
++{
++    d2d_device_context_ID2D1DeviceContext_PushLayer(vmm_play_dc(iface), params, layer);
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_PopAxisAlignedClip(ID2D1CommandSink *iface)
++{
++    d2d_device_context_PopAxisAlignedClip(vmm_play_dc(iface));
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_play_PopLayer(ID2D1CommandSink *iface)
++{
++    d2d_device_context_PopLayer(vmm_play_dc(iface));
++    return S_OK;
++}
++
++static const ID2D1CommandSinkVtbl d2d_vmm_play_sink_vtbl =
++{
++    vmm_play_QueryInterface,
++    vmm_play_AddRef,
++    vmm_play_Release,
++    vmm_play_BeginDraw,
++    vmm_play_EndDraw,
++    vmm_play_SetAntialiasMode,
++    vmm_play_SetTags,
++    vmm_play_SetTextAntialiasMode,
++    vmm_play_SetTextRenderingParams,
++    vmm_play_SetTransform,
++    vmm_play_SetPrimitiveBlend,
++    vmm_play_SetUnitMode,
++    vmm_play_Clear,
++    vmm_play_DrawGlyphRun,
++    vmm_play_DrawLine,
++    vmm_play_DrawGeometry,
++    vmm_play_DrawRectangle,
++    vmm_play_DrawBitmap,
++    vmm_play_DrawImage,
++    vmm_play_DrawGdiMetafile,
++    vmm_play_FillMesh,
++    vmm_play_FillOpacityMask,
++    vmm_play_FillGeometry,
++    vmm_play_FillRectangle,
++    vmm_play_PushAxisAlignedClip,
++    vmm_play_PushLayer,
++    vmm_play_PopAxisAlignedClip,
++    vmm_play_PopLayer,
++};
++
++void d2d_device_context_vmm_play(struct d2d_device_context *context, struct d2d_command_list *command_list,
++        const D2D1_POINT_2F *target_offset, const D2D1_RECT_F *image_rect)
++{
++    D2D1_DRAWING_STATE_DESCRIPTION1 state = context->drawing_state;
++    IDWriteRenderingParams *params = context->text_rendering_params;
++    struct d2d_vmm_play_sink sink;
++    unsigned int clips;
++    float tx = 0.0f, ty = 0.0f;
++    HRESULT hr;
++
++    /* a list of another device draws nothing (Windows: D2DERR_WRONG_RESOURCE_DOMAIN); its bitmaps, brushes
++     * and nested images belong to that device */
++    if (command_list->vmm_device && command_list->vmm_device != context->device)
++    {
++        WARN("Command list %p belongs to another device.\n", command_list);
++        d2d_device_context_set_error(context, D2DERR_WRONG_RESOURCE_DOMAIN);
++        return;
++    }
++    /* an app can nest command lists arbitrarily deep (and draw one list many times): bound the recursion and
++     * the work with the per-thread budget shared with rasters and effect renders */
++    if (!d2d_vmm_nest_enter(1))
++    {
++        /* d2d_vmm_nest_enter() reported the first refusal of this outermost draw */
++        TRACE("Command list %p nested too deep, not drawn.\n", command_list);
++        return;
++    }
++    if (params)
++        IDWriteRenderingParams_AddRef(params);
++    if (target_offset)
++    {
++        tx = target_offset->x;
++        ty = target_offset->y;
++    }
++    if (image_rect)
++    {
++        tx -= image_rect->left;
++        ty -= image_rect->top;
++    }
++    /* list space -> the current transform, after the offset */
++    sink.ID2D1CommandSink_iface.lpVtbl = &d2d_vmm_play_sink_vtbl;
++    sink.context = context;
++    sink.base = state.transform;
++    sink.base._31 += tx * state.transform._11 + ty * state.transform._21;
++    sink.base._32 += tx * state.transform._12 + ty * state.transform._22;
++
++    d2d_device_context_SetTransform(&context->ID2D1DeviceContext6_iface, &sink.base);
++    clips = context->clip_stack.count;
++    if (image_rect)
++        d2d_device_context_PushAxisAlignedClip(&context->ID2D1DeviceContext6_iface, image_rect,
++                D2D1_ANTIALIAS_MODE_ALIASED);
++    hr = ID2D1CommandList_Stream(&command_list->ID2D1CommandList_iface, &sink.ID2D1CommandSink_iface);
++    if (FAILED(hr))
++        WARN("Failed to play command list %p back, hr %#lx.\n", command_list, hr);
++    while (context->clip_stack.count > clips)
++        d2d_device_context_PopAxisAlignedClip(&context->ID2D1DeviceContext6_iface);
++
++    context->drawing_state = state;
++    d2d_device_context_SetTextRenderingParams(&context->ID2D1DeviceContext6_iface, params);
++    if (params)
++        IDWriteRenderingParams_Release(params);
++    d2d_vmm_nest_leave();
++}
++
++/* vmmate (engine patch): a command list feeding an effect graph (vmm_fx_raster in effect.c): drawn into a new
++ * premultiplied B8G8R8A8 bitmap covering image-space pixel rect `rect` (image space = pixels at the context's
++ * DPI), through a second device context of the same device (made once, kept), so the drawing state, clip and
++ * target of the context drawing the effect stay untouched. *srv: a new reference to the bitmap's view. */
++static HRESULT d2d_device_context_vmm_raster_bitmap(struct d2d_device_context *context, ID2D1CommandList *list,
++        const INT32 *rect, ID3D11ShaderResourceView **srv);
++
++HRESULT d2d_device_context_vmm_raster(struct d2d_device_context *context, ID2D1CommandList *list,
++        const INT32 *rect, ID3D11ShaderResourceView **srv)
++{
++    HRESULT hr;
++
++    *srv = NULL;
++    /* each raster allocates a target texture: it takes VMM_RENDER_COST of the per-thread nesting budget */
++    if (!d2d_vmm_nest_enter(VMM_RENDER_COST))
++        return E_NOTIMPL;
++    hr = d2d_device_context_vmm_raster_bitmap(context, list, rect, srv);
++    d2d_vmm_nest_leave();
++    return hr;
++}
++
++static HRESULT d2d_device_context_vmm_raster_bitmap(struct d2d_device_context *context, ID2D1CommandList *list,
++        const INT32 *rect, ID3D11ShaderResourceView **srv)
++{
++    D2D1_BITMAP_PROPERTIES1 props = {{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}};
++    D2D1_MATRIX_3X2_F m = {{{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f}}};
++    struct d2d_device_context *raster;
++    ID2D1DeviceContext *dc;
++    ID2D1Bitmap1 *bitmap;
++    struct d2d_bitmap *impl;
++    D2D1_SIZE_U size;
++    HRESULT hr;
++
++    *srv = NULL;
++    {
++        struct d2d_command_list *impl_list = d2d_command_list_vmm_impl(list);
++
++        if (!impl_list || (impl_list->vmm_device && impl_list->vmm_device != context->device))
++            return D2DERR_WRONG_RESOURCE_DOMAIN;
++    }
++    if (rect[2] <= rect[0] || rect[3] <= rect[1]
++            || (INT64)rect[2] - rect[0] > 16384 || (INT64)rect[3] - rect[1] > 16384)
++        return E_INVALIDARG;
++    /* each nesting level (a command list inside an effect inside a command list ...) has its own context */
++    if (context->vmm_raster_depth >= 8)
++    {
++        FIXME("Command list %p nested too deep in effect graphs.\n", list);
++        return E_NOTIMPL;
++    }
++    size.width = rect[2] - rect[0];
++    size.height = rect[3] - rect[1];
++    if (!context->vmm_raster_dc)
++    {
++        ID2D1Device6 *device = &context->device->ID2D1Device6_iface;
++
++        if (FAILED(hr = device->lpVtbl->CreateDeviceContext(device, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc)))
++            return hr;
++        context->vmm_raster_dc = dc;
++        impl_from_ID2D1DeviceContext((ID2D1DeviceContext6 *)dc)->vmm_raster_depth = context->vmm_raster_depth + 1;
++    }
++    raster = impl_from_ID2D1DeviceContext((ID2D1DeviceContext6 *)context->vmm_raster_dc);
++    if (raster->drawing)
++    {
++        FIXME("Raster context %p busy (command list %p).\n", raster, list);
++        return E_NOTIMPL;
++    }
++
++    props.dpiX = context->desc.dpiX;
++    props.dpiY = context->desc.dpiY;
++    props.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET;
++    if (FAILED(hr = d2d_device_context_ID2D1DeviceContext_CreateBitmap(&raster->ID2D1DeviceContext6_iface, size, NULL, 0,
++            &props, &bitmap)))
++        return hr;
++    m._31 = -rect[0] * 96.0f / context->desc.dpiX;
++    m._32 = -rect[1] * 96.0f / context->desc.dpiY;
++    d2d_device_context_SetTarget(&raster->ID2D1DeviceContext6_iface, (ID2D1Image *)bitmap);
++    d2d_device_context_SetDpi(&raster->ID2D1DeviceContext6_iface, props.dpiX, props.dpiY);
++    d2d_device_context_BeginDraw(&raster->ID2D1DeviceContext6_iface);
++    d2d_device_context_Clear(&raster->ID2D1DeviceContext6_iface, NULL);
++    d2d_device_context_SetTransform(&raster->ID2D1DeviceContext6_iface, &m);
++    d2d_device_context_DrawImage(&raster->ID2D1DeviceContext6_iface, (ID2D1Image *)list, NULL, NULL,
++            D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
++    /* a draw the list holds that fails (an unimplemented call sets the error) leaves the rest drawn: use it */
++    if (FAILED(hr = d2d_device_context_EndDraw(&raster->ID2D1DeviceContext6_iface, NULL, NULL)))
++        WARN("Command list %p drawn with error %#lx.\n", list, hr);
++    d2d_device_context_SetTarget(&raster->ID2D1DeviceContext6_iface, NULL);
++    hr = S_OK;
++    {
++        impl = unsafe_impl_from_ID2D1Bitmap((ID2D1Bitmap *)bitmap);
++        if (impl && impl->srv)
++        {
++            ID3D11ShaderResourceView_AddRef(*srv = impl->srv);
++        }
++        else
++        {
++            hr = E_FAIL;
++        }
++    }
++    ID2D1Bitmap1_Release(bitmap);
++    return hr;
++}
++
+ static const struct ID2D1DeviceContext6Vtbl d2d_device_context_vtbl =
+ {
+     d2d_device_context_QueryInterface,
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -636,11 +636,14 @@
+     if (!(node = calloc(1, sizeof(*node))))
+         return E_OUTOFMEMORY;
+     node->input_count = ID2D1TransformNode_GetInputCount(object);
+-    if (!(node->inputs = calloc(node->input_count, sizeof(*node->inputs))))
++    if (!(node->inputs = calloc(node->input_count, sizeof(*node->inputs)))
++            || !(node->vmm_effect_inputs = malloc(max(node->input_count, 1) * sizeof(*node->vmm_effect_inputs))))
+     {
++        free(node->inputs);
+         free(node);
+         return E_OUTOFMEMORY;
+     }
++    memset(node->vmm_effect_inputs, 0xff, max(node->input_count, 1) * sizeof(*node->vmm_effect_inputs));
+ 
+     node->object = object;
+     ID2D1TransformNode_AddRef(node->object);
+@@ -691,6 +694,7 @@
+ 
+     d2d_transform_node_disconnect(node);
+ 
++    free(node->vmm_effect_inputs);
+     free(node->inputs);
+     free(node);
+ }
+@@ -782,13 +786,16 @@
+     graph->output = node;
+ 
+     input_count = ID2D1TransformNode_GetInputCount(object);
+-    if (graph->input_count != input_count)
++    /* vmmate (engine patch): node->inputs and vmm_effect_inputs hold the count read by AddNode; an app's
++     * GetInputCount can answer differently on each call (heap write past the array) */
++    if (graph->input_count != input_count || input_count != node->input_count)
+         return E_INVALIDARG;
+ 
+     for (i = 0; i < graph->input_count; ++i)
+     {
+         graph->inputs[i].node = node;
+         graph->inputs[i].index = i;
++        node->vmm_effect_inputs[i] = i;
+     }
+     ++graph->vmm_generation;
+ 
+@@ -860,6 +867,7 @@
+ 
+     d2d_transform_node_disconnect(from);
+     to->inputs[index] = from;
++    to->vmm_effect_inputs[index] = -1;
+     from->output = to;
+     ++graph->vmm_generation;
+ 
+@@ -882,11 +890,13 @@
+         return E_INVALIDARG;
+ 
+     count = ID2D1TransformNode_GetInputCount(object);
+-    if (node_index >= count)
++    /* vmmate (engine patch): bounded by the node's arrays too (sized at AddNode) */
++    if (node_index >= count || node_index >= node->input_count)
+         return E_INVALIDARG;
+ 
+     graph->inputs[input_index].node = node;
+     graph->inputs[input_index].index = node_index;
++    node->vmm_effect_inputs[node_index] = input_index;
+     graph->passthrough = false;
+     ++graph->vmm_generation;
+ 
+@@ -4850,7 +4860,74 @@
+             const struct vmm_fx_target *target, ID3D11Texture2D **texture, INT32 *rect);
+     void (WINAPI *device_released)(ID3D11Device1 *device);
+ } vmm_fx;
++
++/* The budget lives in the TLS slot's value itself (no per-thread allocation, so nothing to free at thread exit):
++ * bits 0-7 depth, bit 8 "over budget reported" for this outermost draw, bits 9-30 entries (fits 32-bit). */
++#define VMM_NEST_DEPTH_MASK 0xffu
++#define VMM_NEST_WARNED 0x100u
++#define VMM_NEST_WORK_SHIFT 9
++C_ASSERT(VMM_NEST_MAX <= VMM_NEST_DEPTH_MASK);
++C_ASSERT(VMM_WORK_MAX < (1u << (31 - VMM_NEST_WORK_SHIFT)));
++C_ASSERT(VMM_RENDER_COST && VMM_RENDER_COST <= VMM_WORK_MAX);
++
++static INIT_ONCE vmm_nest_once = INIT_ONCE_STATIC_INIT;
++static DWORD vmm_nest_tls = TLS_OUT_OF_INDEXES;
++
++static BOOL CALLBACK vmm_nest_init(INIT_ONCE *once, void *param, void **context)
++{
++    vmm_nest_tls = TlsAlloc();
++    return TRUE;
++}
++
++/* FALSE when no TLS slot could be had; TlsGetValue clears the last error, which a draw call must not do */
++static BOOL vmm_nest_get(UINT32 *v)
++{
++    DWORD err;
++
++    InitOnceExecuteOnce(&vmm_nest_once, vmm_nest_init, NULL, NULL);
++    if (vmm_nest_tls == TLS_OUT_OF_INDEXES)
++        return FALSE;
++    err = GetLastError();
++    *v = (UINT32)(UINT_PTR)TlsGetValue(vmm_nest_tls);
++    SetLastError(err);
++    return TRUE;
++}
++
++/* cost: 1 for a nested list playback, VMM_RENDER_COST for a list raster or an effect render */
++BOOL d2d_vmm_nest_enter(UINT32 cost)
++{
++    UINT32 v, depth, work;
++
++    if (!vmm_nest_get(&v))
++        return FALSE;
++    depth = v & VMM_NEST_DEPTH_MASK;
++    work = v >> VMM_NEST_WORK_SHIFT;
++    if (!depth)
++        v = work = 0;
++    if (depth >= VMM_NEST_MAX || cost > VMM_WORK_MAX - work)
++    {
++        if (!(v & VMM_NEST_WARNED))
++        {
++            FIXME("vmmate: nested drawing over budget (depth %u, work %u, cost %u), not drawn.\n", depth, work, cost);
++            TlsSetValue(vmm_nest_tls, (void *)(UINT_PTR)(v | VMM_NEST_WARNED));
++        }
++        else
++            TRACE("vmmate: nested drawing over budget (depth %u, work %u, cost %u), not drawn.\n", depth, work, cost);
++        return FALSE;
++    }
++    v = ((work + cost) << VMM_NEST_WORK_SHIFT) | (v & VMM_NEST_WARNED) | (depth + 1);
++    TlsSetValue(vmm_nest_tls, (void *)(UINT_PTR)v);
++    return TRUE;
++}
+ 
++void d2d_vmm_nest_leave(void)
++{
++    UINT32 v;
++
++    if (vmm_nest_get(&v) && (v & VMM_NEST_DEPTH_MASK))
++        TlsSetValue(vmm_nest_tls, (void *)(UINT_PTR)(v - 1));
++}
++
+ BOOL d2d_vmm_fx_on(void)
+ {
+     static const WCHAR *names[] = {L"vmmate_d3d_arm64.dll", L"vmmate_d3d.dll"};
+@@ -4969,13 +5046,19 @@
+         return E_OUTOFMEMORY;
+     }
+     node->inputs = inputs;
++    TRACE("vmmate-d2dfx: node %Iu kind %u object %p inputs %u: %d %d.\n", b->count, node->kind, node->object,
++            node->input_count, node->input_count > 0 ? (int)inputs[0] : -2, node->input_count > 1 ? (int)inputs[1] : -2);
+     b->nodes[b->count] = *node;
+     *index = b->count++;
+     return S_OK;
+ }
+ 
+ static HRESULT vmm_fx_add_image(struct vmm_fx_builder *b, ID2D1Image *image, UINT32 *index);
++/* `inputs`: `input_count` node indices (malloc'd; taken over) */
++static HRESULT vmm_fx_add_effect_inputs(struct vmm_fx_builder *b, struct d2d_effect *effect, UINT32 *inputs,
++        UINT32 input_count, UINT32 *index);
+ 
++
+ static HRESULT vmm_fx_init_nodes(struct d2d_transform_graph *graph)
+ {
+     unsigned int generation = graph->vmm_generation;
+@@ -5038,13 +5121,36 @@
+                 goto fail;
+             continue;
+         }
+-        for (k = 0; k < graph->input_count; ++k)
++        k = tnode->vmm_effect_inputs[i];
++        if (k < graph->input_count)
++            inputs[i] = k < effect_input_count ? effect_inputs[k] : VMM_FX_NO_INPUT;
++    }
++    node.input_count = tnode->input_count;
++
++    /* vmmate (engine patch): an effect as a node (CreateTransformNodeFromEffect; apps such as Paint.NET
++     * wrap built-in effects this way): that effect drawn with this node's inputs. */
++    if (tnode->object->lpVtbl == (const void *)&d2d_effect_transform_node_vtbl)
++    {
++        ID2D1Effect *wrapped = impl_from_effect_ID2D1TransformNode(tnode->object)->effect;
++        unsigned int generation = graph->vmm_generation;
++
++        if (wrapped->lpVtbl != &d2d_effect_vtbl)
+         {
+-            if (graph->inputs[k].node == tnode && graph->inputs[k].index == i)
+-                inputs[i] = k < effect_input_count ? effect_inputs[k] : VMM_FX_NO_INPUT;
++            hr = E_NOTIMPL;
++            goto fail;
+         }
++        ID2D1Effect_AddRef(wrapped);
++        if (FAILED(hr = vmm_fx_keep(b, (IUnknown *)wrapped)))
++            goto fail;
++        hr = vmm_fx_add_effect_inputs(b, impl_from_ID2D1Effect(wrapped), inputs, tnode->input_count, index);
++        --b->depth;
++        if (FAILED(hr))
++            return hr;
++        /* the wrapped effect's PrepareForRender is app code: the outer graph (and tnode) may be stale */
++        if (graph->vmm_generation != generation)
++            return D2DERR_WRONG_STATE;
++        return vmm_fx_remember(b, tnode, *index);
+     }
+-    node.input_count = tnode->input_count;
+ 
+     if (SUCCEEDED(ID2D1TransformNode_QueryInterface(tnode->object, &IID_ID2D1DrawTransform, (void **)&draw_transform)))
+     {
+@@ -5111,12 +5217,8 @@
+ 
+ static HRESULT vmm_fx_add_effect(struct vmm_fx_builder *b, struct d2d_effect *effect, UINT32 *index)
+ {
+-    const struct d2d_effect_registration *reg;
+-    struct vmm_fx_node node = {0};
+-    struct d2d_transform_graph *graph;
+     UINT32 *inputs;
+     unsigned int i;
+-    CLSID clsid;
+     HRESULT hr;
+ 
+     if (!(inputs = calloc(max(effect->input_count, 1), sizeof(*inputs))))
+@@ -5124,8 +5226,23 @@
+     for (i = 0; i < effect->input_count; ++i)
+     {
+         if (FAILED(hr = vmm_fx_add_image(b, effect->inputs[i], &inputs[i])))
+-            goto fail;
++        {
++            free(inputs);
++            return hr;
++        }
+     }
++    return vmm_fx_add_effect_inputs(b, effect, inputs, effect->input_count, index);
++}
++
++static HRESULT vmm_fx_add_effect_inputs(struct vmm_fx_builder *b, struct d2d_effect *effect, UINT32 *inputs,
++        UINT32 input_count, UINT32 *index)
++{
++    const struct d2d_effect_registration *reg;
++    struct vmm_fx_node node = {0};
++    struct d2d_transform_graph *graph;
++    CLSID clsid;
++    HRESULT hr;
++
+     if (FAILED(hr = d2d_effect_get_value(effect, D2D1_PROPERTY_CLSID, D2D1_PROPERTY_TYPE_CLSID,
+             (BYTE *)&clsid, sizeof(clsid))))
+         goto fail;
+@@ -5138,7 +5255,7 @@
+     if (reg->builtin)
+     {
+         node.kind = VMM_FX_BUILTIN;
+-        node.input_count = effect->input_count;
++        node.input_count = input_count;
+         node.object = &effect->ID2D1Effect_iface;
+         node.id = clsid;
+         return vmm_fx_push(b, &node, inputs, index);
+@@ -5158,7 +5275,7 @@
+         goto fail;
+     if (graph->passthrough)
+     {
+-        *index = graph->passthrough_input < effect->input_count ? inputs[graph->passthrough_input] : VMM_FX_NO_INPUT;
++        *index = graph->passthrough_input < input_count ? inputs[graph->passthrough_input] : VMM_FX_NO_INPUT;
+         free(inputs);
+         return *index == VMM_FX_NO_INPUT ? E_NOTIMPL : S_OK;
+     }
+@@ -5167,15 +5284,46 @@
+         hr = E_NOTIMPL;
+         goto fail;
+     }
+-    hr = vmm_fx_add_tnode(b, graph, inputs, effect->input_count, graph->output, index);
++    hr = vmm_fx_add_tnode(b, graph, inputs, input_count, graph->output, index);
+ fail:
+     free(inputs);
+     return hr;
+ }
+ 
++/* diagnostics: VMMATE_D2D_LIST_BOUNDS=0 draws command-list sources for whatever the graph needs */
++static BOOL vmm_fx_lists_unbounded(void)
++{
++    static LONG v = -1;
++    char buf[4];
++
++    if (ReadNoFence(&v) < 0)
++        InterlockedExchange(&v, GetEnvironmentVariableA("VMMATE_D2D_LIST_BOUNDS", buf, sizeof(buf)) && buf[0] == '0');
++    return v > 0;
++}
++
++/* float -> INT32 for the ABI's bounds: out of range (and the +-FLT_MAX of infinite bounds) saturates */
++static INT32 vmm_fx_floor(float v)
++{
++    v = floorf(v);
++    if (isnan(v) || v <= -2147483648.0f)
++        return INT_MIN;
++    return v >= 2147483520.0f ? INT_MAX : (INT32)v;
++}
++
++/* NaN reads as unbounded */
++static INT32 vmm_fx_ceil(float v)
++{
++    v = ceilf(v);
++    if (isnan(v) || v >= 2147483520.0f)
++        return INT_MAX;
++    return v <= -2147483648.0f ? INT_MIN : (INT32)v;
++}
++
+ static HRESULT vmm_fx_add_image(struct vmm_fx_builder *b, ID2D1Image *image, UINT32 *index)
+ {
+     struct vmm_fx_node node = {0};
++    struct d2d_command_list *impl_list;
++    ID2D1CommandList *list;
+     ID2D1Effect *effect;
+     ID2D1Bitmap *bitmap;
+     HRESULT hr;
+@@ -5230,6 +5378,40 @@
+         else
+             hr = vmm_fx_add_effect(b, impl_from_ID2D1Effect(effect), index);
+     }
++    else if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1CommandList, (void **)&list)))
++    {
++        float sx = b->context->desc.dpiX / 96.0f, sy = b->context->desc.dpiY / 96.0f;
++        D2D1_RECT_F r;
++
++        /* drawn on request for the rect the renderer needs (vmm_fx_raster); bounds in image-space pixels */
++        if (FAILED(hr = vmm_fx_keep(b, (IUnknown *)list)))
++            goto done;
++        if (!(impl_list = d2d_command_list_vmm_impl(list)))
++        {
++            hr = E_NOTIMPL;
++            goto done;
++        }
++        /* another device's list: never drawn into this device */
++        if (impl_list->vmm_device && impl_list->vmm_device != b->context->device)
++        {
++            hr = D2DERR_WRONG_RESOURCE_DOMAIN;
++            goto done;
++        }
++        if (FAILED(hr = d2d_effect_image_local_bounds(b->context, image, &r)))
++            goto done;
++        if (b->context->drawing_state.unitMode == D2D1_UNIT_MODE_PIXELS)
++            sx = sy = 1.0f;
++        node.kind = VMM_FX_SOURCE;
++        node.object = list;
++        TRACE("vmmate-d2dfx: command list %p bounds %s.\n", list, debug_d2d_rect_f(&r));
++        if (vmm_fx_lists_unbounded())
++            r.left = r.top = -FLT_MAX, r.right = r.bottom = FLT_MAX;
++        node.params[0] = vmm_fx_floor(r.left * sx);
++        node.params[1] = vmm_fx_floor(r.top * sy);
++        node.params[2] = vmm_fx_ceil(r.right * sx);
++        node.params[3] = vmm_fx_ceil(r.bottom * sy);
++        hr = vmm_fx_push(b, &node, NULL, index);
++    }
+     else
+     {
+         FIXME("vmmate-d2dfx: unsupported image %p.\n", image);
+@@ -5242,6 +5424,13 @@
+     return hr;
+ }
+ 
++static HRESULT __stdcall vmm_fx_raster(void *ctx, void *object, const INT32 *rect, void **srv)
++{
++    if (!ctx || !object || !rect || !srv)
++        return E_POINTER;
++    return d2d_device_context_vmm_raster(ctx, object, rect, (ID3D11ShaderResourceView **)srv);
++}
++
+ HRESULT d2d_effect_vmm_render(struct d2d_device_context *context, ID2D1Image *image,
+         const struct vmm_fx_target *target, ID3D11Texture2D **texture, D2D1_RECT_L *rect)
+ {
+@@ -5254,6 +5443,8 @@
+ 
+     *texture = NULL;
+     if (!d2d_vmm_fx_on())
++        return E_NOTIMPL;
++    if (!d2d_vmm_nest_enter(VMM_RENDER_COST))
+         return E_NOTIMPL;
+     b.context = context;
+     if (SUCCEEDED(hr = vmm_fx_add_image(&b, image, &output)) && output != VMM_FX_NO_INPUT)
+@@ -5262,6 +5453,8 @@
+         graph.node_count = b.count;
+         graph.nodes = b.nodes;
+         graph.output = output;
++        graph.raster = vmm_fx_raster;
++        graph.raster_ctx = context;
+         hr = vmm_fx.render(&graph, context->d3d_device, target, texture, out);
+         TRACE("vmmate-d2dfx: %Iu nodes, hr %#lx, rect {%d, %d, %d, %d}.\n", b.count, hr, out[0], out[1], out[2], out[3]);
+     }
+@@ -5279,6 +5472,7 @@
+     free(b.nodes);
+     free(b.seen);
+     free(b.refs);
++    d2d_vmm_nest_leave();
+     return hr;
+ }
+ 
+@@ -5535,11 +5729,9 @@
+             }
+             continue;
+         }
+-        for (k = 0; k < graph->input_count; ++k)
+-        {
+-            if (graph->inputs[k].node == tnode && graph->inputs[k].index == i && k < effect_input_count)
+-                in[i] = effect_inputs[k];
+-        }
++        k = tnode->vmm_effect_inputs[i];
++        if (k < graph->input_count && k < effect_input_count)
++            in[i] = effect_inputs[k];
+     }
+ 
+     /* From here on only object (referenced), in and n are used: the calls below may run app code. */
+@@ -5934,7 +6126,7 @@
+     /* vmmate (engine patch): a command list's content (command_list.c) */
+     if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1CommandList, (void **)&list)))
+     {
+-        struct d2d_command_list *impl = unsafe_impl_from_ID2D1CommandList(list);
++        struct d2d_command_list *impl = d2d_command_list_vmm_impl(list);
+         struct vmm_cl_ctx ctx = {depth + 1, w};
+ 
+         hr = impl ? d2d_command_list_vmm_bounds(impl, vmm_cl_image_bounds, &ctx, r) : E_NOTIMPL;

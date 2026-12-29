@@ -1,0 +1,366 @@
+app-v1 lane patch 0001 (an engine patch number at merge; docs/designs/crash-reports.md, crates/vmmate/src/crash.rs):
+winedbg --auto (started through AeDebug by a crashing process) writes what the crash dialog's "Show Details"
+shows (exception, faulting address, registers, stack, backtrace, modules, threads, system) to
+C:\ProgramData\vmmate\crashes\<time>-<pid>-<program>.txt whether or not a dialog shows; the modal
+dialog shows only with VMMATE_CRASH_DIALOG=1 in the crashing process's environment (the status-bar app's
+launches, a person at the Mac): unset (COM servers, service processes) or 0 ends the crashed process at once. The crash dialogs drop the
+CodeWeavers links inherited from the CrossOver source ("a problem in the program or in vmmate's Windows
+compatibility layer"), and the two other user-visible CrossOver names (ieframe's browser window title,
+iexplore.inf's Add/Remove Programs name) say vmmate. Glue only: the controller reads and surfaces the
+reports (crash.rs). The report's third line, `Run: <id>`, names the joined run the crashing process
+belongs to (VMMATE_RUN, set by the controller on a run next to a live app and inherited by its children;
+`-` outside one), so the controller attributes a crash by process tree, not by program name. An x64
+process (ARM64EC under the x86 emulator) gets an `x64 view` after the ARM64 register dump (the ARM64EC
+mapping: rax = x8, rcx = x0, ...) and its code disassembles as x86-64 (be_arm64.c) instead of (bad).
+VMMATE_CRASH_DIALOG alone sets winedbg's in-memory ShowCrashDialog option for the run (1 with the variable
+"1", else 0; the value read from the registry does not count), before the attach, so the "unable to attach"
+message box obeys it too (it showed with the dialog off when the crashed process ended before winedbg was up),
+and an attach that fails leaves the report's header plus `Attach: failed`
+(crates/vmmate/src/crashnotice.rs reads it). The glue writes no registry value itself, but as upstream the
+dialog's Debug button starts an interactive session and winedbg saves its options when that ends, which
+writes ShowCrashDialog=1 (the value in memory) to the WineDbg key. LGPL-2.1-or-later, like the files it changes.
+
+--- a/programs/winedbg/tgt_active.c
++++ b/programs/winedbg/tgt_active.c
+@@ -883,6 +883,91 @@
+     return start_ok;
+ }
+ 
++/* vmmate (engine patch): every crash leaves its report (what the crash dialog's "Show Details"
++ * shows: the exception, registers, stack, backtrace, modules, threads, system) in
++ * C:\ProgramData\vmmate\crashes\<time>-<pid>-<program>.txt, whether or not a dialog shows, so
++ * agents and harnesses read it without anyone clicking; the modal dialog shows only with
++ * VMMATE_CRASH_DIALOG=1 in the crashing process's environment (a person's launch); otherwise
++ * the process ends at once. */
++static HANDLE vmmate_crash_report(DWORD pid)
++{
++    WCHAR dir[MAX_PATH], path[MAX_PATH + 128], image[MAX_PATH] = L"unknown", run[65];
++    const WCHAR *base;
++    DWORD i, run_len;
++    SYSTEMTIME st;
++    HANDLE process, file;
++    DWORD len = ARRAY_SIZE(image);
++    char head[MAX_PATH * 3 + 160];
++    DWORD written;
++    int n;
++
++    if (!GetEnvironmentVariableW( L"ProgramData", dir, MAX_PATH - 32 )) wcscpy( dir, L"C:\\ProgramData" );
++    wcscat( dir, L"\\vmmate" );
++    CreateDirectoryW( dir, NULL );
++    wcscat( dir, L"\\crashes" );
++    CreateDirectoryW( dir, NULL );
++    if ((process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid )))
++    {
++        if (!QueryFullProcessImageNameW( process, 0, image, &len )) wcscpy( image, L"unknown" );
++        CloseHandle( process );
++    }
++    base = wcsrchr( image, '\\' );
++    base = base ? base + 1 : image;
++    GetLocalTime( &st );
++    swprintf( path, ARRAY_SIZE(path), L"%s\\%04u%02u%02u-%02u%02u%02u-%04lx-%.64s.txt", dir, st.wYear, st.wMonth,
++              st.wDay, st.wHour, st.wMinute, st.wSecond, pid, base );
++    file = CreateFileW( path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
++                        FILE_ATTRIBUTE_NORMAL, 0 );
++    if (file == INVALID_HANDLE_VALUE) return file;
++    /* the joined run the crashing process belongs to (VMMATE_RUN, set by the controller on a run next
++     * to a live app and inherited by its children; crash.rs): only [0-9A-Za-z-], else "-" */
++    run_len = GetEnvironmentVariableW( L"VMMATE_RUN", run, ARRAY_SIZE(run) );
++    if (!run_len || run_len >= ARRAY_SIZE(run)) run_len = 0;
++    for (i = 0; i < run_len; i++)
++        if (!iswalnum( run[i] ) || run[i] > 0x7f) { if (run[i] != '-') run_len = 0; }
++    if (!run_len) wcscpy( run, L"-" );
++    n = snprintf( head, sizeof(head), "vmmate crash report\r\nProcess: %04lx %ls\r\nRun: %ls\r\n", pid, image, run );
++    if (n > 0) WriteFile( file, head, min( n, (int)sizeof(head) - 1 ), &written, NULL );
++    return file;
++}
++
++/* the dialog only when VMMATE_CRASH_DIALOG=1 (the status-bar app's launches, a person at the
++ * Mac); unset (COM servers rpcss/services start, processes outside any launch) or anything else
++ * means no dialog */
++static BOOL vmmate_crash_dialog_off(void)
++{
++    WCHAR v[8];
++    DWORD n = GetEnvironmentVariableW( L"VMMATE_CRASH_DIALOG", v, ARRAY_SIZE(v) );
++    return !(n && n < ARRAY_SIZE(v) && !wcscmp( v, L"1" ));
++}
++
++/* the debugger could not attach: the crashed process ended first (an exit already under way).
++ * Its report is the header and this line, so the controller still learns of the fault (crash.rs) */
++static void vmmate_attach_failed( const char *arg )
++{
++    static const char line[] = "Attach: failed\r\n";
++    DWORD_PTR pid;
++    DWORD written;
++    HANDLE report;
++
++    if (!arg || !str2int( arg, &pid ) || !pid) return;
++    report = vmmate_crash_report( (DWORD)pid );
++    if (report == INVALID_HANDLE_VALUE) return;
++    WriteFile( report, line, sizeof(line) - 1, &written, NULL );
++    CloseHandle( report );
++}
++
++/* the details dialog's temporary log, copied into the report at the end */
++static void vmmate_copy_log( HANDLE from, HANDLE to )
++{
++    char buf[16384];
++    DWORD len, written;
++
++    SetFilePointer( from, 0, NULL, FILE_BEGIN );
++    while (ReadFile( from, buf, sizeof(buf), &len, NULL ) && len)
++        if (!WriteFile( to, buf, len, &written, NULL )) break;
++}
++
+ /******************************************************************
+  *		dbg_active_auto
+  *
+@@ -890,7 +975,7 @@
+  */
+ enum dbg_start dbg_active_auto(int argc, char* argv[])
+ {
+-    HANDLE thread = 0, event = 0, input, output = INVALID_HANDLE_VALUE;
++    HANDLE thread = 0, event = 0, input, output = INVALID_HANDLE_VALUE, report;
+     enum dbg_start      ds = start_error_parse;
+     BOOL first_exception = TRUE;
+     DEBUG_EVENT de;
+@@ -899,15 +984,22 @@
+ 
+     /* auto mode */
+     argc--; argv++;
++    /* vmmate (engine patch): this run's in-memory option, from VMMATE_CRASH_DIALOG alone (1 shows the
++     * dialog, anything else not; the registry value is not used for it), before the attach so that
++     * its failure message obeys it as well */
++    DBG_IVAR(ShowCrashDialog) = !vmmate_crash_dialog_off();
+     ds = dbg_active_attach(argc, argv);
+     if (ds != start_ok) {
++        vmmate_attach_failed( argc > 0 ? argv[0] : NULL );  /* vmmate (engine patch) */
+         msgbox_res_id(NULL, IDS_INVALID_PARAMS, IDS_AUTO_CAPTION, MB_OK);
+         return ds;
+     }
+ 
++    report = vmmate_crash_report( dbg_curr_pid );
+     switch (display_crash_dialog())
+     {
+     case ID_DEBUG:
++        if (report != INVALID_HANDLE_VALUE) CloseHandle( report );
+         AllocConsole();
+         dbg_init_console();
+         dbg_start_interactive(NULL, INVALID_HANDLE_VALUE);
+@@ -918,6 +1010,8 @@
+         if (thread) dbg_houtput = output = create_temp_file();
+         break;
+     }
++    /* vmmate: no details dialog, the report is the output */
++    if (output == INVALID_HANDLE_VALUE && report != INVALID_HANDLE_VALUE) dbg_houtput = report;
+ 
+     input = parser_generate_command_file("echo Modules:", "info share",
+                                          "echo Threads:", "info threads",
+@@ -949,12 +1043,19 @@
+     }
+     if (output != INVALID_HANDLE_VALUE)
+     {
++        if (report != INVALID_HANDLE_VALUE) vmmate_copy_log( output, report );
+         SetEvent( event );
+         WaitForSingleObject( thread, INFINITE );
+         CloseHandle( output );
+         CloseHandle( thread );
+         CloseHandle( event );
+     }
++    if (report != INVALID_HANDLE_VALUE)
++    {
++        if (dbg_houtput == report) dbg_houtput = GetStdHandle( STD_OUTPUT_HANDLE );
++        FlushFileBuffers( report );
++        CloseHandle( report );
++    }
+ 
+     CloseHandle( input );
+     return start_ok;
+--- a/programs/winedbg/be_arm64.c
++++ b/programs/winedbg/be_arm64.c
+@@ -25,7 +25,88 @@
+ #include <capstone/capstone.h>
+ 
+ extern cs_opt_mem cs_mem;
++
++/* vmmate (engine patch): an x64 process runs as ARM64EC on this engine (its code through the x86
++ * emulator); its thread context reaches the debugger as the ARM64EC mapping of the x64 registers
++ * (rax = x8, rcx = x0, ...; ntdll unwind.h context_arm_to_x64). Whether `pc` is x64
++ * code, so the register dump and the disassembly show the x64 view. */
++static BOOL be_arm64_read(DWORD64 addr, void *buf, SIZE_T size)
++{
++    SIZE_T len;
++
++    return dbg_curr_process->process_io->read( dbg_curr_process->handle, (void *)(DWORD_PTR)addr, buf, size,
++                                               &len ) && len == size;
++}
++
++/* The module's Machine alone is not enough: ARM64X relocations set it to AMD64 in hybrid system DLLs
++ * (ntdll, kernelbase) loaded into x64 processes, whose code is ARM64EC or ARM64. Such a module's CHPE code
++ * map gives each range's type (0 ARM64, 1 ARM64EC, 2 AMD64), as the loader reads it (ntdll virtual.c
++ * update_arm64ec_ranges); an AMD64 module without one is plain x64. */
++static BOOL be_arm64_is_x64_code(DWORD64 pc)
++{
++    IMAGE_DOS_HEADER dos;
++    IMAGE_NT_HEADERS64 nt;
++    IMAGE_LOAD_CONFIG_DIRECTORY64 cfg;
++    IMAGE_ARM64EC_METADATA meta;
++    IMAGE_CHPE_RANGE_ENTRY range;
++    const IMAGE_DATA_DIRECTORY *dir;
++    DWORD64 base, rva, meta_rva, start;
++    ULONG i, size;
++
++    if (!dbg_curr_process || !(base = SymGetModuleBase64( dbg_curr_process->handle, pc ))) return FALSE;
++    if (!be_arm64_read( base, &dos, sizeof(dos) ) || dos.e_magic != IMAGE_DOS_SIGNATURE
++        || dos.e_lfanew <= 0 || dos.e_lfanew > 0x10000)
++        return FALSE;
++    if (!be_arm64_read( base + dos.e_lfanew, &nt, sizeof(nt) ) || nt.Signature != IMAGE_NT_SIGNATURE
++        || nt.FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64
++        || nt.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC)
++        return FALSE;
++    rva = pc - base;
++    if (nt.OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG) return TRUE;
++    dir = &nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG];
++    if (!dir->VirtualAddress || !dir->Size) return TRUE;
++    memset( &cfg, 0, sizeof(cfg) );
++    size = min( dir->Size, sizeof(cfg) );
++    if (!be_arm64_read( base + dir->VirtualAddress, &cfg, size )) return FALSE;
++    size = min( size, cfg.Size );
++    if (size <= offsetof( IMAGE_LOAD_CONFIG_DIRECTORY64, CHPEMetadataPointer ) || !cfg.CHPEMetadataPointer)
++        return TRUE;  /* no CHPE metadata: a plain x64 module */
++    /* a VA: relocated with the image, or still against the header's ImageBase */
++    meta_rva = cfg.CHPEMetadataPointer - base;
++    if (meta_rva >= nt.OptionalHeader.SizeOfImage)
++        meta_rva = cfg.CHPEMetadataPointer - nt.OptionalHeader.ImageBase;
++    if (meta_rva >= nt.OptionalHeader.SizeOfImage || !be_arm64_read( base + meta_rva, &meta, sizeof(meta) )
++        || !meta.CodeMap || meta.CodeMapCount > 0x10000)
++        return FALSE;  /* a hybrid module whose code map cannot be read: never guess x64 */
++    for (i = 0; i < meta.CodeMapCount; i++)
++    {
++        if (!be_arm64_read( base + meta.CodeMap + i * sizeof(range), &range, sizeof(range) )) return FALSE;
++        start = range.StartOffset & ~3u;
++        if (rva >= start && rva - start < range.Length) return (range.StartOffset & 3) == 2;  /* amd64 */
++    }
++    return FALSE;
++}
+ 
++/* the x64 registers of an ARM64EC context (unwind.h context_arm_to_x64; flags from cpsr NZCV) */
++static void be_arm64_print_x64_view(const dbg_ctx_t *ctx)
++{
++    const CONTEXT *c = &ctx->ctx;
++    DWORD flags = 0x202;
++
++    if (c->Cpsr & 0x80000000) flags |= 0x80;   /* N -> SF */
++    if (c->Cpsr & 0x40000000) flags |= 0x40;   /* Z -> ZF */
++    if (c->Cpsr & 0x20000000) flags |= 0x01;   /* C -> CF */
++    if (c->Cpsr & 0x10000000) flags |= 0x800;  /* V -> OF */
++    dbg_printf("x64 view (x64 process under the x86 emulator: ARM64EC mapping of the registers above):\n");
++    dbg_printf(" rip:%016I64x rsp:%016I64x rbp:%016I64x eflags:%08lx (%c%c%c%c)\n",
++               c->Pc, c->Sp, c->Fp, flags, flags & 0x800 ? 'O' : '-', flags & 0x80 ? 'S' : '-',
++               flags & 0x40 ? 'Z' : '-', flags & 0x01 ? 'C' : '-');
++    dbg_printf(" rax:%016I64x rbx:%016I64x rcx:%016I64x rdx:%016I64x\n", c->X8, c->X27, c->X0, c->X1);
++    dbg_printf(" rsi:%016I64x rdi:%016I64x  r8:%016I64x  r9:%016I64x\n", c->X25, c->X26, c->X2, c->X3);
++    dbg_printf(" r10:%016I64x r11:%016I64x r12:%016I64x r13:%016I64x\n", c->X4, c->X5, c->X19, c->X20);
++    dbg_printf(" r14:%016I64x r15:%016I64x\n", c->X21, c->X22);
++}
++
+ static BOOL be_arm64_get_addr(HANDLE hThread, const dbg_ctx_t *ctx,
+                               enum be_cpu_addr bca, ADDRESS64* addr)
+ {
+@@ -99,6 +180,7 @@
+     dbg_printf(" x25:%016I64x x26:%016I64x x27:%016I64x x28:%016I64x Fp:%016I64x\n",
+                ctx->ctx.X25, ctx->ctx.X26, ctx->ctx.X27, ctx->ctx.X28, ctx->ctx.Fp);
+ 
++    if (be_arm64_is_x64_code( ctx->ctx.Pc )) be_arm64_print_x64_view( ctx );  /* vmmate */
+     if (all_regs) dbg_printf( "Floating point ARM64 dump not implemented\n" );
+ }
+ 
+@@ -234,11 +316,35 @@
+ 
+ void be_arm64_disasm_one_insn(ADDRESS64 *addr, int display)
+ {
+-    static csh handle;
++    static csh handle, x64_handle;
+     cs_insn *insn;
+     unsigned char buffer[4];
+     SIZE_T count, len;
+ 
++    /* vmmate: x64 code (an x64 process under ARM64EC) disassembles as x86-64 */
++    if (be_arm64_is_x64_code( addr->Offset ))
++    {
++        unsigned char code[16];
++        size_t size = 1;
++
++        if (!dbg_curr_process->process_io->read( dbg_curr_process->handle, memory_to_linear_addr(addr),
++                                                 code, sizeof(code), &len )) len = 0;
++        if (!x64_handle)
++        {
++            cs_option( 0, CS_OPT_MEM, (size_t)&cs_mem );
++            cs_open( CS_ARCH_X86, CS_MODE_64, &x64_handle );
++        }
++        if (len && (count = cs_disasm( x64_handle, code, len, addr->Offset, 1, &insn )))
++        {
++            if (display) dbg_printf( "%s %s", insn[0].mnemonic, insn[0].op_str );
++            size = insn[0].size;
++            cs_free( insn, count );
++        }
++        else if (display) dbg_printf( "(bad)" );
++        addr->Offset += size;
++        return;
++    }
++
+     if (display)
+     {
+         if (!dbg_curr_process->process_io->read( dbg_curr_process->handle, memory_to_linear_addr(addr),
+--- a/programs/winedbg/winedbg.rc
++++ b/programs/winedbg/winedbg.rc
+@@ -54,9 +54,9 @@
+     LTEXT           "The program %s has encountered a serious problem and needs \
+                     to close. We are sorry for the inconvenience.",
+                     IDC_STATIC_TXT1,27,10,224,30
+-    CONTROL         "This can be caused by a problem in the program or a deficiency in Wine. \
+-                    You may want to check <a href=\"https://www.codeweavers.com/compatibility/\">https://www.codeweavers.com/compatibility/</a> \
+-                    for tips about running this application.",
++    CONTROL         "This can be caused by a problem in the program or in VMMate's Windows compatibility layer. \
++                    Its details are saved in C:\\ProgramData\\vmmate\\crashes \
++                    (Show Details shows them here).",
+                     IDC_STATIC_TXT2,"SysLink",0,27,60,224,100
+     DEFPUSHBUTTON   "Close", IDOK, 205, 151, 60, 16, WS_TABSTOP
+     PUSHBUTTON      "Show &Details", ID_DETAILS, 140, 151, 60, 16, WS_TABSTOP
+@@ -68,10 +68,9 @@
+ FONT 8, "MS Shell Dlg"
+ BEGIN
+     EDITTEXT        IDC_CRASH_TXT, 4, 4, 392, 272, ES_MULTILINE | ES_READONLY | WS_HSCROLL | WS_VSCROLL, WS_TABSTOP
+-    CONTROL         "If this problem is not present under Windows and has not been reported yet, \
+-                     you can save the detailed information to a file using the \"Save As\" button, \
+-                     then <a href=\"https://www.codeweavers.com/support/tickets/enter/\">file a bug report</a> \
+-                     and attach that file to the report.",
++    CONTROL         "If this problem is not present under Windows, \
++                     you can save the detailed information to a file using the \"Save As\" button \
++                     and attach that file when you report it.",
+                     IDC_STATIC_TXT2,"SysLink",0,6,285,388,32
+     DEFPUSHBUTTON   "Close", IDOK, 326, 320, 70, 16, WS_TABSTOP
+     PUSHBUTTON      "&Save As...", ID_SAVEAS, 252, 320, 70, 16, WS_TABSTOP
+--- a/programs/iexplore/iexplore.inf
++++ b/programs/iexplore/iexplore.inf
+@@ -40,7 +40,7 @@
+ HKLM,"Software\Microsoft\Internet Explorer","Version",,"9.11.9600.18376"
+ HKLM,"Software\Microsoft\Internet Explorer","W2kVersion",,"9.11.9600.18376"
+ HKLM,"Software\Microsoft\Internet Explorer","svcVersion",,"11.0.9600.18376"
+-HKLM,"Software\Microsoft\Windows\CurrentVersion\Uninstall\CXHTML","DisplayName",,"CrossOver HTML engine"
++HKLM,"Software\Microsoft\Windows\CurrentVersion\Uninstall\CXHTML","DisplayName",,"VMMate HTML engine"
+ HKLM,"Software\Microsoft\Windows\CurrentVersion\Uninstall\CXHTML","UninstallString",,"iexplore -unregserver"
+ 
+ 
+--- a/dlls/ieframe/iexplore.c
++++ b/dlls/ieframe/iexplore.c
+@@ -50,8 +50,8 @@
+ #define WM_UPDATEADDRBAR    (WM_APP+1)
+ 
+ /* Windows uses "Microsoft Internet Explorer" */
+-/* CrossOver: We use "CrossOver Web Browser" */
+-static const WCHAR wszWineInternetExplorer[] = L"CrossOver Web Browser";
++/* vmmate (engine patch): the browser window title names vmmate, not CrossOver */
++static const WCHAR wszWineInternetExplorer[] = L"VMMate Web Browser";
+ 
+ static LONG obj_cnt;
+ static DWORD dde_inst;

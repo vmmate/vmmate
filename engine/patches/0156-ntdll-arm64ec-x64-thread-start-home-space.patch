@@ -1,0 +1,71 @@
+vmmate engine patch 0156 (x64-start lane patch 0001 before the merge; docs/compat/games-steam.md finding 1;
+follows engine patch 0109): an x64 thread's start state has the return address and home space below StackBase.
+In an ARM64EC (x64) process a new thread starts natively at RtlUserThreadStart's ARM64EC code with Sp = StackBase.
+Patch 0109 reports that state to x64 code (NtGetContextThread) as RtlUserThreadStart's export thunk with RSP = Sp =
+StackBase. An injector (Steam starts games this way: CREATE_SUSPENDED, Get/SetThreadContext with RIP on its own
+stub, resume) then enters the thunk's fast-forward sequence in x64 mode at RSP = StackBase; its
+`mov rax,rsp; mov [rax+20h],rbx` writes above the stack, which faults when nothing is mapped there (the main
+thread's stack), and the dispatcher cannot unwind ("invalid frame StackBase+8"): x64 games die at their first
+instruction. x86_64 Wine and Windows enter RtlUserThreadStart as at an x64 call: RSP = 8 mod 16 with the return
+address slot at RSP and the 0x20-byte home space above it inside the stack (x86_64 Wine: StackBase - 0x28).
+1. dlls/ntdll/unix/signal_arm64.c init_syscall_frame: in an ARM64EC process the thread starts 0x20 below StackBase
+   (Sp stays 16-aligned for the native start). Native arm64, WoW64 (i386) and ARM threads are unchanged.
+2. dlls/ntdll/signal_arm64ec.c NtGetContextThread: the not-yet-started thread's x64 view (0109) reports RSP = Sp - 8,
+   the return address slot as an x64 -> ARM64EC call would have popped it: StackBase - 0x28.
+   NtSetContextThread maps that view back (RIP = the thunk, RSP = 8 mod 16) to the native start with Sp = RSP + 8,
+   so a plain round trip resumes as before; RSP 16-aligned keeps 0109's mapping, any other RSP keeps the thunk and
+   the emulator (now with room for the home space).
+Probe: tests/engine/suspstart.c (scripts/engine-probes.py suspstart).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1637,6 +1637,13 @@
+     context.X18 = (DWORD64)teb;
+     context.Sp  = (DWORD64)teb->Tib.StackBase;
+     context.Pc  = (DWORD64)pRtlUserThreadStart;
++    /* vmmate: lane patch (x64-start). In an x64 (ARM64EC) process x64 code also sees this start
++     * state: NtGetContextThread reports it as RtlUserThreadStart's x64 view (its export thunk) with
++     * RSP = Sp - 8 on the return address slot, and an injector's stub jumping there runs the thunk's
++     * fast-forward sequence in x64 mode, which writes the home space above that slot. Start 0x20
++     * below StackBase, so RSP = StackBase - 0x28 as on x86_64 (an x64 function entry, 8 mod 16, home
++     * space inside the stack); Sp stays 16-aligned for the native start. */
++    if (is_arm64ec()) context.Sp -= 0x20;
+ 
+     if ((i386_context = get_cpu_area( IMAGE_FILE_MACHINE_I386 )))
+     {
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -746,6 +746,10 @@
+         thread_start_ec && context->Rip == thread_start_ec)
+     {
+         context->Rip = thread_start_x64;
++        /* vmmate: lane patch (x64-start). And RSP as at an x64 call's entry: the native start's Sp
++         * minus the return address slot (the unix side starts the thread 0x20 below StackBase, so
++         * RSP = StackBase - 0x28, 8 mod 16, with the home space inside the stack, as on x86_64). */
++        context->Rsp -= 8;
+         /* vmmate engine patch 0112: and the x64 start state Windows reports for a new thread:
+          * EFlags without the reserved bit 0x2 (0x200 for a fresh thread; flags a debugger set are
+          * kept) and the default x87 control word (the x87 state of an ARM64EC thread lives in the
+@@ -917,11 +921,17 @@
+ 
+     context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context );
+     /* vmmate engine patch 0109: the x64 view of RtlUserThreadStart (NtGetContextThread) goes back to
+-     * its ARM64EC code: the thread starts natively, on the stack it was created with (16-aligned;
+-     * an x64-shaped stack set by the caller keeps the thunk and the emulator). */
+-    if ((context->ContextFlags & CONTEXT_AMD64_CONTROL) == CONTEXT_AMD64_CONTROL &&
+-        thread_start_x64 && arm_ctx.Pc == thread_start_x64 && !(context->Rsp & 15))
++     * its ARM64EC code: the thread starts natively, on the stack it was created with (16-aligned,
++     * or 8 mod 16 since lane patch x64-start, below; any other RSP keeps the thunk and the emulator). */
++    if ((context->ContextFlags & CONTEXT_AMD64_CONTROL) == CONTEXT_AMD64_CONTROL &&
++        thread_start_x64 && arm_ctx.Pc == thread_start_x64 && !(context->Rsp & 7))
++    {
+         arm_ctx.Pc = thread_start_ec;
++        /* vmmate: lane patch (x64-start). RSP at an x64 call's entry (8 mod 16, as NtGetContextThread
++         * reports a new thread): the native code starts above the return address slot, where an
++         * x64 -> ARM64EC call leaves sp after popping it. */
++        if (context->Rsp & 8) arm_ctx.Sp = context->Rsp + 8;
++    }
+     return syscall_NtSetContextThread( handle, &arm_ctx );
+ }
+ 

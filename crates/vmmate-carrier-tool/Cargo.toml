@@ -1,0 +1,28 @@
+[package]
+name = "vmmate-carrier-tool"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "The writer and checker of signed shared-code carriers and the vmmate-carrier build tool (OPT-LAUNCH, docs/designs/opt-launch-shared-image.md); the format is the no_std crate vmmate-carrier"
+publish = false
+
+[[bin]]
+name = "vmmate-carrier"
+path = "src/bin/vmmate-carrier.rs"
+
+[dependencies]
+vmmate-carrier = { path = "../vmmate-carrier" }
+vmmate-peimage = { path = "../vmmate-peimage" }
+vmmate-crypto = { path = "../vmmate-crypto" }
+
+[dev-dependencies]
+libc = { version = "=0.2.177", default-features = false }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "own-shared"
+evidence = "No Wine code (PE/COFF specification and vmmate-carrier's format, our own). Links only own-shared crates (vmmate-carrier, vmmate-peimage, vmmate-crypto). A build tool, never shipped; carried in the engine source drop because it writes the engine's carriers."

@@ -1,0 +1,47 @@
+vmmate lane patch (COMPAT-FIX; lane number, the lead renumbers at merge): glue only. Wine numbers
+processes and threads in order from 0x20 in every wineserver session (alloc_ptid), so the same boot and launch give a
+program the same process id in every session of its environment, which Windows does not do across boots. A lock file
+a killed session left (Qt's QLockFile: qBittorrent 5.2's single-instance lock) then names a live process, the new
+instance itself, and the app exits as a second instance on every start. The logic is Rust, crates/vmmate-server
+src/srvptid.rs, in the ntmem staticlib the wineserver already links (engine/server/vmmate_server.h).
+
+alloc_ptid's first allocation (the empty table's first grow, before any id is handed out) adds
+vmm_server_ptid_shift() to the first index: a random shift in [0, 4096), so the session's ids start between 0x20 and
+0x401c. PTID_OFFSET becomes that variable; every use of it (alloc_ptid, free_ptid, get_ptid_entry) stays consistent.
+Switch: VMMATE_PTID_SHIFT, default on (read by the crate); VMMATE_PTID_SHIFT=0 keeps Wine's 0x20. One stderr line
+"wineserver: vmmate: process ids from 0xNNNN" is the start proof.
+
+diff -urN a/server/process.c b/server/process.c
+--- a/server/process.c
++++ b/server/process.c
+@@ -67,6 +67,7 @@
+ #include "request.h"
+ #include "user.h"
+ #include "security.h"
++#include "vmmate_server.h"
+ #include <sys/mman.h>
+ #include "vmmate_nt.h"  /* VMMate: K7b, vmm_ht_token_changed */
+ 
+@@ -488,7 +489,8 @@
+ 
+ static void kill_all_processes(void);
+ 
+-#define PTID_OFFSET 8  /* offset for first ptid value */
++static unsigned int ptid_offset = 8;  /* offset for first ptid value; vmmate: plus vmm_server_ptid_shift() */
++#define PTID_OFFSET ptid_offset
+ 
+ /* crossover usage logging support */
+ 
+@@ -681,7 +683,11 @@
+     else  /* need to grow the array */
+     {
+         unsigned int count = alloc_ptid_entries + (alloc_ptid_entries / 2);
+-        if (!count) count = 512;
++        if (!count)
++        {
++            count = 512;
++            ptid_offset += vmm_server_ptid_shift();  /* vmmate: once, before the session's first id (srvptid.rs) */
++        }
+         if (!(entry = realloc( ptid_entries, count * sizeof(*entry) )))
+         {
+             set_error( STATUS_NO_MEMORY );

@@ -1,0 +1,213 @@
+From: vmmate (own runtime, K7c)
+Subject: server + ntdll: process-start queries answered in the process (image info, debug port, NULL close, rootless key name)
+
+K7c (STATE-k7.md §10, crates/vmmate-nt src/obj/procself.rs): a `cmd /c exit 3` child made 29 server
+requests; four carried nothing the process could not know. (1) The loader's ProcessImageInformation on
+itself (get_process_info): the server sets process->image_info only before init is done (mapping.c, the
+main exe's view), so init_process_done now returns it as reply data when the client gives a reply
+buffer, and ntdll keeps it (vmm_ps_image_put) for that query on the current-process handle. (2) The
+loader's ProcessDebugPort on itself (get_process_debug_info): the server sets a sticky word in the
+handle mirror's header (vmm_ht_debug_seen, H_DEBUG_SEEN, feature FEAT_DEBUG_SEEN) before it gives any
+process a debug object (new_process with a debug object or a debugged parent, debugger_attach); while
+it is 0 the port is 0. (3) NtClose(NULL): STATUS_INVALID_HANDLE. (4) NtOpenKeyEx without a root and a
+name that does not start with a backslash: STATUS_OBJECT_PATH_SYNTAX_BAD, as the server's lookup.
+Opt-in (VMMATE_NT_ON=proc_self); verify mode (VMMATE_NT_VERIFY=NtQueryInformationProcess) asks the
+server as well and compares (ps-vdiff). Mixed versions are safe: an old server sends no reply data and
+never sets FEAT_DEBUG_SEEN (nothing answered locally); an old ntdll never gives the reply buffer.
+protocol.def is unchanged (init_process_done's reply data is optional and not traced).
+Needs vmmate_nt.h with vmm_ps_* and vmm_ht_debug_seen, and libvmmate_ntmem.a from the same commit.
+Bridge; Rust destination: vmmate-nt's process object (K8).
+
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -2013,7 +2013,15 @@
+         else
+         {
+             HANDLE debug;
++            /* VMMate: K7c, no process of this server ever had a debug object: the port is 0 */
++            int vmm_free = handle == GetCurrentProcess() && vmm_ps_debug_free();
+ 
++            if (vmm_free) vmm_ps_count( VMM_PS_DEBUG_PORT, !(vmm_ps_switches() & VMM_PS_VERIFY) );
++            if (vmm_free && !(vmm_ps_switches() & VMM_PS_VERIFY))
++            {
++                *(DWORD_PTR *)info = 0;
++                break;
++            }
+             SERVER_START_REQ(get_process_debug_info)
+             {
+                 req->handle = wine_server_obj_handle( handle );
+@@ -2021,6 +2029,7 @@
+                 debug = wine_server_ptr_handle( reply->debug );
+             }
+             SERVER_END_REQ;
++            if (vmm_free) vmm_ps_verified( VMM_PS_DEBUG_PORT, ret == STATUS_PORT_NOT_SET, STATUS_PORT_NOT_SET, ret );
+             if (ret == STATUS_SUCCESS)
+             {
+                 *(DWORD_PTR *)info = ~0ul;
+@@ -2271,14 +2280,26 @@
+         {
+             if (info)
+             {
+-                struct pe_image_info pe_info;
++                struct pe_image_info pe_info, vmm_info;
++                /* VMMate: K7c, the current process's image info, kept from init_process_done */
++                int vmm_have = handle == GetCurrentProcess() &&
++                               vmm_ps_image_get( (uint8_t *)&vmm_info, sizeof(vmm_info) );
+ 
++                if (vmm_have) vmm_ps_count( VMM_PS_IMAGE, !(vmm_ps_switches() & VMM_PS_VERIFY) );
++                if (vmm_have && !(vmm_ps_switches() & VMM_PS_VERIFY))
++                {
++                    virtual_fill_image_information( &vmm_info, info );
++                    break;
++                }
+                 SERVER_START_REQ( get_process_info )
+                 {
+                     req->handle = wine_server_obj_handle( handle );
+                     wine_server_set_reply( req, &pe_info, sizeof(pe_info) );
+                     if ((ret = wine_server_call( req )) == STATUS_SUCCESS)
+                         virtual_fill_image_information( &pe_info, info );
++                    if (vmm_have)
++                        vmm_ps_verified( VMM_PS_IMAGE, ret == STATUS_SUCCESS && wine_server_reply_size( reply ) == sizeof(pe_info) &&
++                                         !memcmp( &pe_info, &vmm_info, sizeof(pe_info) ), STATUS_SUCCESS, ret );
+                 }
+                 SERVER_END_REQ;
+             }
+--- a/dlls/ntdll/unix/registry.c
++++ b/dlls/ntdll/unix/registry.c
+@@ -32,6 +32,7 @@
+ #define WIN32_NO_STATUS
+ #include "winternl.h"
+ #include "unix_private.h"
++#include "vmmate_nt.h"  /* VMMate: K7c, vmm_ps_* */
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(reg);
+@@ -135,6 +136,7 @@
+ {
+     unsigned int ret;
+     ULONG attributes;
++    int vmm_verify_syntax = 0;  /* VMMate: K7c */
+ 
+     *key = 0;
+     if (attr->Length != sizeof(*attr)) return STATUS_INVALID_PARAMETER;
+@@ -146,6 +148,17 @@
+ 
+     attributes = attr->Attributes | OBJ_CASE_INSENSITIVE;
+ 
++    /* VMMate: K7c, without a root the server's lookup refuses a name that does not start with a
++     * backslash before anything else (server/object.c lookup_named_object; open_key's only earlier
++     * check is the length, 65534 bytes) */
++    if ((vmm_ps_switches() & VMM_PS_ON) && !attr->RootDirectory && attr->ObjectName->Length < 65534 &&
++        (!attr->ObjectName->Length || attr->ObjectName->Buffer[0] != '\\'))
++    {
++        vmm_ps_count( VMM_PS_KEY_SYNTAX, !(vmm_ps_switches() & VMM_PS_VERIFY) );
++        if (!(vmm_ps_switches() & VMM_PS_VERIFY)) return STATUS_OBJECT_PATH_SYNTAX_BAD;
++        vmm_verify_syntax = 1;
++    }
++
+     SERVER_START_REQ( open_key )
+     {
+         req->parent     = wine_server_obj_handle( attr->RootDirectory );
+@@ -156,6 +169,8 @@
+         *key = wine_server_ptr_handle( reply->hkey );
+     }
+     SERVER_END_REQ;
++    if (vmm_verify_syntax)  /* VMMate: K7c */
++        vmm_ps_verified( VMM_PS_KEY_SYNTAX, ret == STATUS_OBJECT_PATH_SYNTAX_BAD, STATUS_OBJECT_PATH_SYNTAX_BAD, ret );
+     TRACE("<- %p\n", *key);
+     return ret;
+ }
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -4090,6 +4090,7 @@
+  */
+ void server_init_process_done(void)
+ {
++    struct pe_image_info vmm_image;  /* VMMate: K7c */
+     void *teb;
+     unsigned int status;
+     const WCHAR *exename;
+@@ -4155,8 +4156,12 @@
+     {
+         req->teb = wine_server_client_ptr( teb );
+         req->peb = NtCurrentTeb64() ? NtCurrentTeb64()->Peb : wine_server_client_ptr( peb );
++        /* VMMate: K7c, the process's image info (fixed from now on) comes with the reply */
++        if (vmm_ps_switches() & VMM_PS_ON) wine_server_set_reply( req, &vmm_image, sizeof(vmm_image) );
+         status = wine_server_call( req );
+         suspend = reply->suspend;
++        if (!status && wine_server_reply_size( reply ) == sizeof(vmm_image))
++            vmm_ps_image_put( (const uint8_t *)&vmm_image, sizeof(vmm_image) );
+     }
+     SERVER_END_REQ;
+     vmm_sec_views_ready();  /* VMMate: patch 0071, the server's init is done: views may be queued */
+@@ -4368,9 +4373,16 @@
+     HANDLE port;
+     unsigned int ret;
+     int fd, predicted;
++    unsigned int vmm_ps = 0;
+ 
+     if (HandleToLong( handle ) >= ~5 && HandleToLong( handle ) <= ~0)
+         return STATUS_SUCCESS;
++    /* VMMate: K7c, a NULL handle is never valid (the server's answer, without the request) */
++    if (!handle && ((vmm_ps = vmm_ps_switches()) & VMM_PS_ON))
++    {
++        vmm_ps_count( VMM_PS_CLOSE_NULL, !(vmm_ps & VMM_PS_VERIFY) );
++        if (!(vmm_ps & VMM_PS_VERIFY)) return STATUS_INVALID_HANDLE;
++    }
+     if (vmm_sync_is_local( handle )) return vmm_sync_close( (ULONG_PTR)handle );  /* VMMate: patch 0064 */
+ 
+     switch (vmm_event_close( handle ))  /* VMMate: patch 0051, a recycled event is kept open */
+@@ -4416,6 +4428,8 @@
+     if (!ret) vmm_dir_forget( handle, dir_gen );  /* VMMate: patch 0070 */
+     if (!ret) vmm_sec_info_forget( HandleToULong( handle ));  /* VMMate: patch 0071 */
+     if (predicted) vmm_nt_obj_verified( 6, ret == STATUS_SUCCESS, STATUS_SUCCESS, ret );
++    if (!handle && (vmm_ps & VMM_PS_VERIFY))  /* VMMate: K7c */
++        vmm_ps_verified( VMM_PS_CLOSE_NULL, ret == STATUS_INVALID_HANDLE, STATUS_INVALID_HANDLE, ret );
+ 
+     if (ret != STATUS_INVALID_HANDLE || !handle) return ret;
+     if (!peb->BeingDebugged) return ret;
+--- a/server/debugger.c
++++ b/server/debugger.c
+@@ -36,6 +36,7 @@
+ #include "process.h"
+ #include "thread.h"
+ #include "request.h"
++#include "vmmate_nt.h"  /* VMMate: K7c, vmm_ht_debug_seen */
+ 
+ enum debug_event_state { EVENT_QUEUED, EVENT_SENT, EVENT_DELAYED, EVENT_CONTINUED };
+ 
+@@ -516,6 +517,7 @@
+         resume_process( process );
+         return 0;
+     }
++    vmm_ht_debug_seen();  /* VMMate: K7c (before the assignment) */
+     process->debug_obj = debug_obj;
+     process->debug_children = 0;
+     generate_startup_debug_events( process );
+--- a/server/process.c
++++ b/server/process.c
+@@ -1541,11 +1541,13 @@
+     /* attach to the debugger */
+     if (debug_obj)
+     {
++        vmm_ht_debug_seen();  /* VMMate: K7c */
+         process->debug_obj = debug_obj;
+         process->debug_children = !(req->flags & PROCESS_CREATE_FLAGS_NO_DEBUG_INHERIT);
+     }
+     else if (parent->debug_children)
+     {
++        if (parent->debug_obj) vmm_ht_debug_seen();  /* VMMate: K7c */
+         process->debug_obj = parent->debug_obj;
+         /* debug_children is set to 1 by default */
+     }
+@@ -1659,6 +1661,10 @@
+         process->idle_event = create_event( NULL, NULL, 0, 1, 0, NULL );
+     if (process->debug_obj) set_process_debug_flag( process, 1 );
+     reply->suspend = (current->suspend || process->suspend);
++    /* VMMate: K7c, the image info is fixed from now on (mapping.c sets it only before init is done):
++     * a client that asks for it keeps it for ProcessImageInformation on itself */
++    if (get_reply_max_size())
++        set_reply_data( &process->image_info, min( sizeof(process->image_info), get_reply_max_size() ));
+ }
+ 
+ /* open a handle to a process */

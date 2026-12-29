@@ -1,0 +1,21 @@
+app-v6 lane patch 0005 (merged as 0206 at integ-1030a): kernelbase start_debugger
+empties WINEDEBUG in the environment it hands the AeDebug debugger with memmove( p + 10, next, end + 1 - next ):
+a count of WCHARs passed as bytes, so only half the rest of the block moved and winedbg got a corrupt
+environment (garbage or duplicated variables after WINEDEBUG). Whether that broke anything depended on what
+followed WINEDEBUG (the engine's directory in its paths): with the -staged engine directory winedbg's ProgramData
+lookup failed, so no crash report was written (e2e crash on a renamed engine directory). Upstream Wine has the
+same line. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/kernelbase/debug.c
++++ b/dlls/kernelbase/debug.c
+@@ -638,7 +638,9 @@
+                 WCHAR *next = p + lstrlenW(p);
+                 WCHAR *end = next + 1;
+                 while (*end) end += lstrlenW(end) + 1;
+-                memmove( p + 10, next, end + 1 - next );
++                /* vmmate (engine patch): a count of WCHARs, not bytes; the byte count moved half the
++                 * rest of the block and left the debugger a corrupt environment */
++                memmove( p + 10, next, (end + 1 - next) * sizeof(WCHAR) );
+                 break;
+             }
+         }

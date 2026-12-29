@@ -1,0 +1,7 @@
+Hostile shaders DXC's validator rejects, compiled with validation off (`-Vd`) from
+as_hostile.hlsl by DXC v1.9.2609:
+
+  dxc -T as_6_5 -E divergent -Vd -Fo as_divergent_dispatch.cso as_hostile.hlsl
+  dxc -T as_6_5 -E big -Vd -Fo as_payload_20000.cso as_hostile.hlsl
+
+The translator must refuse both (tests/mesh.rs). Not under tests/corpus: they do not translate.

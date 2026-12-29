@@ -1,0 +1,50 @@
+# cargo-fuzz targets for vmmate-cabinet (outside the workspace: cargo fuzz needs nightly and
+# libfuzzer-sys, which the product build never uses). Cabinets are hostile input and the DLL is
+# panic=abort: any panic, OOM or hang found here is a crash in the installer.
+#   cd crates/vmmate-cabinet/fuzz && ./run-fuzz.sh [secs]   (debug assertions on: fuzz build -a)
+# Targets: lzx, mszip, qtm (frames of [clen u16][ulen u16][bytes] after a window byte, through
+# each decoder's decode_frame) and fdi (a whole cabinet through fdi::copy and fdi::is_cabinet).
+# Seeds: gen-seeds.py. The same bodies run on i686 under wine32 through tests/fuzz32.rs.
+[package]
+name = "vmmate-cabinet-fuzz"
+license = "LGPL-2.1-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-cabinet = { path = ".." }
+
+[workspace]
+
+[[bin]]
+name = "lzx"
+path = "fuzz_targets/lzx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mszip"
+path = "fuzz_targets/mszip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "qtm"
+path = "fuzz_targets/qtm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fdi"
+path = "fuzz_targets/fdi.rs"
+test = false
+doc = false
+bench = false

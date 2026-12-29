@@ -1,0 +1,247 @@
+arm64ec patch 0017 (docs/designs/k6-threads-signals.md §8): the SIGUSR1 (suspend)
+and SIGQUIT (exit) handlers as one order, Wine's or vmmate-nt's
+(crates/vmmate-nt/src/fault/suspend.rs), and the x86 emulator's suspend hook.
+- New export __wine_set_emulator_suspend_handler( fn ): fn( sig, siginfo, ucontext, cont, arg ) runs first in
+  both handlers; non-zero = handled (deferred, or it called cont( arg ), which runs the rest of the handler on the
+  context it presents). The emulator (vmmate-xtajit suspend.rs) registers it instead of installing its own
+  SIGUSR1/SIGQUIT handlers in front of Wine's (VMMATE_X86_SIGCHAIN=1 keeps the old chaining).
+- usr1_handler/quit_handler become susp_run: the stages (emulator hook, K3's deferral 0064, in/out of a syscall,
+  wait_suspend; exit park 0068, user-mode abort, abort_thread) are susp_op_* callbacks (struct vmm_suspend_ops).
+  VMMATE_NT_SUSPEND unset/0: Wine's order (wine_susp_rest) as before; 1: vmm_suspend_dispatch (the hook's
+  continuation is vmm_suspend_rest); verify: Wine's order with every stage recorded and vmm_suspend_replay
+  comparing (before a stage that never returns, and at the end): a difference is a "suspend" fault rule mismatch.
+- The hook has no version: __wine_set_emulator_suspend_handler's contract (argument list, return value, cont
+  semantics) is fixed; a semantic change needs a new export name. A hook that calls cont and returns 0 still
+  counts as handled (susp_cx.cont_ran), so the rest of the handler never runs twice.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1692,6 +1692,187 @@
+ }
+ 
+ 
++/***********************************************************************
++ *           __wine_set_emulator_suspend_handler
++ *
++ * vmmate K6 slice 4 (lane patch k6c 0001, docs/designs/k6-threads-signals.md §8): the x86 emulator
++ * sees SIGUSR1 (suspend) and SIGQUIT (exit) first through this hook instead of its own handlers in
++ * front of Wine's. fn( sig, siginfo, ucontext, cont, arg ): non-zero = handled (the signal was
++ * deferred, or the emulator called cont( arg ) itself, which runs the rest of the handler on the
++ * ucontext it presents); zero = Wine goes on (unless it called cont). Async-signal-safe; runs with
++ * server_block_set blocked. The export has no version: a semantic change needs a new export name.
++ */
++typedef int (*wine_emulator_suspend_handler)( int sig, siginfo_t *siginfo, void *ucontext,
++                                              void (*cont)( void *arg ), void *arg );
++static wine_emulator_suspend_handler emulator_suspend_handler;
++
++DECLSPEC_EXPORT wine_emulator_suspend_handler __wine_set_emulator_suspend_handler( wine_emulator_suspend_handler fn )
++{
++    return __atomic_exchange_n( &emulator_suspend_handler, fn, __ATOMIC_SEQ_CST );
++}
++
++/* the handler's state: Wine's order (VMMATE_NT_SUSPEND unset/0, and verify with a trace) or the Rust one */
++struct susp_cx
++{
++    int signal;
++    siginfo_t *siginfo;
++    void *sigcontext;
++    struct vmm_suspend_trace *trace;  /* verify mode */
++    unsigned int rust;                /* mode 1: the hook's continuation is vmm_suspend_rest */
++    unsigned int cont_ran;            /* the hook called cont: the rest ran, whatever it returns */
++};
++
++static inline unsigned int susp_begin( struct susp_cx *cx, unsigned int stage )
++{
++    return cx->trace ? vmm_suspend_trace( cx->trace, stage ) : 0;
++}
++
++static inline void susp_end( struct susp_cx *cx, unsigned int slot, unsigned int result )
++{
++    if (cx->trace) vmm_suspend_trace_end( cx->trace, slot, result );
++}
++
++static void wine_susp_rest( struct susp_cx *cx );
++static const struct vmm_suspend_ops susp_ops;
++
++static void susp_cont( void *arg )
++{
++    struct susp_cx *cx = arg;
++
++    cx->cont_ran = 1;
++    susp_end( cx, susp_begin( cx, VMM_SSTAGE_CONT ), 0 );
++    if (cx->rust) vmm_suspend_rest( cx->signal, &susp_ops, cx );
++    else wine_susp_rest( cx );
++}
++
++static unsigned int susp_op_emulator( void *p )
++{
++    struct susp_cx *cx = p;
++    wine_emulator_suspend_handler fn = __atomic_load_n( &emulator_suspend_handler, __ATOMIC_ACQUIRE );
++    unsigned int slot = susp_begin( cx, VMM_SSTAGE_EMU );
++    unsigned int ret = fn ? !!fn( cx->signal, cx->siginfo, cx->sigcontext, susp_cont, cx ) : 0;
++
++    if (cx->cont_ran) ret = 1;  /* a hook that called cont and returned 0: the rest must not run twice */
++
++    susp_end( cx, slot, ret );
++    return ret;
++}
++
++static unsigned int susp_op_k3_defer( void *p )
++{
++    struct susp_cx *cx = p;
++    unsigned int slot = susp_begin( cx, VMM_SSTAGE_K3_DEFER );
++    unsigned int ret = !!vmm_sync_defer_signal( cx->signal );  /* VMMate: patch 0064, inside the dispatcher lock */
++
++    susp_end( cx, slot, ret );
++    return ret;
++}
++
++static unsigned int susp_op_in_syscall( void *p )
++{
++    struct susp_cx *cx = p;
++    unsigned int slot = susp_begin( cx, VMM_SSTAGE_IN_SYSCALL );
++    unsigned int ret = !!is_inside_syscall( SP_sig( (ucontext_t *)cx->sigcontext ) );
++
++    susp_end( cx, slot, ret );
++    return ret;
++}
++
++static void susp_op_wait_syscall( void *p )
++{
++    struct susp_cx *cx = p;
++    CONTEXT context;
++
++    susp_end( cx, susp_begin( cx, VMM_SSTAGE_WAIT_SYSCALL ), 0 );
++    context.ContextFlags = CONTEXT_FULL | CONTEXT_EXCEPTION_REQUEST;
++    NtGetContextThread( GetCurrentThread(), &context );
++    wait_suspend( &context );
++    NtSetContextThread( GetCurrentThread(), &context );
++}
++
++static void susp_op_wait_user( void *p )
++{
++    struct susp_cx *cx = p;
++    CONTEXT context;
++
++    susp_end( cx, susp_begin( cx, VMM_SSTAGE_WAIT_USER ), 0 );
++    save_context( &context, cx->sigcontext );
++    context.ContextFlags |= CONTEXT_EXCEPTION_REPORTING;
++    wait_suspend( &context );
++    restore_context( &context, cx->sigcontext );
++}
++
++static void susp_op_exit_park( void *p )
++{
++    struct susp_cx *cx = p;
++
++    susp_end( cx, susp_begin( cx, VMM_SSTAGE_EXIT_PARK ), 0 );
++    if (!vmm_exit_pending) return;
++    if (cx->trace) vmm_suspend_replay( cx->signal, cx->trace, 1 );  /* parks for good */
++    vmm_park_thread();  /* VMMate: patch 0068 */
++}
++
++static void susp_op_abort_user( void *p )
++{
++    struct susp_cx *cx = p;
++
++    susp_end( cx, susp_begin( cx, VMM_SSTAGE_ABORT_USER ), 0 );
++    if (cx->trace) vmm_suspend_replay( cx->signal, cx->trace, 1 );  /* never returns */
++    user_mode_abort_thread( 0, get_syscall_frame() );
++}
++
++static void susp_op_abort( void *p )
++{
++    struct susp_cx *cx = p;
++
++    susp_end( cx, susp_begin( cx, VMM_SSTAGE_ABORT ), 0 );
++    if (cx->trace) vmm_suspend_replay( cx->signal, cx->trace, 1 );  /* never returns */
++    abort_thread(0);
++}
++
++static const struct vmm_suspend_ops susp_ops =
++{
++    sizeof(struct vmm_suspend_ops), susp_op_emulator, susp_op_k3_defer, susp_op_in_syscall, susp_op_wait_syscall,
++    susp_op_wait_user, susp_op_exit_park, susp_op_abort_user, susp_op_abort
++};
++
++/* Wine's order after the emulator's hook (the hook's continuation in Wine and verify mode) */
++static void wine_susp_rest( struct susp_cx *cx )
++{
++    if (susp_op_k3_defer( cx )) return;
++    if (cx->signal == SIGQUIT)
++    {
++        susp_op_exit_park( cx );
++        if (!susp_op_in_syscall( cx )) susp_op_abort_user( cx );
++        susp_op_abort( cx );
++    }
++    else if (susp_op_in_syscall( cx )) susp_op_wait_syscall( cx );
++    else susp_op_wait_user( cx );
++}
++
++/* runs a SIGUSR1/SIGQUIT: Wine's order, the Rust one (VMMATE_NT_SUSPEND=1) or both (verify) */
++static void __attribute__((noinline)) susp_run( int signal, siginfo_t *siginfo, void *sigcontext )
++{
++    struct susp_cx cx = { signal, siginfo, sigcontext };
++    struct vmm_suspend_trace trace;
++    unsigned int mode = vmm_suspend_mode();
++
++    if (mode == 1)
++    {
++        cx.rust = 1;
++        vmm_suspend_dispatch( signal, &susp_ops, &cx );
++        return;
++    }
++    if (mode == 2)
++    {
++        memset( &trace, 0, sizeof(trace) );
++        cx.trace = &trace;
++    }
++    if (!susp_op_emulator( &cx )) wine_susp_rest( &cx );
++    if (cx.trace) vmm_suspend_replay( signal, cx.trace, 0 );
++}
++
++
+ /**********************************************************************
+  *		quit_handler
+  *
+@@ -1699,12 +1880,7 @@
+  */
+ static void quit_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+ {
+-    ucontext_t *context = sigcontext;
+-    if (vmm_sync_defer_signal( signal )) return;  /* VMMate: patch 0064, inside the dispatcher lock */
+-    if (vmm_exit_pending) vmm_park_thread();  /* VMMate: patch 0068 */
+-
+-    if (!is_inside_syscall( SP_sig(context) )) user_mode_abort_thread( 0, get_syscall_frame() );
+-    abort_thread(0);
++    susp_run( signal, siginfo, sigcontext );  /* vmmate K6 slice 4: the emulator hook, 0064, 0068, abort */
+ }
+ 
+ 
+@@ -1715,24 +1891,7 @@
+  */
+ static void usr1_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+ {
+-    ucontext_t *ucontext = sigcontext;
+-    CONTEXT context;
+-    if (vmm_sync_defer_signal( signal )) return;  /* VMMate: patch 0064, inside the dispatcher lock */
+-
+-    if (is_inside_syscall( SP_sig(ucontext) ))
+-    {
+-        context.ContextFlags = CONTEXT_FULL | CONTEXT_EXCEPTION_REQUEST;
+-        NtGetContextThread( GetCurrentThread(), &context );
+-        wait_suspend( &context );
+-        NtSetContextThread( GetCurrentThread(), &context );
+-    }
+-    else
+-    {
+-        save_context( &context, ucontext );
+-        context.ContextFlags |= CONTEXT_EXCEPTION_REPORTING;
+-        wait_suspend( &context );
+-        restore_context( &context, ucontext );
+-    }
++    susp_run( signal, siginfo, sigcontext );  /* vmmate K6 slice 4: the emulator hook, 0064, wait_suspend */
+ }
+ 
+ 

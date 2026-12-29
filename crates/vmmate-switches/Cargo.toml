@@ -1,0 +1,18 @@
+[package]
+name = "vmmate-switches"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "Single runtime switch registry (defaults and evaluation) shared by own and engine crates"
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "own-shared"
+evidence = "No Wine code; std only, zero dependencies. Single runtime switch registry shared by own (GPL-3.0-or-later) crates that read switches and LGPL engine crates under LGPL-2.1-or-later."

@@ -1,0 +1,990 @@
+vmmate: vmmate-server phase 2, the registry family on the native server (docs/designs/vmmate-server.md).
+
+The wineserver starts bin/vmmate-server (native arm64, crates/vmmate-server) at the start of its
+main loop, with a control socket on the child's fd 3, hands it the protocol version, prefix type,
+supported machines, the lower-case table, HKCU's path, the config and server directories and the
+msync port, and waits for it to load the hives; from then on it owns the whole registry family
+(keys, key handles in a range this server never produces, hive loading and saving, notifications
+through msync events, the registry mirror) and this server never sees a registry request.
+init_registry only scans system.reg for the prefix type then; the hives and Wine's start-time keys
+load in init_registry_load, which is also the fallback when the native server cannot start.
+flush_registry asks it to save and waits. On macOS sigchld_callback reaps (the native server is
+this server's child) instead of asserting. VMMATE_REGSERVER=0 (server environment) keeps the
+registry here.
+ntdll's wine_server_call routes registry requests, and the generic handle requests naming one of
+its handles, to it over this thread's shared-memory channel (proto.rs/client.rs); the request
+and reply are Wine's structs unchanged. The bridge adds what only the process can provide: a
+file's content for NtLoadKey, writing NtSaveKey's text, a notification event's msync index (kept
+alive by a duplicate that comes back to be closed once it fired), process ids for duplications,
+the token when asked (keys with a security descriptor, privileged requests), and the handles a
+new process inherits. VMMATE_REGFAST_STATS=1 adds ring counters.
+Needs engine/server/vmmate_server.h in server/ and dlls/ntdll/, the vmmate-ntmem staticlib in
+build64v2/server/ and build64v2/dlls/ntdll/, and target/aarch64-apple-darwin/release/vmmate-server
+installed as <Wine.app>/Contents/Resources/wine/bin/vmmate-server.
+Bridge (glue); the logic is in Rust (crates/vmmate-server/src/server).
+
+--- a/server/mach.c
++++ b/server/mach.c
+@@ -27,6 +27,7 @@
+ #include <signal.h>
+ #include <stdarg.h>
+ #include <sys/types.h>
++#include <sys/wait.h>
+ #include <unistd.h>
+ #ifdef HAVE_SYS_SYSCTL_H
+ #include <sys/sysctl.h>
+@@ -53,7 +54,9 @@
+ 
+ void sigchld_callback(void)
+ {
+-    assert(0);  /* should never be called on MacOS */
++    /* VMMate: patch 0046. The native vmmate-server is this server's child (server/registry.c);
++     * reap it instead of asserting (nothing else forks here on macOS). */
++    while (waitpid( -1, NULL, WNOHANG ) > 0) ;
+ }
+ 
+ static void mach_set_error(kern_return_t mach_error)
+--- a/server/registry.c
++++ b/server/registry.c
+@@ -36,6 +36,15 @@
+ #include <sys/stat.h>
+ #include <sys/types.h>
+ #include <unistd.h>
++#include <poll.h>
++#include <signal.h>
++#include <spawn.h>
++#include <sys/socket.h>
++#include <sys/wait.h>
++#ifdef __APPLE__
++#include <libproc.h>
++#include <mach/vm_page_size.h>
++#endif
+ 
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+@@ -49,6 +58,7 @@
+ 
+ #include "winternl.h"
+ #include "vmmate_server.h"
++#include "msync.h"
+ 
+ struct notify
+ {
+@@ -319,8 +329,220 @@
+ static void vmm_mirror_remove(void)
+ {
+     unlinkat( server_dir_fd, vmm_mirror_name, 0 );
++}
++
++/* VMMate: phase 2 of vmmate-server (patch 0046; crates/vmmate-server, docs/designs/
++ * vmmate-server.md). The native arm64 vmmate-server process owns the whole registry family:
++ * it loads and saves the hives, owns every key and key handle (a handle range this server never
++ * produces), serves ntdll's requests over shared-memory rings and writes the registry mirror.
++ * This server starts it (bin/vmmate-server next to this binary, control socket on its fd 3),
++ * hands it what it needs (protocol, prefix type, machines, the case table, HKCU's path, the
++ * directories and the msync port), waits for it to be ready, asks it to save in flush_registry
++ * and otherwise never sees a registry request. If it cannot start, the registry stays here as
++ * before. VMMATE_REGSERVER=0 in this server's environment keeps it here. */
++static int vmm_native_wanted;   /* init_registry left the hives to the native server */
++static int vmm_native;          /* the native server owns the registry family */
++static int vmm_ctl = -1;        /* its control socket */
++static pid_t vmm_native_pid;
++static const char vmm_ring_name[] = "vmmate-ring";
++extern char **environ;
++
++static void init_registry_load(void);
++static WCHAR *format_user_registry_path( const struct sid *sid, struct unicode_str *path );
++
++static char *vmm_native_path(void)
++{
++#ifdef __APPLE__
++    char exe[PROC_PIDPATHINFO_MAXSIZE], *p, *ret;
++
++    if (proc_pidpath( getpid(), exe, sizeof(exe) ) <= 0) return NULL;
++    if (!(p = strrchr( exe, '/' ))) return NULL;
++    *p = 0;
++    if (asprintf( &ret, "%s/vmmate-server", exe ) == -1) return NULL;
++    return ret;
++#else
++    return NULL;
++#endif
++}
++
++static int vmm_native_possible(void)
++{
++    const char *env = getenv( "VMMATE_REGSERVER" );
++    char *path;
++    int ok;
++
++    if (env && !strcmp( env, "0" )) return 0;
++    if (!do_msync()) return 0;  /* notifications set msync events */
++    if (!(path = vmm_native_path())) return 0;
++    ok = !access( path, X_OK );
++    free( path );
++    return ok;
++}
++
++/* the prefix type loading system.reg would set (its global options before the first key) */
++static void vmm_scan_prefix_type(void)
++{
++    char *line = NULL, *p, *e;
++    size_t size = 0;
++    FILE *f;
++
++    if (!(f = fopen( "system.reg", "r" )))
++    {
++        if ((p = getenv( "WINEARCH" )) && !strcmp( p, "win32" )) prefix_type = PREFIX_32BIT;
++        else prefix_type = sizeof(void *) > sizeof(int) ? PREFIX_64BIT : PREFIX_32BIT;
++        return;
++    }
++    if (getline( &line, &size, f ) > 0 && !strncmp( line, "WINE REGISTRY Version 2", 23 ) &&
++        (line[23] == '\n' || line[23] == '\r' || !line[23]))
++    {
++        while (getline( &line, &size, f ) > 0)
++        {
++            enum prefix_type type;
++
++            for (p = line; *p && isspace( (unsigned char)*p ); p++) ;
++            if (*p == '[') break;
++            for (e = p + strlen( p ); e > p && (e[-1] == '\n' || e[-1] == '\r'); e--) ;
++            *e = 0;
++            if (strncmp( p, "#arch=", 6 )) continue;
++            if (!strcmp( p + 6, "win32" )) type = PREFIX_32BIT;
++            else if (!strcmp( p + 6, "win64" )) type = PREFIX_64BIT;
++            else break;
++            if (prefix_type == PREFIX_UNKNOWN) prefix_type = type;
++            else if (type != prefix_type) break;
++        }
++    }
++    free( line );
++    fclose( f );
++    if (prefix_type == PREFIX_UNKNOWN) prefix_type = PREFIX_32BIT;
++}
++
++static int vmm_write_all( int fd, const void *buf, size_t len )
++{
++    const char *p = buf;
++    while (len)
++    {
++        ssize_t r = write( fd, p, len );
++        if (r < 0 && errno == EINTR) continue;
++        if (r <= 0) return 0;
++        p += r;
++        len -= r;
++    }
++    return 1;
++}
++
++static int vmm_wait_byte( int fd, char want, int timeout_ms )
++{
++    struct pollfd pfd = { fd, POLLIN, 0 };
++    char c;
++    int r;
++
++    while ((r = poll( &pfd, 1, timeout_ms )) == -1 && errno == EINTR) ;
++    if (r != 1) return 0;
++    while ((r = read( fd, &c, 1 )) == -1 && errno == EINTR) ;
++    return r == 1 && c == want;
++}
++
++static void vmm_put32( char *buf, unsigned int off, unsigned int v ) { memcpy( buf + off, &v, 4 ); }
++
++static int vmm_send_init( int fd )
++{
++    char head[56], msync_name[28];
++    const unsigned short *map;
++    char cfg[PATH_MAX];
++    unsigned int maplen, nmach = supported_machines_count;
++    struct unicode_str user;
++    WCHAR *user_path;
++    struct stat st;
++    long long start = server_start_time;
++    unsigned int namelen;
++    int ok;
++
++    if (!(map = get_casemap( &maplen ))) return 0;
++    if (fcntl( config_dir_fd, F_GETPATH, cfg ) == -1) return 0;
++    if (!(user_path = format_user_registry_path( &local_user_sid, &user ))) return 0;
++    if (fstat( config_dir_fd, &st ) == -1) { free( user_path ); return 0; }
++    if (st.st_ino != (unsigned long)st.st_ino)
++        snprintf( msync_name, sizeof(msync_name), "wine-%lx%08lx-msync", (unsigned long)((unsigned long long)st.st_ino >> 32), (unsigned long)st.st_ino );
++    else
++        snprintf( msync_name, sizeof(msync_name), "wine-%lx-msync", (unsigned long)st.st_ino );
++    memcpy( head, "VMMS", 4 );
++    vmm_put32( head, 4, 1 );
++    vmm_put32( head, 8, SERVER_PROTOCOL_VERSION );
++    vmm_put32( head, 12, prefix_type );
++    vmm_put32( head, 16, ((getenv( "WINEARCH" ) && !strcmp( getenv( "WINEARCH" ), "win32" )) || sizeof(void *) <= sizeof(int))
++                         ? PREFIX_32BIT : PREFIX_64BIT );
++    memcpy( head + 20, &start, 8 );
++    vmm_put32( head, 28, (unsigned int)vm_kernel_page_size );
++    vmm_put32( head, 32, do_msync() );
++    vmm_put32( head, 36, maplen );
++    vmm_put32( head, 40, user.len / sizeof(WCHAR) );
++    vmm_put32( head, 44, nmach );
++    vmm_put32( head, 48, strlen( cfg ));
++    vmm_put32( head, 52, strlen( server_dir ));
++    namelen = strlen( msync_name );
++    ok = vmm_write_all( fd, head, sizeof(head) ) &&
++         vmm_write_all( fd, map, maplen * sizeof(*map) ) &&
++         vmm_write_all( fd, user_path, user.len ) &&
++         vmm_write_all( fd, supported_machines, nmach * sizeof(supported_machines[0]) ) &&
++         vmm_write_all( fd, cfg, strlen( cfg )) &&
++         vmm_write_all( fd, server_dir, strlen( server_dir )) &&
++         vmm_write_all( fd, &namelen, 4 ) &&
++         vmm_write_all( fd, msync_name, namelen );
++    free( user_path );
++    return ok;
++}
++
++static int vmm_native_start(void)
++{
++    posix_spawn_file_actions_t fa;
++    posix_spawnattr_t attr;
++    char *argv[2], *path;
++    int sv[2], i, rc;
++
++    if (!(path = vmm_native_path())) return 0;
++    if (socketpair( AF_UNIX, SOCK_STREAM, 0, sv ) == -1)
++    {
++        free( path );
++        return 0;
++    }
++    fcntl( sv[0], F_SETFD, FD_CLOEXEC );
++    posix_spawn_file_actions_init( &fa );
++    for (i = 0; i < 3; i++) posix_spawn_file_actions_addinherit_np( &fa, i );
++    posix_spawn_file_actions_adddup2( &fa, sv[1], 3 );
++    posix_spawnattr_init( &attr );
++    posix_spawnattr_setflags( &attr, POSIX_SPAWN_CLOEXEC_DEFAULT );
++    argv[0] = path;
++    argv[1] = NULL;
++    rc = posix_spawn( &vmm_native_pid, path, &fa, &attr, argv, environ );
++    posix_spawn_file_actions_destroy( &fa );
++    posix_spawnattr_destroy( &attr );
++    close( sv[1] );
++    free( path );
++    if (rc)
++    {
++        close( sv[0] );
++        return 0;
++    }
++    /* loading the hives takes ~0.1 s; a stuck start is given up after 60 s */
++    if (!vmm_send_init( sv[0] ) || !vmm_wait_byte( sv[0], 'R', 60000 ))
++    {
++        kill( vmm_native_pid, SIGKILL );
++        waitpid( vmm_native_pid, NULL, 0 );
++        close( sv[0] );
++        return 0;
++    }
++    vmm_ctl = sv[0];
++    return 1;
+ }
+ 
++/* the native server saves every changed hive now (flush_registry) */
++static void vmm_native_flush(void)
++{
++    if (vmm_ctl == -1) return;
++    if (!vmm_write_all( vmm_ctl, "S", 1 ) || !vmm_wait_byte( vmm_ctl, 'S', 120000 ))
++        fprintf( stderr, "wineserver: vmmate-server did not confirm saving the registry\n" );
++}
++
+ /* create the mirror (fd.c main_loop, once server_start_time is known); off with
+  * VMMATE_REGMIRROR=0 in the server's environment */
+ void init_registry_mirror(void)
+@@ -330,6 +552,20 @@
+     unsigned int len;
+ 
+     vmm_mirror_remove();
++    unlinkat( server_dir_fd, vmm_ring_name, 0 );
++    if (vmm_native_wanted)  /* VMMate: patch 0046 */
++    {
++        vmm_native_wanted = 0;
++        if (vmm_native_start())
++        {
++            vmm_native = 1;
++            return;
++        }
++        fprintf( stderr, "wineserver: vmmate-server did not start; the registry stays in this server\n" );
++        if (fchdir( config_dir_fd ) == -1) fatal_error( "chdir to config dir: %s\n", strerror( errno ));
++        init_registry_load();
++        if (fchdir( server_dir_fd ) == -1) fatal_error( "chdir to server dir: %s\n", strerror( errno ));
++    }
+     if (env && !strcmp( env, "0" )) return;
+     if (!(map = get_casemap( &len ))) return;
+     if (vmm_regm_create( vmm_mirror_name, server_start_time, map, len ))
+@@ -2145,9 +2381,10 @@
+ }
+ 
+ /* registry initialisation */
+-void init_registry(void)
++/* VMMate: the hives and the keys Wine creates at start (patch 0046 moved this part out of
++ * init_registry: with the native vmmate-server the hives load there instead) */
++static void init_registry_load(void)
+ {
+-    static const WCHAR REGISTRY[] = {'\\','R','E','G','I','S','T','R','Y'};
+     static const WCHAR HKLM[] = { 'M','a','c','h','i','n','e' };
+     static const WCHAR HKU_default[] = { 'U','s','e','r','\\','.','D','e','f','a','u','l','t' };
+     static const WCHAR classes_i386[] = {'S','o','f','t','w','a','r','e','\\',
+@@ -2168,7 +2405,6 @@
+                                                'M','a','c','h','i','n','e','\\',
+                                                'S','y','s','t','e','m','\\',
+                                                'C','o','n','t','r','o','l','S','e','t','0','0','1'};
+-    static const struct unicode_str root_name = { REGISTRY, sizeof(REGISTRY) };
+     static const struct unicode_str HKLM_name = { HKLM, sizeof(HKLM) };
+     static const struct unicode_str HKU_name = { HKU_default, sizeof(HKU_default) };
+     static const struct unicode_str perflib_name = { perflib, sizeof(perflib) };
+@@ -2180,15 +2416,7 @@
+     unsigned int i;
+     char *p;
+ 
+-    /* switch to the config dir */
+ 
+-    if (fchdir( config_dir_fd ) == -1) fatal_error( "chdir to config dir: %s\n", strerror( errno ));
+-
+-    /* create the root key */
+-    root_key = create_key_object( NULL, &root_name, OBJ_PERMANENT, 0, current_time, NULL );
+-    assert( root_key );
+-    release_object( root_key );
+-
+     /* load system.reg into Registry\Machine */
+ 
+     if (!(hklm = create_key_recursive( root_key, &HKLM_name, current_time )))
+@@ -2275,6 +2503,32 @@
+ 
+     /* start the periodic save timer */
+     set_periodic_save_timer();
++}
++
++void init_registry(void)
++{
++    static const WCHAR REGISTRY[] = {'\\','R','E','G','I','S','T','R','Y'};
++    static const struct unicode_str root_name = { REGISTRY, sizeof(REGISTRY) };
++    unsigned int i;
++
++    /* switch to the config dir */
++
++    if (fchdir( config_dir_fd ) == -1) fatal_error( "chdir to config dir: %s\n", strerror( errno ));
++
++    /* create the root key */
++    root_key = create_key_object( NULL, &root_name, OBJ_PERMANENT, 0, current_time, NULL );
++    assert( root_key );
++    release_object( root_key );
++
++    /* VMMate: patch 0046. With the native vmmate-server the hives are loaded by it (started in
++     * init_registry_mirror, once server_start_time is known); this server only needs the prefix
++     * type and the supported machines, which loading system.reg would have decided. */
++    if ((vmm_native_wanted = vmm_native_possible()))
++    {
++        vmm_scan_prefix_type();
++        init_supported_machines();
++    }
++    else init_registry_load();
+ 
+     /* create windows directories */
+ 
+@@ -2451,6 +2705,12 @@
+ {
+     int i;
+ 
++    if (vmm_native)  /* VMMate: patch 0046 */
++    {
++        vmm_native_flush();
++        return;
++    }
++
+     if (fchdir( config_dir_fd ) == -1) return;
+     for (i = 0; i < save_branch_count; i++)
+     {
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -306,6 +306,8 @@
+  * VMMATE_REGFAST=0 in a process's environment keeps every request on the server.
+  * Bridge; Rust destination: vmmate-server's client transport. */
+ static int regfast_state;  /* 0 not tried, 1 on, -1 off */
++static int vmmsrv_state;   /* VMMate patch 0046 (below): 0 not tried, 1 on, -1 off */
++static unsigned int vmmsrv_sent[VMM_OP_MAX];
+ 
+ /* VMMATE_REGFAST_STATS=1: at exit, this process's registry requests (sent to the server, by
+  * type) and the reads the mirror answered, on stderr (engine probe regread); or appended to
+@@ -321,14 +323,25 @@
+     static const char *names[] = { "open_key", "create_key", "get_key_value", "enum_key", "enum_key_value",
+         "set_key_value", "delete_key_value", "delete_key", "set_registry_notification" };
+     unsigned long long st[6] = { 0 };
+-    char line[512];
++    char line[768];
+     int i, n = 0;
+ 
++    unsigned long long rc[5] = { 0 };
++
+     vmm_regfast_stats( st, 6 );
++    vmm_srv_counts( rc, 5 );
+     n += snprintf( line + n, sizeof(line) - n, "regfast-stats pid=%04x served=%llu,%llu,%llu missed=%llu,%llu,%llu sent",
+                    (unsigned int)GetCurrentProcessId(), st[0], st[1], st[2], st[3], st[4], st[5] );
+     for (i = 0; i < ARRAY_SIZE(reqs) && n < sizeof(line) - 40; i++)
+         n += snprintf( line + n, sizeof(line) - n, " %s=%u", names[i], regfast_sent[reqs[i]] );
++    if (vmmsrv_state > 0)
++    {
++        unsigned int tot = 0;
++        for (i = 0; i < VMM_OP_MAX; i++) tot += vmmsrv_sent[i];
++        n += snprintf( line + n, sizeof(line) - n, " native=%u ring=%llu,%llu,%llu,%llu open=%u create=%u close=%u set=%u",
++                       tot, rc[0], rc[1], rc[2], rc[3], vmmsrv_sent[VMM_OP_OPEN_KEY], vmmsrv_sent[VMM_OP_CREATE_KEY],
++                       vmmsrv_sent[VMM_OP_CLOSE_HANDLE], vmmsrv_sent[VMM_OP_SET_KEY_VALUE] );
++    }
+     n += snprintf( line + n, sizeof(line) - n, "\n" );
+     if (regfast_stats_file)
+     {
+@@ -434,8 +447,520 @@
+     }
+     *ret = c.error;
+     return 1;
++}
++
++/* VMMate: the registry family on the native vmmate-server (patch 0046; crates/vmmate-server,
++ * docs/designs/vmmate-server.md, phase 2). When the wineserver started the native server, it
++ * owns every key and key handle (handles in VMM_HANDLE_BASE.. which the wineserver never
++ * produces): registry requests, and the generic handle requests naming one of its handles, go
++ * to it over this thread's shared-memory channel instead of the wineserver's pipe. The request
++ * and reply structs and data are Wine's, unchanged, so every caller above stays as it is. The
++ * bridge adds what only this process can provide: a file's content (NtLoadKey) or its writing
++ * (NtSaveKey), a notification event's msync index (kept alive by a duplicate handle that comes
++ * back here to be closed once the notification fired), process ids for duplications, and the
++ * token when the server asks for it (keys with a security descriptor, privileged requests).
++ * Bridge (glue); the logic is in Rust. */
++static int vmmsrv_init(void)
++{
++    const char *dir = server_dir;
++    unsigned int flags = 0;
++    struct stat st;
++    char *path;
++
++    /* the wineserver's is_wow64_process: the machine the process was created for (the loader
++     * reads the registry before this process's own WoW64 state is set up) */
++    SERVER_START_REQ( get_process_info )
++    {
++        req->handle = wine_server_obj_handle( GetCurrentProcess() );
++        if (!wine_server_call( req ) && is_machine_64bit( native_machine ) && !is_machine_64bit( reply->machine ))
++            flags |= VMM_CF_WOW64;
++    }
++    SERVER_END_REQ;
++
++    if (!dir && config_dir && !stat( config_dir, &st )) dir = init_server_dir( st.st_dev, st.st_ino );
++    if (!dir || asprintf( &path, "%s/vmmate-ring", dir ) == -1) return vmmsrv_state = -1;
++    vmmsrv_state = vmm_srv_open( path, server_start_time, GetCurrentProcessId(), flags ) ? 1 : -1;
++    free( path );
++    if (dir != server_dir) free( (char *)dir );
++    return vmmsrv_state;
++}
++
++/* copy `len` bytes at `off` of the request's data vectors */
++static int vmmsrv_peek( const struct __server_request_info *req, data_size_t off, void *buf, data_size_t len )
++{
++    unsigned int i;
++    char *out = buf;
++
++    for (i = 0; i < req->data_count && len; i++)
++    {
++        data_size_t n;
++        if (off >= req->data[i].size)
++        {
++            off -= req->data[i].size;
++            continue;
++        }
++        n = min( len, req->data[i].size - off );
++        memcpy( out, (const char *)req->data[i].ptr + off, n );
++        out += n;
++        len -= n;
++        off = 0;
++    }
++    return !len;
++}
++
++/* does the name at `off` (`len` bytes) start with \REGISTRY (then the end or a backslash)? */
++static int vmmsrv_registry_path( const struct __server_request_info *req, data_size_t off, data_size_t len )
++{
++    static const char reg[] = "\\REGISTRY";
++    WCHAR name[10];
++    unsigned int i;
++
++    if (len < 9 * sizeof(WCHAR)) return 0;
++    if (!vmmsrv_peek( req, off, name, min( len, sizeof(name) ))) return 0;
++    for (i = 0; i < 9; i++)
++    {
++        WCHAR c = name[i];
++        if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
++        if (c != (unsigned char)reg[i]) return 0;
++    }
++    return len == 9 * sizeof(WCHAR) || name[9] == '\\';
++}
++
++/* the op that serves this request on the native server, or 0 */
++static unsigned int vmmsrv_route( const struct __server_request_info *req )
++{
++    const union generic_request *r = &req->u.req;
++    struct object_attributes oa;
++
++    switch (r->request_header.req)
++    {
++#define H(op, field) return vmm_is_native_handle( r->field ) ? (op) : 0
++    case REQ_open_key:
++        if (r->open_key_request.parent) H( VMM_OP_OPEN_KEY, open_key_request.parent );
++        return vmmsrv_registry_path( req, 0, r->request_header.request_size & ~1 ) ? VMM_OP_OPEN_KEY : 0;
++    case REQ_create_key:
++    case REQ_load_registry:
++        if (!vmmsrv_peek( req, 0, &oa, sizeof(oa) )) return 0;
++        if (oa.rootdir) return vmm_is_native_handle( oa.rootdir ) ?
++            (r->request_header.req == REQ_create_key ? VMM_OP_CREATE_KEY : VMM_OP_LOAD_REGISTRY) : 0;
++        if (!vmmsrv_registry_path( req, sizeof(oa) + oa.sd_len, oa.name_len )) return 0;
++        return r->request_header.req == REQ_create_key ? VMM_OP_CREATE_KEY : VMM_OP_LOAD_REGISTRY;
++    case REQ_unload_registry:
++        if (r->unload_registry_request.parent) H( VMM_OP_UNLOAD_REGISTRY, unload_registry_request.parent );
++        return vmmsrv_registry_path( req, 0, r->request_header.request_size & ~1 ) ? VMM_OP_UNLOAD_REGISTRY : 0;
++    case REQ_delete_key:        H( VMM_OP_DELETE_KEY, delete_key_request.hkey );
++    case REQ_flush_key:         H( VMM_OP_FLUSH_KEY, flush_key_request.hkey );
++    case REQ_enum_key:          H( VMM_OP_ENUM_KEY, enum_key_request.hkey );
++    case REQ_set_key_value:     H( VMM_OP_SET_KEY_VALUE, set_key_value_request.hkey );
++    case REQ_get_key_value:     H( VMM_OP_GET_KEY_VALUE, get_key_value_request.hkey );
++    case REQ_enum_key_value:    H( VMM_OP_ENUM_KEY_VALUE, enum_key_value_request.hkey );
++    case REQ_delete_key_value:  H( VMM_OP_DELETE_KEY_VALUE, delete_key_value_request.hkey );
++    case REQ_save_registry:     H( VMM_OP_SAVE_REGISTRY, save_registry_request.hkey );
++    case REQ_set_registry_notification: H( VMM_OP_SET_REGISTRY_NOTIFICATION, set_registry_notification_request.hkey );
++    case REQ_rename_key:        H( VMM_OP_RENAME_KEY, rename_key_request.hkey );
++    case REQ_close_handle:      H( VMM_OP_CLOSE_HANDLE, close_handle_request.handle );
++    case REQ_set_handle_info:   H( VMM_OP_SET_HANDLE_INFO, set_handle_info_request.handle );
++    case REQ_dup_handle:        H( VMM_OP_DUP_HANDLE, dup_handle_request.src_handle );
++    case REQ_set_object_permanence: H( VMM_OP_SET_OBJECT_PERMANENCE, set_object_permanence_request.handle );
++    case REQ_get_object_info:   H( VMM_OP_GET_OBJECT_INFO, get_object_info_request.handle );
++    case REQ_get_object_name:   H( VMM_OP_GET_OBJECT_NAME, get_object_name_request.handle );
++    case REQ_get_object_type:   H( VMM_OP_GET_OBJECT_TYPE, get_object_type_request.handle );
++    case REQ_get_security_object: H( VMM_OP_GET_SECURITY_OBJECT, get_security_object_request.handle );
++    case REQ_set_security_object: H( VMM_OP_SET_SECURITY_OBJECT, set_security_object_request.handle );
++    case REQ_compare_objects:
++        return (vmm_is_native_handle( r->compare_objects_request.first ) ||
++                vmm_is_native_handle( r->compare_objects_request.second )) ? VMM_OP_COMPARE_OBJECTS : 0;
++#undef H
++    default:
++        return 0;
++    }
+ }
+ 
++/* a request to the wineserver from inside the bridge (never routed to the native server) */
++static unsigned int vmmsrv_wine_close( obj_handle_t handle )
++{
++    unsigned int ret;
++    SERVER_START_REQ( close_handle )
++    {
++        req->handle = handle;
++        ret = wine_server_call( req );
++    }
++    SERVER_END_REQ;
++    return ret;
++}
++
++static unsigned int vmmsrv_pid_of( obj_handle_t process, unsigned int *pid )
++{
++    unsigned int ret;
++
++    if (process == 0xffffffff || process == 0x7fffffff)
++    {
++        *pid = GetCurrentProcessId();
++        return STATUS_SUCCESS;
++    }
++    SERVER_START_REQ( get_process_info )
++    {
++        req->handle = process;
++        if (!(ret = wine_server_call( req ))) *pid = reply->pid;
++    }
++    SERVER_END_REQ;
++    return ret;
++}
++
++/* append a token description record */
++static void vmmsrv_rec( char **buf, unsigned int *len, unsigned int *cap, unsigned int kind,
++                        const void *a, unsigned int alen, const void *b, unsigned int blen )
++{
++    unsigned int n = alen + blen, need = *len + 8 + ((n + 3) & ~3);
++    if (need > *cap)
++    {
++        char *nb = realloc( *buf, need * 2 );
++        if (!nb) return;
++        *buf = nb;
++        *cap = need * 2;
++    }
++    memcpy( *buf + *len, &kind, 4 );
++    memcpy( *buf + *len + 4, &n, 4 );
++    if (alen) memcpy( *buf + *len + 8, a, alen );
++    if (blen) memcpy( *buf + *len + 8 + alen, b, blen );
++    memset( *buf + *len + 8 + n, 0, ((n + 3) & ~3) - n );
++    *len = need;
++}
++
++static unsigned int vmmsrv_sid_len( const SID *sid )
++{
++    return offsetof( SID, SubAuthority[sid->SubAuthorityCount] );
++}
++
++/* the caller's token, as the server's access checks see it: user, groups and privileges of
++ * the effective token (impersonation or process), defaults of the process token */
++static char *vmmsrv_token( unsigned int *out_len )
++{
++    char tmp[4096], *buf = NULL;
++    unsigned int len = 0, cap = 0, i;
++    HANDLE eff = 0, proc = 0;
++    ULONG size;
++
++    if (NtOpenThreadTokenEx( GetCurrentThread(), TOKEN_QUERY, TRUE, 0, &eff ) &&
++        NtOpenProcessTokenEx( GetCurrentProcess(), TOKEN_QUERY, 0, &eff )) return NULL;
++    if (NtOpenProcessTokenEx( GetCurrentProcess(), TOKEN_QUERY, 0, &proc ))
++    {
++        vmmsrv_wine_close( wine_server_obj_handle( eff ));
++        return NULL;
++    }
++    if (!NtQueryInformationToken( eff, TokenUser, tmp, sizeof(tmp), &size ))
++    {
++        SID *sid = ((TOKEN_USER *)tmp)->User.Sid;
++        vmmsrv_rec( &buf, &len, &cap, VMM_TOKEN_USER, sid, vmmsrv_sid_len( sid ), NULL, 0 );
++    }
++    if (!NtQueryInformationToken( proc, TokenOwner, tmp, sizeof(tmp), &size ))
++    {
++        SID *sid = ((TOKEN_OWNER *)tmp)->Owner;
++        vmmsrv_rec( &buf, &len, &cap, VMM_TOKEN_OWNER, sid, vmmsrv_sid_len( sid ), NULL, 0 );
++    }
++    if (!NtQueryInformationToken( proc, TokenPrimaryGroup, tmp, sizeof(tmp), &size ))
++    {
++        SID *sid = ((TOKEN_PRIMARY_GROUP *)tmp)->PrimaryGroup;
++        vmmsrv_rec( &buf, &len, &cap, VMM_TOKEN_PRIMARY_GROUP, sid, vmmsrv_sid_len( sid ), NULL, 0 );
++    }
++    if (!NtQueryInformationToken( proc, TokenDefaultDacl, tmp, sizeof(tmp), &size ))
++    {
++        ACL *acl = ((TOKEN_DEFAULT_DACL *)tmp)->DefaultDacl;
++        if (acl) vmmsrv_rec( &buf, &len, &cap, VMM_TOKEN_DEFAULT_DACL, acl, acl->AclSize, NULL, 0 );
++    }
++    if (!NtQueryInformationToken( eff, TokenGroups, tmp, sizeof(tmp), &size ))
++    {
++        TOKEN_GROUPS *g = (TOKEN_GROUPS *)tmp;
++        for (i = 0; i < g->GroupCount; i++)
++        {
++            unsigned int attrs = g->Groups[i].Attributes;
++            SID *sid = g->Groups[i].Sid;
++            vmmsrv_rec( &buf, &len, &cap, VMM_TOKEN_GROUP, &attrs, 4, sid, vmmsrv_sid_len( sid ));
++        }
++    }
++    if (!NtQueryInformationToken( eff, TokenPrivileges, tmp, sizeof(tmp), &size ))
++    {
++        TOKEN_PRIVILEGES *p = (TOKEN_PRIVILEGES *)tmp;
++        for (i = 0; i < p->PrivilegeCount; i++)
++        {
++            unsigned int v[3] = { p->Privileges[i].Luid.LowPart, p->Privileges[i].Luid.HighPart,
++                                  p->Privileges[i].Attributes };
++            vmmsrv_rec( &buf, &len, &cap, VMM_TOKEN_PRIV, v, sizeof(v), NULL, 0 );
++        }
++    }
++    vmmsrv_wine_close( wine_server_obj_handle( eff ));
++    vmmsrv_wine_close( wine_server_obj_handle( proc ));
++    *out_len = len;
++    return buf;
++}
++
++/* one exchange; the reply goes into req (struct, data); `xout`/`xout_len` receive the reply's
++ * extra output (malloc'ed, the caller frees) when asked for */
++static unsigned int vmmsrv_call( struct __server_request_info *req, unsigned int op,
++                                 const void *extra, unsigned int extra_len,
++                                 char **xout, unsigned int *xout_len )
++{
++    struct vmm_srv_iov iov[__SERVER_MAX_DATA + 4];
++    unsigned char head[VMM_MSG_HEADER], stackbuf[4096], *buf = stackbuf;
++    unsigned int i, n = 0, flags = 0, status, data_len, x_len, nclose, reply_max, tok_len = 0;
++    char *tok = NULL;
++    long long total;
++
++    reply_max = req->u.req.request_header.reply_size;
++    for (;;)
++    {
++        unsigned int all_extra = extra_len + (tok ? 4 + tok_len : 0);
++
++        memset( head, 0, sizeof(head) );
++        memcpy( head, &op, 4 );
++        memcpy( head + 4, &flags, 4 );
++        memcpy( head + 8, &reply_max, 4 );
++        memcpy( head + 12, &req->u.req.request_header.request_size, 4 );
++        memcpy( head + 16, &all_extra, 4 );
++        n = 0;
++        iov[n].ptr = head; iov[n++].len = sizeof(head);
++        iov[n].ptr = &req->u.req; iov[n++].len = VMM_FIXED;
++        for (i = 0; i < req->data_count; i++)
++        {
++            iov[n].ptr = req->data[i].ptr;
++            iov[n++].len = req->data[i].size;
++        }
++        if (tok)
++        {
++            iov[n].ptr = &tok_len; iov[n++].len = 4;
++            iov[n].ptr = tok; iov[n++].len = tok_len;
++        }
++        if (extra_len)
++        {
++            iov[n].ptr = extra; iov[n++].len = extra_len;
++        }
++        total = vmm_srv_call( iov, n, buf, sizeof(stackbuf) );
++        if (total < 0)
++        {
++            ERR( "vmmate-server unreachable (%lld)\n", total );
++            free( tok );
++            return STATUS_INTERNAL_ERROR;
++        }
++        if (total > sizeof(stackbuf))
++        {
++            if (!(buf = malloc( total )) || vmm_srv_rest( buf, total ) != total)
++            {
++                free( buf );
++                free( tok );
++                return STATUS_NO_MEMORY;
++            }
++        }
++        memcpy( &status, buf, 4 );
++        if (status == VMM_STATUS_NEED_TOKEN && !tok)
++        {
++            if (buf != stackbuf) free( buf );
++            buf = stackbuf;
++            if (!(tok = vmmsrv_token( &tok_len ))) return STATUS_ACCESS_DENIED;
++            flags |= VMM_MF_TOKEN;
++            continue;
++        }
++        break;
++    }
++    free( tok );
++    memcpy( &data_len, buf + 4, 4 );
++    memcpy( &x_len, buf + 8, 4 );
++    memcpy( &nclose, buf + 12, 4 );
++    if (VMM_REP_HEADER + VMM_FIXED + (unsigned long long)data_len + x_len + 4ull * nclose > total)
++    {
++        if (buf != stackbuf) free( buf );
++        return STATUS_INTERNAL_ERROR;
++    }
++    memcpy( &req->u.reply, buf + VMM_REP_HEADER, VMM_FIXED );
++    if (status == VMM_STATUS_NEED_TOKEN) status = STATUS_ACCESS_DENIED;
++    req->u.reply.reply_header.error = status;
++    req->u.reply.reply_header.reply_size = min( data_len, reply_max );
++    if (data_len && req->reply_data) memcpy( req->reply_data, buf + VMM_REP_HEADER + VMM_FIXED, min( data_len, reply_max ));
++    if (xout)
++    {
++        *xout = NULL;
++        *xout_len = 0;
++        if (x_len && (*xout = malloc( x_len )))
++        {
++            memcpy( *xout, buf + VMM_REP_HEADER + VMM_FIXED + data_len, x_len );
++            *xout_len = x_len;
++        }
++    }
++    /* duplicated notification events whose notification fired */
++    for (i = 0; i < nclose; i++)
++    {
++        unsigned int h;
++        memcpy( &h, buf + VMM_REP_HEADER + VMM_FIXED + data_len + x_len + 4 * i, 4 );
++        vmmsrv_wine_close( h );
++    }
++    if (buf != stackbuf) free( buf );
++    return status;
++}
++
++/* serve the request on the native server; 0 when it is not one of its */
++static int vmmsrv_serve( struct __server_request_info *req, unsigned int *ret )
++{
++    unsigned int op, x[3], xl = 0, st;
++    char *xbuf = NULL, *content = NULL;
++    unsigned int xlen = 0, content_len = 0;
++
++    if (!(op = vmmsrv_route( req ))) return 0;
++    if (vmmsrv_state <= 0 && (vmmsrv_state < 0 || vmmsrv_init() < 0)) return 0;
++    if (op < VMM_OP_MAX) __atomic_fetch_add( &vmmsrv_sent[op], 1, __ATOMIC_RELAXED );
++    switch (op)
++    {
++    case VMM_OP_LOAD_REGISTRY:  /* extra: file status, the file's content (from its current position) */
++    {
++        int fd, needs_close;
++        unsigned int fst = server_get_unix_fd( wine_server_ptr_handle( req->u.req.load_registry_request.file ),
++                                               FILE_READ_DATA, &fd, &needs_close, NULL, NULL );
++        if (!fst)
++        {
++            off_t pos = lseek( fd, 0, SEEK_CUR );
++            struct stat st;
++            if (pos >= 0 && !fstat( fd, &st ) && st.st_size >= pos &&
++                (content = malloc( 4 + (st.st_size - pos) )))
++            {
++                ssize_t r = pread( fd, content + 4, st.st_size - pos, pos );
++                if (r < 0) fst = errno_to_status( errno );
++                else content_len = 4 + r;
++            }
++            else fst = STATUS_NO_MEMORY;
++            if (needs_close) close( fd );
++        }
++        if (fst)
++        {
++            free( content );
++            content = malloc( 4 );
++            content_len = content ? 4 : 0;
++        }
++        if (content) memcpy( content, &fst, 4 );
++        *ret = vmmsrv_call( req, op, content, content_len, NULL, NULL );
++        free( content );
++        return 1;
++    }
++    case VMM_OP_SAVE_REGISTRY:  /* the server's text, written here like Wine's fdopen + fwrite */
++    {
++        obj_handle_t file = req->u.req.save_registry_request.file;
++        *ret = vmmsrv_call( req, op, NULL, 0, &xbuf, &xlen );
++        if (!*ret)
++        {
++            int fd, needs_close;
++            if (!(*ret = server_get_unix_fd( wine_server_ptr_handle( file ), FILE_WRITE_DATA, &fd, &needs_close, NULL, NULL )))
++            {
++                unsigned int done = 0;
++                while (done < xlen)
++                {
++                    ssize_t r = write( fd, xbuf + done, xlen - done );
++                    if (r < 0 && errno == EINTR) continue;
++                    if (r <= 0)
++                    {
++                        *ret = errno_to_status( r < 0 ? errno : ENOSPC );
++                        break;
++                    }
++                    done += r;
++                }
++                if (needs_close) close( fd );
++            }
++            req->u.reply.reply_header.error = *ret;
++        }
++        free( xbuf );
++        return 1;
++    }
++    case VMM_OP_SET_REGISTRY_NOTIFICATION:  /* extra: event status, its msync index, a duplicate */
++    {
++        obj_handle_t event = req->u.req.set_registry_notification_request.event;
++        HANDLE dup = 0;
++        x[0] = x[1] = x[2] = 0;
++        SERVER_START_REQ( get_inproc_sync_fd )
++        {
++            req->handle = event;
++            if (!(x[0] = wine_server_call( req )))
++            {
++                if (reply->type != INPROC_SYNC_EVENT) x[0] = STATUS_OBJECT_TYPE_MISMATCH;
++                else if (!(reply->access & SYNCHRONIZE)) x[0] = STATUS_ACCESS_DENIED;
++                else x[1] = reply->shm_idx;
++            }
++        }
++        SERVER_END_REQ;
++        if (x[0] == STATUS_NOT_IMPLEMENTED) x[0] = STATUS_OBJECT_TYPE_MISMATCH;
++        if (!x[0] && !(x[0] = NtDuplicateObject( GetCurrentProcess(), wine_server_ptr_handle( event ),
++                                                 GetCurrentProcess(), &dup, 0, 0, DUPLICATE_SAME_ACCESS )))
++            x[2] = wine_server_obj_handle( dup );
++        *ret = vmmsrv_call( req, op, x, sizeof(x), NULL, NULL );
++        if (*ret != STATUS_PENDING && x[2]) vmmsrv_wine_close( x[2] );
++        return 1;
++    }
++    case VMM_OP_DUP_HANDLE:  /* extra: source pid, destination pid, destination status */
++    {
++        const struct dup_handle_request *d = &req->u.req.dup_handle_request;
++        if ((st = vmmsrv_pid_of( d->src_process, &x[0] )))
++        {
++            memset( &req->u.reply, 0, sizeof(req->u.reply) );
++            req->u.reply.reply_header.error = st;
++            *ret = st;
++            return 1;
++        }
++        x[2] = vmmsrv_pid_of( d->dst_process, &x[1] );
++        if (x[2]) x[1] = 0;
++        *ret = vmmsrv_call( req, op, x, sizeof(x), NULL, NULL );
++        return 1;
++    }
++    case VMM_OP_COMPARE_OBJECTS:  /* extra: status of the handle that is the wineserver's, which one */
++    {
++        const struct compare_objects_request *c = &req->u.req.compare_objects_request;
++        obj_handle_t other = 0;
++        x[0] = 0;
++        x[1] = 0;
++        if (!vmm_is_native_handle( c->first )) { other = c->first; x[1] = 1; }
++        else if (!vmm_is_native_handle( c->second )) { other = c->second; x[1] = 2; }
++        if (x[1])
++        {
++            SERVER_START_REQ( get_object_info )
++            {
++                req->handle = other;
++                x[0] = wine_server_call( req );
++            }
++            SERVER_END_REQ;
++        }
++        xl = sizeof(x[0]) * 2;
++        *ret = vmmsrv_call( req, op, x, xl, NULL, NULL );
++        return 1;
++    }
++    default:
++        *ret = vmmsrv_call( req, op, NULL, 0, NULL, NULL );
++        return 1;
++    }
++}
++
++/* a process was created: its inheritable key handles too (copy_handle_table for this family) */
++static void vmmsrv_inherit( const struct __server_request_info *req, unsigned int flags,
++                            obj_handle_t parent_process, data_size_t handles_size, unsigned int child )
++{
++    struct __server_request_info inh;
++    struct object_attributes oa;
++    unsigned int *x, count, parent;
++
++    if (!(flags & PROCESS_CREATE_FLAGS_INHERIT_HANDLES)) return;
++    if (parent_process) { if (vmmsrv_pid_of( parent_process, &parent )) return; }
++    else parent = GetCurrentProcessId();
++    count = handles_size / sizeof(obj_handle_t);
++    if (!(x = malloc( 12 + 4 * count ))) return;
++    x[0] = parent;
++    x[1] = child;
++    x[2] = handles_size ? count : ~0u;
++    /* data: objattr, then the handle list */
++    if (count && (!vmmsrv_peek( req, 0, &oa, sizeof(oa) ) ||
++                  !vmmsrv_peek( req, (sizeof(oa) + oa.sd_len + oa.name_len + 3) & ~3, x + 3, handles_size )))
++    {
++        free( x );
++        return;
++    }
++    memset( &inh, 0, sizeof(inh) );
++    inh.u.req.request_header.req = REQ_close_handle;  /* (any; the op says what it is) */
++    vmmsrv_call( &inh, VMM_OP_INHERIT, x, 12 + 4 * count, NULL, NULL );
++    free( x );
++}
++
+ /***********************************************************************
+  *           wine_server_call
+  *
+@@ -446,15 +971,29 @@
+     sigset_t old_set;
+     unsigned int ret;
+ 
+-    if (regfast_state >= 0 && regfast_call( req_ptr, &ret )) return ret;
+-    if (regfast_stats)
++    struct __server_request_info *req = req_ptr;
++    unsigned int code = req->u.req.request_header.req;
++    unsigned int np_flags = 0, np_child;
++    obj_handle_t np_parent = 0;
++    data_size_t np_handles = 0;
++
++    if (regfast_state >= 0 && regfast_call( req_ptr, &ret )) return ret;
++    if (vmmsrv_state >= 0 && vmmsrv_serve( req, &ret )) return ret;  /* VMMate: patch 0046 */
++    if (regfast_stats && code < REQ_NB_REQUESTS) __atomic_fetch_add( &regfast_sent[code], 1, __ATOMIC_RELAXED );
++    if (code == REQ_new_process)
+     {
+-        unsigned int code = ((struct __server_request_info *)req_ptr)->u.req.request_header.req;
+-        if (code < REQ_NB_REQUESTS) __atomic_fetch_add( &regfast_sent[code], 1, __ATOMIC_RELAXED );
++        np_flags = req->u.req.new_process_request.flags;
++        np_parent = req->u.req.new_process_request.parent_process;
++        np_handles = req->u.req.new_process_request.handles_size;
+     }
+     pthread_sigmask( SIG_BLOCK, &server_block_set, &old_set );
+     ret = server_call_unlocked( req_ptr );
+     pthread_sigmask( SIG_SETMASK, &old_set, NULL );
++    if (code == REQ_new_process && !ret && vmmsrv_state > 0)
++    {
++        np_child = req->u.reply.new_process_reply.pid;
++        vmmsrv_inherit( req, np_flags, np_parent, np_handles, np_child );
++    }
+     return ret;
+ }
+ 

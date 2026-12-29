@@ -1,0 +1,109 @@
+vmmate engine patch 0152 (device-grants lane patch 0002 before the merge; docs/designs/mac-file-grants.md 1.5): winebus's IOHID
+bus starts only in an environment the person granted game controllers (VMMATE_DEVICES has "controllers", written last
+into the child environment by the controller; the profile allows IOHIDLibUserClient only then, and only on external
+devices' classes). Without it no HID device is asked for, so DirectInput, winmm and XInput list none and the sandbox
+logs no denial per device at every start. With it the IOHID manager matches only primary-usage joysticks and gamepads
+(what the callback kept anyway) instead of every HID device, so keyboards and sensors are never even connected to.
+Outside vmmate's sandbox with no variable (Wine's test runners): Wine's behaviour, narrowed matching included.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/winebus.sys/bus_iohid.c
++++ b/dlls/winebus.sys/bus_iohid.c
+@@ -25,6 +25,9 @@
+ 
+ #include <stdarg.h>
+ #include <sys/types.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
+ 
+ #ifdef __APPLE__
+ #define DWORD UInt32
+@@ -354,10 +357,39 @@
+     else WARN("failed to find device for iohid device %p\n", IOHIDDevice);
+ }
+ 
++/* vmmate: game controllers only with the environment's controllers grant
++ * (docs/designs/mac-file-grants.md 1.5). The controller's profile allows the HID user client
++ * (IOHIDLibUserClient) only with the grant, and writes VMMATE_DEVICES (a comma list) last into
++ * the child environment. Without "controllers" the IOHID bus does not start, so no HID device is
++ * asked for (no sandbox denial per device at every start) and DirectInput and XInput list none.
++ * Outside vmmate's sandbox (Wine's test runners, which never set the variable) Wine's own
++ * behaviour. Even with the grant the profile is what decides; this only avoids asking. */
++int sandbox_check( pid_t pid, const char *operation, int type, ... );
++
++static BOOL controllers_granted(void)
++{
++    const char *v = getenv( "VMMATE_DEVICES" ), *p;
++    size_t n;
++
++    if (!v) return sandbox_check( getpid(), NULL, 0 ) == 0;
++    for (p = v; *p; p += n + (p[n] == ','))
++    {
++        n = strcspn( p, "," );
++        if (n == 11 && !strncmp( p, "controllers", 11 )) return TRUE;
++    }
++    return FALSE;
++}
++
+ NTSTATUS iohid_bus_init(void *args)
+ {
+     TRACE("args %p\n", args);
+ 
++    if (!controllers_granted())
++    {
++        TRACE("no controllers grant: the IOHID bus stays off\n");
++        return STATUS_NOT_SUPPORTED;
++    }
++
+     options = args;
+ 
+     if (!(hid_manager = IOHIDManagerCreate(kCFAllocatorDefault, 0L)))
+@@ -365,10 +397,46 @@
+         ERR("IOHID manager creation failed\n");
+         return STATUS_UNSUCCESSFUL;
+     }
++
++    /* vmmate: match only joysticks and gamepads (what the callback keeps anyway), so no other
++     * HID device (keyboards, sensors) is even opened as a connection; the profile allows the HID
++     * user client only on external devices' classes */
++    {
++        static const int usages[] = { kHIDUsage_GD_Joystick, kHIDUsage_GD_GamePad };
++        CFMutableArrayRef matches = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
++        int page = kHIDPage_GenericDesktop;
++        unsigned int i;
+ 
++        for (i = 0; matches && i < ARRAY_SIZE(usages); i++)
++        {
++            CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
++                                                                 &kCFTypeDictionaryValueCallBacks);
++            CFNumberRef p = CFNumberCreate(NULL, kCFNumberIntType, &page);
++            CFNumberRef u = CFNumberCreate(NULL, kCFNumberIntType, &usages[i]);
++            if (d && p && u)
++            {
++                CFDictionarySetValue(d, CFSTR(kIOHIDPrimaryUsagePageKey), p);
++                CFDictionarySetValue(d, CFSTR(kIOHIDPrimaryUsageKey), u);
++                CFArrayAppendValue(matches, d);
++            }
++            if (d) CFRelease(d);
++            if (p) CFRelease(p);
++            if (u) CFRelease(u);
++        }
++        /* never NULL or empty: that would match every HID device */
++        if (!matches || CFArrayGetCount(matches) != ARRAY_SIZE(usages))
++        {
++            ERR("IOHID matching dictionaries could not be made\n");
++            if (matches) CFRelease(matches);
++            CFRelease(hid_manager);
++            hid_manager = NULL;
++            return STATUS_NO_MEMORY;
++        }
++        IOHIDManagerSetDeviceMatchingMultiple(hid_manager, matches);
++        CFRelease(matches);
++    }
+     run_loop = CFRunLoopGetCurrent();
+ 
+-    IOHIDManagerSetDeviceMatching(hid_manager, NULL);
+     IOHIDManagerRegisterDeviceMatchingCallback(hid_manager, handle_DeviceMatchingCallback, NULL);
+     IOHIDManagerRegisterDeviceRemovalCallback(hid_manager, handle_RemovalCallback, NULL);
+     IOHIDManagerScheduleWithRunLoop(hid_manager, run_loop, kCFRunLoopDefaultMode);

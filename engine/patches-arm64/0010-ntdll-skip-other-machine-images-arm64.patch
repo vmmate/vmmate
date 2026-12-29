@@ -1,0 +1,48 @@
+From: vmmate lane A (arm64 Wine phase 6)
+Subject: ntdll: an arm64 process falls back to the builtin when only other-machine images are found
+
+vmmate copies its x86-64 Direct3D (vmmate_d3d, d3d11/dxgi/d3d9 forwarders) into system32 for x64
+processes, which the emulator runs. On a native arm64 engine a pure arm64 process importing d3d11
+then found only that x86-64 image on the search path and failed with STATUS_INVALID_IMAGE_FORMAT.
+Windows skips images of the wrong machine; do the same by falling back to the builtin
+(find_builtin_without_file) when the search found only mismatched images (aarch64 only).
+
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -3734,7 +3734,8 @@
+  */
+ static NTSTATUS find_builtin_without_file( const WCHAR *name, UNICODE_STRING *new_name,
+                                            WINE_MODREF **pwm, HANDLE *mapping,
+-                                           SECTION_IMAGE_INFORMATION *image_info, struct file_id *id )
++                                           SECTION_IMAGE_INFORMATION *image_info, struct file_id *id,
++                                           BOOL other_machine_found )
+ {
+     const WCHAR *ext;
+     WCHAR dllpath[32];
+@@ -3745,7 +3746,8 @@
+     if (contains_path( name )) return status;
+ 
+     /* CW HACK 20810: In Wow64/32-bit-bottle mode, 64-bit DLLs (like wow64*) won't be present in the prefix. */
+-    if (!is_prefix_bootstrap && !wow64_using_32bit_prefix)
++    /* VMMate arm64: also when only images of another machine are in the prefix (find_dll_file) */
++    if (!is_prefix_bootstrap && !wow64_using_32bit_prefix && !other_machine_found)
+     {
+         /* 16-bit files can't be loaded from the prefix */
+         if (!name[1] || wcscmp( name + wcslen(name) - 2, L"16" )) return status;
+@@ -3921,7 +3923,15 @@
+     {
+         status = search_dll_file( load_path, libname, nt_name, pwm, mapping, image_info, id );
+         if (status == STATUS_DLL_NOT_FOUND)
+-            status = find_builtin_without_file( libname, nt_name, pwm, mapping, image_info, id );
++            status = find_builtin_without_file( libname, nt_name, pwm, mapping, image_info, id, FALSE );
++#ifdef __aarch64__
++        /* VMMate arm64: only images of another machine were found on the search path (an x86-64
++         * native DLL in system32 that an x64 process uses): fall back to the builtin, as Windows
++         * skips images of the wrong machine. */
++        else if (status == STATUS_NOT_SUPPORTED &&
++                 !find_builtin_without_file( libname, nt_name, pwm, mapping, image_info, id, TRUE ))
++            status = STATUS_SUCCESS;
++#endif
+     }
+     else if (!(status = RtlDosPathNameToNtPathName_U_WithStatus( libname, nt_name, NULL, NULL )))
+         status = open_dll_file( nt_name, pwm, mapping, image_info, id );

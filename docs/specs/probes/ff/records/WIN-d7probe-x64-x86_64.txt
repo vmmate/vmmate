@@ -1,0 +1,14 @@
+# win-oracle probe record (scripts/win-oracle-run.ps1)
+# probe d7probe | source docs/specs/probes/ff/d7probe.c | sha256 ba0c16dadebca7ff23a96dfd1e1ff77350b19515a684269c1fc68806a12037c3 | commit 0a07dffaab9d8485355241056166162425881b08
+# answered-by WIN+WARP: runtime and ddraw.dll answers; device calls on this runner are answered by the software driver WARP (no GPU)
+# runner x64 | arch x86_64 | windows Microsoft Windows Server 2025 Datacenter build 26100.33674 (24H2) | display adapter Microsoft Hyper-V Video
+# System32\d3d9.dll 10.0.26100.33648 (WinBuild.160101.0800) | System32\ddraw.dll 10.0.26100.1 (WinBuild.160101.0800) | System32\d3d10warp.dll 10.0.26100.33648 (WinBuild.160101.0800)
+# complete yes: the last line is '# d7probe done', exit 0
+# end header
+# d7probe 1, 64-bit
+D cooperative=00000000
+C4a query-d3d7=80004002
+C5 no device
+J no device
+# d7probe done
+exit 0 0.1

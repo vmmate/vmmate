@@ -1,0 +1,4320 @@
+{
+ "_note": "errorbox.py fixtures: each case is a suite entry (app), a compat-v1 run record and the expected grade (rule: the error box rule or null; gap: a non-modal error dialog). The two 'as recorded' records are copied from docs/compat/compat-v1/2026-10-28-vmmate-wine-arm64x-wow-ref1.json (blender with close_dialogs [] as current runs write it).",
+ "cases": [
+  {
+   "name": "blender as recorded 2026-10-28 (title only), no expectation: general title rule",
+   "app": {
+    "id": "blender",
+    "check": {
+     "window": "Blender"
+    }
+   },
+   "record": {
+    "id": "blender",
+    "name": "Blender 5.2.3 LTS",
+    "category": "graphics",
+    "installer": "zip",
+    "arch": "x64",
+    "toolkit": "OpenGL 4.3",
+    "runtime": "vmmate",
+    "exe": "C:\\apps\\blender\\blender-5.2.3-windows-x64\\blender.exe",
+    "install_s": 0.4,
+    "import_gaps": [
+     "missing_dll: tbbmalloc.dll",
+     "missing_dll: gmp-10.dll",
+     "missing_dll: tbbmalloc_proxy.dll",
+     "missing_dll: openimageio_util.dll",
+     "missing_dll: tbb12.dll",
+     "missing_dll: openvdb.dll",
+     "missing_dll: epoxy-0.dll",
+     "missing_dll: avutil-60.dll",
+     "missing_dll: avformat-62.dll",
+     "missing_dll: avcodec-62.dll"
+    ],
+    "load_start": 2.51,
+    "window_s": 2.85,
+    "window_title": "Blender - Unsupported Graphics Card Configuration",
+    "paint_s": 2.88,
+    "shot_window": {
+     "path": "2026-10-28-vmmate-wine-arm64x-wow-ref1/blender-vmmate-window.png",
+     "detail": 0.0749,
+     "source": "in_process"
+    },
+    "action_s": 3.66,
+    "action_ok": true,
+    "shot_action": {
+     "path": "2026-10-28-vmmate-wine-arm64x-wow-ref1/blender-vmmate-action.png",
+     "detail": 0.0749,
+     "source": "in_process"
+    },
+    "client_detail": 0.0909,
+    "idle_after_s": 60.0,
+    "footprint_mb": 359,
+    "footprint_roles_mb": {
+     "app": 321,
+     "helpers": 0,
+     "wine_services": 22,
+     "wineserver": 16
+    },
+    "env_procs": 5,
+    "env_procs_roles": {
+     "app": 1,
+     "helpers": 0,
+     "wine_services": 2,
+     "wineserver": 2
+    },
+    "x86_64_procs": 0,
+    "rss_sum_mb": 570,
+    "services_mb": [
+     [
+      "explorer.exe /desktop",
+      17.2
+     ],
+     [
+      "services.exe",
+      5.1
+     ]
+    ],
+    "idle_cpu_pct": 0.1,
+    "idle_cpu_roles": {
+     "app": 0.0,
+     "helpers": 0.0,
+     "wine_services": 0.0,
+     "wineserver": 0.1
+    },
+    "idle_top": [],
+    "idle_load": 2.2,
+    "gaps": [
+     "missing_dll: ze_loader.dll"
+    ],
+    "closed_cleanly": true,
+    "close_s": 0.03,
+    "warm_window_s": 1.56,
+    "gap_list": [],
+    "verdict": "works",
+    "leaked_procs": 0,
+    "total_s": 82.0,
+    "updated": "2026-10-29T02:26:11",
+    "engine": "wine-arm64x-wow-ref1",
+    "regraded": "optional-DLL probes are not gaps (2026-10-29)",
+    "close_dialogs": []
+   },
+   "expect": {
+    "rule": "title",
+    "phrase": "unsupported"
+   }
+  },
+  {
+   "name": "blender as recorded, with its suite expectation",
+   "app": {
+    "id": "blender",
+    "check": {
+     "window": "Blender"
+    },
+    "expect": {
+     "min_size": [
+      640,
+      400
+     ],
+     "title_not": "Unsupported|Graphics Card"
+    }
+   },
+   "record": {
+    "id": "blender",
+    "name": "Blender 5.2.3 LTS",
+    "category": "graphics",
+    "installer": "zip",
+    "arch": "x64",
+    "toolkit": "OpenGL 4.3",
+    "runtime": "vmmate",
+    "exe": "C:\\apps\\blender\\blender-5.2.3-windows-x64\\blender.exe",
+    "install_s": 0.4,
+    "import_gaps": [
+     "missing_dll: tbbmalloc.dll",
+     "missing_dll: gmp-10.dll",
+     "missing_dll: tbbmalloc_proxy.dll",
+     "missing_dll: openimageio_util.dll",
+     "missing_dll: tbb12.dll",
+     "missing_dll: openvdb.dll",
+     "missing_dll: epoxy-0.dll",
+     "missing_dll: avutil-60.dll",
+     "missing_dll: avformat-62.dll",
+     "missing_dll: avcodec-62.dll"
+    ],
+    "load_start": 2.51,
+    "window_s": 2.85,
+    "window_title": "Blender - Unsupported Graphics Card Configuration",
+    "paint_s": 2.88,
+    "shot_window": {
+     "path": "2026-10-28-vmmate-wine-arm64x-wow-ref1/blender-vmmate-window.png",
+     "detail": 0.0749,
+     "source": "in_process"
+    },
+    "action_s": 3.66,
+    "action_ok": true,
+    "shot_action": {
+     "path": "2026-10-28-vmmate-wine-arm64x-wow-ref1/blender-vmmate-action.png",
+     "detail": 0.0749,
+     "source": "in_process"
+    },
+    "client_detail": 0.0909,
+    "idle_after_s": 60.0,
+    "footprint_mb": 359,
+    "footprint_roles_mb": {
+     "app": 321,
+     "helpers": 0,
+     "wine_services": 22,
+     "wineserver": 16
+    },
+    "env_procs": 5,
+    "env_procs_roles": {
+     "app": 1,
+     "helpers": 0,
+     "wine_services": 2,
+     "wineserver": 2
+    },
+    "x86_64_procs": 0,
+    "rss_sum_mb": 570,
+    "services_mb": [
+     [
+      "explorer.exe /desktop",
+      17.2
+     ],
+     [
+      "services.exe",
+      5.1
+     ]
+    ],
+    "idle_cpu_pct": 0.1,
+    "idle_cpu_roles": {
+     "app": 0.0,
+     "helpers": 0.0,
+     "wine_services": 0.0,
+     "wineserver": 0.1
+    },
+    "idle_top": [],
+    "idle_load": 2.2,
+    "gaps": [
+     "missing_dll: ze_loader.dll"
+    ],
+    "closed_cleanly": true,
+    "close_s": 0.03,
+    "warm_window_s": 1.56,
+    "gap_list": [],
+    "verdict": "works",
+    "leaked_procs": 0,
+    "total_s": 82.0,
+    "updated": "2026-10-29T02:26:11",
+    "engine": "wine-arm64x-wow-ref1",
+    "regraded": "optional-DLL probes are not gaps (2026-10-29)",
+    "close_dialogs": []
+   },
+   "expect": {
+    "rule": "expect.title_not",
+    "phrase": "unsupported"
+   }
+  },
+  {
+   "name": "blender as recorded plus its screenshot size (a box): general rule with size evidence",
+   "app": {
+    "id": "blender",
+    "check": {
+     "window": "Blender"
+    }
+   },
+   "record": {
+    "id": "blender",
+    "name": "Blender 5.2.3 LTS",
+    "category": "graphics",
+    "installer": "zip",
+    "arch": "x64",
+    "toolkit": "OpenGL 4.3",
+    "runtime": "vmmate",
+    "exe": "C:\\apps\\blender\\blender-5.2.3-windows-x64\\blender.exe",
+    "install_s": 0.4,
+    "import_gaps": [
+     "missing_dll: tbbmalloc.dll",
+     "missing_dll: gmp-10.dll",
+     "missing_dll: tbbmalloc_proxy.dll",
+     "missing_dll: openimageio_util.dll",
+     "missing_dll: tbb12.dll",
+     "missing_dll: openvdb.dll",
+     "missing_dll: epoxy-0.dll",
+     "missing_dll: avutil-60.dll",
+     "missing_dll: avformat-62.dll",
+     "missing_dll: avcodec-62.dll"
+    ],
+    "load_start": 2.51,
+    "window_s": 2.85,
+    "window_title": "Blender - Unsupported Graphics Card Configuration",
+    "paint_s": 2.88,
+    "shot_window": {
+     "path": "2026-10-28-vmmate-wine-arm64x-wow-ref1/blender-vmmate-window.png",
+     "detail": 0.0749,
+     "source": "in_process"
+    },
+    "action_s": 3.66,
+    "action_ok": true,
+    "shot_action": {
+     "path": "2026-10-28-vmmate-wine-arm64x-wow-ref1/blender-vmmate-action.png",
+     "detail": 0.0749,
+     "source": "in_process"
+    },
+    "client_detail": 0.0909,
+    "idle_after_s": 60.0,
+    "footprint_mb": 359,
+    "footprint_roles_mb": {
+     "app": 321,
+     "helpers": 0,
+     "wine_services": 22,
+     "wineserver": 16
+    },
+    "env_procs": 5,
+    "env_procs_roles": {
+     "app": 1,
+     "helpers": 0,
+     "wine_services": 2,
+     "wineserver": 2
+    },
+    "x86_64_procs": 0,
+    "rss_sum_mb": 570,
+    "services_mb": [
+     [
+      "explorer.exe /desktop",
+      17.2
+     ],
+     [
+      "services.exe",
+      5.1
+     ]
+    ],
+    "idle_cpu_pct": 0.1,
+    "idle_cpu_roles": {
+     "app": 0.0,
+     "helpers": 0.0,
+     "wine_services": 0.0,
+     "wineserver": 0.1
+    },
+    "idle_top": [],
+    "idle_load": 2.2,
+    "gaps": [
+     "missing_dll: ze_loader.dll"
+    ],
+    "closed_cleanly": true,
+    "close_s": 0.03,
+    "warm_window_s": 1.56,
+    "gap_list": [],
+    "verdict": "works",
+    "leaked_procs": 0,
+    "total_s": 82.0,
+    "updated": "2026-10-29T02:26:11",
+    "engine": "wine-arm64x-wow-ref1",
+    "regraded": "optional-DLL probes are not gaps (2026-10-29)",
+    "close_dialogs": []
+   },
+   "shot_size": [
+    458,
+    191
+   ],
+   "expect": {
+    "rule": "message_box",
+    "phrase": "unsupported"
+   }
+  },
+  {
+   "name": "blender, new record: the task dialog probed (Static, Button OK) at the end of the hold",
+   "app": {
+    "id": "blender",
+    "check": {
+     "window": "Blender"
+    }
+   },
+   "record": {
+    "id": "blender",
+    "verdict": "works",
+    "closed_cleanly": true,
+    "close_dialogs": [],
+    "window_title": "Blender - Unsupported Graphics Card Configuration",
+    "hold_main": {
+     "hwnd": 65568,
+     "title": "Blender - Unsupported Graphics Card Configuration",
+     "class": "#32770",
+     "size": [
+      458,
+      191
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "A graphics card and driver with support for OpenGL 4.3 or higher is required. Installing the latest driver for your graphics card might resolve the issue."
+    },
+    "hold_windows": [
+     {
+      "hwnd": 65568,
+      "title": "Blender - Unsupported Graphics Card Configuration",
+      "class": "#32770",
+      "size": [
+       458,
+       191
+      ],
+      "owner": 0,
+      "enabled": true
+     }
+    ]
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "unsupported"
+   }
+  },
+  {
+   "name": "blender, a box titled only 'Blender' with the reason in its text: the text names the failure",
+   "app": {
+    "id": "blender",
+    "check": {
+     "window": "Blender"
+    }
+   },
+   "record": {
+    "id": "blender",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Blender",
+     "class": "#32770",
+     "size": [
+      458,
+      191
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "A graphics card and driver with support for OpenGL 4.3 or higher is required. Installing the latest driver for your graphics card might resolve the issue."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "is required"
+   }
+  },
+  {
+   "name": "blender, a box with no readable text and no failure word: only expect.min_size catches it",
+   "app": {
+    "id": "blender",
+    "check": {
+     "window": "Blender"
+    },
+    "expect": {
+     "min_size": [
+      640,
+      400
+     ],
+     "title_not": "Unsupported|Graphics Card"
+    }
+   },
+   "record": {
+    "id": "blender",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Blender",
+     "class": "GHOST_WindowClass",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": []
+    }
+   },
+   "expect": {
+    "rule": "expect.min_size"
+   }
+  },
+  {
+   "name": "the same window without the expectation: graded works (the general rule's blind spot)",
+   "app": {
+    "id": "blender",
+    "check": {
+     "window": "Blender"
+    }
+   },
+   "record": {
+    "id": "blender",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Blender",
+     "class": "GHOST_WindowClass",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": []
+    }
+   },
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "blender working: its real window at the end of the hold",
+   "app": {
+    "id": "blender",
+    "check": {
+     "window": "Blender"
+    },
+    "expect": {
+     "min_size": [
+      640,
+      400
+     ],
+     "title_not": "Unsupported|Graphics Card"
+    }
+   },
+   "record": {
+    "id": "blender",
+    "verdict": "works",
+    "main_window": {
+     "hwnd": 1,
+     "title": "Blender",
+     "class": "GHOST_WindowClass",
+     "size": [
+      1280,
+      720
+     ],
+     "owner": 0,
+     "enabled": true
+    },
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Blender [Unsaved]",
+     "class": "GHOST_WindowClass",
+     "size": [
+      1920,
+      1080
+     ],
+     "owner": 0,
+     "enabled": true
+    }
+   },
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "stellarium: a Qt box (no child windows) titled like the app, smaller than its UI",
+   "app": {
+    "id": "stellarium",
+    "check": {
+     "window": "^Stellarium"
+    },
+    "expect": {
+     "min_size": [
+      640,
+      400
+     ]
+    }
+   },
+   "record": {
+    "id": "stellarium",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Stellarium",
+     "class": "Qt6101QWindowIcon",
+     "size": [
+      460,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": []
+    }
+   },
+   "expect": {
+    "rule": "expect.min_size"
+   }
+  },
+  {
+   "name": "imageglass as recorded 2026-10-28: .NET's unhandled-exception box as the main window",
+   "app": {
+    "id": "imageglass",
+    "check": {
+     "window": "^(?!Unhandled exception).*(ImageGlass|sample)"
+    }
+   },
+   "record": {
+    "id": "imageglass",
+    "runtime": "vmmate",
+    "verdict": "works_with_gaps",
+    "window_title": "Unhandled exception – ImageGlass 10",
+    "closed_cleanly": true,
+    "action_ok": false,
+    "action_failed": "step 1 (wait_title): no window titled /sample/ (saw ['Unhandled exception – ImageGlass 10', 'Unhandled exception – ImageGlass 10'])"
+   },
+   "expect": {
+    "rule": "title",
+    "phrase": "exception"
+   }
+  },
+  {
+   "name": "a licence box the app shows first (expect.allow): not an error box although its text says error",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    },
+    "expect": {
+     "allow": "License Agreement"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo - License Agreement",
+     "class": "#32770",
+     "size": [
+      500,
+      400
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button",
+      "Button"
+     ],
+     "buttons": [
+      "I Agree",
+      "Cancel"
+     ],
+     "text": "This software is provided as is, without warranty that it is error free."
+    }
+   },
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "an update prompt the suite dismisses (dismiss window): allowed",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    },
+    "dismiss": [
+     {
+      "window": "Update available",
+      "button": "Later"
+     }
+    ]
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo - Update available",
+     "class": "#32770",
+     "size": [
+      420,
+      180
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "Later"
+     ],
+     "text": "Could not check for updates."
+    }
+   },
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "a first-run wizard with input fields: not box-shaped",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo Setup - Error reporting",
+     "class": "#32770",
+     "size": [
+      500,
+      380
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Edit",
+      "Button",
+      "Button",
+      "Button"
+     ],
+     "buttons": [
+      "< Back",
+      "Next >",
+      "Cancel"
+     ],
+     "text": "Choose whether Foo sends error reports."
+    }
+   },
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "notepad++ on a document named error-log.txt, title only (old record): the document name is not the app's words",
+   "app": {
+    "id": "notepadpp",
+    "check": {
+     "window": "Notepad\\+\\+"
+    }
+   },
+   "record": {
+    "id": "notepadpp",
+    "verdict": "works",
+    "window_title": "C:\\compat\\error-log.txt - Notepad++"
+   },
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "a large real window whose title has an error word (an app's error console), title plus screenshot size",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "window_title": "Foo - Error Console"
+   },
+   "shot_size": [
+    1280,
+    800
+   ],
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "a dialog-based app (#32770 with combo boxes and a status line saying no device found): not box-shaped",
+   "app": {
+    "id": "rufus",
+    "check": {
+     "window": "^Rufus"
+    }
+   },
+   "record": {
+    "id": "rufus",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Rufus 4.12",
+     "class": "#32770",
+     "size": [
+      440,
+      620
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "ComboBox",
+      "ComboBox",
+      "Button",
+      "Button",
+      "Button",
+      "msctls_statusbar32"
+     ],
+     "buttons": [
+      "START",
+      "CLOSE"
+     ],
+     "text": "No device found | Cannot find a USB drive"
+    }
+   },
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "a modal error box owned by a main window that never painted: error box (modal)",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Failed to initialize the renderer."
+     },
+     {
+      "hwnd": 1,
+      "title": "Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "phrase": "failed to"
+   }
+  },
+  {
+   "name": "a non-modal error message beside a working main window: a gap, not a failure",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": true
+    },
+    "hold_windows": [
+     {
+      "hwnd": 3,
+      "title": "Plugin error",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 0,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Plugin x could not be loaded."
+     },
+     {
+      "hwnd": 1,
+      "title": "Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": true
+     }
+    ]
+   },
+   "expect": {
+    "rule": null,
+    "gap": true
+   }
+  },
+  {
+   "name": "a tooltip and a zero-size window over the main window are not counted",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": true
+    },
+    "hold_windows": [
+     {
+      "hwnd": 4,
+      "title": "Error",
+      "class": "tooltips_class32",
+      "size": [
+       200,
+       20
+      ],
+      "owner": 0,
+      "enabled": true
+     },
+     {
+      "hwnd": 5,
+      "title": "Error",
+      "class": "Foo",
+      "size": [
+       0,
+       0
+      ],
+      "owner": 0,
+      "enabled": true
+     },
+     {
+      "hwnd": 1,
+      "title": "Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": true
+     }
+    ]
+   },
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "a run that never reached a window: nothing to grade",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "fails",
+    "stage": "window"
+   },
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "a modal Tip of the Day over the main window whose text says 'cannot': a named dialog, judged on its title",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 6,
+      "title": "Tip of the Day",
+      "class": "#32770",
+      "size": [
+       420,
+       300
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button",
+       "Button",
+       "Button"
+      ],
+      "buttons": [
+       "Show tips at startup",
+       "Next Tip",
+       "Close"
+      ],
+      "text": "If you cannot find a tool, press F3 to search."
+     },
+     {
+      "hwnd": 1,
+      "title": "Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "blender's task dialog with its own buttons (Find Latest Drivers, Exit): still a box",
+   "app": {
+    "id": "blender",
+    "check": {
+     "window": "Blender"
+    }
+   },
+   "record": {
+    "id": "blender",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Blender - Unsupported Graphics Card Configuration",
+     "class": "#32770",
+     "size": [
+      520,
+      240
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Static",
+      "Button",
+      "Button"
+     ],
+     "buttons": [
+      "Find Latest Drivers",
+      "Exit"
+     ],
+     "text": "A graphics card and driver with support for OpenGL 4.3 or higher is required."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "unsupported"
+   }
+  },
+  {
+   "name": "a small Qt main window (no child controls) with a long painted text mentioning errors: not a box",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "Qt6101QWindowIcon",
+     "size": [
+      780,
+      440
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [],
+     "text": "Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Welcome to Foo. Report an error from the Help menu."
+    }
+   },
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "a small Qt box titled like the app with a short failure message: a box",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "Qt6101QWindowIcon",
+     "size": [
+      460,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [],
+     "text": "Could not create an OpenGL 3.3 context."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "could not"
+   }
+  },
+  {
+   "name": "H1: modal 'could not check for updates' box over a main window that painted (no action), online arm: a gap",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "paint_s": 2.1,
+    "action_ok": null,
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Could not check for updates. Please check your internet connection."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": null,
+    "gap": true
+   }
+  },
+  {
+   "name": "H1: the same on vmmate's offline environment: a notice naming the network, no gap",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "offline": true,
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "paint_s": 2.1,
+    "action_ok": null,
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Could not check for updates. Please check your internet connection."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": null,
+    "notice": true,
+    "network": "check for updates"
+   }
+  },
+  {
+   "name": "H1: a modal renderer failure over a main window that painted and whose action passed: a gap, not a failure",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "paint_s": 2.1,
+    "action_ok": true,
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Failed to initialize the renderer."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": null,
+    "gap": true
+   }
+  },
+  {
+   "name": "H1: a modal renderer failure over a main window whose action failed: error box (modal)",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works_with_gaps",
+    "paint_s": 2.1,
+    "action_ok": false,
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Failed to initialize the renderer."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "phrase": "failed to"
+   }
+  },
+  {
+   "name": "H1: a modal network box over a main window that never painted, offline: needs_network with the deciding phrase",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "offline": true,
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Could not check for updates. Please check your internet connection."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "network": "check for updates",
+    "phrase": "could not"
+   }
+  },
+  {
+   "name": "V1: the main window itself is a sign-in failure box: fails on every arm (the network rule never applies to the main window)",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Unable to sign in: the server could not be reached."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "unable to"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "H2: ImageGlass's 'Unhandled exception' box, WinForms children with the hidden details Edit: a box (since 15 Nov a crash_window: a .NET/Delphi exception box is a crash report)",
+   "app": {
+    "id": "imageglass",
+    "check": {
+     "window": "ImageGlass"
+    }
+   },
+   "record": {
+    "id": "imageglass",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Unhandled exception – ImageGlass 10",
+     "class": "WindowsForms10.Window.8.app.0.141b42a_r9_ad1",
+     "size": [
+      560,
+      320
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      {
+       "class": "WindowsForms10.BUTTON.app.0.141b42a_r9_ad1",
+       "visible": true
+      },
+      {
+       "class": "WindowsForms10.BUTTON.app.0.141b42a_r9_ad1",
+       "visible": true
+      },
+      {
+       "class": "WindowsForms10.BUTTON.app.0.141b42a_r9_ad1",
+       "visible": true
+      },
+      {
+       "class": "WindowsForms10.STATIC.app.0.141b42a_r9_ad1",
+       "visible": true
+      },
+      {
+       "class": "WindowsForms10.Window.8.app.0.141b42a_r9_ad1",
+       "visible": true
+      },
+      {
+       "class": "WindowsForms10.EDIT.app.0.141b42a_r9_ad1",
+       "visible": false
+      }
+     ],
+     "buttons": [
+      "Details",
+      "Continue",
+      "Quit"
+     ],
+     "text": "Unhandled exception has occurred in your application. If you click Continue, the application will ignore this error and attempt to continue."
+    }
+   },
+   "expect": {
+    "rule": "crash_window text",
+    "phrase": "unhandled exception"
+   }
+  },
+  {
+   "name": "H2: .NET's ThreadExceptionDialog titled with the app's name only: the text path with Details/Continue/Quit (since 15 Nov a crash_window: a .NET/Delphi exception box is a crash report)",
+   "app": {
+    "id": "imageglass",
+    "check": {
+     "window": "ImageGlass"
+    }
+   },
+   "record": {
+    "id": "imageglass",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "ImageGlass",
+     "class": "WindowsForms10.Window.8.app.0.141b42a_r9_ad1",
+     "size": [
+      560,
+      320
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      {
+       "class": "WindowsForms10.BUTTON.app.0.141b42a_r9_ad1",
+       "visible": true
+      },
+      {
+       "class": "WindowsForms10.BUTTON.app.0.141b42a_r9_ad1",
+       "visible": true
+      },
+      {
+       "class": "WindowsForms10.BUTTON.app.0.141b42a_r9_ad1",
+       "visible": true
+      },
+      {
+       "class": "WindowsForms10.STATIC.app.0.141b42a_r9_ad1",
+       "visible": true
+      },
+      {
+       "class": "WindowsForms10.Window.8.app.0.141b42a_r9_ad1",
+       "visible": true
+      },
+      {
+       "class": "WindowsForms10.EDIT.app.0.141b42a_r9_ad1",
+       "visible": false
+      }
+     ],
+     "buttons": [
+      "Details",
+      "Continue",
+      "Quit"
+     ],
+     "text": "Unhandled exception has occurred in your application. If you click Continue, the application will ignore this error and attempt to continue. Object reference not set to an instance of an object."
+    }
+   },
+   "expect": {
+    "rule": "crash_window text",
+    "phrase": "unhandled exception"
+   }
+  },
+  {
+   "name": "H2: the .NET dialog with its details Edit shown (visible input): not box-shaped",
+   "app": {
+    "id": "imageglass",
+    "check": {
+     "window": "ImageGlass"
+    }
+   },
+   "record": {
+    "id": "imageglass",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "ImageGlass",
+     "class": "WindowsForms10.Window.8.app.0.141b42a_r9_ad1",
+     "size": [
+      560,
+      520
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      {
+       "class": "WindowsForms10.BUTTON.app.0.141b42a_r9_ad1",
+       "visible": true
+      },
+      {
+       "class": "WindowsForms10.BUTTON.app.0.141b42a_r9_ad1",
+       "visible": true
+      },
+      {
+       "class": "WindowsForms10.BUTTON.app.0.141b42a_r9_ad1",
+       "visible": true
+      },
+      {
+       "class": "WindowsForms10.STATIC.app.0.141b42a_r9_ad1",
+       "visible": true
+      },
+      {
+       "class": "WindowsForms10.Window.8.app.0.141b42a_r9_ad1",
+       "visible": true
+      },
+      {
+       "class": "WindowsForms10.EDIT.app.0.141b42a_r9_ad1",
+       "visible": true
+      }
+     ],
+     "buttons": [
+      "Details",
+      "Continue",
+      "Quit"
+     ],
+     "text": "Unhandled exception has occurred in your application."
+    }
+   },
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "H2: a Delphi TMessageForm (TButton, painted TLabel text) saying Access violation (since 15 Nov a crash_window: a .NET/Delphi exception box is a crash report)",
+   "app": {
+    "id": "delphiapp",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "delphiapp",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "TMessageForm",
+     "size": [
+      380,
+      140
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      {
+       "class": "TButton",
+       "visible": true
+      }
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Access violation at address 0040A1B2 in module 'foo.exe'. Read of address 00000000."
+    }
+   },
+   "expect": {
+    "rule": "crash_window text",
+    "phrase": "access violation at address"
+   }
+  },
+  {
+   "name": "H2: a Delphi box with a TBitBtn",
+   "app": {
+    "id": "delphiapp",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "delphiapp",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "TMessageForm",
+     "size": [
+      380,
+      140
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      {
+       "class": "TBitBtn",
+       "visible": true
+      }
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Cannot open file settings.ini."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "cannot"
+   }
+  },
+  {
+   "name": "M1: the controls call failed on a 700x420 main window whose painted text says failed to: no failure",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "FooMainClass",
+     "size": [
+      700,
+      420
+     ],
+     "owner": 0,
+     "enabled": true,
+     "probe_error": "controls: timeout",
+     "text": "Backup failed to reach drive E:"
+    }
+   },
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "M1: a failed probe on a large window with a failure word in its title: still no failure",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo - Error Console",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": true,
+     "probe_error": "controls: timeout"
+    }
+   },
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "M2: a wizard titled Foo (Back, Next, Cancel) saying some features cannot be used: not a box",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      500,
+      380
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button",
+      "Button",
+      "Button"
+     ],
+     "buttons": [
+      "< Back",
+      "Next >",
+      "Cancel"
+     ],
+     "text": "Some features cannot be used until you sign in."
+    }
+   },
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "M2: a launcher (Play, Options, Exit) saying DirectX 11 is required for best results: not a box",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      640,
+      400
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button",
+      "Button",
+      "Button"
+     ],
+     "buttons": [
+      "Play",
+      "Options",
+      "Exit"
+     ],
+     "text": "DirectX 11 is required for best results."
+    }
+   },
+   "expect": {
+    "rule": null
+   }
+  },
+  {
+   "name": "L5: the second launch's main window is the app's error box: a warm gap",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "paint_s": 1.0,
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": true
+    },
+    "warm_main_window": {
+     "hwnd": 9,
+     "title": "Foo - Fatal error",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "The settings file is corrupt."
+    }
+   },
+   "expect": {
+    "rule": null,
+    "warm": true
+   }
+  },
+  {
+   "name": "a localised box (Spanish, Aceptar) titled like the app: caught by its text (no se pudo)",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "Aceptar"
+     ],
+     "text": "No se pudo iniciar: se requiere OpenGL 4.3."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "no se pudo"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "V1: a main-window Direct3D box naming a driver update fails on every arm (bare 'update' is not a network act)",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Unable to initialize Direct3D 11. Please update your graphics driver."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "unable to"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "V1: a main-window box pointing at the online documentation fails on every arm (bare 'online' is not a network act)",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Failed to create the OpenGL context. See the online documentation for supported hardware."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "failed to"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "V1: a modal box naming a network act and another failure, over a main window that never painted: fails on every arm, no needs_network",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Unable to initialize Direct3D 11. Please check for updates of your graphics driver."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "phrase": "unable to"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "V1: a modal 'Error: could not connect' box over a main window that never painted, offline: needs_network (a generic 'Error' clause is no other failure)",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "offline": true,
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Error: Could not connect to the license server."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "network": "connect to the license server",
+    "phrase": "error"
+   }
+  },
+  {
+   "name": "V3: a generic-titled box with a 'Do not show again' check box is still a box: 'Failed to load plugin' fails",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      {
+       "class": "Static",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true,
+       "checked": false
+      },
+      {
+       "class": "Button",
+       "visible": true
+      }
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Failed to load plugin foo_fx.dll."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "failed to"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "V3: a Delphi box with a TCheckBox (the checked field): still a box",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "TMessageForm",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      {
+       "class": "TLabel",
+       "visible": true
+      },
+      {
+       "class": "TCheckBox",
+       "visible": true,
+       "checked": true
+      },
+      {
+       "class": "TButton",
+       "visible": true
+      }
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Failed to load plugin foo_fx.dll."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "failed to"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "V3: a visible Edit without the checked field still makes the window not a box",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      {
+       "class": "Static",
+       "visible": true
+      },
+      {
+       "class": "Edit",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true
+      }
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Failed to load plugin foo_fx.dll."
+    }
+   },
+   "expect": {
+    "rule": null
+   },
+   "every_arm": true
+  },
+  {
+   "name": "V1/V2: 'Failed to start the shader compilation server' over a working app, offline: an error_dialog gap (bare 'server' is not a network act)",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "paint_s": 2.1,
+    "action_ok": null,
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Failed to start the shader compilation server."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": null,
+    "gap": true
+   },
+   "every_arm": true
+  },
+  {
+   "name": "F2 local: 'Could not connect to the database <path>' (a local object after connect to) fails on every arm",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Could not connect to the database C:\\Users\\Public\\Foo\\library.db"
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "phrase": "could not"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "F2 local: 'Failed to initialize the network subsystem' (network is a noun) fails on every arm",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Failed to initialize the network subsystem."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "phrase": "failed to"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "F2 local: 'Could not connect to audio device' fails on every arm",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Could not connect to audio device."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "phrase": "could not"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "F2 local: 'The network path to the save folder was not found' fails on every arm",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "The network path to the save folder was not found."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "phrase": "not found"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "F2 network: 'The remote name could not be resolved' is needs_network offline",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "offline": true,
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "The remote name could not be resolved: 'update.foo.com'"
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "phrase": "could not",
+    "network": "remote name could not be resolved"
+   }
+  },
+  {
+   "name": "F2 network: 'the server returned 404 Not Found' is needs_network offline",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "offline": true,
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "The server returned 404 Not Found."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "phrase": "not found",
+    "network": "server returned"
+   }
+  },
+  {
+   "name": "F2 network: 'Unable to contact update.foo.com' (a host name) is needs_network offline",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "offline": true,
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Unable to contact update.foo.com."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "phrase": "unable to",
+    "network": "contact update.foo.com"
+   }
+  },
+  {
+   "name": "F2 network: the .NET SSL/TLS trust error is needs_network offline",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "offline": true,
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "The underlying connection was closed: Could not establish trust relationship for the SSL/TLS secure channel."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "phrase": "could not",
+    "network": "connection was closed"
+   }
+  },
+  {
+   "name": "F2 network: 'Unable to verify your license. Please check your internet connection.' is needs_network offline",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "offline": true,
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Unable to verify your license. Please check your internet connection."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "phrase": "unable to",
+    "network": "verify your license"
+   }
+  },
+  {
+   "name": "F2 bare failed: a main-window 'Direct3D 11 initialization failed.' box fails on every arm",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Direct3D 11 initialization failed."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "failed"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "F2 bare failed: a tip that mentions failed downloads is not a failure",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Tip: you can retry failed downloads from the Downloads page."
+    }
+   },
+   "expect": {
+    "rule": null
+   },
+   "every_arm": true
+  },
+  {
+   "name": "F2 bare failed: 'failed items' and a failed.log file name are not a failure",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Saving failed items to failed.log"
+    }
+   },
+   "expect": {
+    "rule": null
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R2 network nouns: 'Failed to create the COM proxy' (a marshalling bug) fails on every arm",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Failed to create the COM proxy for IFoo."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "phrase": "failed to"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R2 network nouns: 'Unable to create log in <path>' fails on every arm",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Unable to create log in C:\\Foo\\logs"
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "phrase": "unable to"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R2 network nouns: 'Could not load ssl3.dll' fails on every arm",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Could not load ssl3.dll."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "phrase": "could not"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R2 network nouns: 'TLS slot allocation failed' fails on every arm",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "TLS slot allocation failed."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": "modal message_box",
+    "phrase": "failed"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R3: 'is not a valid Win32 application' fails",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "C:\\Foo\\foo.exe is not a valid Win32 application."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "not a valid"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R3: a box with only an error code (0xc000007b) fails",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "0xc000007b"
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "0xc000007b"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R3: 'A problem occurred' fails",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "A problem occurred while starting Foo."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "a problem occurred"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R3: 'OpenGL 3.3 is not available' fails",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "OpenGL 3.3 is not available."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "opengl 3.3 is not available"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R3: 'terminated abnormally' fails",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Foo terminated abnormally."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "abnormally"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R3: 'Invalid pixel format' fails",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Invalid pixel format."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "invalid pixel format"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R3: a German box titled Fehler fails (title)",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Fehler",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Die Anwendung konnte nicht gestartet werden."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "fehler"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R3: a German box titled like the app: 'konnte nicht' in its text fails",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Die Grafikkarte konnte nicht initialisiert werden."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "konnte nicht"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R3: a German box: 'wurde nicht gefunden' fails",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK",
+      "Abbrechen"
+     ],
+     "text": "Die Datei foo.dll wurde nicht gefunden."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "wurde nicht gefunden"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R3: a French box titled Erreur fails (title)",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Erreur",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Le programme ne peut pas démarrer."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "erreur"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R3: a French box titled like the app: 'impossible de' fails",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Impossible de démarrer le moteur graphique."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "impossible de"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R3: a French box: 'introuvable' fails",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK",
+      "Annuler"
+     ],
+     "text": "Le fichier foo.dll est introuvable."
+    }
+   },
+   "expect": {
+    "rule": "message_box",
+    "phrase": "introuvable"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R3 pair: an ordinary prompt 'Online help is not available in this version.' is not a failure",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      420,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "OK"
+     ],
+     "text": "Online help is not available in this version."
+    }
+   },
+   "expect": {
+    "rule": null
+   },
+   "every_arm": true
+  },
+  {
+   "name": "R3 pair: a working app with a prompt 'Online help is not available.' up: no gap (not swept in)",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "verdict": "works",
+    "paint_s": 2.1,
+    "action_ok": null,
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Untitled - Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": false
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Foo",
+      "class": "#32770",
+      "size": [
+       400,
+       150
+      ],
+      "owner": 1,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button"
+      ],
+      "buttons": [
+       "OK"
+      ],
+      "text": "Online help is not available."
+     },
+     {
+      "hwnd": 1,
+      "title": "Untitled - Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": false
+     }
+    ]
+   },
+   "expect": {
+    "rule": null
+   },
+   "every_arm": true
+  },
+  {
+   "name": "treesize 4.8.1 madExcept report as the main window (x86ts53 t2 b, 2026-11-15, scored works_with_gaps): crash window by class",
+   "app": {
+    "id": "treesize",
+    "check": {
+     "window": "TreeSize|Treesizefree"
+    }
+   },
+   "record": {
+    "id": "treesize",
+    "verdict": "works_with_gaps",
+    "paint_s": 1.0,
+    "hold_main": {
+     "hwnd": 131312,
+     "title": "Treesizefree",
+     "class": "madExceptWndClass",
+     "size": [
+      490,
+      151
+     ],
+     "owner": 0,
+     "enabled": true,
+     "hung": false,
+     "controls_ok": true,
+     "controls": [
+      {
+       "class": "Button",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true
+      }
+     ],
+     "buttons": [
+      "send bug report",
+      "show bug report",
+      "continue application",
+      "restart application",
+      "close application",
+      "help"
+     ],
+     "text": "An error occurred in the application.\nPlease help us fix this bug by sending us the bug report."
+    },
+    "main_window": {
+     "hwnd": 131312,
+     "title": "Treesizefree",
+     "class": "madExceptWndClass",
+     "size": [
+      490,
+      151
+     ],
+     "owner": 0,
+     "enabled": true,
+     "hung": false,
+     "controls_ok": true,
+     "controls": [
+      {
+       "class": "Button",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true
+      }
+     ],
+     "buttons": [
+      "send bug report",
+      "show bug report",
+      "continue application",
+      "restart application",
+      "close application",
+      "help"
+     ],
+     "text": ""
+    },
+    "hold_windows": [
+     {
+      "hwnd": 131312,
+      "title": "Treesizefree",
+      "class": "madExceptWndClass",
+      "size": [
+       490,
+       151
+      ],
+      "owner": 0,
+      "enabled": true,
+      "hung": false,
+      "controls_ok": true,
+      "controls": [
+       {
+        "class": "Button",
+        "visible": true
+       },
+       {
+        "class": "Button",
+        "visible": true
+       },
+       {
+        "class": "Button",
+        "visible": true
+       },
+       {
+        "class": "Button",
+        "visible": true
+       },
+       {
+        "class": "Button",
+        "visible": true
+       },
+       {
+        "class": "Button",
+        "visible": true
+       }
+      ],
+      "buttons": [
+       "send bug report",
+       "show bug report",
+       "continue application",
+       "restart application",
+       "close application",
+       "help"
+      ],
+      "text": "An error occurred in the application.\nPlease help us fix this bug by sending us the bug report."
+     }
+    ]
+   },
+   "expect": {
+    "rule": "crash_window class"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "an expectation allowing the title never allows a crash report window",
+   "app": {
+    "id": "treesize",
+    "check": {
+     "window": "Treesizefree"
+    },
+    "expect": {
+     "allow": "^Treesizefree$"
+    }
+   },
+   "record": {
+    "id": "treesize",
+    "hold_main": {
+     "hwnd": 131312,
+     "title": "Treesizefree",
+     "class": "madExceptWndClass",
+     "size": [
+      490,
+      151
+     ],
+     "owner": 0,
+     "enabled": true,
+     "hung": false,
+     "controls_ok": true,
+     "controls": [
+      {
+       "class": "Button",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true
+      },
+      {
+       "class": "Button",
+       "visible": true
+      }
+     ],
+     "buttons": [
+      "send bug report",
+      "show bug report",
+      "continue application",
+      "restart application",
+      "close application",
+      "help"
+     ],
+     "text": "An error occurred in the application.\nPlease help us fix this bug by sending us the bug report."
+    },
+    "hold_windows": [
+     {
+      "hwnd": 131312,
+      "title": "Treesizefree",
+      "class": "madExceptWndClass",
+      "size": [
+       490,
+       151
+      ],
+      "owner": 0,
+      "enabled": true,
+      "hung": false,
+      "controls_ok": true,
+      "controls": [
+       {
+        "class": "Button",
+        "visible": true
+       },
+       {
+        "class": "Button",
+        "visible": true
+       },
+       {
+        "class": "Button",
+        "visible": true
+       },
+       {
+        "class": "Button",
+        "visible": true
+       },
+       {
+        "class": "Button",
+        "visible": true
+       },
+       {
+        "class": "Button",
+        "visible": true
+       }
+      ],
+      "buttons": [
+       "send bug report",
+       "show bug report",
+       "continue application",
+       "restart application",
+       "close application",
+       "help"
+      ],
+      "text": "An error occurred in the application.\nPlease help us fix this bug by sending us the bug report."
+     }
+    ]
+   },
+   "expect": {
+    "rule": "crash_window class"
+   }
+  },
+  {
+   "name": "paint.net 'Paint.NET Crash' as the main window (a8r8 c78 lf5 a, 2026-11-12, scored works_with_gaps): crash window by title",
+   "app": {
+    "id": "paintdotnet",
+    "check": {
+     "window": "Paint\\.NET"
+    }
+   },
+   "record": {
+    "id": "paintdotnet",
+    "verdict": "works_with_gaps",
+    "paint_s": 1.0,
+    "hold_main": {
+     "hwnd": 2,
+     "title": "Paint.NET Crash",
+     "class": "WindowsForms10.Window.8.app.0.3aef848_r3_ad1",
+     "size": [
+      560,
+      420
+     ],
+     "owner": 0,
+     "enabled": true,
+     "hung": false,
+     "text": "Sorry, but Paint.NET has encountered an unhandled exception and must close."
+    },
+    "hold_windows": [
+     {
+      "hwnd": 2,
+      "title": "Paint.NET Crash",
+      "class": "WindowsForms10.Window.8.app.0.3aef848_r3_ad1",
+      "size": [
+       560,
+       420
+      ],
+      "owner": 0,
+      "enabled": true,
+      "hung": false,
+      "text": "Sorry, but Paint.NET has encountered an unhandled exception and must close."
+     }
+    ]
+   },
+   "expect": {
+    "rule": "crash_window title"
+   },
+   "every_arm": true
+  },
+  {
+   "name": "a crash report beside a painted main window whose action passed: the run fails, never an error_dialog gap",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "paint_s": 1.0,
+    "action_ok": true,
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": true
+    },
+    "hold_windows": [
+     {
+      "hwnd": 1,
+      "title": "Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": true
+     },
+     {
+      "hwnd": 3,
+      "title": "Foo Crash",
+      "class": "WindowsForms10.Window.8.app.0.3aef848_r3_ad1",
+      "size": [
+       560,
+       420
+      ],
+      "owner": 1,
+      "enabled": true,
+      "hung": false,
+      "text": "Sorry, but Paint.NET has encountered an unhandled exception and must close."
+     }
+    ]
+   },
+   "expect": {
+    "rule": "crash_window title"
+   }
+  },
+  {
+   "name": "winedbg's 'Program Error' box over the app: crash window",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "paint_s": 1.0,
+    "action_ok": true,
+    "hold_main": {
+     "hwnd": 1,
+     "title": "Foo",
+     "class": "FooMainClass",
+     "size": [
+      1200,
+      800
+     ],
+     "owner": 0,
+     "enabled": true
+    },
+    "hold_windows": [
+     {
+      "hwnd": 1,
+      "title": "Foo",
+      "class": "FooMainClass",
+      "size": [
+       1200,
+       800
+      ],
+      "owner": 0,
+      "enabled": true
+     },
+     {
+      "hwnd": 4,
+      "title": "Program Error",
+      "class": "#32770",
+      "size": [
+       420,
+       180
+      ],
+      "owner": 0,
+      "enabled": true,
+      "controls": [
+       "Static",
+       "Button",
+       "Button"
+      ],
+      "buttons": [
+       "Show Details",
+       "Close"
+      ],
+      "text": "The program foo.exe has encountered a serious problem and needs to close."
+     }
+    ]
+   },
+   "expect": {
+    "rule": "crash_window title"
+   }
+  },
+  {
+   "name": "a #32770 box titled with the app's name whose text says it stopped working: crash window by text",
+   "app": {
+    "id": "foo",
+    "check": {
+     "window": "^Foo"
+    }
+   },
+   "record": {
+    "id": "foo",
+    "hold_main": {
+     "hwnd": 5,
+     "title": "Foo",
+     "class": "#32770",
+     "size": [
+      400,
+      160
+     ],
+     "owner": 0,
+     "enabled": true,
+     "controls": [
+      "Static",
+      "Button"
+     ],
+     "buttons": [
+      "Close program"
+     ],
+     "text": "Foo has stopped working"
+    },
+    "hold_windows": []
+   },
+   "expect": {
+    "rule": "crash_window text"
+   }
+  },
+  {
+   "name": "a game whose title starts with Crash is not a crash window",
+   "app": {
+    "id": "crashgame",
+    "check": {
+     "window": "Crash"
+    }
+   },
+   "record": {
+    "id": "crashgame",
+    "paint_s": 1.0,
+    "hold_main": {
+     "hwnd": 6,
+     "title": "Crash Bandicoot N. Sane Trilogy",
+     "class": "UnityWndClass",
+     "size": [
+      1280,
+      720
+     ],
+     "owner": 0,
+     "enabled": true
+    },
+    "hold_windows": []
+   },
+   "expect": {
+    "rule": null
+   }
+  }
+ ]
+}

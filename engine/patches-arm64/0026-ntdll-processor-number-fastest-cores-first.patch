@@ -1,0 +1,46 @@
+From: vmmate
+Subject: ntdll: NtGetCurrentProcessorNumber in Windows numbering, fastest cores first (vmm_cpu_current)
+
+Apple numbers its efficiency cluster first, so Windows CPU 0 was an E core and an app pinned to CPU 0
+(affinity mask 1) ran its work 6.8x slower. vmmate-nt's topology now numbers the
+fastest level first (vmmate-cputopo build, Topology::win_of_host), and NtGetCurrentProcessorNumber asks
+vmm_cpu_current for the calling thread's processor in that numbering (the host number when pecores is
+off or the host is not hybrid) instead of pthread_cpu_number_np, and SystemProcessorPerformanceInformation
+puts each host CPU's load under its Windows number (vmm_cpu_win_index). Routing only; the mapping is Rust.
+
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -3941,7 +3941,7 @@
+         size_t cpu_id;
+         int n;
+ 
+-        pthread_cpu_number_np( &cpu_id );
++        cpu_id = vmm_cpu_current();  /* VMMate: Windows numbering, fastest cores first */
+         /* macOS ignores the affinity mask; Windows runs the thread on a processor in it, so answer one of
+          * those: the (cpu_id mod count)-th, which spreads threads that share a mask */
+         if (mask && (cpu_id >= sizeof(mask) * 8 || !(mask & ((ULONG_PTR)1 << cpu_id))))
+--- a/dlls/ntdll/unix/system.c
++++ b/dlls/ntdll/unix/system.c
+@@ -3730,14 +3730,16 @@
+                                      (processor_info_array_t*)&pinfo,
+                                      &info_count) == 0)
+             {
+-                int i;
++                int i, w, host_cpus = cpus;
+                 cpus = min(cpus,out_cpus);
+-                for (i = 0; i < cpus; i++)
++                for (i = 0; i < host_cpus; i++)
+                 {
+-                    sppi[i].IdleTime.QuadPart = (ULONGLONG)pinfo[i].cpu_ticks[CPU_STATE_IDLE] * 100000;
+-                    sppi[i].KernelTime.QuadPart = (ULONGLONG)pinfo[i].cpu_ticks[CPU_STATE_SYSTEM] * 100000 +
+-                                                  sppi[i].IdleTime.QuadPart;
+-                    sppi[i].UserTime.QuadPart = (ULONGLONG)pinfo[i].cpu_ticks[CPU_STATE_USER] * 100000;
++                    /* VMMate: Windows numbering, fastest cores first */
++                    if ((w = vmm_cpu_win_index( i )) >= cpus) continue;
++                    sppi[w].IdleTime.QuadPart = (ULONGLONG)pinfo[i].cpu_ticks[CPU_STATE_IDLE] * 100000;
++                    sppi[w].KernelTime.QuadPart = (ULONGLONG)pinfo[i].cpu_ticks[CPU_STATE_SYSTEM] * 100000 +
++                                                  sppi[w].IdleTime.QuadPart;
++                    sppi[w].UserTime.QuadPart = (ULONGLONG)pinfo[i].cpu_ticks[CPU_STATE_USER] * 100000;
+                 }
+                 vm_deallocate (mach_task_self (), (vm_address_t) pinfo, info_count * sizeof(natural_t));
+             }

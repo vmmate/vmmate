@@ -1,0 +1,24 @@
+From: vmmate
+Subject: winegcc: 16K file alignment for ARM64EC/ARM64X images (64K section alignment kept)
+
+0008 passes Wine's ARM64 section alignment (0x10000) as the file alignment too, so every
+section's raw data is padded to 64K in the file: scripts/pe-census.py measured 431 MB of the
+1626 MB aarch64-windows side as padding. A 16K-page host maps a section from the file when its
+file offset and its RVA are both 16K-aligned, so a 0x4000 file alignment keeps every section
+mappable (map_file_into_view) while dropping most of the padding. An explicit -Wl,--file-alignment
+still wins.
+
+--- a/tools/winegcc/winegcc.c
++++ b/tools/winegcc/winegcc.c
+@@ -575,7 +575,10 @@
+              * every section into private memory instead of mapping it (arm64-wine.md §9).
+              * llvm-mingw's lld takes the mingw syntax. */
++            /* VMMate: file alignment 16K, the host page: sections stay mappable from the
++             * file without 64K of padding each (packaging). */
+             strarray_add( &link_args, strmake( "-Wl,--file-alignment,%s,--section-alignment,%s",
+-                                               file_align, section_align ));
++                                               file_align == section_align ? "0x4000" : file_align,
++                                               section_align ));
+         else if (!try_link( link_args, "-Wl,-Xlink=-filealign:0x1000,-Xlink=-align:0x1000,-Xlink=-driver" ))
+             /* lld from llvm 10 does not support mingw style --file-alignment,
+              * but it's possible to use msvc syntax

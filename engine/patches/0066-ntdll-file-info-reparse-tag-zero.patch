@@ -1,0 +1,27 @@
+From: vmmate engine build lane (vmm8)
+Subject: ntdll: get_file_info reports reparse tag 0 for entries that are not reparse points
+
+The path-based get_file_info() writes *reparse_tag only when it finds a reparse point (a symlinked
+directory, a mount point, the reparse xattr); for every plain file and directory it left the
+caller's variable as it was. Its directory-listing caller (get_dir_data_entry) declares the tag
+uninitialized and stores it in ReparsePointTag of FileIdExtdBothDirectoryInformation, so every
+listed entry carried stack garbage (0x31e8a0, 0x1ff4a0, 0xffc94, ...) where Windows reports 0; the
+VFS path (patch 0037) shares the function and showed the same. Seen when patch 0064 changed the
+stack contents and the vfs probe's Wine and VFS runs stopped printing the same garbage.
+fd_get_file_info() already starts with *reparse_tag = 0; this does the same here, so every
+path-based caller is covered. FileAttributeTagInformation (fd path) was already correct.
+Wine 11 / CrossOver 26.3 do not implement FileIdExtdDirectoryInformation (STATUS_INVALID_INFO_CLASS).
+Probe: reparse0 (64-bit and WoW64, with the VFS and VMMATE_VFS=0).
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -1930,6 +1930,9 @@
+     int attr_len, ret;
+ 
+     *attr = 0;
++    /* VMMate: patch 0066, 0 unless a reparse point is found below (fd_get_file_info does the
++     * same); callers such as the directory listing read it for every entry */
++    if (reparse_tag) *reparse_tag = 0;
+     ret = lstat( path, st );
+     if (ret == -1) return ret;
+     if (S_ISLNK( st->st_mode ))

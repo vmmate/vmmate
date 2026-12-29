@@ -1,0 +1,97 @@
+--- a/dlls/kernelbase/locale.c
++++ b/dlls/kernelbase/locale.c
+@@ -5659,6 +5659,77 @@
+     WCHAR daylight_name[32];
+ } cached_tzname;
+ 
++/* VMMate: display names of the time zone from ntdll's cross-process record (patch 0023)
++ * instead of loading tzres.dll for them in every process (twice: MUI_Std,
++ * MUI_Dlt; ~2.6 ms under Rosetta). The names are keyed by everything RegLoadMUIStringW's
++ * result depends on here: the languages LoadString tries (thread, user, system locale; user
++ * and system UI language) and tzres.dll's size and write time; ntdll adds the record's
++ * `Time Zones` content and accepts names only for plain "@tzres.dll,-N" values. An engine
++ * without patch 0023 leaves `result` 0 (its NtSetSystemInformation stub returns success
++ * without touching the buffer), and Wine's code runs.
++ * Rust destination: VMMate's locale/time zone provider. */
++#define VMM_TZ_NAMES_CLASS 0x4d56
++#define VMM_TZ_NAMES_MAGIC 0x4e54564d  /* "MVTN" */
++struct vmm_tz_names
++{
++    UINT32 magic;
++    UINT32 op;          /* 1 get, 2 put */
++    UINT32 result;      /* 1: names returned / stored */
++    UINT32 reserved;
++    UINT32 machine;     /* set by ntdll */
++    UINT32 lang[5];
++    UINT64 tzres_size;
++    INT64  tzres_mtime;
++    WCHAR  std_name[32];
++    WCHAR  dlt_name[32];
++    WCHAR  key_name[128];
++};
++C_ASSERT( sizeof(struct vmm_tz_names) == 440 );
++
++static BOOL vmm_tz_names( DYNAMIC_TIME_ZONE_INFORMATION *info, UINT32 op )
++{
++    struct vmm_tz_names n;
++    FILE_NETWORK_OPEN_INFORMATION fi;
++    OBJECT_ATTRIBUTES attr;
++    UNICODE_STRING path;
++    WCHAR file[MAX_PATH];
++    NTSTATUS status;
++
++    if (lstrlenW( system_dir ) + 11 >= ARRAY_SIZE(file)) return FALSE;
++    lstrcpyW( file, system_dir );
++    lstrcatW( file, L"\\tzres.dll" );
++    if (!RtlDosPathNameToNtPathName_U( file, &path, NULL, NULL )) return FALSE;
++    InitializeObjectAttributes( &attr, &path, OBJ_CASE_INSENSITIVE, 0, NULL );
++    status = NtQueryFullAttributesFile( &attr, &fi );
++    RtlFreeUnicodeString( &path );
++    if (status) return FALSE;
++
++    memset( &n, 0, sizeof(n) );
++    n.magic = VMM_TZ_NAMES_MAGIC;
++    n.op = op;
++    n.lang[0] = GetThreadLocale();
++    n.lang[1] = GetUserDefaultLCID();
++    n.lang[2] = GetSystemDefaultLCID();
++    n.lang[3] = GetUserDefaultUILanguage();
++    n.lang[4] = GetSystemDefaultUILanguage();
++    n.tzres_size = fi.EndOfFile.QuadPart;
++    n.tzres_mtime = fi.LastWriteTime.QuadPart;
++    lstrcpynW( n.key_name, info->TimeZoneKeyName, ARRAY_SIZE(n.key_name) );
++    if (op == 2)
++    {
++        lstrcpynW( n.std_name, info->StandardName, ARRAY_SIZE(n.std_name) );
++        lstrcpynW( n.dlt_name, info->DaylightName, ARRAY_SIZE(n.dlt_name) );
++    }
++    if (NtSetSystemInformation( VMM_TZ_NAMES_CLASS, &n, sizeof(n) ) || n.result != 1) return FALSE;
++    if (op == 1)
++    {
++        n.std_name[31] = n.dlt_name[31] = 0;
++        lstrcpyW( info->StandardName, n.std_name );
++        lstrcpyW( info->DaylightName, n.dlt_name );
++    }
++    return TRUE;
++}
++
+ /***********************************************************************
+  *	GetDynamicTimeZoneInformation   (kernelbase.@)
+  */
+@@ -5681,13 +5752,15 @@
+     else
+     {
+         RtlLeaveCriticalSection( &tzname_section );
+-        if (!RegOpenKeyExW( tz_key, info->TimeZoneKeyName, 0, KEY_ALL_ACCESS, &key ))
++        if (vmm_tz_names( info, 1 )) /* names from the record */;
++        else if (!RegOpenKeyExW( tz_key, info->TimeZoneKeyName, 0, KEY_ALL_ACCESS, &key ))
+         {
+             RegLoadMUIStringW( key, L"MUI_Std", info->StandardName,
+                                sizeof(info->StandardName), NULL, 0, system_dir );
+             RegLoadMUIStringW( key, L"MUI_Dlt", info->DaylightName,
+                                sizeof(info->DaylightName), NULL, 0, system_dir );
+             RegCloseKey( key );
++            vmm_tz_names( info, 2 );
+         }
+         else return TIME_ZONE_ID_INVALID;
+ 

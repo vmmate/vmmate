@@ -1,0 +1,30 @@
+# cargo-fuzz targets for vmmate-coremsg (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). The DLL is panic=abort, so a panic is the
+# app's crash.
+#   cd crates/vmmate-coremsg/fuzz && cargo +nightly fuzz run -a coremsg_logic -- -timeout=10
+# Target (body in ../tests/fuzz_bodies, also run on fixed seeds by `cargo test --test fuzz_bodies`):
+# coremsg_logic (logic.rs against a model: TryEnqueue with any priority, WM_RUN batches, failed
+# posts, ShutdownQueueAsync and close, handler tokens, the per-thread map, check_options,
+# timer_ms and factory_for on app values). The DLL ships x86_64 only (scripts/package.sh).
+[package]
+name = "vmmate-coremsg-fuzz"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-coremsg = { path = ".." }
+
+[workspace]
+
+[[bin]]
+name = "coremsg_logic"
+path = "fuzz_targets/coremsg_logic.rs"
+test = false
+doc = false
+bench = false

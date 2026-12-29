@@ -1,0 +1,32 @@
+From: vmmate lane B (x86 emulator phase 3)
+Subject: ntdll: CrossOver hack 22434 (pe_module_loaded) is x86_64-host only, not ARM64EC
+
+clang's arm64ec target defines __x86_64__, so ARM64EC ntdll made unix call number 8
+(unix_pe_module_loaded) for every native DLL it loaded, but the aarch64 ntdll.so table has 8
+entries (0-7): the unix-call dispatcher branched into ntdll.so's data and the thread died with
+SIGILL ("Exception frame is not in stack limits") whenever an x64 program loaded an x64 DLL
+(vmmate_capture.dll, d3d11.dll, Notepad++ plugins). The hack registers Rosetta non-native code
+regions; it has no meaning on an arm64 host.
+
+--- a/dlls/ntdll/unixlib.h
++++ b/dlls/ntdll/unixlib.h
+@@ -82,7 +82,7 @@
+     unix_wine_server_handle_to_fd,
+     unix_wine_spawnvp,
+     unix_system_time_precise,
+-#if defined(__x86_64__)
++#if defined(__x86_64__) && !defined(__arm64ec__)
+     unix_pe_module_loaded,
+ #endif
+     unix_qpc_user,  /* vmmate: patch 0242 (last: no other index moves) */
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -2356,7 +2356,7 @@
+     TRACE_(loaddll)( "Loaded %s at %p: %s\n", debugstr_w(wm->ldr.FullDllName.Buffer), *module,
+                      is_builtin ? "builtin" : "native" );
+ 
+-#if defined(__x86_64__)
++#if defined(__x86_64__) && !defined(__arm64ec__)
+     /* CW HACK 22434 */
+     if (is_builtin == FALSE)
+     {

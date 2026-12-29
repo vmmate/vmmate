@@ -1,0 +1,23 @@
+gfx-v1b lane patch 0003 (an engine patch number at merge; docs/designs/gl-compat.md): a
+single-buffered GL drawable draws to its front buffer until the app calls glDrawBuffer, so glFlush / glFinish of
+such a drawable present it (GL_FLUSH_PRESENT), as on Windows, where single-buffered apps never call SwapBuffers.
+opengl32 only flagged a present when the app had set a front draw buffer itself (draw_buffers[0] stays 0 until
+glDrawBuffer), so such apps showed nothing (e2e gl-desktop --gl-single). Glue only: the presents themselves are
+winemagic's (coalesced to one per refresh, the last one never lost). LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/opengl32/unix_wgl.c
++++ b/dlls/opengl32/unix_wgl.c
+@@ -1455,7 +1455,12 @@
+     const struct opengl_funcs *funcs = teb->glTable;
+     UINT flags = 0;
+ 
+-    if (flush && ctx && !ctx->draw_fbo && context_draws_front( ctx ) && draw->client) flags |= GL_FLUSH_PRESENT;
++    /* vmmate (engine patch): a single-buffered drawable draws to its front buffer until the app
++     * says otherwise (no glDrawBuffer call yet: draw_buffers[0] is 0), so its glFlush / glFinish
++     * presents too, as on Windows (single-buffered apps never call SwapBuffers) */
++    if (flush && ctx && !ctx->draw_fbo && draw->client &&
++        (context_draws_front( ctx ) || (!ctx->color_buffer.draw_buffers[0] && !draw->doublebuffer)))
++        flags |= GL_FLUSH_PRESENT;
+     if ((flags & GL_FLUSH_PRESENT) && draw->buffer_map[0] == GL_BACK_LEFT) flags |= GL_FLUSH_FORCE_SWAP;
+ 
+     if (!ctx || !funcs->p_wgl_context_flush( &ctx->base, flush, flags ))

@@ -1,0 +1,176 @@
+app-v7 lane patch 0006 (merged as 0207 at integ-1030a): Direct2D glue for Paint.NET 5 on top of patch 0203,
+until a Rust Direct2D effects renderer replaces d2d1's effects (Wine's d2d1 renders no effect graph):
+- the effect context answers ID2D1EffectContext1 {84ab595a-...} and ID2D1EffectContext2 {577ad2a0-...}
+  (not in Wine's headers; each adds methods at the end, so one vtable serves all three):
+  CreateLookupTable3D, CreateColorContextFromDxgiColorSpace and CreateColorContextFromSimpleColorProfile
+  forward to the device context (E_NOTIMPL stubs there). Paint.NET's custom effects QI ID2D1EffectContext2
+  in Initialize and failed to register without it.
+- ID2D1EffectContext::GetMaximumSupportedFeatureLevel answers the highest given level the D3D device
+  supports (D2DERR_INSUFFICIENT_DEVICE_CAPABILITIES if none) instead of E_NOTIMPL (Paint.NET's effects ask
+  it in Initialize).
+- CLSID_D2D1BitmapSource is registered with Windows' properties (WicBitmapSource, Scale, InterpolationMode,
+  EnableDPICorrection, AlphaMode, Orientation), registration only (Category 'Stub', as 0203's).
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -1812,6 +1812,23 @@
+ {
+     return d2d_effect_create_impl(effect, NULL, 0);
+ }
++
++static const WCHAR bitmap_source_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Bitmap Source'/>    \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Bitmap Source'/>    \
++    <Inputs minimum='0' maximum='0' >                                     \
++    </Inputs>                                                             \
++    <Property name='WicBitmapSource' type='iunknown'/>                    \
++    <Property name='Scale' type='vector2'/>                               \
++    <Property name='InterpolationMode' type='enum'/>                      \
++    <Property name='EnableDPICorrection' type='bool'/>                    \
++    <Property name='AlphaMode' type='enum'/>                              \
++    <Property name='Orientation' type='enum'/>                            \
++  </Effect>";
+ 
+ static const WCHAR histogram_description[] =
+ L"<?xml version='1.0'?>                                                   \
+@@ -2406,6 +2423,7 @@
+         { &CLSID_D2D1HueRotation, X2(hue_rotation) },
+         { &CLSID_D2D1Saturation, X2(saturation) },
+         { &CLSID_D2D1Scale, X2(scale) },
++        { &CLSID_D2D1BitmapSource, bitmap_source_description, stub_effect_factory },
+         { &CLSID_D2D1Histogram, histogram_description, stub_effect_factory },
+         { &CLSID_D2D1Border, border_description, stub_effect_factory },
+         { &CLSID_D2D1ConvolveMatrix, convolve_matrix_description, stub_effect_factory },
+@@ -2855,11 +2873,20 @@
+     return CONTAINING_RECORD(iface, struct d2d_effect_context, ID2D1EffectContext_iface);
+ }
+ 
++/* vmmate (engine patch): ID2D1EffectContext1 (Windows 10 1607) and ID2D1EffectContext2 (1703) are
++ * not in Wine's headers. Each derives from the previous one and adds methods at the end, so the
++ * context's one vtable (below) serves all three. Paint.NET 5's custom effects QI the context for
++ * ID2D1EffectContext2 in Initialize and fail to register without it. */
++static const GUID IID_ID2D1EffectContext1 = {0x84ab595a, 0xfc81, 0x4546, {0xba, 0xcd, 0xe8, 0xef, 0x4d, 0x8a, 0xbe, 0x7a}};
++static const GUID IID_ID2D1EffectContext2 = {0x577ad2a0, 0x9fc7, 0x4dda, {0x8b, 0x18, 0xda, 0xb8, 0x10, 0x14, 0x00, 0x52}};
++
+ static HRESULT STDMETHODCALLTYPE d2d_effect_context_QueryInterface(ID2D1EffectContext *iface, REFIID iid, void **out)
+ {
+     TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
+ 
+-    if (IsEqualGUID(iid, &IID_ID2D1EffectContext)
++    if (IsEqualGUID(iid, &IID_ID2D1EffectContext2)
++            || IsEqualGUID(iid, &IID_ID2D1EffectContext1)
++            || IsEqualGUID(iid, &IID_ID2D1EffectContext)
+             || IsEqualGUID(iid, &IID_IUnknown))
+     {
+         ID2D1EffectContext_AddRef(iface);
+@@ -2922,9 +2949,27 @@
+ static HRESULT STDMETHODCALLTYPE d2d_effect_context_GetMaximumSupportedFeatureLevel(ID2D1EffectContext *iface,
+         const D3D_FEATURE_LEVEL *levels, UINT32 level_count, D3D_FEATURE_LEVEL *max_level)
+ {
+-    FIXME("iface %p, levels %p, level_count %u, max_level %p stub!\n", iface, levels, level_count, max_level);
++    struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
++    D3D_FEATURE_LEVEL device_level;
++    BOOL found = FALSE;
++    UINT32 i;
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, levels %p, level_count %u, max_level %p.\n", iface, levels, level_count, max_level);
++
++    /* vmmate (engine patch): the highest of the given levels the device supports (Paint.NET 5's custom
++     * effects ask this in Initialize and fail on E_NOTIMPL). */
++    if (!levels || !level_count || !max_level)
++        return E_INVALIDARG;
++    device_level = ID3D11Device1_GetFeatureLevel(effect_context->device_context->d3d_device);
++    for (i = 0; i < level_count; ++i)
++    {
++        if (levels[i] <= device_level && (!found || levels[i] > *max_level))
++        {
++            *max_level = levels[i];
++            found = TRUE;
++        }
++    }
++    return found ? S_OK : D2DERR_INSUFFICIENT_DEVICE_CAPABILITIES;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateTransformNodeFromEffect(ID2D1EffectContext *iface,
+@@ -3184,8 +3229,57 @@
+             precision);
+ }
+ 
+-static const ID2D1EffectContextVtbl d2d_effect_context_vtbl =
++/* ID2D1EffectContext1 */
++static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateLookupTable3D(ID2D1EffectContext *iface,
++        D2D1_BUFFER_PRECISION precision, const UINT32 *extents, const BYTE *data, UINT32 data_count,
++        const UINT32 *strides, ID2D1LookupTable3D **lookup_table)
+ {
++    struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
++
++    TRACE("iface %p, precision %u, extents %p, data %p, data_count %u, strides %p, lookup_table %p.\n",
++            iface, precision, extents, data, data_count, strides, lookup_table);
++
++    return ID2D1DeviceContext6_CreateLookupTable3D(&effect_context->device_context->ID2D1DeviceContext6_iface,
++            precision, extents, data, data_count, strides, lookup_table);
++}
++
++/* ID2D1EffectContext2 */
++static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateColorContextFromDxgiColorSpace(ID2D1EffectContext *iface,
++        DXGI_COLOR_SPACE_TYPE color_space, ID2D1ColorContext1 **color_context)
++{
++    struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
++
++    TRACE("iface %p, color_space %u, color_context %p.\n", iface, color_space, color_context);
++
++    return ID2D1DeviceContext6_CreateColorContextFromDxgiColorSpace(
++            &effect_context->device_context->ID2D1DeviceContext6_iface, color_space, color_context);
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateColorContextFromSimpleColorProfile(ID2D1EffectContext *iface,
++        const D2D1_SIMPLE_COLOR_PROFILE *simple_profile, ID2D1ColorContext1 **color_context)
++{
++    struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
++
++    TRACE("iface %p, simple_profile %p, color_context %p.\n", iface, simple_profile, color_context);
++
++    return ID2D1DeviceContext6_CreateColorContextFromSimpleColorProfile(
++            &effect_context->device_context->ID2D1DeviceContext6_iface, simple_profile, color_context);
++}
++
++static const struct
++{
++    ID2D1EffectContextVtbl base;
++    HRESULT (STDMETHODCALLTYPE *CreateLookupTable3D)(ID2D1EffectContext *iface, D2D1_BUFFER_PRECISION precision,
++            const UINT32 *extents, const BYTE *data, UINT32 data_count, const UINT32 *strides,
++            ID2D1LookupTable3D **lookup_table);
++    HRESULT (STDMETHODCALLTYPE *CreateColorContextFromDxgiColorSpace)(ID2D1EffectContext *iface,
++            DXGI_COLOR_SPACE_TYPE color_space, ID2D1ColorContext1 **color_context);
++    HRESULT (STDMETHODCALLTYPE *CreateColorContextFromSimpleColorProfile)(ID2D1EffectContext *iface,
++            const D2D1_SIMPLE_COLOR_PROFILE *simple_profile, ID2D1ColorContext1 **color_context);
++}
++d2d_effect_context_vtbl =
++{
++  {
+     d2d_effect_context_QueryInterface,
+     d2d_effect_context_AddRef,
+     d2d_effect_context_Release,
+@@ -3210,11 +3304,15 @@
+     d2d_effect_context_CreateColorContextFromWicColorContext,
+     d2d_effect_context_CheckFeatureSupport,
+     d2d_effect_context_IsBufferPrecisionSupported,
++  },
++    d2d_effect_context_CreateLookupTable3D,
++    d2d_effect_context_CreateColorContextFromDxgiColorSpace,
++    d2d_effect_context_CreateColorContextFromSimpleColorProfile,
+ };
+ 
+ void d2d_effect_context_init(struct d2d_effect_context *effect_context, struct d2d_device_context *device_context)
+ {
+-    effect_context->ID2D1EffectContext_iface.lpVtbl = &d2d_effect_context_vtbl;
++    effect_context->ID2D1EffectContext_iface.lpVtbl = &d2d_effect_context_vtbl.base;
+     effect_context->refcount = 1;
+     effect_context->device_context = device_context;
+     ID2D1DeviceContext6_AddRef(&device_context->ID2D1DeviceContext6_iface);

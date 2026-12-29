@@ -1,0 +1,155 @@
+vmmate patch 0039 (docs/designs/steam.md): scoped egress name lookups, and socket options on
+loopback-namespace sockets (patch 0034/0035). Applies on top of 0034/0035.
+- ws2_32: only when VMMATE_EGRESS names the controller's egress proxy socket,
+  getaddrinfo/gethostbyname of a host name are answered by the proxy ("R <name>" ->
+  "OK <ipv4>..." or "NO"). Numeric names, "localhost" and the machine's own name (0035) never
+  leave the process. The proxy resolves allowlisted names only and remembers the addresses it
+  gave out: the only ones patch 0038's connects may reach. A refused name is EAI_NONAME /
+  WSAHOST_NOT_FOUND.
+- ntdll: SIO_KEEPALIVE_VALS and IPV6_V6ONLY succeed on a namespace socket, which has no TCP or
+  IPv6 layer. Before, Steam asserted "Unable to set default socket options" (10022), and
+  Chromium's IPv6 socket creation failed (10045).
+Without VMMATE_EGRESS and VMMATE_NETNS nothing changes. Bridge; Rust destination: VMMate's
+socket layer.
+
+--- a/dlls/ws2_32/unixlib.c	2026-10-14 23:59:15
++++ b/dlls/ws2_32/unixlib.c	2026-10-14 23:59:15
+@@ -34,6 +34,9 @@
+ #include <sys/types.h>
+ #include <sys/socket.h>
+ #include <sys/time.h>
++#include <sys/un.h>
++#include <strings.h>
++#include <stdlib.h>
+ #ifdef HAVE_NETDB_H
+ # include <netdb.h>
+ #endif
+@@ -104,6 +107,54 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(winsock);
+ WINE_DECLARE_DEBUG_CHANNEL(winediag);
++
++/* VMMate egress (patch 0039, Steam environment only, docs/designs/steam.md): when
++ * VMMATE_EGRESS names the controller's proxy socket, host names are resolved by the proxy,
++ * which answers only for allowlisted names (and remembers the addresses it gave out: the only
++ * ones patch 0038's connects may reach). Bridge; Rust destination: VMMate's socket layer.
++ * Returns 1 with an IPv4 address in ip, 0 when not applicable (no egress, numeric or local
++ * name), -1 when the proxy refused the name. */
++static int vmmate_egress_resolve( const char *node, char *ip, size_t size )
++{
++    const char *path = getenv( "VMMATE_EGRESS" );
++    struct sockaddr_un sun;
++    struct in_addr a4;
++    struct in6_addr a6;
++    struct timeval tv = { 10, 0 };
++    char req[300], reply[300];
++    int s, len, n = 0, r;
++
++    if (!path || !node || !node[0] || strlen( path ) >= sizeof(sun.sun_path)) return 0;
++    if (inet_pton( AF_INET, node, &a4 ) == 1 || inet_pton( AF_INET6, node, &a6 ) == 1) return 0;
++    if (!strcasecmp( node, "localhost" )) return 0;
++    if (strlen( node ) > 253 || strpbrk( node, " \r\n" )) return -1;
++    if ((s = socket( AF_UNIX, SOCK_STREAM, 0 )) < 0) return -1;
++    memset( &sun, 0, sizeof(sun) );
++    sun.sun_family = AF_UNIX;
++    strcpy( sun.sun_path, path );
++    setsockopt( s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv) );
++    setsockopt( s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv) );
++    len = snprintf( req, sizeof(req), "R %s\n", node );
++    if (connect( s, (struct sockaddr *)&sun, sizeof(sun) ) < 0 || write( s, req, len ) != len)
++    {
++        close( s );
++        return -1;
++    }
++    while (n < (int)sizeof(reply) - 1 && (r = read( s, reply + n, sizeof(reply) - 1 - n )) > 0)
++    {
++        n += r;
++        if (memchr( reply, '\n', n )) break;
++    }
++    close( s );
++    reply[n] = 0;
++    /* "OK a.b.c.d[ ...]\n" */
++    if (n < 4 || memcmp( reply, "OK ", 3 )) return -1;
++    len = strcspn( reply + 3, " \n" );
++    if (!len || len >= (int)size) return -1;
++    memcpy( ip, reply + 3, len );
++    ip[len] = 0;
++    return inet_pton( AF_INET, ip, &a4 ) == 1 ? 1 : -1;
++}
+ 
+ #ifndef HAVE_LINUX_GETHOSTBYNAME_R_6
+ static pthread_mutex_t host_mutex = PTHREAD_MUTEX_INITIALIZER;
+@@ -829,7 +880,20 @@
+             return vmm_addrinfo_to_ws( params, unix_info, FALSE );
+     }
+ 
+-    ret = getaddrinfo( params->node, service, hints ? &unix_hints : NULL, &unix_info );
++    {
++        char egress_ip[16];
++        int egress = vmmate_egress_resolve( params->node, egress_ip, sizeof(egress_ip) );
++
++        if (egress < 0) return WS_EAI_NONAME;
++        if (egress > 0)
++        {
++            unix_hints.ai_flags |= AI_NUMERICHOST;
++            if (unix_hints.ai_family == AF_INET6) unix_hints.ai_family = 0;
++            ret = getaddrinfo( egress_ip, service, &unix_hints, &unix_info );
++        }
++        else
++            ret = getaddrinfo( params->node, service, hints ? &unix_hints : NULL, &unix_info );
++    }
+     if (ret)
+         return addrinfo_err_from_unix( ret );
+     return vmm_addrinfo_to_ws( params, unix_info, TRUE );
+@@ -1110,11 +1174,17 @@
+ {
+     struct gethostbyname_params *params = args;
+     struct hostent *unix_host;
+-    int ret;
++    const char *name = params->name;
++    char egress_ip[16];
++    int ret, egress;
++
++    if ((egress = vmmate_egress_resolve( name, egress_ip, sizeof(egress_ip) )) < 0)
++        return WSAHOST_NOT_FOUND;
++    if (egress > 0) name = egress_ip;
+ 
+     pthread_mutex_lock( &host_mutex );
+ 
+-    if (!(unix_host = gethostbyname( params->name )))
++    if (!(unix_host = gethostbyname( name )))
+     {
+         ret = (h_errno < 0 ? errno_from_unix( errno ) : host_errno_from_unix( h_errno ));
+         pthread_mutex_unlock( &host_mutex );
+--- a/dlls/ntdll/unix/socket.c	2026-10-14 23:59:15
++++ b/dlls/ntdll/unix/socket.c	2026-10-14 23:59:15
+@@ -2068,7 +2068,8 @@
+ #ifdef TCP_KEEPIDLE
+                 int idle = max( 1, (k->keepalivetime + 500) / 1000 );
+ 
+-                if (setsockopt( fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(int) ) < 0)
++                if (setsockopt( fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(int) ) < 0
++                    && !(vmm_netns_enabled() && vmm_netns_is_ns_fd( fd )))  /* VMMate: a namespace socket has no TCP layer */
+                 {
+                     status = STATUS_INVALID_PARAMETER;
+                     break;
+@@ -2083,7 +2084,8 @@
+ #ifdef TCP_KEEPINTVL
+                 int interval = max( 1, (k->keepaliveinterval + 500) / 1000 );
+ 
+-                if (setsockopt( fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(int) ) < 0)
++                if (setsockopt( fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(int) ) < 0
++                    && !(vmm_netns_enabled() && vmm_netns_is_ns_fd( fd )))  /* VMMate: as above */
+                     status = STATUS_INVALID_PARAMETER;
+ #else
+                 FIXME("ignoring keepalive interval\n");
+@@ -2571,6 +2573,9 @@
+             }
+ 
+             ret = setsockopt( fd, IPPROTO_IPV6, IPV6_V6ONLY, in_buffer, in_size );
++            /* VMMate: a namespace socket (patch 0034) has no IPv6 layer; its names are
++             * dual-stack already (Chromium's IPv6 socket creation sets this and gives up on failure) */
++            if (ret && vmm_netns_enabled() && vmm_netns_is_ns_fd( fd )) ret = 0;
+             status = ret ? sock_errno_to_status( errno ) : STATUS_SUCCESS;
+             break;
+         }

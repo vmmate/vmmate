@@ -1,0 +1,8 @@
+{
+  "id": "title:paintdotnet",
+  "entry": "paintdotnet",
+  "match": {"exe": ["paintdotnet.exe"]},
+  "switches": ["dwm:off"],
+  "why": "Paint.NET extends the window frame into its client area and leaves the title and the window buttons to DWM. Wine's dwmapi reports composition as on but draws no frame, so that strip stays black; with composition reported as off Paint.NET keeps a normal title bar",
+  "evidence": "Paint.NET 5.1.12 shows a black strip with composition reported as on and a normal title bar with it off (VMMate runs, 25 December 2026); Wine 11.0 dlls/dwmapi/dwmapi_main.c: DwmExtendFrameIntoClientArea and DwmDefWindowProc are stubs"
+}

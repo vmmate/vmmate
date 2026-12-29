@@ -1,0 +1,38 @@
+[package]
+name = "vmmate-bcrypt"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "vmmate's bcrypt.dll face (docs/designs/crypto-bcrypt.md): MD5/SHA-1/SHA-2 hashes and HMAC, PBKDF2, AES (ECB/CBC/CFB8/GCM, key wrap) and the RNG served by vmmate-crypto on every face (AES on aarch64/ARM64EC only); every other export, algorithm and declined call forwarded to Wine's bcrypt (bcrypt_wine.dll)"
+publish = false
+
+[lib]
+name = "vmmate_bcrypt"
+# rlib for the host tests; the DLL is built per face by scripts/build-module.py bcrypt
+crate-type = ["rlib"]
+
+[dependencies]
+vmmate-modrt = { path = "../vmmate-modrt" }
+vmmate-crypto = { path = "../vmmate-crypto" }
+
+[dev-dependencies]
+serde_json = "=1.0.145"
+
+[features]
+# Serve on the x86 faces too (every algorithm but AES, which is ARMv8-only in vmmate-crypto): test
+# builds for Wine's bcrypt tests on Linux Wine (scripts/face-wine-tests.py); never in a shipped set.
+serve-x86 = []
+
+[package.metadata.vmmate-module]
+module = "bcrypt"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "held"
+wine-sources = ["dlls/bcrypt/bcrypt_main.c, dlls/bcrypt/bcrypt_internal.h (reference only: check order, key-length rule, object magic)"]
+other-ancestry = "GCM spec test vectors (public, tests only)"
+evidence = "No Wine code structure found (compared get_object, key_symmetric_generate, BCryptHashData with src/obj.rs, src/imp.rs): own objects (VMA0/VMH0/VMK0). But obj.rs:21 hard-codes Wine's private MAGIC_KEY 'KEY0' (bcrypt_internal.h:37) to detect Wine keys, obj.rs:5-7/461 classify handles 'the way Wine's get_object does', imp.rs:6 / asym.rs:9 'argument checks follow Wine's order', imp.rs:1182 'Wine's key_symmetric_generate'. Kept LGPL (held) while the Wine-private key magic 'KEY0' and Wine argument-check order remain (decided 11 Nov 2026)."

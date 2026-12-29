@@ -1,0 +1,103 @@
+From: VMMate
+Subject: ntdll: kill-safe mutex_trylock for dir cache and clear INST1 parent note on lookup entry
+
+Add a kill-safe mutex_trylock helper in unix_private.h so vmm_dir_forget and
+vmm_dir_dup defer TerminateThread while holding dir_mutex and never leave it
+held. Stop vmm_dir_forget from calling vmmate_dir_drain because NtClose can run
+inside system APCs from the suspend signal (possibly inside malloc); the next
+listing or duplicate drains deferred drops. Clear INST1's parent note at the
+entry of lookup_unix_name before any path can return without setting it, so a
+note left by rename or link never serves a later create.
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -21,6 +21,7 @@
+ #ifndef __NTDLL_UNIX_PRIVATE_H
+ #define __NTDLL_UNIX_PRIVATE_H
+ 
++#include <errno.h>
+ #include <pthread.h>
+ #include <signal.h>
+ #include "unixlib.h"
+@@ -658,6 +659,24 @@
+     vmm_unhold_end();
+ }
+ 
++static inline int mutex_trylock( pthread_mutex_t *mutex )
++{
++    unsigned int n;
++    int err;
++
++    if (__builtin_expect( !vmm_kill_on, 1 ))  /* K8e: switch off, Wine's */
++        return process_exiting ? EBUSY : pthread_mutex_trylock( mutex );
++    if (process_exiting) return EBUSY;
++    n = vmm_hold( __builtin_return_address( 0 ) );
++    if (!(err = pthread_mutex_trylock( mutex )))
++    {
++        vmm_held_set( n, mutex );
++        return 0;
++    }
++    vmm_unhold_end();
++    return err;
++}
++
+ static inline struct async_data server_async( HANDLE handle, struct async_fileio *user, HANDLE event,
+                                               PIO_APC_ROUTINE apc, void *apc_context, client_ptr_t iosb )
+ {
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -3324,7 +3324,7 @@
+     LONG64 v = ((LONG64)gen << 32) | h;
+ 
+     if (!gen || !vmm_dirs_count || process_exiting) return;
+-    if (pthread_mutex_trylock( &dir_mutex ))
++    if (mutex_trylock( &dir_mutex ))
+     {
+         /* taken, maybe by this very thread, interrupted: the holder drops the key. With no free
+          * slot the key stays until a listing of a handle with this value drops older generations */
+@@ -3336,9 +3336,10 @@
+         }
+         return;
+     }
+-    vmmate_dir_drain();
++    /* NtClose also runs inside system APCs from the suspend signal (possibly inside malloc):
++     * free only this handle's key; the next listing or duplicate drains */
+     vmmate_dir_drop( h, gen );
+-    pthread_mutex_unlock( &dir_mutex );
++    mutex_unlock( &dir_mutex );
+ }
+ 
+ /* NtDuplicateObject in this process: the duplicate of an own directory shares its listing */
+@@ -3351,11 +3352,11 @@
+     if (!(vmm_nt_file_features() & VMM_FILE_DIR_CACHE) || !(vmm_nt_fd_flags( s ) & VMM_FD_OWN)) return;
+     if (!(sgen = vmm_nt_handle_gen( s )) || !(dgen = vmm_nt_handle_gen( d ))) return;
+     /* vmmate: patch 0128, never waits (see vmm_dir_forget): the duplicate then lists through the server */
+-    if (process_exiting || pthread_mutex_trylock( &dir_mutex )) return;
++    if (process_exiting || mutex_trylock( &dir_mutex )) return;
+     vmmate_dir_drain();
+     if ((key = vmm_dir_find( s, sgen, NULL )) && vmm_dir_find( d, dgen, key->dir ))
+         vmm_nt_fd_mark( d, VMM_FD_OWN, 0 );
+-    pthread_mutex_unlock( &dir_mutex );
++    mutex_unlock( &dir_mutex );
+ }
+ 
+ 
+@@ -4192,6 +4193,10 @@
+     const WCHAR *ptr, *end;
+     BOOL full_missing = FALSE, last_missing = FALSE;
+     int vmm_parent_case = -1;
++
++    /* VMMate INST1 (B): clear any stale parent note (e.g. left by rename or link) before
++     * anything can return without setting a fresh one */
++    if (vmm_inst_features() & VMM_INST_PARENT) vmm_inst_parent( NULL, 0, 0 );
+ 
+     /* check syntax of individual components */
+ 
+@@ -4228,8 +4233,6 @@
+         for (p = unix_name + pos ; *p; p++) if (*p == '\\') *p = '/';
+         if (!fstatat( root_fd, unix_name, &st, 0 ))
+         {
+-            /* VMMate INST1 (B): a name found whole drops this thread's parent note */
+-            if (vmm_inst_features() & VMM_INST_PARENT) vmm_inst_parent( NULL, 0, 0 );
+             if (disposition == FILE_CREATE) return STATUS_OBJECT_NAME_COLLISION;
+             return STATUS_SUCCESS;
+         }

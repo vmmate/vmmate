@@ -1,0 +1,58 @@
+From: vmmate lane A (arm64 Wine phase 7)
+Subject: loader: VMMATE_PAGE_4K=1 runs the process with 4 KiB pages (entitled arm64 engines)
+
+With the cross-architecture entitlement, posix_spawnattr_set_4k_page_size_np() gives a process
+4 KiB pages. Windows programs (and the x86 code the emulator runs) assume 4 KiB: with macOS's
+16 KiB pages Wine rounds guard pages, protections, write watches (one 4 KiB write reports four
+pages), section mappings and Read/WriteProcessMemory spans to 16 KiB. When
+VMMATE_PAGE_4K=1, the loader replaces itself before mapping anything (POSIX_SPAWN_SETEXEC: same
+pid, descriptors and environment) with a 4 KiB-page copy; ntdll reads the page size at run time.
+Without the entitlement, or on any error, the 16 KiB process carries on unchanged. The variable
+is inherited, so the processes a 4 KiB process starts (spares included) are 4 KiB too.
+(docs/designs/arm64-wine.md section 12)
+
+--- a/loader/main.c
++++ b/loader/main.c
+@@ -38,6 +38,32 @@
+ # include <mach-o/dyld.h>
+ #endif
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++#include <spawn.h>
++
++/* VMMate: VMMATE_PAGE_4K=1 runs this process with 4 KiB pages, as Windows (and x86 code)
++ * expects: page-granular protections, guard pages, write watches and section alignment then
++ * match Windows instead of macOS's 16 KiB. The loader replaces itself (POSIX_SPAWN_SETEXEC: same
++ * pid, descriptors and environment) with a 4 KiB-page copy before anything is mapped. Needs the
++ * cross-architecture entitlement; without it, or on any error, the 16 KiB process carries on. */
++static void vmmate_page_4k( char *argv[] )
++{
++    extern char **environ;
++    const char *v = getenv( "VMMATE_PAGE_4K" );
++    char path[PATH_MAX];
++    uint32_t size = sizeof(path);
++    posix_spawnattr_t attr;
++
++    if (!v || strcmp( v, "1" ) || getpagesize() == 0x1000) return;
++    if (_NSGetExecutablePath( path, &size )) return;
++    if (posix_spawnattr_init( &attr )) return;
++    if (!posix_spawnattr_set_4k_page_size_np( &attr ) &&
++        !posix_spawnattr_setflags( &attr, POSIX_SPAWN_SETEXEC ))
++        posix_spawn( NULL, path, NULL, &attr, argv, environ );  /* returns only on failure */
++    posix_spawnattr_destroy( &attr );
++}
++#endif
++
+ #ifdef __APPLE__ /* CrossOver Hack 13438 */
+ #include <crt_externs.h>
+ #include <mach/mach.h>
+@@ -295,6 +321,9 @@
+      * __vmmate_spare_wait for the program it becomes (arguments, environment, descriptors). */
+     int spare = getenv( "VMMATE_SPARE" ) != NULL;
+ #endif
++#if defined(__APPLE__) && defined(__aarch64__)
++    vmmate_page_4k( argv );
++#endif
+ 
+     init_reserved_areas();
+ 

@@ -1,0 +1,688 @@
+vmmate: image sections created in the process (own runtime K5.4b-e, docs/designs/k5-sections.md §10-11).
+On top of patches 0071, 0077, 0078.
+
+K5.4b, handle values for local sections: the wineserver keeps a pool of handle indices for each process
+that asked (its ring head in <server dir>/vmmate-views): free indices from 1024 up, reserved in the handle
+table (alloc_entry skips them) and published reserved in the K2 mirror with the generation the handle
+will have (handle.c vmm_ht_rsv_refill, refilled before each request of that process). A creation queued
+by the process names one; the server places the object exactly there (vmm_ht_alloc_reserved). Closes
+queued after such a creation apply the view queue first (handle.c vmm_ht_apply_closes).
+K5.4c, map addresses in shared memory: the free address ranges and each image file's map address (by
+device and inode, with its NT name's hash and the counts of server descriptors and pending creations)
+live in the view-queue file; the server's assign/free and the process's creations use them under a
+shared lock (fd.c vmm_fd_image_*, mapping.c assign_map_address; Wine's own ranges when the file is off).
+K5.4d, share modes: open_unix_file reports each open's access, share mode and NT name; an open with data
+access and no FILE_SHARE_WRITE marks the cached descriptor (no writer can exist while it is open).
+K5.4e: NtCreateSection(SEC_IMAGE) of such a file, unnamed, no root/security/inheritance/size, no
+debugger: the process reads the image (section/image.rs), takes a pooled handle, the file's map address,
+builds get_mapping_info's answer and keeps it with the handle (K5.2), caches the file's descriptor for
+the section, and queues an VMM_VIEW_CREATE record; the server applies it before any request (mapping.c
+vmm_image_create_apply: create_mapping from the same file handle, the same placement rules) and compares
+its answer's fingerprint with the process's (a difference is counted and logged).
+A failed NtCreateSection/NtOpenSection request returns a 0 handle (it returned request words).
+Switches: VMMATE_NT_OFF=image_local (no local creation), handle_pool (no pool: no local creation),
+view_queue (neither), VMMATE_NT_SECTION=0 (Wine's paths, Wine's map-address ranges);
+VMMATE_NT_VERIFY=SECTION creates nothing locally and compares the whole answer with the server's.
+Bridge; Rust destination: K5's image mapper and object table in vmmate-nt.
+Review fixes (2026-10-17): a reservation is used up only by a successful placement (the generation the
+record names must be the reservation's); a creation the server cannot place tombstones its index
+(vmm_ht_tombstone: never handed out again, mirror entry cleared); the section's file must be the inode
+the record names; pending creations are counted per process and released when it goes
+(vmm_img_proc_gone); an image descriptor named otherwise than pending creations keeps out of the
+shared table (vmm_img_out).
+Follow-ups: only reserved indices are tombstoned and a process's pool stops after 64 tombstones; an applied
+creation releases the ring owner's count; the device is sign-extended on every path.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -5175,6 +5175,11 @@
+         /* K4.3's census: what a local open could have taken */
+         vmm_nt_file_open_seen( vmm_nt_fd_type( HandleToULong( *handle )), access, sharing, disposition, options );
+     }
++    /* VMMate: patch 0081 (K5.4d), the open's share mode and NT name, for a section of the file */
++    if (!status && (vmm_sec_features() & VMM_SEC_IMAGE_LOCAL))
++        vmm_sec_file_opened( HandleToULong( *handle ), access, sharing,
++                             attr->RootDirectory || !attr->ObjectName ? NULL : (const uint8_t *)attr->ObjectName->Buffer,
++                             attr->RootDirectory || !attr->ObjectName ? 0 : attr->ObjectName->Length );
+     return status;
+ }
+ 
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -3748,6 +3748,28 @@
+         break;
+     default:
+         return STATUS_INVALID_PAGE_PROTECTION;
++    }
++
++    /* VMMate: patch 0081 (K5.4e), an unnamed image section of a file this process opened without
++     * writers is made in the process; the server object follows through the view queue */
++    if (sec_flags == SEC_IMAGE && file && (!size || !size->QuadPart) &&
++        (vmm_sec_features() & (VMM_SEC_IMAGE_LOCAL | VMM_SEC_VERIFY)) == VMM_SEC_IMAGE_LOCAL &&
++        !NtCurrentTeb()->Peb->BeingDebugged &&
++        (!attr || (!attr->RootDirectory && !attr->SecurityDescriptor && !attr->SecurityQualityOfService &&
++                   (!attr->ObjectName || !attr->ObjectName->Length) &&
++                   !(attr->Attributes & ~OBJ_CASE_INSENSITIVE))))
++    {
++        int fd;
++        unsigned int fd_type, fd_access, fd_options, local;
++
++        if (!vmm_nt_fd_get( HandleToULong( file ), &fd, &fd_type, &fd_access, &fd_options ) &&
++            fd_type == FD_TYPE_FILE &&
++            vmm_sec_image_local( HandleToULong( file ), fd, access, file_access, protect,
++                                 peb->OSMajorVersion > 5, &local ))
++        {
++            *handle = ULongToHandle( local );
++            return STATUS_SUCCESS;
++        }
+     }
+ 
+     if ((ret = alloc_object_attributes( attr, &objattr, &len ))) return ret;
+@@ -3772,7 +3794,9 @@
+         }
+         ret = vmm_obj_push_call( req );  /* VMMate: patch 0065, the section's descriptor comes along */
+         req->__header.req &= ~(VMM_REQ_SECINFO | VMM_REQ_SECINFO_ASLR);
+-        *handle = wine_server_ptr_handle( reply->handle );
++        /* VMMate: patch 0081, no handle when the request failed (the reply may never have been
++         * received: its fields then still hold the request's) */
++        *handle = NT_SUCCESS( ret ) ? wine_server_ptr_handle( reply->handle ) : 0;
+         if (!ret && wine_server_reply_size( reply ))
+         {
+             vmm_sec_info_put( reply->handle, vmm_info, wine_server_reply_size( reply ));
+@@ -3784,6 +3808,10 @@
+                 if (!server_get_unix_fd( file, 0, &fd, &needs_close, NULL, NULL ))
+                 {
+                     vmm_sec_image_verify( fd, vmm_info, wine_server_reply_size( reply ));
++                    /* patch 0081 (K5.4e), the whole answer the process would have built */
++                    if (sec_flags == SEC_IMAGE && (vmm_sec_features() & VMM_SEC_VERIFY))
++                        vmm_sec_image_check( HandleToULong( file ), fd, file_access, peb->OSMajorVersion > 5,
++                                             vmm_info, wine_server_reply_size( reply ));
+                     if (needs_close) close( fd );
+                 }
+             }
+@@ -3837,7 +3865,9 @@
+         }
+         ret = vmm_obj_push_call( req );  /* VMMate: patch 0065, the section's descriptor comes along */
+         req->__header.req &= ~(VMM_REQ_SECINFO | VMM_REQ_SECINFO_ASLR);
+-        *handle = wine_server_ptr_handle( reply->handle );
++        /* VMMate: patch 0081, no handle when the request failed (the reply may never have been
++         * received: its fields then still hold the request's) */
++        *handle = NT_SUCCESS( ret ) ? wine_server_ptr_handle( reply->handle ) : 0;
+         if (!ret && wine_server_reply_size( reply ))
+             vmm_sec_info_put( reply->handle, vmm_info, wine_server_reply_size( reply ));
+     }
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -157,6 +157,7 @@
+     unsigned int         cacheable :1;/* can the fd be cached on the client side? */
+     unsigned int         fs_locks :1; /* can we use filesystem locks for this fd? */
+     unsigned int         vmm_nodefer :1; /* VMMate: patch 0065, had a lock or an async (handle.c) */
++    unsigned int         vmm_img_out :1; /* VMMate: patch 0081, kept out of the shared image table */
+     int                  poll_index;  /* index of fd in poll array */
+     struct async_queue   read_q;      /* async readers of this fd */
+     struct async_queue   write_q;     /* async writers of this fd */
+@@ -1678,7 +1679,7 @@
+     free_async_queue( &fd->write_q );
+     free_async_queue( &fd->wait_q );
+ 
+-    if (fd->map_addr) free_map_addr( fd->map_addr, fd->map_size );
++    if (!vmm_fd_image_gone( fd ) && fd->map_addr) free_map_addr( fd->map_addr, fd->map_size );  /* VMMate: patch 0081 */
+     if (fd->completion) release_object( fd->completion );
+     remove_fd_locks( fd );
+     list_remove( &fd->inode_entry );
+@@ -1807,6 +1808,7 @@
+     fd->nt_namelen = 0;
+     fd->cacheable  = 0;
+     fd->vmm_nodefer = 0;
++    fd->vmm_img_out = 0;  /* VMMate: patch 0081 */
+     fd->fs_locks   = 1;
+     fd->poll_index = -1;
+     fd->completion = NULL;
+@@ -1850,6 +1852,7 @@
+     fd->unix_fd    = -1;
+     fd->cacheable  = 0;
+     fd->vmm_nodefer = 0;
++    fd->vmm_img_out = 0;  /* VMMate: patch 0081 */
+     fd->fs_locks   = 0;
+     fd->poll_index = -1;
+     fd->completion = NULL;
+@@ -1880,6 +1883,7 @@
+     fd->options    = options;
+     fd->cacheable  = orig->cacheable;
+     fd->vmm_nodefer = 0;
++    fd->vmm_img_out = 0;  /* VMMate: patch 0081 */
+ 
+     if (orig->unix_name)
+     {
+@@ -2263,9 +2267,74 @@
+     return fd->unix_fd;
+ }
+ 
++/* VMMate: patch 0081 (K5.4c), image files and their map addresses in shared memory
++ * (crates/vmmate-nt/src/section/images.rs): an image-mapping fd is registered by its file's device
++ * and inode, takes the address its file already has there (a process may have given it one for a
++ * section it created itself), assigns from the shared ranges, and frees into them when it goes. */
++static int vmm_fd_image_key( struct fd *fd, unsigned long long *dev, unsigned long long *ino )
++{
++    if (!fd->inode || !(fd->access & FILE_MAPPING_IMAGE) || fd->vmm_img_out || !vmm_img_active()) return 0;
++    *dev = fd->inode->device->dev;
++    *ino = fd->inode->ino;
++    return 1;
++}
++
++void vmm_fd_image_new( struct fd *fd )
++{
++    unsigned long long dev, ino, asize;
++    client_ptr_t addr;
++
++    if (!vmm_fd_image_key( fd, &dev, &ino )) return;
++    addr = vmm_img_fd_new( dev, ino, (const unsigned char *)fd->nt_name, fd->nt_namelen, &asize );
++    if (asize == VMM_IMG_NOT_SHARED)
++    {
++        /* only creations of processes that named the file otherwise hold its entry: this
++         * descriptor keeps out of the table (it gets no shared address) */
++        fd->vmm_img_out = 1;
++        return;
++    }
++    if (addr && !fd->map_addr)
++    {
++        fd->map_addr = addr;
++        fd->map_size = asize;
++    }
++}
++
++client_ptr_t vmm_fd_assign_map_address( struct fd *fd, int wide, mem_size_t size )
++{
++    unsigned long long dev, ino, asize;
++    client_ptr_t addr;
++
++    if (fd->map_addr || !vmm_fd_image_key( fd, &dev, &ino )) return fd->map_addr;
++    if ((addr = vmm_img_assign( dev, ino, wide, size, &asize )))
++    {
++        fd->map_addr = addr;
++        fd->map_size = asize;
++    }
++    return addr;
++}
++
++int vmm_fd_image_gone( struct fd *fd )
++{
++    unsigned long long dev, ino;
++
++    if (!vmm_fd_image_key( fd, &dev, &ino )) return 0;
++    vmm_img_fd_gone( dev, ino, fd->map_addr, fd->map_size );
++    return 1;
++}
++
+ /* retrieve the suggested mapping address for the fd */
+ client_ptr_t get_fd_map_address( struct fd *fd )
+ {
++    unsigned long long dev, ino, asize;
++    client_ptr_t addr;
++
++    /* VMMate: patch 0081, an address a process gave the file is the fd's */
++    if (!fd->map_addr && vmm_fd_image_key( fd, &dev, &ino ) && (addr = vmm_img_addr( dev, ino, &asize )))
++    {
++        fd->map_addr = addr;
++        fd->map_size = asize;
++    }
+     return fd->map_addr;
+ }
+ 
+--- a/server/file.h
++++ b/server/file.h
+@@ -107,6 +107,9 @@
+ extern int is_fd_overlapped( struct fd *fd );
+ extern int get_unix_fd( struct fd *fd );
+ extern client_ptr_t get_fd_map_address( struct fd *fd );
++extern void vmm_fd_image_new( struct fd *fd );  /* VMMate: patch 0081 */
++extern client_ptr_t vmm_fd_assign_map_address( struct fd *fd, int wide, mem_size_t size );  /* VMMate: patch 0081 */
++extern int vmm_fd_image_gone( struct fd *fd );  /* VMMate: patch 0081 */
+ extern void set_fd_map_address( struct fd *fd, client_ptr_t addr, mem_size_t size );
+ extern int is_same_file_fd( struct fd *fd1, struct fd *fd2 );
+ extern int is_fd_removable( struct fd *fd );
+--- a/server/handle.c
++++ b/server/handle.c
+@@ -57,6 +57,11 @@
+     int                  free;        /* first entry that may be free */
+     struct handle_entry *entries;     /* handle entries */
+     int                  vmm_region;  /* VMMate: region in the handle mirror (patch 0065), -1 = none */
++    int                  vmm_rsv[8];  /* VMMate: patch 0081 (K5.4b), indices reserved for the process */
++    int                  vmm_nrsv;
++    int                 *vmm_dead;    /* VMMate: patch 0081, tombstoned indices (a placement failed) */
++    int                  vmm_ndead;
++    int                  vmm_maxdead;
+ };
+ 
+ static struct handle_table *global_table;
+@@ -270,7 +275,12 @@
+     current = NULL;
+     while (vmm_ht_take( &region, &index ))
+     {
+-        struct handle_table *table = (region >= 0 && region < VMM_HT_REGIONS) ? vmm_ht_tables[region] : NULL;
++        struct handle_table *table;
++
++        /* VMMate: patch 0081, a view or a section the process queued before this close is
++         * applied first (it may have been queued after this pass drained the views) */
++        vmm_views_apply();
++        table = (region >= 0 && region < VMM_HT_REGIONS) ? vmm_ht_tables[region] : NULL;
+         if (table && table->process && table->process->handles == table)
+             close_handle( table->process, index_to_handle( index ));
+     }
+@@ -370,11 +380,16 @@
+     }
+     if (table->vmm_region >= 0)  /* VMMate: patch 0065 */
+     {
++        for (i = 0; i < table->vmm_nrsv; i++) vmm_ht_clear( table->vmm_region, table->vmm_rsv[i] );  /* patch 0081 */
++        table->vmm_nrsv = 0;
+         if (table->vmm_region < VMM_HT_REGIONS) vmm_ht_tables[table->vmm_region] = NULL;
+         vmm_ht_proc_gone( table->vmm_region, table->process ? table->process->id : 0 );
+         vmm_views_region_gone( table->vmm_region );  /* VMMate: patch 0071, its view queue too */
++        /* VMMate: patch 0081, creations the process counted but never queued hold no file now */
++        if (table->process) vmm_img_proc_gone( table->process->unix_pid );
+         table->vmm_region = -1;
+     }
++    free( table->vmm_dead );  /* VMMate: patch 0081 */
+     free( table->entries );
+ }
+ 
+@@ -400,6 +415,9 @@
+     table->last    = -1;
+     table->free    = 0;
+     table->vmm_region = -1;
++    table->vmm_nrsv = 0;  /* VMMate: patch 0081 */
++    table->vmm_dead = NULL;
++    table->vmm_ndead = table->vmm_maxdead = 0;
+     if ((table->entries = mem_alloc( count * sizeof(*table->entries) )))
+     {
+         if (process && (table->vmm_region = vmm_ht_proc_new( process->id )) >= 0)  /* VMMate: patch 0065 */
+@@ -430,18 +448,32 @@
+     return 1;
+ }
+ 
++/* VMMate: patch 0081 (K5.4b), is `index` reserved for a handle the process creates itself? */
++static int vmm_rsv_has( const struct handle_table *table, int index )
++{
++    int i;
++    for (i = 0; i < table->vmm_nrsv; i++) if (table->vmm_rsv[i] == index) return 1;
++    for (i = 0; i < table->vmm_ndead; i++) if (table->vmm_dead[i] == index) return 1;  /* tombstones */
++    return 0;
++}
++
+ /* allocate the first free entry in the handle table */
+ static obj_handle_t alloc_entry( struct handle_table *table, void *obj, unsigned int access )
+ {
+     struct handle_entry *entry = table->entries + table->free;
+     int i;
+ 
+-    for (i = table->free; i <= table->last; i++, entry++) if (!entry->ptr) goto found;
+-    if (i >= table->count)
++    for (i = table->free; i <= table->last; i++, entry++)
++        if (!entry->ptr && !vmm_rsv_has( table, i )) goto found;  /* VMMate: patch 0081, not reserved ones */
++    while (vmm_rsv_has( table, i )) i++;  /* VMMate: patch 0081, nor past the end */
++    while (i >= table->count)
+     {
+         if (!grow_handle_table( table )) return 0;
+-        entry = table->entries + i;  /* the entries may have moved */
+     }
++    entry = table->entries + i;  /* the entries may have moved */
++    /* VMMate: patch 0081, entries skipped past the end (reserved) start empty */
++    if (i > table->last + 1)
++        memset( table->entries + table->last + 1, 0, (i - table->last - 1) * sizeof(*entry) );
+     table->last = i;
+  found:
+     table->free = i + 1;
+@@ -450,8 +482,106 @@
+     vmm_shadow_entry( table, i );
+     vmm_ht_publish( table, i, 1 );  /* VMMate: patch 0065 */
+     return index_to_handle(i);
++}
++
++/* VMMate: patch 0081 (K5.4b), keep the handle pool of a process that asked for one filled: free
++ * indices from VMM_RSV_BASE on, reserved in the table (alloc_entry skips them) and in the mirror (a
++ * new generation each), handed out through the process's ring */
++#define VMM_RSV_BASE 1024
++#define VMM_DEAD_MAX 64  /* VMMate: patch 0081, tombstones after which a process's pool stops */
++void vmm_ht_rsv_refill( struct process *process )
++{
++    struct handle_table *table = process->handles;
++    int want, i;
++
++    if (!table || table->vmm_region < 0 || table->process != process) return;
++    /* a process whose creations keep failing gets no more indices (its tombstones stay bounded) */
++    if (table->vmm_ndead >= VMM_DEAD_MAX) return;
++    if ((want = vmm_views_pool_want( table->vmm_region )) <= 0) return;
++    while (want-- > 0 && table->vmm_nrsv < (int)(sizeof(table->vmm_rsv) / sizeof(table->vmm_rsv[0])))
++    {
++        unsigned int hgen;
++
++        /* far above the values programs see first (standard and console handles have small
++         * values that a parent and its child are expected to share) */
++        for (i = VMM_RSV_BASE; i < VMM_HT_ENTRIES; i++)
++            if ((i > table->last || !table->entries[i].ptr) && !vmm_rsv_has( table, i )) break;
++        if (i >= VMM_HT_ENTRIES || !(hgen = vmm_ht_reserve( table->vmm_region, i ))) return;
++        table->vmm_rsv[table->vmm_nrsv++] = i;
++        if (!vmm_views_pool_put( table->vmm_region, i, hgen ))
++        {
++            /* no empty cell after all: not handed out, so not reserved */
++            table->vmm_nrsv--;
++            vmm_ht_clear( table->vmm_region, i );
++            return;
++        }
++    }
++}
++
++/* VMMate: patch 0081 (K5.4b), place `obj` at index `index` the process took from its pool, as the
++ * reservation of generation `hgen` (its mirror generation stays the one published with the
++ * reservation). 0 when the index is not reserved for this process with that generation or the entry
++ * cannot be had; the reservation then stays (the caller tombstones it: vmm_ht_tombstone). */
++obj_handle_t vmm_ht_alloc_reserved( struct process *process, int index, void *obj, unsigned int access,
++                                    unsigned int attr, unsigned int hgen )
++{
++    struct handle_table *table = process->handles;
++    struct handle_entry *entry;
++    int i;
++
++    if (!table || index < 0 || index >= VMM_HT_ENTRIES || table->vmm_region < 0) return 0;
++    for (i = 0; i < table->vmm_nrsv; i++) if (table->vmm_rsv[i] == index) break;
++    if (i == table->vmm_nrsv) return 0;
++    if (!hgen || vmm_ht_reserved_gen( table->vmm_region, index ) != hgen) return 0;
++    while (index >= table->count)
++    {
++        if (!grow_handle_table( table )) return 0;
++    }
++    if (index > table->last)
++    {
++        memset( table->entries + table->last + 1, 0, (index - table->last) * sizeof(*entry) );
++        table->last = index;
++    }
++    entry = table->entries + index;
++    if (entry->ptr) return 0;
++    /* placed: only now is the reservation used up */
++    table->vmm_rsv[i] = table->vmm_rsv[--table->vmm_nrsv];
++    access = ((struct object *)obj)->ops->map_access( obj, access ) & ~RESERVED_ALL;
++    if (attr & OBJ_INHERIT) access |= RESERVED_INHERIT;
++    entry->ptr    = grab_object_for_handle( obj );
++    entry->access = access;
++    vmm_shadow_entry( table, index );
++    vmm_ht_publish( table, index, 0 );  /* the reservation's generation */
++    return index_to_handle( index );
+ }
+ 
++/* VMMate: patch 0081, the object of a creation the process queued at reserved index `index` could
++ * not be placed: the process already returned the handle, so the index is never handed out again (an
++ * unrelated object there would be closed and used through the process's value) and its mirror entry
++ * is cleared (not live, not reserved), so the process's own lookups of the value fail and its
++ * requests get STATUS_INVALID_HANDLE */
++void vmm_ht_tombstone( struct process *process, int index )
++{
++    struct handle_table *table = process->handles;
++    int i;
++
++    if (!table || index < 0) return;
++    /* only an index this process holds reserved (a record naming any other index changes nothing) */
++    for (i = 0; i < table->vmm_nrsv; i++) if (table->vmm_rsv[i] == index) break;
++    if (i == table->vmm_nrsv) return;
++    table->vmm_rsv[i] = table->vmm_rsv[--table->vmm_nrsv];
++    if (index <= table->last && table->entries[index].ptr) return;  /* placed after all */
++    if (table->vmm_ndead == table->vmm_maxdead)
++    {
++        int n = table->vmm_maxdead ? table->vmm_maxdead * 2 : 8, *p = realloc( table->vmm_dead, n * sizeof(*p) );
++        if (!p) return;
++        table->vmm_dead = p;
++        table->vmm_maxdead = n;
++    }
++    table->vmm_dead[table->vmm_ndead++] = index;
++    if (table->vmm_region >= 0) vmm_ht_clear( table->vmm_region, index );
++}
++
+ /* allocate a handle for an object, incrementing its refcount */
+ static obj_handle_t alloc_handle_entry( struct process *process, void *ptr,
+                                         unsigned int access, unsigned int attr )
+--- a/server/handle.h
++++ b/server/handle.h
+@@ -47,7 +47,12 @@
+ extern int vmm_ht_may_defer( struct object *obj );
+ extern void vmm_ht_apply_closes(void);
+ extern struct process *vmm_ht_region_process( int region );  /* VMMate: patch 0071 */
++extern void vmm_ht_rsv_refill( struct process *process );  /* VMMate: patch 0081 */
++extern obj_handle_t vmm_ht_alloc_reserved( struct process *process, int index, void *obj, unsigned int access,
++                                           unsigned int attr, unsigned int hgen );  /* VMMate: patch 0081 */
++extern void vmm_ht_tombstone( struct process *process, int index );  /* VMMate: patch 0081 */
+ extern void vmm_views_apply(void);  /* VMMate: patch 0071 (mapping.c) */
++extern void vmm_images_start(void);  /* VMMate: patch 0081 (mapping.c) */
+ extern struct object *get_handle_obj( struct process *process, obj_handle_t handle,
+                                       unsigned int access, const struct object_ops *ops );
+ extern unsigned int get_handle_access( struct process *process, obj_handle_t handle );
+--- a/server/mapping.c
++++ b/server/mapping.c
+@@ -277,11 +277,31 @@
+ 
+ static void unlink_temp_file( char *name );
+ 
++/* the address ranges relocatable DLLs are placed in (below and above 4 GiB) */
++static const struct { client_ptr_t base; mem_size_t size; } map_addr_ranges[] =
++{
++    { 0x60000000, 0x1c000000 },
++    { 0x600000000000, 0x100000000000 },
++};
++
+ void init_memory(void)
+ {
++    unsigned int i;
++
+     host_page_mask = sysconf( _SC_PAGESIZE ) - 1;
+-    free_map_addr( 0x60000000, 0x1c000000 );
+-    free_map_addr( 0x600000000000, 0x100000000000 );
++    for (i = 0; i < ARRAY_SIZE(map_addr_ranges); i++)
++        free_map_addr( map_addr_ranges[i].base, map_addr_ranges[i].size );
++}
++
++/* VMMate: patch 0081 (K5.4c), the same ranges in the shared image table once it exists (request.c,
++ * right after the view queues are made: no process ran yet) */
++void vmm_images_start(void)
++{
++    unsigned int i;
++
++    if (!vmm_img_active()) return;
++    for (i = 0; i < ARRAY_SIZE(map_addr_ranges); i++)
++        vmm_img_free( map_addr_ranges[i].base, map_addr_ranges[i].size );
+ }
+ 
+ static void ranges_dump( struct object *obj, int verbose )
+@@ -1084,6 +1104,9 @@
+     return 0;
+ }
+ 
++
++/* VMMate: patch 0081 (K5.4e), the process a queued creation is applied for (no current thread) */
++static struct process *vmm_create_process;
+ 
+ static struct mapping *create_mapping( struct object *root, const struct unicode_str *name,
+                                        unsigned int attr, mem_size_t size, unsigned int flags,
+@@ -1116,7 +1139,8 @@
+         const unsigned int sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+         unsigned int mapping_access = FILE_MAPPING_ACCESS;
+ 
+-        if (!(file = get_file_obj( current->process, handle, file_access ))) goto error;
++        if (!(file = get_file_obj( vmm_create_process ? vmm_create_process : current->process,
++                                   handle, file_access ))) goto error;
+         fd = get_obj_fd( (struct object *)file );
+ 
+         /* file sharing rules for mappings are different so we use magic the access rights */
+@@ -1127,6 +1151,7 @@
+         {
+             mapping->fd = dup_fd_object( fd, mapping_access, sharing, FILE_SYNCHRONOUS_IO_NONALERT );
+             if (mapping->fd) set_fd_user( mapping->fd, &mapping_fd_ops, NULL );
++            if (mapping->fd && (flags & SEC_IMAGE)) vmm_fd_image_new( mapping->fd );  /* VMMate: patch 0081 */
+         }
+         release_object( file );
+         release_object( fd );
+@@ -1354,6 +1379,9 @@
+     if (!(mapping->image.image_charact & IMAGE_FILE_DLL)) return 0;
+ 
+     if ((ret = get_fd_map_address( mapping->fd ))) return ret;
++    /* VMMate: patch 0081 (K5.4c), from the ranges the processes share */
++    if (vmm_img_active())
++        return vmm_fd_assign_map_address( mapping->fd, (mapping->image.base >> 32) != 0, mapping->size );
+ 
+     size += granularity_mask + 1;  /* leave some free space between mappings */
+ 
+@@ -1582,25 +1610,30 @@
+  * what get_mapping_info would answer for its handle (struct vmm_sec_info + the image data), so the
+  * client keeps it with the handle and asks no more (crates/vmmate-nt section/info.rs) */
+ extern int vmm_req_secinfo;  /* request.c */
+-static void vmm_put_section_info( struct mapping *mapping )
++
++/* the client would ask get_image_map_address before mapping it: assign it now (same rule) */
++static void vmm_assign_aslr( struct mapping *mapping )
+ {
++    if ((mapping->flags & SEC_IMAGE) && !mapping->image.map_addr &&
++        (mapping->image.image_charact & IMAGE_FILE_DLL) &&
++        (mapping->image.image_flags & IMAGE_FLAGS_ImageDynamicallyRelocated))
++        mapping->image.map_addr = assign_map_address( mapping );
++}
++
++/* the answer's length; written to buf when buf is not NULL */
++static data_size_t vmm_section_blob( struct mapping *mapping, void *buf )
++{
+     struct unicode_str name = { NULL, 0 };
+     struct vmm_sec_info hdr;
+     data_size_t total = 0;
+-    void *data;
++    void *data = buf;
+ 
+-    if (!vmm_req_secinfo || get_reply_max_size() < sizeof(hdr)) return;
+-    /* the client would ask get_image_map_address before mapping it: assign it now (same rule) */
+-    if ((vmm_req_secinfo & 2) && (mapping->flags & SEC_IMAGE) && !mapping->image.map_addr &&
+-        (mapping->image.image_charact & IMAGE_FILE_DLL) &&
+-        (mapping->image.image_flags & IMAGE_FLAGS_ImageDynamicallyRelocated))
+-        mapping->image.map_addr = assign_map_address( mapping );
+     if (mapping->flags & SEC_IMAGE)
+     {
+         if (mapping->fd) get_nt_name( mapping->fd, &name );
+         total = sizeof(struct pe_image_info) + name.len + mapping->exp_len;
+     }
+-    if (sizeof(hdr) + total > get_reply_max_size()) return;
++    if (!buf) return sizeof(hdr) + total;
+     memset( &hdr, 0, sizeof(hdr) );
+     hdr.magic    = VMM_SECINFO_MAGIC;
+     hdr.flags    = mapping->flags;
+@@ -1608,12 +1641,23 @@
+     hdr.name_len = total ? name.len : 0;
+     hdr.total    = total;
+     hdr.shared   = mapping->shared != NULL;
+-    if (!(data = set_reply_data_size( sizeof(hdr) + total ))) return;
+     data = mem_append( data, &hdr, sizeof(hdr) );
+-    if (!total) return;
++    if (!total) return sizeof(hdr);
+     data = mem_append( data, &mapping->image, sizeof(mapping->image) );
+     data = mem_append( data, name.str, name.len );
+     mem_append( data, mapping->exp_name, mapping->exp_len );
++    return sizeof(hdr) + total;
++}
++
++static void vmm_put_section_info( struct mapping *mapping )
++{
++    data_size_t len;
++    void *data;
++
++    if (!vmm_req_secinfo || get_reply_max_size() < sizeof(struct vmm_sec_info)) return;
++    if (vmm_req_secinfo & 2) vmm_assign_aslr( mapping );
++    if ((len = vmm_section_blob( mapping, NULL )) > get_reply_max_size()) return;
++    if ((data = set_reply_data_size( len ))) vmm_section_blob( mapping, data );
+ }
+ 
+ /* create a file mapping */
+@@ -1722,6 +1766,61 @@
+     release_object( mapping );
+ }
+ 
++/* VMMate: patch 0081 (K5.4e), an unnamed image section a process created itself
++ * (crates/vmmate-nt/src/section/local.rs): made here from the same file handle and placed at the
++ * handle index the process took from its pool, with the generation the reservation published.
++ * The process built get_mapping_info's answer itself; its fingerprint must match ours. */
++static void vmm_image_create_apply( struct process *process, const struct vmm_view_rec *rec )
++{
++    static const struct unicode_str empty = { NULL, 0 };
++    struct mapping *mapping;
++    obj_handle_t handle = 0;
++    char blob[VMM_SECINFO_MAX];
++    data_size_t len;
++
++    unsigned long long dev = ~0ull, ino = ((unsigned long long)rec->pad[5] << 32) | rec->pad[6];
++    struct stat st;
++    int unix_fd;
++
++    vmm_create_process = process;
++    mapping = create_mapping( NULL, &empty, 0, 0, SEC_IMAGE, rec->pad[0], rec->pad[3] & FILE_READ_DATA, NULL );
++    vmm_create_process = NULL;
++    if (mapping)
++    {
++        if (rec->pad[2] & 1) vmm_assign_aslr( mapping );
++        /* the file the section was made of must be the one the process counted its creation on */
++        if (mapping->fd && (unix_fd = get_unix_fd( mapping->fd )) != -1 && !fstat( unix_fd, &st ) &&
++            (unsigned long long)st.st_ino == ino)
++        {
++            dev = st.st_dev;
++            handle = vmm_ht_alloc_reserved( process, (int)(rec->mapping >> 2) - 1, &mapping->obj, rec->access, 0,
++                                            rec->pad[1] );
++        }
++        if (handle && (len = vmm_section_blob( mapping, NULL )) <= sizeof(blob))
++        {
++            vmm_section_blob( mapping, blob );
++            if ((unsigned int)vmm_sec_blob_fingerprint( (const unsigned char *)blob, len ) != rec->pad[4])
++            {
++                vmm_img_mismatch();
++                fprintf( stderr, "vmmate K5.4e: section %04x of process %04x: the server's answer differs "
++                         "from the process's (map address %llx, its %llx)\n", rec->mapping, process->id,
++                         (unsigned long long)mapping->image.map_addr, (unsigned long long)rec->base );
++            }
++        }
++        release_object( mapping );
++    }
++    if (!handle)
++    {
++        vmm_img_failed();
++        vmm_ht_tombstone( process, (int)(rec->mapping >> 2) - 1 );
++        fprintf( stderr, "vmmate K5.4e: section %04x of process %04x (file %04x) could not be made: %08x\n",
++                 rec->mapping, process->id, rec->pad[0], get_error() );
++    }
++    /* the count is the ring owner's: a record naming another process releases nothing */
++    if ((unsigned int)(rec->start >> 32) == (unsigned int)process->unix_pid)
++        vmm_img_create_done( rec->start & 0xffffffff, dev, ino, process->unix_pid );
++}
++
+ /* VMMate K5.3b (patch 0071): a view registration a process queued instead of map_image_view /
+  * map_view / unmap_view (crates/vmmate-nt section/views.rs). Applied before any request, with the
+  * handlers' checks; the client queues only what needs no answer from here: no debugger, init done,
+@@ -1736,6 +1835,11 @@
+         if ((view = find_mapped_view( process, rec->base ))) free_memory_view( view );
+         return;
+     }
++    if (rec->op == VMM_VIEW_CREATE)
++    {
++        vmm_image_create_apply( process, rec );
++        return;
++    }
+     if (!is_valid_view_addr( process, rec->base, rec->size )) return;
+     if (!(mapping = get_mapping_obj( process, rec->mapping,
+                                      rec->op == VMM_VIEW_IMAGE ? SECTION_MAP_READ : rec->access ))) return;
+--- a/server/request.c
++++ b/server/request.c
+@@ -364,6 +364,7 @@
+ 
+     if (!vmm_ht_active()) return;
+     vmm_views_init( server_dir_fd, server_start_time );  /* VMMate: patch 0071, K5.3b's view queues */
++    vmm_images_start();  /* VMMate: patch 0081, K5.4c's shared map-address ranges */
+     atexit( vmm_handle_mirror_remove );
+     if (fd == -1) return;
+     if (!(bell = alloc_object( &vmm_bell_ops )) ||
+@@ -388,6 +389,7 @@
+ 
+     vmm_views_apply();  /* VMMate: patch 0071, views registered in process come first (their handles still open) */
+     vmm_ht_apply_closes();  /* VMMate: patch 0065, closes queued in process come first */
++    if (thread->process) vmm_ht_rsv_refill( thread->process );  /* VMMate: patch 0081, its handle pool */
+     vmm_req_nowait = 0;
+     vmm_req_secinfo = 0;
+     if (req & VMM_REQ_SECINFO)  /* VMMate: patch 0071, a section open wants get_mapping_info's answer */

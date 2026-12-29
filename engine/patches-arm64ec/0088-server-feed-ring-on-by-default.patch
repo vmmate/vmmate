@@ -1,0 +1,21 @@
+From: vmmate
+Subject: server: the feed packet ring (K9e) on by default, VMMATE_NT_OFF=cring its kill switch
+
+A local K3 completion port's feed gets its packet ring only while the server's switch is on. Until now that
+was VMMATE_NT_ON=cring in the wineserver's environment (vmm_nt_on), while the process side was already on
+by default, so no feed had a ring and nothing could prove a feed's server queue empty (ovdone, U4's
+in-process file completion posts). The switch now comes from vmmate-nt (sync/cring.rs vmm_cring_srv_on,
+config DEFAULT_ON), on by default and off with VMMATE_NT_OFF=cring, VMMATE_NT_SYNC=0 or VMMATE_NT=0, the
+same rule the process side reads. cringdata stays opt-in and still names cring (server/async.c unchanged).
+
+--- a/server/completion.c
++++ b/server/completion.c
+@@ -1102,7 +1102,7 @@
+         release_object( completion );
+         return;
+     }
+-    if (on < 0) on = vmm_nt_on( "cring" );
++    if (on < 0) on = vmm_cring_srv_on();  /* U4: on by default, VMMATE_NT_OFF=cring */
+     /* k9f: only a feed this process made (another port could be shared with other processes) */
+     if (!on || completion->vmm_ring.ring || !list_empty( &completion->wait_queue )
+         || completion->vmm_feed_pid != current->process->id

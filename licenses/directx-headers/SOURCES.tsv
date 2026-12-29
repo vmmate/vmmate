@@ -1,0 +1,2 @@
+# microsoft/DirectX-Headers: its MIT licence. scripts/gen-dxbc-opcodes.py generates crates/vmmate-dxbc/src/opcodes.rs from its include/directx/D3D12TokenizedProgramFormat.hpp. Columns: name, file, sha256, source.
+directx-headers	LICENSE	903df5512f7d02609fed0c780a9b704f5a3eeb6e4d84ebe42a29845c81899a3c	github.com/microsoft/DirectX-Headers LICENSE at 61c7718954ec73dbdd43c723240fe1a0452a3724

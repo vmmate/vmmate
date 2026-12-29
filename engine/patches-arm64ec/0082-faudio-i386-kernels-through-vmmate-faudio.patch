@@ -1,0 +1,285 @@
+From: vmmate
+Subject: faudio: i386 kernels through vmmate_faudio.dll with VMMATE_FAUDIO_NATIVE=1
+
+A 32-bit game's XAudio2/XACT is Wine's i386 xaudio2_*/xactengine* with FAudio linked in, so FAudio's
+audio thread runs translated, while 64-bit FAudio is native. With VMMATE_FAUDIO_NATIVE=1 in the process
+(the controller passes VMMATE_FAUDIO_NATIVE through and installs the module, crates/vmmate/src/comcompat.rs),
+the i386 build loads vmmate_faudio.dll (crates/vmmate-faudio, Rust; LOAD_LIBRARY_SEARCH_SYSTEM32) once,
+checks vmmate_faudio_version() == 1 and then hands each converter, resampler, send mixer and amplifier
+call to vmmate_faudio_kernel(job): a 44-byte job (FaJob32 in crates/vmmate-dsmix src/faudio.rs). VMMate's
+x86 emulator binds that export to the same kernels built for arm64 (vmmate-xtajit ndll.rs Kind::FaMix),
+which compute FAudio's scalar arithmetic bit for bit. A job the module refuses (it answers non-zero: a
+range outside the guest, overlapping, unmapped, too big) runs FAudio's own function.
+- FAudio_internal_simd.c's converters and amplifier pointers are replaced after each InitSIMDFunctions;
+  FAudio.c's per-voice choices (src.resample, mix.resample, sendMix[i]) pass through
+  FAudio_INTERNAL_VmmateResample / FAudio_INTERNAL_VmmateMix, which return the wrapper for FAudio's own
+  resamplers and mixers and anything else unchanged.
+- i386 only (#ifdef __i386__); without the switch, without the module or with another ABI version
+  nothing changes. Reverb, filters, decoders and effects stay FAudio's.
+Licence: FAudio is zlib (libs/faudio/LICENSE); this glue is Wine-tree code under the same terms as the
+file it changes; the Rust module is reached by GetProcAddress only. Lane patch number, renumbered at the train.
+
+diff --git a/libs/faudio/src/FAudio.c b/libs/faudio/src/FAudio.c
+index eb16217..391cbf6 100644
+--- a/libs/faudio/src/FAudio.c
++++ b/libs/faudio/src/FAudio.c
+@@ -524,6 +524,9 @@ uint32_t FAudio_CreateSourceVoice(
+ 	{
+ 		(*ppSourceVoice)->src.resample = FAudio_INTERNAL_ResampleGeneric;
+ 	}
++#ifdef __i386__
++	(*ppSourceVoice)->src.resample = FAudio_INTERNAL_VmmateResample((*ppSourceVoice)->src.resample);
++#endif
+ 
+ 	(*ppSourceVoice)->src.curBufferOffset = 0;
+ 
+@@ -635,6 +638,9 @@ uint32_t FAudio_CreateSubmixVoice(
+ 	{
+ 		(*ppSubmixVoice)->mix.resample = FAudio_INTERNAL_ResampleGeneric;
+ 	}
++#ifdef __i386__
++	(*ppSubmixVoice)->mix.resample = FAudio_INTERNAL_VmmateResample((*ppSubmixVoice)->mix.resample);
++#endif
+ 
+ 	/* Sample Storage */
+ 	(*ppSubmixVoice)->mix.inputSamples = ((uint32_t) FAudio_ceil(
+@@ -1310,6 +1316,9 @@ uint32_t FAudioVoice_SetOutputVoices(
+ 		{
+ 			voice->sendMix[i] = FAudio_INTERNAL_Mix_Generic;
+ 		}
++#ifdef __i386__
++		voice->sendMix[i] = FAudio_INTERNAL_VmmateMix(voice->sendMix[i]);
++#endif
+ 
+ 		if (pSendList->pSends[i].Flags & FAUDIO_SEND_USEFILTER)
+ 		{
+diff --git a/libs/faudio/src/FAudio_internal.h b/libs/faudio/src/FAudio_internal.h
+index 7fb9966..4e7ae1e 100644
+--- a/libs/faudio/src/FAudio_internal.h
++++ b/libs/faudio/src/FAudio_internal.h
+@@ -761,6 +761,13 @@ MIX_FUNC(2in_8out)
+ 
+ void FAudio_INTERNAL_InitSIMDFunctions(uint8_t hasSSE2, uint8_t hasNEON);
+ 
++#ifdef __i386__
++/* vmmate (FAudio_platform_win32.c): the kernels through vmmate_faudio.dll with VMMATE_FAUDIO_NATIVE=1 */
++void FAudio_INTERNAL_VmmateInit(void);
++FAudioMixCallback FAudio_INTERNAL_VmmateMix(FAudioMixCallback mix);
++FAudioResampleCallback FAudio_INTERNAL_VmmateResample(FAudioResampleCallback resample);
++#endif
++
+ /* Decoders */
+ 
+ #define DECODE_FUNC(type) \
+diff --git a/libs/faudio/src/FAudio_platform_win32.c b/libs/faudio/src/FAudio_platform_win32.c
+index d4df804..de124da 100644
+--- a/libs/faudio/src/FAudio_platform_win32.c
++++ b/libs/faudio/src/FAudio_platform_win32.c
+@@ -332,6 +332,197 @@ static HRESULT FAudio_OpenDevice(uint32_t deviceIndex, IMMDevice **device)
+ 	return hr;
+ }
+ 
++#ifdef __i386__
++/* vmmate (engine lane patch, OPT-PLAT-RT item 7, docs/designs/faudio-native-i386.md): with
++ * VMMATE_FAUDIO_NATIVE=1 in the process, FAudio's converters, resamplers, mixers and amplifier hand
++ * each call to vmmate_faudio.dll's vmmate_faudio_kernel (crates/vmmate-faudio), which VMMate's x86
++ * emulator runs natively (vmmate-dsmix faudio.rs: FAudio's scalar arithmetic, bit for bit). A call
++ * the module refuses (it answers non-zero) runs FAudio's own function, as does every call without
++ * the switch, without the module or with a module of another ABI version. */
++struct vmm_fa_job
++{
++	UINT32 magic, op, n, src_ch, dst_ch, src, dst, aux, step_lo, step_hi, volume;
++};
++
++#define VMM_FA_MAGIC 0x314a4146 /* "FAJ1" */
++#define VMM_FA_ABI 1
++enum
++{
++	VMM_FA_CONV_U8 = 1,
++	VMM_FA_CONV_S16,
++	VMM_FA_CONV_S32,
++	VMM_FA_RESAMPLE,
++	VMM_FA_AMPLIFY,
++	VMM_FA_MIX,
++	VMM_FA_MIX_SUM
++};
++
++static UINT32 (__cdecl *vmm_fa_kernel)(struct vmm_fa_job *job);
++/* FAudio's own functions, as InitSIMDFunctions chose them (the fallbacks) */
++static void (*vmm_fa_u8)(const uint8_t *restrict, float *restrict, uint32_t);
++static void (*vmm_fa_s16)(const int16_t *restrict, float *restrict, uint32_t);
++static void (*vmm_fa_s32)(const int32_t *restrict, float *restrict, uint32_t);
++static void (*vmm_fa_amplify)(float *, uint32_t, float);
++static FAudioResampleCallback vmm_fa_mono, vmm_fa_stereo;
++static FAudioMixCallback vmm_fa_generic;
++
++static UINT32 vmm_fa_run(UINT32 op, UINT32 n, UINT32 src_ch, UINT32 dst_ch, const void *src,
++	void *dst, const void *aux, uint64_t step, float volume)
++{
++	struct vmm_fa_job job;
++	union { float f; UINT32 u; } v;
++
++	v.f = volume;
++	job.magic = VMM_FA_MAGIC;
++	job.op = op;
++	job.n = n;
++	job.src_ch = src_ch;
++	job.dst_ch = dst_ch;
++	job.src = (UINT32)(ULONG_PTR)src;
++	job.dst = (UINT32)(ULONG_PTR)dst;
++	job.aux = (UINT32)(ULONG_PTR)aux;
++	job.step_lo = (UINT32)step;
++	job.step_hi = (UINT32)(step >> 32);
++	job.volume = v.u;
++	return vmm_fa_kernel(&job);
++}
++
++static void vmm_fa_conv_u8(const uint8_t *restrict src, float *restrict dst, uint32_t len)
++{
++	if (vmm_fa_run(VMM_FA_CONV_U8, len, 0, 0, src, dst, NULL, 0, 0.0f))
++		vmm_fa_u8(src, dst, len);
++}
++
++static void vmm_fa_conv_s16(const int16_t *restrict src, float *restrict dst, uint32_t len)
++{
++	if (vmm_fa_run(VMM_FA_CONV_S16, len, 0, 0, src, dst, NULL, 0, 0.0f))
++		vmm_fa_s16(src, dst, len);
++}
++
++static void vmm_fa_conv_s32(const int32_t *restrict src, float *restrict dst, uint32_t len)
++{
++	if (vmm_fa_run(VMM_FA_CONV_S32, len, 0, 0, src, dst, NULL, 0, 0.0f))
++		vmm_fa_s32(src, dst, len);
++}
++
++static void vmm_fa_amp(float *output, uint32_t totalSamples, float volume)
++{
++	if (vmm_fa_run(VMM_FA_AMPLIFY, totalSamples, 0, 0, NULL, output, NULL, 0, volume))
++		vmm_fa_amplify(output, totalSamples, volume);
++}
++
++static void FAUDIOCALL vmm_fa_resample(float *restrict dCache, float *restrict resampleCache,
++	uint64_t *resampleOffset, uint64_t resampleStep, uint64_t toResample, uint8_t channels)
++{
++	if (toResample <= 0xffffffff && !vmm_fa_run(VMM_FA_RESAMPLE, (UINT32)toResample, channels, 0,
++			dCache, resampleCache, resampleOffset, resampleStep, 0.0f))
++		return;
++	if (channels == 1)
++		vmm_fa_mono(dCache, resampleCache, resampleOffset, resampleStep, toResample, channels);
++	else if (channels == 2)
++		vmm_fa_stereo(dCache, resampleCache, resampleOffset, resampleStep, toResample, channels);
++	else
++		FAudio_INTERNAL_ResampleGeneric(dCache, resampleCache, resampleOffset, resampleStep, toResample, channels);
++}
++
++static void FAUDIOCALL vmm_fa_mix_generic(uint32_t toMix, uint32_t srcChans, uint32_t dstChans,
++	float *restrict src, float *restrict dst, float *restrict coefficients)
++{
++	if (vmm_fa_run(VMM_FA_MIX, toMix, srcChans, dstChans, src, dst, coefficients, 0, 0.0f))
++		vmm_fa_generic(toMix, srcChans, dstChans, src, dst, coefficients);
++}
++
++/* the specialised mixers: FAudio.c chose one by (srcChans, dstChans), which the call repeats */
++static void FAUDIOCALL vmm_fa_mix_sum(uint32_t toMix, uint32_t srcChans, uint32_t dstChans,
++	float *restrict src, float *restrict dst, float *restrict coefficients)
++{
++	FAudioMixCallback mix;
++
++	if (!vmm_fa_run(VMM_FA_MIX_SUM, toMix, srcChans, dstChans, src, dst, coefficients, 0, 0.0f))
++		return;
++	switch (srcChans * 16 + dstChans)
++	{
++	case 0x11: mix = FAudio_INTERNAL_Mix_1in_1out_Scalar; break;
++	case 0x12: mix = FAudio_INTERNAL_Mix_1in_2out_Scalar; break;
++	case 0x16: mix = FAudio_INTERNAL_Mix_1in_6out_Scalar; break;
++	case 0x18: mix = FAudio_INTERNAL_Mix_1in_8out_Scalar; break;
++	case 0x21: mix = FAudio_INTERNAL_Mix_2in_1out_Scalar; break;
++	case 0x22: mix = FAudio_INTERNAL_Mix_2in_2out_Scalar; break;
++	case 0x26: mix = FAudio_INTERNAL_Mix_2in_6out_Scalar; break;
++	case 0x28: mix = FAudio_INTERNAL_Mix_2in_8out_Scalar; break;
++	default: mix = FAudio_INTERNAL_Mix_Generic_Scalar; break;
++	}
++	mix(toMix, srcChans, dstChans, src, dst, coefficients);
++}
++
++static BOOL WINAPI vmm_fa_load(INIT_ONCE *once, void *param, void **context)
++{
++	WCHAR value[8];
++	DWORD len = GetEnvironmentVariableW(L"VMMATE_FAUDIO_NATIVE", value, sizeof(value) / sizeof(value[0]));
++	UINT32 (__cdecl *version)(void);
++	UINT32 (__cdecl *kernel)(struct vmm_fa_job *) = NULL;
++	HMODULE module;
++
++	if (len != 1 || value[0] != '1') return TRUE;
++	if (!(module = LoadLibraryExW(L"vmmate_faudio.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32))) return TRUE;
++	version = (void *)GetProcAddress(module, "vmmate_faudio_version");
++	if (version && version() == VMM_FA_ABI)
++		kernel = (void *)GetProcAddress(module, "vmmate_faudio_kernel");
++	if (!kernel)
++	{
++		FreeLibrary(module);
++		return TRUE;
++	}
++	/* InitSIMDFunctions ran before (every caller of FAudio_INTERNAL_VmmateInit runs it first), and no
++	 * wrapper is in place before this once-only callback returns: these are FAudio's own functions.
++	 * The kernel is published last: no wrapper runs before its fallback is set. */
++	vmm_fa_u8 = FAudio_INTERNAL_Convert_U8_To_F32;
++	vmm_fa_s16 = FAudio_INTERNAL_Convert_S16_To_F32;
++	vmm_fa_s32 = FAudio_INTERNAL_Convert_S32_To_F32;
++	vmm_fa_amplify = FAudio_INTERNAL_Amplify;
++	vmm_fa_mono = FAudio_INTERNAL_ResampleMono;
++	vmm_fa_stereo = FAudio_INTERNAL_ResampleStereo;
++	vmm_fa_generic = FAudio_INTERNAL_Mix_Generic;
++	vmm_fa_kernel = kernel;
++	return TRUE;
++}
++
++/* After InitSIMDFunctions (which sets FAudio's own converters again each time) */
++void FAudio_INTERNAL_VmmateInit(void)
++{
++	static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++
++	InitOnceExecuteOnce(&once, vmm_fa_load, NULL, NULL);
++	if (!vmm_fa_kernel) return;
++	FAudio_INTERNAL_Convert_U8_To_F32 = vmm_fa_conv_u8;
++	FAudio_INTERNAL_Convert_S16_To_F32 = vmm_fa_conv_s16;
++	FAudio_INTERNAL_Convert_S32_To_F32 = vmm_fa_conv_s32;
++	FAudio_INTERNAL_Amplify = vmm_fa_amp;
++}
++
++/* A voice's send mixer as FAudio.c chose it, or its wrapper */
++FAudioMixCallback FAudio_INTERNAL_VmmateMix(FAudioMixCallback mix)
++{
++	if (!vmm_fa_kernel) return mix;
++	if (mix == vmm_fa_generic || mix == FAudio_INTERNAL_Mix_Generic_Scalar) return vmm_fa_mix_generic;
++	if (mix == FAudio_INTERNAL_Mix_1in_1out_Scalar || mix == FAudio_INTERNAL_Mix_1in_2out_Scalar ||
++		mix == FAudio_INTERNAL_Mix_1in_6out_Scalar || mix == FAudio_INTERNAL_Mix_1in_8out_Scalar ||
++		mix == FAudio_INTERNAL_Mix_2in_1out_Scalar || mix == FAudio_INTERNAL_Mix_2in_2out_Scalar ||
++		mix == FAudio_INTERNAL_Mix_2in_6out_Scalar || mix == FAudio_INTERNAL_Mix_2in_8out_Scalar)
++		return vmm_fa_mix_sum;
++	return mix;
++}
++
++/* A voice's resampler as FAudio.c chose it, or the wrapper */
++FAudioResampleCallback FAudio_INTERNAL_VmmateResample(FAudioResampleCallback resample)
++{
++	if (!vmm_fa_kernel) return resample;
++	if (resample == vmm_fa_mono || resample == vmm_fa_stereo || resample == FAudio_INTERNAL_ResampleGeneric)
++		return vmm_fa_resample;
++	return resample;
++}
++#endif /* __i386__ */
++
+ void FAudio_PlatformInit(
+ 	FAudio *audio,
+ 	uint32_t flags,
+@@ -355,6 +546,9 @@ void FAudio_PlatformInit(
+ 	BOOL has_neon = FALSE;
+ #endif
+ 	FAudio_INTERNAL_InitSIMDFunctions(has_sse2, has_neon);
++#ifdef __i386__
++	FAudio_INTERNAL_VmmateInit();
++#endif
+ 	FAudio_resolve_SetThreadDescription();
+ 
+ 	FAudio_PlatformAddRef();

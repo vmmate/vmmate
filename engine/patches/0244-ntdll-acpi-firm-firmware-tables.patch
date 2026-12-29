@@ -1,0 +1,128 @@
+vmmate patch (docs/designs/perf-quickwins.md §7): the 'ACPI' and 'FIRM' firmware table providers.
+EnumSystemFirmwareTables('ACPI') returned nothing (ntdll knew only RSMB), so 0 A.D. asserted in wfirmware.cpp
+(tableIdsSize != 0). ntdll now hands both providers to vmmate-nt's vmm_acpi_query (crates/vmmate-nt/src/acpi.rs):
+FACP (hardware-reduced), APIC (one Local APIC per reported processor, APIC ID = processor number as the x86
+emulator's CPUID), SRAT (one node: every processor, all memory) and DSDT, with valid lengths and checksums; 'FIRM'
+enumerates no tables. kernel32:version gains test_acpi_tables (enumerate, get, signature/length/checksum, MADT
+processors >= GetSystemInfo). Glue only. LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/system.c
++++ b/dlls/ntdll/unix/system.c
+@@ -2459,6 +2459,24 @@
+ }
+ 
+ #endif
++
++/* vmmate (engine patch 0244, crates/vmmate-nt/src/acpi.rs): the 'ACPI' tables (FACP, APIC, SRAT, DSDT, built
++ * from the processor count reported here) and 'FIRM' (none, a UEFI machine). STATUS_NOT_IMPLEMENTED: not served. */
++static NTSTATUS vmm_firmware_info( SYSTEM_FIRMWARE_TABLE_INFORMATION *sfti, ULONG available_len, ULONG *required_len )
++{
++    ULONG cap = available_len - offsetof( SYSTEM_FIRMWARE_TABLE_INFORMATION, TableBuffer );
++    uint32_t len = 0;
++    NTSTATUS status = vmm_acpi_query( sfti->ProviderSignature, sfti->Action, sfti->TableID,
++                                      NtCurrentTeb()->Peb->NumberOfProcessors, sfti->TableBuffer, cap, &len );
++
++    if (status == STATUS_NOT_IMPLEMENTED) return status;
++    if (status == STATUS_SUCCESS || status == STATUS_BUFFER_TOO_SMALL)
++    {
++        sfti->TableBufferLength = len;
++        *required_len = offsetof( SYSTEM_FIRMWARE_TABLE_INFORMATION, TableBuffer[len] );
++    }
++    return status;
++}
+ 
+ static NTSTATUS enum_firmware_info( SYSTEM_FIRMWARE_TABLE_INFORMATION *sfti, ULONG available_len,
+                                     ULONG *required_len )
+@@ -2467,6 +2485,9 @@
+ 
+     switch (sfti->ProviderSignature)
+     {
++    case ACPI:
++    case FIRM:
++        return vmm_firmware_info( sfti, available_len, required_len );
+     case RSMB:
+         sfti->TableBufferLength = len = sizeof(UINT);
+         *required_len = offsetof( SYSTEM_FIRMWARE_TABLE_INFORMATION, TableBuffer[len] );
+@@ -2488,6 +2509,9 @@
+ 
+     switch (sfti->ProviderSignature)
+     {
++    case ACPI:
++    case FIRM:
++        return vmm_firmware_info( sfti, available_len, required_len );
+     case RSMB:
+         if (!smbios_data)
+         {
+--- a/dlls/kernel32/tests/version.c
++++ b/dlls/kernel32/tests/version.c
+@@ -773,6 +773,63 @@
+     free( smbios_table );
+ 
+     HeapFree(GetProcessHeap(), 0, sfti);
++}
++
++/* vmmate (engine patch 0244): the ACPI provider lists FACP and APIC at least, each table is valid (its signature,
++ * length >= 36, bytes summing to 0); FIRM enumerates without failing. */
++static void test_acpi_tables(void)
++{
++    UINT len, i, n, lapics = 0, ret;
++    DWORD *ids;
++    BYTE *t, sum;
++    BOOL facp = FALSE, apic = FALSE;
++    SYSTEM_INFO si;
++
++    if (!pGetSystemFirmwareTable || !pEnumSystemFirmwareTables)
++    {
++        win_skip("SystemFirmwareTable functions not available\n");
++        return;
++    }
++    GetSystemInfo(&si);
++    len = pEnumSystemFirmwareTables(ACPI, NULL, 0);
++    ok(len && !(len % sizeof(DWORD)), "ACPI enumeration length %u\n", len);
++    if (!len) return;
++    ids = malloc(len);
++    ret = pEnumSystemFirmwareTables(ACPI, ids, len);
++    ok(ret == len, "got %u, expected %u\n", ret, len);
++    for (n = 0; n < len / sizeof(DWORD); n++)
++    {
++        UINT tlen = pGetSystemFirmwareTable(ACPI, ids[n], NULL, 0);
++        ok(tlen >= 36, "table %.4s: length %u\n", (char *)&ids[n], tlen);
++        if (tlen < 36) continue;
++        t = malloc(tlen);
++        ret = pGetSystemFirmwareTable(ACPI, ids[n], t, tlen);
++        ok(ret == tlen, "table %.4s: got %u, expected %u\n", (char *)&ids[n], ret, tlen);
++        ok(!memcmp(t, &ids[n], 4), "table %.4s: signature %.4s\n", (char *)&ids[n], (char *)t);
++        ok(*(UINT *)(t + 4) == tlen, "table %.4s: header length %u\n", (char *)&ids[n], *(UINT *)(t + 4));
++        for (i = 0, sum = 0; i < tlen; i++) sum += t[i];
++        ok(!sum, "table %.4s: checksum %02x\n", (char *)&ids[n], sum);
++        if (!memcmp(t, "FACP", 4)) facp = TRUE;
++        if (!memcmp(t, "APIC", 4))
++        {
++            apic = TRUE;
++            for (i = 44; i + 2 <= tlen && t[i + 1] >= 2; i += t[i + 1])
++                if ((t[i] == 0 && (t[i + 4] & 1)) || (t[i] == 9 && (t[i + 8] & 1))) lapics++;
++        }
++        free(t);
++    }
++    ok(facp, "no FACP\n");
++    ok(apic, "no APIC\n");
++    ok(lapics >= si.dwNumberOfProcessors, "%u enabled processors in the MADT, %lu reported\n",
++       lapics, si.dwNumberOfProcessors);
++    free(ids);
++
++    SetLastError(0xdeadbeef);
++    len = pGetSystemFirmwareTable(ACPI, 0x12345678, NULL, 0);
++    ok(!len, "unknown table: length %u\n", len);
++
++    len = pEnumSystemFirmwareTables(FIRM, NULL, 0);
++    ok(!(len % sizeof(DWORD)), "FIRM enumeration length %u\n", len);
+ }
+ 
+ static const struct
+@@ -1127,5 +1184,6 @@
+     test_VerifyVersionInfo();
+     test_pe_os_version();
+     test_SystemFirmwareTable();
++    test_acpi_tables();
+     test_PackageIdFromFullName();
+ }

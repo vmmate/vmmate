@@ -1,0 +1,28 @@
+# cargo-fuzz targets for vmmate-xlate (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). Cache files come from the environment, which
+# the guest can write.
+#   cd crates/vmmate-xlate/fuzz && cargo +nightly fuzz run -a cache_file -- -max_total_time=300
+# Target: cache_file (unseal on any file, ShaderRecord::decode / validate on any payload, and a
+# sealed payload round trip). Also run for aarch64 under qemu (docs/designs/shader-xlate.md 6).
+[package]
+name = "vmmate-xlate-fuzz"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-xlate = { path = ".." }
+
+[workspace]
+
+[[bin]]
+name = "cache_file"
+path = "fuzz_targets/cache_file.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,72 @@
+vmmate engine lane patch (board-fix4, 2026-10-21): server: a loopback-namespace stream socket gets a TCP-sized send
+queue.
+
+With VMMATE_NETNS=1 (the product default) the wineserver creates every IPv4/IPv6 stream socket as an AF_UNIX
+stream (engine patch 0034). On macOS the whole queue of an AF_UNIX stream towards its peer is bounded by the
+sender's SO_SNDBUF (net.local.stream.sendspace, 8 KB), while a TCP connection queues the sender's buffer plus the
+peer's receive window (128 KB each on macOS loopback). So a non-blocking sender stalled (WSAEWOULDBLOCK) after
+8 KB that TCP would have taken: ws2_32:sock test_set_getsockopt's three 4 KB sends on a socket with SO_SNDBUF 0
+failed at the third (sock.c:1356), its overlapped receive then timed out with the OVERLAPPED on the stack
+(sock.c:1363), and the pending receive completing later wrote into a dead frame: the i386 unit crashed there
+(7,779 of 2.67 M tests), x86_64 survived by chance.
+
+Now such a socket's unix send buffer is TCP's default plus a peer window (131072 + 131072) at creation, and an
+app's SO_SNDBUF is applied as the asked size plus the peer window; SO_SNDBUF still reads back what the app set
+(131072 by default, as TCP reports on macOS). Sockets outside the namespace are unchanged. ws2_32:i386 sock now
+runs to its end (2,671,498 tests). LGPL-2.1-or-later, like the file it changes.
+
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -239,6 +239,13 @@
+ #define MAX_ICMP_HISTORY_LENGTH 8
+ 
+ #define MIN_RCVBUF 65536
++/* vmmate: a loopback-namespace stream socket is an AF_UNIX stream, whose whole
++ * queue to the peer is bounded by the sender's SO_SNDBUF (macOS: net.local.stream.sendspace, 8 KB),
++ * while a TCP connection queues the sender's buffer plus the peer's receive window (128 KB each on
++ * macOS). The unix send buffer of such a socket is therefore what the app asked for (or TCP's
++ * default) plus a peer receive window, so writes that fit on TCP do not stall here. */
++#define VMM_LO_TCP_SNDBUF 131072
++#define VMM_LO_PEER_WINDOW 131072
+ 
+ struct sock
+ {
+@@ -2261,6 +2268,11 @@
+         {
+             sock->vmm_lo = 1;
+             unix_family = AF_UNIX;
++            if (unix_type == SOCK_STREAM)  /* See VMM_LO_PEER_WINDOW */
++            {
++                int sndbuf = VMM_LO_TCP_SNDBUF + VMM_LO_PEER_WINDOW;
++                setsockopt( sockfd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf) );
++            }
+         }
+     }
+     if (sockfd == -1) sockfd = socket( unix_family, unix_type, unix_protocol );
+@@ -2351,6 +2363,8 @@
+     len = sizeof(value);
+     if (!getsockopt( sockfd, SOL_SOCKET, SO_SNDBUF, &value, &len ))
+         sock->sndbuf = value;
++    if (sock->vmm_lo && unix_type == SOCK_STREAM)  /* What TCP reports, not the window */
++        sock->sndbuf = VMM_LO_TCP_SNDBUF;
+ 
+     sock->state  = (type == WS_SOCK_STREAM ? SOCK_UNCONNECTED : SOCK_CONNECTIONLESS);
+     sock->proto  = protocol;
+@@ -3956,7 +3970,17 @@
+             return;
+         }
+ #endif
++
++        if (sock->vmm_lo && sock->type == WS_SOCK_STREAM)  /* See VMM_LO_PEER_WINDOW */
++        {
++            DWORD unix_sndbuf = min( sndbuf, 0x7fffffff - VMM_LO_PEER_WINDOW ) + VMM_LO_PEER_WINDOW;
+ 
++            if (!setsockopt( unix_fd, SOL_SOCKET, SO_SNDBUF, (char *)&unix_sndbuf, sizeof(unix_sndbuf) ))
++                sock->sndbuf = sndbuf;
++            else
++                set_error( sock_get_ntstatus( errno ) );
++            return;
++        }
+         if (!setsockopt( unix_fd, SOL_SOCKET, SO_SNDBUF, (char *)&sndbuf, sizeof(sndbuf) ))
+             sock->sndbuf = sndbuf;
+         else

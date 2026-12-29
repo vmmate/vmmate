@@ -1,0 +1,33 @@
+{
+ "title": "ddnet",
+ "note": "DDNet: main menu (no offline map without a server); tab/Enter navigate (menu numbers only).",
+ "validated": false,
+ "steps": [
+  {
+   "at": 0,
+   "phase": "menu"
+  },
+  {
+   "at": 2,
+   "key": "tab",
+   "probe": true
+  },
+  {
+   "at": 5,
+   "key": "tab"
+  },
+  {
+   "at": 8,
+   "key": "enter",
+   "probe": true
+  },
+  {
+   "at": 11,
+   "key": "escape"
+  },
+  {
+   "at": 14,
+   "key": "tab"
+  }
+ ]
+}

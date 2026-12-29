@@ -1,0 +1,72 @@
+vmmate engine patch 0118 (vk1 lane patch 0002 before the merge): win32u's vkDestroySwapchainKHR
+first drains the presents queued on the swapchain's last present queue (an empty submit with a fence, bounded at 2 s).
+MoltenVK begins a present's bookkeeping in the present command buffer's completion handler on a Metal thread and calls
+through a NULL swapchain when the swapchain was destroyed before that handler ran. A stopgap: the submit does not take
+the app's external queue synchronisation; VK_EXT_swapchain_maintenance1 present fences are the follow-up.
+
+--- a/dlls/win32u/vulkan.c
++++ b/dlls/win32u/vulkan.c
+@@ -156,6 +156,7 @@
+     struct vulkan_swapchain obj;
+     struct surface *surface;
+     VkExtent2D extents;
++    VkQueue present_queue;  /* vmmate: host queue of the last present, drained at destroy */
+ };
+ 
+ static struct swapchain *swapchain_from_handle( VkSwapchainKHR handle )
+@@ -1842,6 +1843,39 @@
+ 
+     *ret = swapchain->obj.client.swapchain;
+     return VK_SUCCESS;
++}
++
++/* vmmate: wait until the presents queued on `queue` have run their completion handlers. MoltenVK
++ * starts a present's bookkeeping (MVKPresentableSwapchainImage::addPresentedHandler ->
++ * MVKSwapchain::beginPresentation) in the present command buffer's completion handler on a Metal
++ * thread; a swapchain destroyed before that handler ran has detached its images, so the handler
++ * calls through a NULL swapchain (vulkan-1 "resized": present, acquire, destroy at once; a hang
++ * before ntdll's foreign-thread fault handling, a crash after it). An empty
++ * submit's fence is signalled by a completion handler of a later command buffer of the same queue,
++ * which Metal runs after the earlier ones (MoltenVK 1.4.0 and Metal behaviour, not a Vulkan
++ * guarantee). Bounded at 2 s (a lost device must not hang destroy). The submit uses the app's
++ * queue without its external synchronisation (a known stopgap: an app submitting to it from
++ * another thread while destroying races; VK_EXT_swapchain_maintenance1 present fences are the
++ * follow-up that touches no queue). */
++static void drain_presents( struct vulkan_device *device, VkQueue queue )
++{
++    VkFenceCreateInfo info = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
++    VkFence fence;
++
++    if (device->p_vkCreateFence( device->host.device, &info, NULL, &fence )) return;
++    if (device->p_vkQueueSubmit( queue, 0, NULL, fence ))
++    {
++        device->p_vkDestroyFence( device->host.device, fence, NULL );  /* nothing pending on it */
++        return;
++    }
++    if (device->p_vkWaitForFences( device->host.device, 1, &fence, VK_TRUE, 2000000000 ))
++    {
++        /* still pending (lost device, or > 2 s of earlier work): destroying it would leave the
++         * completion handler a freed fence, so it is leaked */
++        WARN( "presents on queue %p not drained\n", queue );
++        return;
++    }
++    device->p_vkDestroyFence( device->host.device, fence, NULL );
+ }
+ 
+ void win32u_vkDestroySwapchainKHR( VkDevice client_device, VkSwapchainKHR client_swapchain,
+@@ -1854,6 +1888,7 @@
+     if (allocator) FIXME( "Support for allocation callbacks not implemented yet\n" );
+     if (!swapchain) return;
+ 
++    if (swapchain->present_queue) drain_presents( device, swapchain->present_queue );
+     device->p_vkDestroySwapchainKHR( device->host.device, swapchain->obj.host.swapchain, NULL );
+     instance->p_remove_object( instance, &swapchain->obj.obj );
+ 
+@@ -1962,6 +1997,7 @@
+         RECT client_rect;
+ 
+         client_surface_present( surface->client );
++        swapchain->present_queue = queue->host.queue;
+ 
+         if (swapchain_res < VK_SUCCESS) continue;
+         if (!get_surface_rect( surface->hwnd, &client_rect, NtUserGetDpiForWindow( surface->hwnd ) ))

@@ -1,0 +1,128 @@
+K4.6 lane (engine patch 0187; docs/designs/k4-file-io.md "K4.6: built"): a
+plain file or directory whose name does not exist is created in the process (FILE_CREATE, and FILE_OPEN_IF /
+FILE_OVERWRITE_IF / FILE_SUPERSEDE of a missing name) and registered with the wineserver exactly as patch 0089
+registers a local open (crates/vmmate-nt file/open.rs vmm_file_open_local2: O_CREAT|O_EXCL or mkdir with the
+server's mode bits, under the server's umask, then 0089's pending counts, descriptor, record, fence and decision).
+Glue only: the call passes the disposition by pointer and the file attributes; when the name was made here but
+the open is not kept, FILE_CREATE becomes FILE_OPEN_IF for the request, which opens the new file (NtCreateFile
+still reports it created); a read-only file made for writing is made owner-writable for that request and gets
+its mode back after it (VMM_DISP_RESTORE_MODE, vmm_file_create_restore). Such a fallback request keeps the creation slot
+until its answer (vmm_file_create_done; vmm_made holds the made file's id and the slot), so other processes' opens
+of the name wait for the server's open instead of opening it first. The server's doorbell (rung by a process whose records pile up) also refills the
+processes' handle pools, so a process that opens and creates files without requests keeps opening them itself.
+Switch VMMATE_NT_OFF=local_create. LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -5197,6 +5197,8 @@
+     data_size_t len;
+     uint64_t vmm_pred[4] = { 0 };
+     BOOL vmm_local = FALSE;
++    uint32_t vmm_disp = 0;  /* VMMate: patch 0186 */
++    uint64_t vmm_made[4] = { 0 };  /* VMMate: patch 0186, the made file's id, then the creation slot held over the request */
+ 
+     /* VMMate: patch 0089 (K4.3-wide), an existing plain file or directory opened in the process
+      * and registered with the server through the view queue (crates/vmmate-nt file/open.rs) */
+@@ -5206,11 +5208,15 @@
+         uint32_t h, ty, granted;
+         int32_t fd;
+ 
++        vmm_disp = disposition;
++
+         if (vmm_nt_file_features() & VMM_FILE_VERIFY)
+             vmm_file_open_predict( unix_name, attr->ObjectName->Length, access, sharing, disposition, options,
+                                    attr->Attributes, vmm_pred );
+-        else switch (vmm_file_open_local( unix_name, (const uint8_t *)attr->ObjectName->Buffer, attr->ObjectName->Length,
+-                                          access, sharing, disposition, options, attr->Attributes, &h, &fd, &ty, &granted ))
++        else switch (/* VMMate: patch 0186 (K4.6), a missing name may be created in the process */
++                     vmm_file_open_local2( unix_name, (const uint8_t *)attr->ObjectName->Buffer, attr->ObjectName->Length,
++                                           access, sharing, &vmm_disp, options, attr->Attributes, attributes,
++                                           vmm_made, &h, &fd, &ty, &granted ))
+         {
+         case 1:
+             vmm_obj_cache_local_fd( h, fd, ty, granted, options );
+@@ -5230,11 +5236,18 @@
+             break;
+         }
+         }
++        disposition = vmm_disp & 0xffff;  /* VMMate: patch 0186, FILE_CREATE of a name made here: the request opens it */
+     }
+ 
+     if (!vmm_local)
+     {
+-    if ((status = alloc_object_attributes( attr, &objattr, &len ))) return status;
++    if ((status = alloc_object_attributes( attr, &objattr, &len )))
++    {
++        /* VMMate: patch 0186, a read-only file made here and made writable gets its mode back */
++        if (vmm_disp & VMM_DISP_RESTORE_MODE) vmm_file_create_restore( unix_name, vmm_disp, -1, vmm_made );
++        vmm_file_create_done( vmm_made );
++        return status;
++    }
+ 
+     SERVER_START_REQ( create_file )
+     {
+@@ -5250,6 +5263,16 @@
+     }
+     SERVER_END_REQ;
+     free( objattr );
++    vmm_file_create_done( vmm_made );  /* VMMate: patch 0186, the creation slot held over this request ends (other processes' opens of the name waited) */
++    /* VMMate: patch 0186, a read-only file made here and made writable for this request gets its mode back,
++     * through the new handle's descriptor (the name may lead elsewhere by now) */
++    if (vmm_disp & VMM_DISP_RESTORE_MODE)
++    {
++        int vmm_ufd = -1, vmm_close = 0;
++        if (status || server_get_unix_fd( *handle, 0, &vmm_ufd, &vmm_close, NULL, NULL )) vmm_ufd = -1;
++        vmm_file_create_restore( unix_name, vmm_disp, vmm_ufd, vmm_made );
++        if (vmm_close && vmm_ufd >= 0) close( vmm_ufd );
++    }
+     if (vmm_pred[0])  /* VMMate: patch 0089, verify mode */
+     {
+         int32_t vfd = -1;
+--- a/server/handle.c
++++ b/server/handle.c
+@@ -523,6 +523,20 @@
+             vmm_ht_clear( table->vmm_region, i );
+             return;
+         }
++    }
++}
++
++/* VMMate: K4.6 lane patch, the doorbell refills the handle pools too: a process that opens or creates
++ * files itself without making requests (7-Zip's extraction) rings it before its pool runs out */
++void vmm_ht_rsv_refill_all(void)
++{
++    int region;
++
++    for (region = 0; region < VMM_HT_REGIONS; region++)
++    {
++        struct handle_table *table = vmm_ht_tables[region];
++        if (table && table->process && table->process->handles == table && !table->process->is_terminating)
++            vmm_ht_rsv_refill( table->process );
+     }
+ }
+ 
+--- a/server/handle.h
++++ b/server/handle.h
+@@ -48,6 +48,7 @@
+ extern void vmm_ht_apply_closes(void);
+ extern struct process *vmm_ht_region_process( int region );  /* VMMate: patch 0071 */
+ extern void vmm_ht_rsv_refill( struct process *process );  /* VMMate: patch 0081 */
++extern void vmm_ht_rsv_refill_all(void);  /* VMMate: K4.6 lane patch */
+ extern obj_handle_t vmm_ht_alloc_reserved( struct process *process, int index, void *obj, unsigned int access,
+                                            unsigned int attr, unsigned int hgen );  /* VMMate: patch 0081 */
+ extern void vmm_ht_tombstone( struct process *process, int index );  /* VMMate: patch 0081 */
+--- a/server/request.c
++++ b/server/request.c
+@@ -310,9 +310,10 @@
+ 
+     while (read( unix_fd, buf, sizeof(buf) ) > 0) ;
+     vmm_ht_note_bell();
+-    vmm_files_epoch( 1 );  /* VMMate: patch 0089, a process may wait for these closes */
++    vmm_files_epoch( 2 );  /* VMMate: patch 0089, a process may wait for these closes (K4.6: a drain, not a request) */
+     vmm_ht_apply_closes();
+-    vmm_files_epoch( 0 );
++    vmm_ht_rsv_refill_all();  /* VMMate: K4.6 lane patch, the pools of processes opening files themselves */
++    vmm_files_epoch( 3 );
+ }
+ 
+ static const struct object_ops vmm_bell_ops =

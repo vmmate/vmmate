@@ -1,0 +1,73 @@
+vmmate lane patch (runlogs lane): the server's stderr in vmmate's run logs again.
+Patch 0086 sends the wineserver's stderr, and the stderr of every process Wine starts detached
+(wineboot, services, winedevice, plugplay, svchost, a GUI child, a new console), to wineserver.log in the
+server directory when it is a pipe or a socket, so that a shell pipeline's reader is not held open until
+the server exits. Since vmmate's run and launch logs became pipes into a capped, masked pump (logcap.rs,
+2026-10-21), that sent msync's start lines, its map failures, the exit dump and vmmate-server's
+messages to wineserver.log, which no run log reads. With VMMATE_KEEP_STDERR=1 in its environment (set by
+the controller for runs, launches and warm sessions only; the pump drains and never waits for the pipe's
+end) the server and the detached children keep the starter's stderr. Any other value, or no variable,
+keeps 0086's behaviour (a Mac shell's `wine prog | cat` is unchanged). The variable reaches child
+processes through the Windows environment, like the other VMMATE_ switches. Glue only.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/server/request.c
++++ b/server/request.c
+@@ -1186,11 +1186,20 @@
+ {
+     struct stat st;
+     return !fstat( 2, &st ) && (S_ISFIFO( st.st_mode ) || S_ISSOCK( st.st_mode ));
++}
++
++/* VMMate: VMMATE_KEEP_STDERR=1, set by a starter whose stderr pipe is a log reader that never
++ * waits for its end (vmmate's capped, masked engine log): the server keeps that pipe, so its
++ * messages (msync's, map failures, the exit dump) reach the starter's log, not wineserver.log */
++static int vmm_keep_stderr(void)
++{
++    const char *s = getenv( "VMMATE_KEEP_STDERR" );
++    return s && !strcmp( s, "1" );
+ }
+ 
+ void open_master_socket(void)
+ {
+-    int fd, pid, status, sync_pipe[2];
++    int fd, pid, status, sync_pipe[2], keep_stderr;
+     char dummy;
+ 
+     /* make sure no request is larger than the maximum size */
+@@ -1202,6 +1211,7 @@
+     while (fd >= 0 && fd <= 2) fd = dup( fd );
+ 
+     server_dir = create_server_dir( 1 );
++    keep_stderr = vmm_keep_stderr();  /* VMMate: read before fork() (getenv takes libc's lock) */
+ 
+     if (!foreground)
+     {
+@@ -1222,7 +1232,7 @@
+              * its reader would wait for the server to exit and read the server's messages. They go
+              * to wineserver.log in the server directory (the cwd) instead; -d keeps stderr, and a
+              * terminal or a file stays as it is. */
+-            if (!debug_level && vmm_stderr_is_pipe())
++            if (!debug_level && vmm_stderr_is_pipe() && !keep_stderr)
+             {
+                 int log = open( "wineserver.log", O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600 );
+                 dup2( log != -1 ? log : fd, 2 );
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -410,12 +410,15 @@
+  * keep our reader waiting for it; else -1 (the child keeps our stderr as before). */
+ int vmm_detached_stderr_fd(void)
+ {
+-    const char *dir = server_dir;
++    const char *dir = server_dir, *keep = getenv( "VMMATE_KEEP_STDERR" );
+     struct stat st;
+     char *path;
+     int fd = -1;
+ 
+     if (fstat( 2, &st ) || !(S_ISFIFO( st.st_mode ) || S_ISSOCK( st.st_mode ))) return -1;
++    /* VMMATE_KEEP_STDERR=1: our stderr pipe is a log reader that never waits for its end (vmmate's
++     * engine log); the child keeps it, so its messages reach that log, as the server's do */
++    if (keep && !strcmp( keep, "1" )) return -1;
+     if (!dir && config_dir && !stat( config_dir, &st )) dir = init_server_dir( st.st_dev, st.st_ino );
+     if (dir && asprintf( &path, "%s/wineserver.log", dir ) != -1)
+     {

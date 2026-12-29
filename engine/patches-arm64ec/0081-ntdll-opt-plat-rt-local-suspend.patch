@@ -1,0 +1,179 @@
+From: vmmate
+Subject: ntdll: in-process SuspendThread for threads of this process in the x86 emulator
+
+docs/designs/k6-threads-signals.md §13. Inert unless VMMATE_NT_ON=suspfast and the emulator registered its operations
+(crates/vmmate-xtajit/src/lsus.rs through the new export __wine_vmm_set_local_suspend_ops). With it on:
+NtSuspendThread of a thread of this process that runs in the x86 emulator rings its doorbell and returns once it is
+parked at a safe point (no server request, no SIGUSR1); the first suspend of a thread object learns its TEB with
+ThreadBasicInformation (one round trip). NtResumeThread releases a local hold before asking the server.
+get_thread_context/set_thread_context (every cross-thread Get/SetContextThread and ThreadWow64Context) answer a parked
+thread from its emulator state, through Wine's own context_to_server/context_from_server so ContextFlags are honoured.
+Everything else (another process, native code, waits, timeouts, debug registers, x18) takes Wine's path unchanged.
+Needs vmmate_nt.h and libvmmate_ntmem.a from the same commit (crates/vmmate-nt/src/fault/lsus.rs).
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -2566,6 +2566,16 @@
+     sizeof(struct vmm_settle_ops), vmm_settle_wait, vmm_settle_close
+ };
+ 
++/* VMMate OPT-PLAT-RT: the TEB of a thread of this process, for the local path (one round trip per thread object) */
++static void vmm_lsus_learn_handle( HANDLE handle )
++{
++    THREAD_BASIC_INFORMATION tbi;
++
++    if (NtQueryInformationThread( handle, ThreadBasicInformation, &tbi, sizeof(tbi), NULL )) return;
++    if (HandleToULong( tbi.ClientId.UniqueProcess ) != GetCurrentProcessId()) return;
++    vmm_lsus_learn( HandleToULong( handle ), (UINT64)(ULONG_PTR)tbi.TebBaseAddress );
++}
++
+ /******************************************************************************
+  *              NtSuspendThread   (NTDLL.@)
+  */
+@@ -2577,6 +2587,20 @@
+ 
+     /* VMMate K8b: the thread's first resume must return the real count after this: no local resume */
+     vmm_start_held_drop( HandleToULong( handle ) );
++
++    /* VMMate OPT-PLAT-RT: a thread of this process in the x86 emulator parks at its next safe point, no server */
++    if (vmm_lsus_on())
++    {
++        int local = vmm_lsus_suspend( HandleToULong( handle ), (uint32_t *)count );
++
++        if (local == 2)
++        {
++            vmm_lsus_learn_handle( handle );
++            local = vmm_lsus_suspend( HandleToULong( handle ), (uint32_t *)count );
++        }
++        if (local == 1) return STATUS_SUCCESS;
++        if (local == 3) return STATUS_SUSPEND_COUNT_EXCEEDED;
++    }
+ 
+     SERVER_START_REQ( suspend_thread )
+     {
+@@ -2636,6 +2660,9 @@
+         }
+     }
+ 
++    /* VMMate OPT-PLAT-RT: a hold of the local path is released here */
++    if (vmm_lsus_on() && vmm_lsus_resume( HandleToULong( handle ), (uint32_t *)count ) == 1) return STATUS_SUCCESS;
++
+     SERVER_START_REQ( resume_thread )
+     {
+         req->handle = wine_server_obj_handle( handle );
+@@ -2815,6 +2842,87 @@
+                                   ULONG_PTR arg2, ULONG_PTR arg3 )
+ {
+     return NtQueueApcThreadEx2( handle, NULL, QUEUE_USER_APC_FLAGS_NONE, func, arg1, arg2, arg3 );
++}
++
++
++/***********************************************************************
++ *           VMMate OPT-PLAT-RT item 1: in-process SuspendThread (docs/designs/k6-threads-signals.md §13)
++ *
++ * The emulator gives its operations here (crates/vmmate-xtajit/src/lsus.rs); VMMATE_NT_ON=suspfast decides whether
++ * they are used (crates/vmmate-nt/src/fault/lsus.rs).
++ */
++DECLSPEC_EXPORT int __wine_vmm_set_local_suspend_ops( const struct vmm_lsus_ops *ops )
++{
++    return vmm_lsus_set_ops( ops );
++}
++
++/* the context of a thread parked by the local path, in the server's format (all parts) */
++static BOOL vmm_lsus_get_context( HANDLE handle, USHORT machine, UINT access, struct context_data *data )
++{
++#ifdef __aarch64__
++    if (machine == IMAGE_FILE_MACHINE_ARM64)
++    {
++        struct vmm_lsus_ec ec;
++        ARM64_NT_CONTEXT c;
++
++        if (vmm_lsus_get_ec( HandleToULong( handle ), access, &ec ) != 1) return FALSE;
++        memset( &c, 0, sizeof(c) );
++        c.ContextFlags = CONTEXT_ARM64_CONTROL | CONTEXT_ARM64_INTEGER | CONTEXT_ARM64_FLOATING_POINT;
++        memcpy( c.X, ec.x, sizeof(ec.x) );
++        c.Fp   = ec.fp;
++        c.Lr   = ec.lr;
++        c.Sp   = ec.sp;
++        c.Pc   = ec.pc;
++        c.Cpsr = ec.cpsr;
++        memcpy( c.V, ec.v, sizeof(c.V) );
++        c.Fpcr = ec.fpcr;
++        c.Fpsr = ec.fpsr;
++        return !context_to_server( data, IMAGE_FILE_MACHINE_ARM64, &c, IMAGE_FILE_MACHINE_ARM64 );
++    }
++#endif
++    if (machine == IMAGE_FILE_MACHINE_I386 && access == THREAD_GET_CONTEXT)
++    {
++        I386_CONTEXT c;
++
++        if (vmm_lsus_get_i386( HandleToULong( handle ), (uint8_t *)&c, sizeof(c) ) != 1) return FALSE;
++        return !context_to_server( data, IMAGE_FILE_MACHINE_I386, &c, IMAGE_FILE_MACHINE_I386 );
++    }
++    return FALSE;
++}
++
++/* set the context of a thread parked by the local path; FALSE: the server's path (parts it does not serve included) */
++static BOOL vmm_lsus_set_context( HANDLE handle, const void *context, USHORT machine )
++{
++#ifdef __aarch64__
++    if (machine == IMAGE_FILE_MACHINE_ARM64)
++    {
++        const ARM64_NT_CONTEXT *c = context;
++        DWORD parts = c->ContextFlags & 0x1f;  /* control 1, integer 2, floating point 4, debug 8, x18 0x10 */
++        struct vmm_lsus_ec ec;
++
++        if (parts & ~7) return FALSE;
++        if (vmm_lsus_get_ec( HandleToULong( handle ), THREAD_SET_CONTEXT, &ec ) != 1) return FALSE;
++        if (parts & 2) memcpy( ec.x, c->X, sizeof(ec.x) );
++        if (parts & 1)
++        {
++            ec.fp   = c->Fp;
++            ec.lr   = c->Lr;
++            ec.sp   = c->Sp;
++            ec.pc   = c->Pc;
++            ec.cpsr = c->Cpsr;
++        }
++        if (parts & 4)
++        {
++            memcpy( ec.v, c->V, sizeof(ec.v) );
++            ec.fpcr = c->Fpcr;
++            ec.fpsr = c->Fpsr;
++        }
++        return vmm_lsus_set_ec( HandleToULong( handle ), &ec ) == 1;
++    }
++#endif
++    if (machine == IMAGE_FILE_MACHINE_I386)
++        return vmm_lsus_set_i386( HandleToULong( handle ), context, sizeof(I386_CONTEXT) ) == 1;
++    return FALSE;
+ }
+ 
+ 
+@@ -2823,6 +2931,13 @@
+  */
+ NTSTATUS set_thread_context( HANDLE handle, const void *context, BOOL *self, USHORT machine )
+ {
++    /* VMMate OPT-PLAT-RT: a thread parked by the local path takes the context from here */
++    if (vmm_lsus_on() && vmm_lsus_set_context( handle, context, machine ))
++    {
++        *self = FALSE;
++        return STATUS_SUCCESS;
++    }
++
+     struct context_data server_contexts[2];
+     unsigned int count = 0;
+     unsigned int ret;
+@@ -2855,6 +2970,14 @@
+     struct context_data server_contexts[2];
+     unsigned int count;
+     unsigned int flags = get_server_context_flags( context, machine );
++
++    /* VMMate OPT-PLAT-RT: a thread parked by the local path answers from its emulator state */
++    if (vmm_lsus_on() && vmm_lsus_get_context( handle, machine, THREAD_GET_CONTEXT, &server_contexts[0] ))
++    {
++        *self = FALSE;
++        server_contexts[0].flags &= flags;
++        return context_from_server( context, &server_contexts[0], machine );
++    }
+ 
+     SERVER_START_REQ( get_thread_context )
+     {

@@ -1,0 +1,45 @@
+vmmate patch (gap excel-2, docs/compat/excel-recipe.md): RpcServerRegisterAuthInfoW serves
+RPC_C_AUTHN_GSS_KERBEROS (16) through the Negotiate package when the engine has no Kerberos package (built
+without krb5: kerberos_LsaApInitializePackage "no Kerberos support"). Windows always has Kerberos, so servers
+register it unconditionally: Office's installer service registers Kerberos unconditionally with
+RpcServerRegisterAuthInfoW(NULL, 16), got RPC_S_UNKNOWN_AUTHN_SERVICE, unregistered the interface and retried
+three times. ncalrpc clients (Office's, WINNT authentication) are not affected by the choice; an ncacn client
+offering a Kerberos token fails in AcceptSecurityContext as it would without the registration. Test:
+rpcrt4/tests/rpc.c test_RpcServerRegisterAuthInfo. Wine glue (rpcrt4 is Wine's); LGPL-2.1-or-later, like the
+files it changes.
+
+--- a/dlls/rpcrt4/rpc_server.c
++++ b/dlls/rpcrt4/rpc_server.c
+@@ -1443,6 +1443,17 @@
+     TRACE("(%s,%lu,%p,%p)\n", debugstr_w(ServerPrincName), AuthnSvc, GetKeyFn, Arg);
+ 
+     status = find_security_package(AuthnSvc, &packages, &package);
++    /* Windows always has the Kerberos package, so a server may register RPC_C_AUTHN_GSS_KERBEROS
++     * unconditionally (Office's installer service does, and gives up when it fails).
++     * Without one (engine built without krb5), serve it through Negotiate, which is what Windows'
++     * Negotiate does when Kerberos has no KDC: ncalrpc clients are unaffected, and an ncacn client
++     * offering Kerberos fails at AcceptSecurityContext as it would without the registration. */
++    if (status == RPC_S_UNKNOWN_AUTHN_SERVICE && AuthnSvc == RPC_C_AUTHN_GSS_KERBEROS)
++    {
++        status = find_security_package(RPC_C_AUTHN_GSS_NEGOTIATE, &packages, &package);
++        if (status == RPC_S_OK)
++            WARN("no Kerberos package: AuthnSvc %lu served by %s\n", AuthnSvc, debugstr_w(package->Name));
++    }
+     if (status != RPC_S_OK)
+         return status;
+ 
+--- a/dlls/rpcrt4/tests/rpc.c
++++ b/dlls/rpcrt4/tests/rpc.c
+@@ -957,6 +957,12 @@
+ 
+     status = RpcServerRegisterAuthInfoW(NULL, 600, NULL, NULL);
+     ok(status == RPC_S_UNKNOWN_AUTHN_SERVICE, "status = %lx\n", status);
++
++    /* Windows always has Kerberos: Office's installer service registers it on machines without a domain */
++    status = RpcServerRegisterAuthInfoW(NULL, RPC_C_AUTHN_GSS_KERBEROS, NULL, NULL);
++    ok(status == RPC_S_OK, "status = %lx\n", status);
++    status = RpcServerRegisterAuthInfoW(NULL, RPC_C_AUTHN_GSS_NEGOTIATE, NULL, NULL);
++    ok(status == RPC_S_OK, "status = %lx\n", status);
+ }
+ 
+ static void test_RpcServerUseProtseq(void)

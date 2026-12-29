@@ -1,0 +1,34 @@
+vmmate engine patch (steam-robust lane patch 0002 before the merge): the loader's embedded Info.plist
+(loader/wine_info.plist, linked into __TEXT,__info_plist) carries no CFBundleIdentifier. It was CodeWeavers'
+"com.codeweavers.CrossOver.wineloader" (CrossOver Hack 10913). Every process is started through
+lib/wine/aarch64-unix/wine, a symlink to wine.app/Contents/MacOS/wine, so Core Foundation's main bundle is the
+unbundled executable and its identifier came from this plist. CoreAudio's HAL client init turns on voice isolation
+for a client that has a bundle identifier (System_Input_Processing_Notification_Handler::is_vi_available: "available
+for client with bundle id ..."), and that path (AVAUVoiceIOSetHiddenChatFlavorsForBundleID) calls
+TCCAccessRequest(kTCCServiceMicrophone, preflight) in the process: every Wine process that touched CoreAudio (Steam,
+its web helper, every game) asked TCC about the microphone at startup. The sandbox refuses the tccd connection and a
+preflight never prompts, but no process should ask at all. Without an identifier CoreAudio reports "unavailable for
+client with no bundle id" and makes no TCC call (measured with a test binary in the same layout: an .app whose own
+Info.plist has an identifier, started through a symlink outside it). coreaudiod's own preflight for each new client
+(microphone and screen capture, on the client's behalf) is unchanged: it is the audio server's, made for every
+CoreAudio client whatever its identity, and still never prompts. The code signature keeps its identifier (from
+wine.app's Info.plist and the provisioning profile; xarch-dev-sign.sh), so a rebuilt loader is re-signed as before.
+Metal then keeps its compiler cache at <cache dir>/com.apple.metal (no bundle directory), which the controller's
+shader cache store accepts. In controller-run environments <cache dir> is the environment's own
+(.vmmate-metal-cache, DIRHELPER_USER_DIR_SUFFIX); a Wine process run without the controller (dev runs, the probes'
+unsandboxed legs, winetest boards) now shares the Mac-wide $DARWIN_USER_CACHE_DIR/com.apple.metal with every other
+unbundled Metal program instead of a per-loader directory. The current application's preferences domain becomes the
+process name ("wine"), which another unbundled binary named wine would share (vmmate sets no defaults). The name and
+executable keys are unchanged. LGPL-2.1-or-later, like the file it changes.
+
+--- a/loader/wine_info.plist.in
++++ b/loader/wine_info.plist.in
+@@ -8,8 +8,6 @@
+     <string>English</string>
+     <key>CFBundleExecutable</key>
+     <string>wineloader</string><!-- CrossOver Hack 10913 -->
+-    <key>CFBundleIdentifier</key>
+-    <string>com.codeweavers.CrossOver.wineloader</string><!-- CrossOver Hack 10913 -->
+     <key>CFBundleInfoDictionaryVersion</key>
+     <string>6.0</string>
+     <key>CFBundleName</key>

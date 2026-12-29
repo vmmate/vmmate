@@ -1,0 +1,1656 @@
+# win-oracle probe record (scripts/win-oracle-run.ps1)
+# probe nprobe | source docs/specs/probes/no/nprobe.c | sha256 d3bd28391c51bbd4bbc105c2a42578a3aacebe83866e0a3cf28c822d679a6f4b | commit 367bc269c35a480a1c8769258801f1e9e8157365
+# answered-by WIN+WARP: runtime and ddraw.dll answers; device calls on this runner are answered by the software driver WARP (no GPU)
+# runner arm64 | arch i686 | windows Microsoft Windows 11 Enterprise build 26200.9725 (25H2) | display adapter Microsoft Hyper-V Video
+# SysWOW64\d3d9.dll 10.0.26100.9549 (WinBuild.160101.0800) | SysWOW64\ddraw.dll 10.0.26100.8115 (WinBuild.160101.0800) | SysWOW64\d3d10warp.dll 10.0.26100.9711 (WinBuild.160101.0800)
+# complete yes: the last line is '# nprobe done', exit 0
+# end header
+# nprobe 1
+# arch=x86 date=2026-11-13T01:17:42Z
+# windows version=10.0 build=26200
+# d3d9.dll version=6.2.26100.9711 path=C:\Windows\SYSTEM32\d3d9.dll
+# adapters count=1
+# adapter0 hr=00000000 Driver="d3d10warp.dll" Description="Microsoft Basic Render Driver"
+# adapter0 VendorId=00001414 DeviceId=0000008c SubSysId=00000000 Revision=00000000 DriverVersion=000a000065f425ef
+# mode hr=00000000 1024x768 refresh=64 format=22
+# session WSF_VISIBLE=1
+# foreground SetForegroundWindow=0 fg_is_window=0 attach=0 input=0
+A1 export ord=16 name=-
+A1 export ord=17 name=-
+A1 export ord=18 name=-
+A1 export ord=19 name=-
+A1 export ord=20 name=Direct3DCreate9On12
+A1 export ord=21 name=Direct3DCreate9On12Ex
+A1 export ord=22 name=-
+A1 export ord=23 name=-
+A1 export ord=24 name=D3DPERF_BeginEvent
+A1 export ord=25 name=D3DPERF_EndEvent
+A1 export ord=26 name=D3DPERF_GetStatus
+A1 export ord=27 name=D3DPERF_QueryRepeatFrame
+A1 export ord=28 name=D3DPERF_SetMarker
+A1 export ord=29 name=D3DPERF_SetOptions
+A1 export ord=30 name=D3DPERF_SetRegion
+A1 export ord=31 name=DebugSetLevel
+A1 export ord=32 name=DebugSetMute
+A1 export ord=33 name=Direct3D9EnableMaximizedWindowedModeShim
+A1 export ord=34 name=Direct3DCreate9
+A1 export ord=35 name=Direct3DCreate9Ex
+A1 export ord=36 name=Direct3DShaderValidatorCreate9
+A1 export ord=37 name=PSGPError
+A1 export ord=38 name=PSGPSampleTexture
+A2 on12ex present=1
+A2 on12 present=1
+A2 on12ex n=0 hr=00000000 obj=1 qi_ex=00000000
+A2 on12ex n=1 enable=0 hr=00000000 obj=1 entry_changed=0 qi_ex=00000000
+A2 on12ex out=null crashed code=c0000005 at=d3d9.dll+7eff0 thread=main
+A2 on12 n=0 obj=1 qi_ex=80004002
+A3 device kind=9 hr=00000000
+A3 device kind=9ex hr=00000000
+A3 device kind=9exc hr=00000000
+A4 qi kind=9 obj=d3d iid=ex hr=80004002 ptr=0 ref_before=2 ref_after=2
+A4 qi kind=9 obj=dev iid=ex hr=80004002 ptr=0 ref_before=2 ref_after=2
+A4 qi kind=9 obj=sc iid=ex hr=80004002 ptr=0 ref_before=1 ref_after=1
+A4 qi kind=9 obj=sc2 iid=ex hr=80004002 ptr=0 ref_before=1 ref_after=1
+A4 qi kind=9ex obj=d3d iid=ex hr=00000000 ptr=1 ref_before=2 ref_after=3
+A4 qi kind=9ex obj=dev iid=ex hr=00000000 ptr=1 ref_before=3 ref_after=4
+A4 qi kind=9ex obj=sc iid=ex hr=00000000 ptr=1 ref_before=1 ref_after=2
+A4 qi kind=9ex obj=sc2 iid=ex hr=00000000 ptr=1 ref_before=1 ref_after=2
+A4 qi kind=9exc obj=d3d iid=ex hr=00000000 ptr=1 ref_before=3 ref_after=4
+A4 qi kind=9exc obj=dev iid=ex hr=00000000 ptr=1 ref_before=3 ref_after=4
+A4 qi kind=9exc obj=sc iid=ex hr=00000000 ptr=1 ref_before=1 ref_after=2
+A4 qi kind=9exc obj=sc2 iid=ex hr=00000000 ptr=1 ref_before=1 ref_after=2
+A4 qi-null kind=9 obj=d3d crashed code=c0000005 at=d3d9.dll+e4360 thread=main
+A4 qi-null kind=9 obj=dev crashed code=c0000005 at=d3d9.dll+9d5e4 thread=main
+A4 qi-null kind=9 obj=sc crashed code=c0000005 at=d3d9.dll+106878 thread=main
+A4 qi-null kind=9 obj=sc2 crashed code=c0000005 at=d3d9.dll+106878 thread=main
+A4 qi-null kind=9ex obj=d3d crashed code=c0000005 at=d3d9.dll+e4360 thread=main
+A4 qi-null kind=9ex obj=dev crashed code=c0000005 at=d3d9.dll+9d5e4 thread=main
+A4 qi-null kind=9ex obj=sc crashed code=c0000005 at=d3d9.dll+106878 thread=main
+A4 qi-null kind=9ex obj=sc2 crashed code=c0000005 at=d3d9.dll+106878 thread=main
+A4 qi-null kind=9exc obj=d3d crashed code=c0000005 at=d3d9.dll+e4360 thread=main
+A4 qi-null kind=9exc obj=dev crashed code=c0000005 at=d3d9.dll+9d5e4 thread=main
+A4 qi-null kind=9exc obj=sc crashed code=c0000005 at=d3d9.dll+106878 thread=main
+A4 qi-null kind=9exc obj=sc2 crashed code=c0000005 at=d3d9.dll+106878 thread=main
+A5 bound-before kind=9 bound=1
+A5 reset kind=9 se=00000000 count=0 hr=8876086c count_after=0 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000000 count=1 hr=8876086c count_after=1 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000000 count=2 hr=8876086c count_after=2 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000000 count=3 hr=8876086c count_after=3 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000000 count=4 hr=8876086c count_after=4 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000000 count=30 hr=8876086c count_after=30 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000000 count=31 hr=8876086c count_after=31 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000001 count=0 hr=00000000 count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=0 recover=00000000
+A5 reset kind=9 se=00000001 count=1 hr=00000000 count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=0 recover=00000000
+A5 reset kind=9 se=00000001 count=2 hr=00000000 count_after=2 w_after=640 fmt_after=22 tcl=00000000 bound=0 recover=00000000
+A5 reset kind=9 se=00000001 count=3 hr=00000000 count_after=3 w_after=640 fmt_after=22 tcl=00000000 bound=0 recover=00000000
+A5 reset kind=9 se=00000001 count=4 hr=8876086c count_after=4 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000001 count=30 hr=8876086c count_after=30 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000001 count=31 hr=8876086c count_after=31 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000002 count=0 hr=00000000 count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=0 recover=00000000
+A5 reset kind=9 se=00000002 count=1 hr=00000000 count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=0 recover=00000000
+A5 reset kind=9 se=00000002 count=2 hr=00000000 count_after=2 w_after=640 fmt_after=22 tcl=00000000 bound=0 recover=00000000
+A5 reset kind=9 se=00000002 count=3 hr=00000000 count_after=3 w_after=640 fmt_after=22 tcl=00000000 bound=0 recover=00000000
+A5 reset kind=9 se=00000002 count=4 hr=8876086c count_after=4 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000002 count=30 hr=8876086c count_after=30 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000002 count=31 hr=8876086c count_after=31 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000003 count=0 hr=00000000 count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=0 recover=00000000
+A5 reset kind=9 se=00000003 count=1 hr=00000000 count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=0 recover=00000000
+A5 reset kind=9 se=00000003 count=2 hr=8876086c count_after=2 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000003 count=3 hr=8876086c count_after=3 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000003 count=4 hr=8876086c count_after=4 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000003 count=30 hr=8876086c count_after=30 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000003 count=31 hr=8876086c count_after=31 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000004 count=0 hr=8876086c count_after=0 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000004 count=1 hr=8876086c count_after=1 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000004 count=2 hr=8876086c count_after=2 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000004 count=3 hr=8876086c count_after=3 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000004 count=4 hr=8876086c count_after=4 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000004 count=30 hr=8876086c count_after=30 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000004 count=31 hr=8876086c count_after=31 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000005 count=0 hr=8876086c count_after=0 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000005 count=1 hr=8876086c count_after=1 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000005 count=2 hr=8876086c count_after=2 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000005 count=3 hr=8876086c count_after=3 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000005 count=4 hr=8876086c count_after=4 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000005 count=30 hr=8876086c count_after=30 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000005 count=31 hr=8876086c count_after=31 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000006 count=0 hr=8876086c count_after=0 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000006 count=1 hr=8876086c count_after=1 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000006 count=2 hr=8876086c count_after=2 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000006 count=3 hr=8876086c count_after=3 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000006 count=4 hr=8876086c count_after=4 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000006 count=30 hr=8876086c count_after=30 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=00000006 count=31 hr=8876086c count_after=31 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=ffffffff count=0 hr=8876086c count_after=0 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=ffffffff count=1 hr=8876086c count_after=1 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=ffffffff count=2 hr=8876086c count_after=2 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=ffffffff count=3 hr=8876086c count_after=3 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=ffffffff count=4 hr=8876086c count_after=4 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=ffffffff count=30 hr=8876086c count_after=30 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 reset kind=9 se=ffffffff count=31 hr=8876086c count_after=31 w_after=640 fmt_after=22 tcl=88760869 bound=0 recover=00000000
+A5 create kind=9 se=00000000 count=1 hr=8876086c count_after=1
+A5 create kind=9 se=00000004 count=1 hr=8876086c count_after=1
+A5 create kind=9 se=00000005 count=1 hr=8876086c count_after=1
+A5 create kind=9 se=00000006 count=1 hr=8876086c count_after=1
+A5 create kind=9 se=00000001 count=4 hr=8876086c count_after=4
+A5 create kind=9 se=00000001 count=31 hr=8876086c count_after=31
+A5 create kind=9 se=00000003 count=2 hr=8876086c count_after=2
+A5 create-fill kind=9 se=00000001 hr=00000000 w_after=624 h_after=441 fmt_after=22 count_after=1
+A5 create-fill kind=9 se=00000000 hr=8876086c w_after=0 h_after=0 fmt_after=22 count_after=0
+A5 reset-fill kind=9 se=00000000 hr=8876086c w_after=0 h_after=0 fmt_after=22 count_after=0
+A5 reset-fill kind=9 se=00000001 hr=00000000 w_after=624 h_after=441 fmt_after=22 count_after=1
+A5 bound-before kind=9ex bound=1
+A5 reset kind=9ex se=00000000 count=0 hr=8876086c count_after=0 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000000 count=1 hr=8876086c count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000000 count=2 hr=8876086c count_after=2 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000000 count=3 hr=8876086c count_after=3 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000000 count=4 hr=8876086c count_after=4 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000000 count=30 hr=8876086c count_after=30 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000000 count=31 hr=8876086c count_after=31 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000001 count=0 hr=00000000 count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000001 count=1 hr=00000000 count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000001 count=2 hr=00000000 count_after=2 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000001 count=3 hr=00000000 count_after=3 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000001 count=4 hr=00000000 count_after=4 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000001 count=30 hr=00000000 count_after=30 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000001 count=31 hr=8876086c count_after=31 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000002 count=0 hr=00000000 count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000002 count=1 hr=00000000 count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000002 count=2 hr=00000000 count_after=2 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000002 count=3 hr=00000000 count_after=3 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000002 count=4 hr=00000000 count_after=4 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000002 count=30 hr=00000000 count_after=30 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000002 count=31 hr=8876086c count_after=31 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000003 count=0 hr=00000000 count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000003 count=1 hr=00000000 count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000003 count=2 hr=8876086c count_after=2 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000003 count=3 hr=8876086c count_after=3 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000003 count=4 hr=8876086c count_after=4 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000003 count=30 hr=8876086c count_after=30 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000003 count=31 hr=8876086c count_after=31 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000004 count=0 hr=8876086c count_after=0 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000004 count=1 hr=8876086c count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000004 count=2 hr=8876086c count_after=2 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000004 count=3 hr=8876086c count_after=3 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000004 count=4 hr=8876086c count_after=4 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000004 count=30 hr=8876086c count_after=30 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000004 count=31 hr=8876086c count_after=31 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000005 count=0 hr=00000000 count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000005 count=1 hr=00000000 count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000005 count=2 hr=00000000 count_after=2 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000005 count=3 hr=00000000 count_after=3 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000005 count=4 hr=00000000 count_after=4 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000005 count=30 hr=00000000 count_after=30 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000005 count=31 hr=8876086c count_after=31 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000006 count=0 hr=8876086c count_after=0 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000006 count=1 hr=8876086c count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000006 count=2 hr=8876086c count_after=2 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000006 count=3 hr=8876086c count_after=3 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000006 count=4 hr=8876086c count_after=4 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000006 count=30 hr=8876086c count_after=30 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=00000006 count=31 hr=8876086c count_after=31 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=ffffffff count=0 hr=8876086c count_after=0 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=ffffffff count=1 hr=8876086c count_after=1 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=ffffffff count=2 hr=8876086c count_after=2 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=ffffffff count=3 hr=8876086c count_after=3 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=ffffffff count=4 hr=8876086c count_after=4 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=ffffffff count=30 hr=8876086c count_after=30 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 reset kind=9ex se=ffffffff count=31 hr=8876086c count_after=31 w_after=640 fmt_after=22 tcl=00000000 bound=1 recover=00000000
+A5 create kind=9ex se=00000000 count=1 hr=8876086c count_after=1
+A5 create kind=9ex se=00000004 count=1 hr=8876086c count_after=1
+A5 create kind=9ex se=00000005 count=1 hr=00000000 count_after=1
+A5 create kind=9ex se=00000006 count=1 hr=8876086c count_after=1
+A5 create kind=9ex se=00000001 count=4 hr=00000000 count_after=4
+A5 create kind=9ex se=00000001 count=31 hr=8876086c count_after=31
+A5 create kind=9ex se=00000003 count=2 hr=8876086c count_after=2
+A5 create-fill kind=9ex se=00000001 hr=00000000 w_after=624 h_after=441 fmt_after=22 count_after=1
+A5 create-fill kind=9ex se=00000000 hr=8876086c w_after=0 h_after=0 fmt_after=22 count_after=0
+A5 reset-fill kind=9ex se=00000000 hr=8876086c w_after=0 h_after=0 fmt_after=22 count_after=0
+A5 reset-fill kind=9ex se=00000001 hr=00000000 w_after=624 h_after=441 fmt_after=22 count_after=1
+A6 caps kind=9 intervals=8000000f
+A6 reset kind=9 interval=00000000 hr=00000000 tcl=00000000 recover=00000000
+A6 reset kind=9 interval=00000001 hr=00000000 tcl=00000000 recover=00000000
+A6 reset kind=9 interval=00000002 hr=8876086c tcl=88760869 recover=00000000
+A6 reset kind=9 interval=00000003 hr=8876086c tcl=88760869 recover=00000000
+A6 reset kind=9 interval=00000004 hr=8876086c tcl=88760869 recover=00000000
+A6 reset kind=9 interval=00000005 hr=8876086c tcl=88760869 recover=00000000
+A6 reset kind=9 interval=00000008 hr=8876086c tcl=88760869 recover=00000000
+A6 reset kind=9 interval=00000010 hr=8876086c tcl=88760869 recover=00000000
+A6 reset kind=9 interval=80000000 hr=00000000 tcl=00000000 recover=00000000
+A6 reset kind=9 interval=80000001 hr=8876086c tcl=88760869 recover=00000000
+A6 reset kind=9 interval=ffffffff hr=8876086c tcl=88760869 recover=00000000
+A6 caps kind=9ex intervals=8000000f
+A6 reset kind=9ex interval=00000000 hr=00000000 tcl=00000000 recover=00000000
+A6 reset kind=9ex interval=00000001 hr=00000000 tcl=00000000 recover=00000000
+A6 reset kind=9ex interval=00000002 hr=8876086c tcl=00000000 recover=00000000
+A6 reset kind=9ex interval=00000003 hr=8876086c tcl=00000000 recover=00000000
+A6 reset kind=9ex interval=00000004 hr=8876086c tcl=00000000 recover=00000000
+A6 reset kind=9ex interval=00000005 hr=8876086c tcl=00000000 recover=00000000
+A6 reset kind=9ex interval=00000008 hr=8876086c tcl=00000000 recover=00000000
+A6 reset kind=9ex interval=00000010 hr=8876086c tcl=00000000 recover=00000000
+A6 reset kind=9ex interval=80000000 hr=00000000 tcl=00000000 recover=00000000
+A6 reset kind=9ex interval=80000001 hr=8876086c tcl=00000000 recover=00000000
+A6 reset kind=9ex interval=ffffffff hr=8876086c tcl=00000000 recover=00000000
+A7 asc kind=9 case=plain hr=00000000 w_after=640 h_after=480 fmt_after=22 count_after=1 nsc=1
+A7 asc kind=9 case=zero hr=00000000 w_after=624 h_after=441 fmt_after=22 count_after=1 nsc=1
+A7 asc kind=9 case=se0 hr=8876086c w_after=640 h_after=480 fmt_after=22 count_after=1 nsc=1
+A7 asc kind=9 case=se6 hr=8876086c w_after=640 h_after=480 fmt_after=22 count_after=1 nsc=1
+A7 asc kind=9 case=count4 hr=8876086c w_after=640 h_after=480 fmt_after=22 count_after=4 nsc=1
+A7 asc kind=9 case=count31 hr=8876086c w_after=640 h_after=480 fmt_after=22 count_after=31 nsc=1
+A7 asc kind=9 case=copy2 hr=8876086c w_after=640 h_after=480 fmt_after=22 count_after=2 nsc=1
+A7 asc kind=9 case=interval3 hr=8876086c w_after=640 h_after=480 fmt_after=22 count_after=1 nsc=1
+A7 asc kind=9 case=interval2 hr=8876086c w_after=640 h_after=480 fmt_after=22 count_after=1 nsc=1
+A7 asc kind=9 case=null crashed code=c0000005 at=d3d9.dll+59310 thread=main
+A7 asc kind=9 case=fullscreen hr=8876086c w_after=1024 h_after=768 fmt_after=22 count_after=1 nsc=1 mode=1024x768
+A7 asc kind=9 case=zero-se0 hr=8876086c w_after=0 h_after=0 fmt_after=22 count_after=0 nsc=1
+A7 asc kind=9 case=zero-count4 hr=8876086c w_after=0 h_after=0 fmt_after=22 count_after=4 nsc=1
+A7 asc kind=9ex case=plain hr=00000000 w_after=640 h_after=480 fmt_after=22 count_after=1 nsc=1
+A7 asc kind=9ex case=zero hr=00000000 w_after=624 h_after=441 fmt_after=22 count_after=1 nsc=1
+A7 asc kind=9ex case=se0 hr=8876086c w_after=640 h_after=480 fmt_after=22 count_after=1 nsc=1
+A7 asc kind=9ex case=se6 hr=8876086c w_after=640 h_after=480 fmt_after=22 count_after=1 nsc=1
+A7 asc kind=9ex case=count4 hr=00000000 w_after=640 h_after=480 fmt_after=22 count_after=4 nsc=1
+A7 asc kind=9ex case=count31 hr=8876086c w_after=640 h_after=480 fmt_after=22 count_after=31 nsc=1
+A7 asc kind=9ex case=copy2 hr=8876086c w_after=640 h_after=480 fmt_after=22 count_after=2 nsc=1
+A7 asc kind=9ex case=interval3 hr=8876086c w_after=640 h_after=480 fmt_after=22 count_after=1 nsc=1
+A7 asc kind=9ex case=interval2 hr=8876086c w_after=640 h_after=480 fmt_after=22 count_after=1 nsc=1
+A7 asc kind=9ex case=null crashed code=c0000005 at=d3d9.dll+59310 thread=main
+A7 asc kind=9ex case=fullscreen hr=8876086c w_after=1024 h_after=768 fmt_after=22 count_after=1 nsc=1 mode=1024x768
+A8 tcl kind=9 hr=00000000
+A8 deact kind=9 tcl=00000000 present=00000000
+A8 cds kind=9ex arg=null hr=00000000
+A8 cds kind=9ex arg=dev hr=00000000
+A8 cds kind=9ex arg=other hr=00000000
+A8 cds kind=9ex arg=minimized hr=08760878
+A8 cds kind=9ex arg=invalid hr=08760878
+A1 shim present=1 argbytes=4 ret0=72b91090 ret1=72b91090 ret2=72b91090 base=72b90000
+A1 ord16 present=1 named=0 argbytes=4 ret0=72b91120 ret1=72b91120 ret2=72b91120 base=72b90000
+A1 shim-b present=1 argbytes=4 ret0=72b91090 ret1=72b91090 ret2=72b91090 base=72b90000
+A1 ord16-b present=1 named=0 argbytes=4 ret0=72b91120 ret1=72b91120 ret2=72b91120 base=72b90000
+B1 held kind=9 obj=tex-default create=00000000 reset=8876086c tcl=88760869 present=8876086c reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=tex-managed create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=tex-sysmem create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=cube-default create=00000000 reset=8876086c tcl=88760869 present=8876086c reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=volume-default create=00000000 reset=8876086c tcl=88760869 present=8876086c reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=vb-default create=00000000 reset=8876086c tcl=88760869 present=8876086c reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=ib-default create=00000000 reset=8876086c tcl=88760869 present=8876086c reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=vb-managed create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=rt create=00000000 reset=8876086c tcl=88760869 present=8876086c reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=ds create=00000000 reset=8876086c tcl=88760869 present=8876086c reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=plain-default create=00000000 reset=8876086c tcl=88760869 present=8876086c reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=plain-sysmem create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=plain-scratch create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=asc create=00000000 reset=8876086c tcl=88760869 present=8876086c reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=backbuffer create=00000000 reset=8876086c tcl=88760869 present=8876086c reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=autods create=00000000 reset=8876086c tcl=88760869 present=8876086c reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=sb create=00000000 reset=8876086c tcl=88760869 present=8876086c reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=query create=00000000 reset=8876086c tcl=88760869 present=8876086c reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=vs create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9 obj=decl create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held-asc kind=9 obj=tex-default create=00000000 reset=8876086c tcl=88760869 asc=8876086c
+B1 null kind=9 crashed code=c0000005 at=d3d9.dll+11ad18 thread=main
+B1 held kind=9ex obj=tex-default create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=tex-managed create=8876086c reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=tex-sysmem create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=cube-default create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=volume-default create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=vb-default create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=ib-default create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=vb-managed create=8876086c reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=rt create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=ds create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=plain-default create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=plain-sysmem create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=plain-scratch create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=asc create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=backbuffer create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=autods create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=sb create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=query create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=vs create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 held kind=9ex obj=decl create=00000000 reset=00000000 tcl=00000000 present=00000000 reset2=00000000 tcl2=00000000
+B1 null kind=9ex crashed code=c0000005 at=d3d9.dll+11ad18 thread=main
+B2 bound obj=tex-default release=0 reset=00000000 tcl=00000000
+B2 bound obj=vb-default release=0 reset=00000000 tcl=00000000
+B2 bound obj=ib-default release=0 reset=00000000 tcl=00000000
+B2 bound obj=rt release=0 reset=00000000 tcl=00000000
+B2 bound obj=ds release=0 reset=00000000 tcl=00000000
+B2 sbheld reset=8876086c tcl=88760869 reset_after=8876086c sb_ref=0 res_ref=0
+B2 sbfirst reset=00000000 tcl=00000000 reset_after=00000000 sb_ref=0 res_ref=0
+B2 heldrt reset=8876086c tcl=88760869 rt0=8876086c ds=8876086c reset_after=00000000 rt0_after=00000000
+B3 after kind=9 hr=00000000 zfunc=4 magfilter=1 world11=1 vp=0,0,320,240,0,1 scissor=0,0,320,240 tex0=0 fvf=00000000 vs=0 rt0_is_bb=1 rt1=88760866 ds=88760866 sc_same=1
+B4 after kind=9ex call=reset rt1_set=00000000 hr=00000000 zfunc=8 magfilter=2 world11=2 vp=0,0,320,240,0.25,0.75 scissor=0,0,320,240 tex0=0 fvf=00000142 vs=1 rt0_is_bb=1 rt1=88760866 ds=88760866 sc_same=1
+B4 after kind=9ex call=resetex rt1_set=00000000 hr=00000000 zfunc=8 magfilter=2 world11=2 vp=0,0,320,240,0.25,0.75 scissor=0,0,320,240 tex0=0 fvf=00000142 vs=1 rt0_is_bb=1 rt1=88760866 ds=88760866 sc_same=1
+B5 rec kind=9 case=refused reset=8876086c end=8876086c
+B5 rec kind=9 case=good reset=00000000 end=8876086c
+B5 rec kind=9ex case=refused reset=8876086c end=00000000
+B5 rec kind=9ex case=good reset=00000000 end=00000000
+B5 rec kind=9 case=lost tcl=88760868 reset=88760868 end=8876086c
+C0 mode desktop=1024x768 fullscreen=800x600
+# C foreground arr=9/same/0 sfw=0 attach=0 input=0 fg_is_window=0
+C1 msg arr=9/same/0 win=focus id=007e wp=00000020 lp=02580320
+C1 msg arr=9/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C1 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C1 msg arr=9/same/0 win=focus id=0085 wp=3f0408ce lp=00000000
+C1 msg arr=9/same/0 win=focus id=0014 wp=0201086d lp=00000000
+C1 msg arr=9/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C1 msg arr=9/same/0 win=focus id=031f wp=00000000 lp=00000000
+C1 msg arr=9/same/0 win=focus id=0322 wp=00000000 lp=00000000
+C1 msg arr=9/same/0 win=focus id=0282 wp=00000001 lp=00000000
+C1 msg arr=9/same/0 win=focus id=000f wp=00000000 lp=00000000
+C1 create arr=9/same/0 hr=00000000
+C1 state arr=9/same/0 at=created tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C2 msg arr=9/same/0 win=focus id=007c wp=fffffff0 lp=02b5e774
+C2 msg arr=9/same/0 win=focus id=007d wp=fffffff0 lp=02b5e774
+C2 msg arr=9/same/0 win=focus id=007e wp=00000020 lp=03000400
+C2 msg arr=9/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9/same/0 win=focus id=0085 wp=3d0408f4 lp=00000000
+C2 msg arr=9/same/0 win=focus id=0014 wp=310108a7 lp=00000000
+C2 msg arr=9/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9/same/0 win=focus id=031f wp=00000001 lp=00000000
+C2 reset arr=9/same/0 to=windowed hr=00000000
+C2 state arr=9/same/0 at=windowed tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C2 msg arr=9/same/0 win=focus id=007e wp=00000020 lp=02580320
+C2 msg arr=9/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9/same/0 win=focus id=0085 wp=6e040914 lp=00000000
+C2 msg arr=9/same/0 win=focus id=0014 wp=08010885 lp=00000000
+C2 msg arr=9/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9/same/0 win=focus id=031f wp=00000000 lp=00000000
+C2 msg arr=9/same/0 win=focus id=000f wp=00000000 lp=00000000
+C2 reset arr=9/same/0 to=fullscreen hr=00000000
+C2 state arr=9/same/0 at=fullscreen2 tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C2 msg arr=9/same/0 win=focus id=007c wp=fffffff0 lp=02b5e714
+C2 msg arr=9/same/0 win=focus id=007d wp=fffffff0 lp=02b5e714
+C2 msg arr=9/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9/same/0 win=focus id=031f wp=00000001 lp=00000000
+C2 msg arr=9/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9/same/0 win=focus id=031f wp=00000000 lp=00000000
+C2 reset arr=9/same/0 to=fullscreen hr=00000000
+C2 state arr=9/same/0 at=fullscreen3 tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C2 msg arr=9/same/0 win=focus id=007c wp=fffffff0 lp=02b5e714
+C2 msg arr=9/same/0 win=focus id=007d wp=fffffff0 lp=02b5e714
+C2 msg arr=9/same/0 win=focus id=007e wp=00000020 lp=03000400
+C2 msg arr=9/same/0 win=focus id=0046 wp=00000000 lp=02b5e7c4
+C2 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e79c
+C2 msg arr=9/same/0 win=focus id=0085 wp=ce0406e3 lp=00000000
+C2 msg arr=9/same/0 win=focus id=0014 wp=310108a7 lp=00000000
+C2 msg arr=9/same/0 win=focus id=0047 wp=00000000 lp=02b5e7c4
+C2 msg arr=9/same/0 win=focus id=031f wp=00000001 lp=00000000
+C2 reset-refused arr=9/same/0 se=0 hr=8876086c
+C2 state arr=9/same/0 at=refused tcl=88760869 present=8876086c cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C2 msg arr=9/same/0 win=focus id=007e wp=00000020 lp=02580320
+C2 msg arr=9/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9/same/0 win=focus id=0085 wp=810408f3 lp=00000000
+C2 msg arr=9/same/0 win=focus id=0014 wp=0201086d lp=00000000
+C2 msg arr=9/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9/same/0 win=focus id=031f wp=00000000 lp=00000000
+C2 msg arr=9/same/0 win=focus id=000f wp=00000000 lp=00000000
+C2 reset arr=9/same/0 to=fullscreen hr=00000000
+C2 state arr=9/same/0 at=refused-reset tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C3 asc arr=9/same/0 hr=8876086c
+C3 state arr=9/same/0 at=asc tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+# C4 send arr=9/same/0 msg=001c wp=0 ret=0
+C4 msg arr=9/same/0 win=focus id=007e wp=00000020 lp=03000400
+C4 msg arr=9/same/0 win=focus id=001c wp=00000000 lp=00000000
+C4 msg arr=9/same/0 win=focus id=0046 wp=00000000 lp=02b5e814
+C4 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e7ec
+C4 msg arr=9/same/0 win=focus id=0047 wp=00000000 lp=02b5e814
+C4 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e2a4
+C4 msg arr=9/same/0 win=focus id=031f wp=00000001 lp=00000000
+C4 state arr=9/same/0 at=sim-away tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+# C4 send arr=9/same/0 msg=001c wp=0 ret=0
+C4 msg arr=9/same/0 win=focus id=0013 wp=00000000 lp=00000000
+C4 msg arr=9/same/0 win=focus id=0046 wp=00000000 lp=02b5eaa4
+C4 msg arr=9/same/0 win=focus id=0024 wp=00000000 lp=02b5e4f4
+C4 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5ea7c
+C4 msg arr=9/same/0 win=focus id=0085 wp=00000001 lp=00000000
+C4 msg arr=9/same/0 win=focus id=0014 wp=310108a7 lp=00000000
+C4 msg arr=9/same/0 win=focus id=0047 wp=00000000 lp=02b5eaa4
+C4 msg arr=9/same/0 win=focus id=0003 wp=00000000 lp=001f0008
+C4 msg arr=9/same/0 win=focus id=0005 wp=00000000 lp=02310310
+C4 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e534
+C4 msg arr=9/same/0 win=focus id=0085 wp=00000001 lp=00000000
+C4 msg arr=9/same/0 win=focus id=0014 wp=0201086d lp=00000000
+C4 msg arr=9/same/0 win=focus id=000f wp=00000000 lp=00000000
+C4 msg arr=9/same/0 win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9/same/0 at=sim-away2 tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C5 asc-lost arr=9/same/0 hr=8876086c
+C5 state arr=9/same/0 at=asc-lost tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C4 reset-refused arr=9/same/0 se=0 hr=88760868
+C4 state arr=9/same/0 at=sim-away-refused tcl=88760869 present=8876086c cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C4 msg arr=9/same/0 win=focus id=007e wp=00000020 lp=02580320
+C4 msg arr=9/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C4 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C4 msg arr=9/same/0 win=focus id=0085 wp=420406e7 lp=00000000
+C4 msg arr=9/same/0 win=focus id=0014 wp=0201086d lp=00000000
+C4 msg arr=9/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C4 msg arr=9/same/0 win=focus id=031f wp=00000000 lp=00000000
+C4 msg arr=9/same/0 win=focus id=000f wp=00000000 lp=00000000
+C4 reset-away arr=9/same/0 hr=00000000
+C4 state arr=9/same/0 at=sim-away-reset tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+# C4 send arr=9/same/0 msg=001c wp=1 ret=0
+C4 msg arr=9/same/0 win=focus id=007e wp=00000020 lp=03000400
+C4 msg arr=9/same/0 win=focus id=001c wp=00000000 lp=00000000
+C4 msg arr=9/same/0 win=focus id=0046 wp=00000000 lp=02b5e814
+C4 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e7ec
+C4 msg arr=9/same/0 win=focus id=0047 wp=00000000 lp=02b5e814
+C4 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e2a4
+C4 msg arr=9/same/0 win=focus id=031f wp=00000001 lp=00000000
+C4 state arr=9/same/0 at=sim-back tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C4 reset-back arr=9/same/0 hr=88760868
+C4 state arr=9/same/0 at=sim-back-reset tcl=88760869 present=8876086c cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C4 msg arr=9/same/0 win=focus id=007e wp=00000020 lp=03000400
+C4 msg arr=9/same/0 win=focus id=001c wp=00000000 lp=00000000
+C4 msg arr=9/same/0 win=focus id=0046 wp=00000000 lp=02b5e814
+C4 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e7ec
+C4 msg arr=9/same/0 win=focus id=0047 wp=00000000 lp=02b5e814
+C4 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e2a4
+C4 msg arr=9/same/0 win=focus id=031f wp=00000001 lp=00000000
+C4 state arr=9/same/0 at=sim-away-noreset tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C4 state arr=9/same/0 at=sim-back-noreset tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C4 reset-noreset arr=9/same/0 hr=88760868
+C4 state arr=9/same/0 at=sim-back-noreset-reset tcl=88760869 present=8876086c cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+# C4 send arr=9/same/0 msg=001c wp=0 ret=0
+C4 msg arr=9/same/0 win=focus id=007e wp=00000020 lp=03000400
+C4 msg arr=9/same/0 win=focus id=001c wp=00000000 lp=00000000
+C4 msg arr=9/same/0 win=focus id=0046 wp=00000000 lp=02b5e81c
+C4 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e7f4
+C4 msg arr=9/same/0 win=focus id=0047 wp=00000000 lp=02b5e81c
+C4 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e2ac
+C4 msg arr=9/same/0 win=focus id=031f wp=00000001 lp=00000000
+C4 state arr=9/same/0 at=sim-away-nested displaychange=1 nested_seen=0 tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+# C6 skipped no-foreground arr=9/same/0
+# C9 arr=9/same/0 device made again create=00000000
+C9 subclass arr=9/same/0 at=installed hr=na top=app2 seen2=1 seen1=1
+C9 msg arr=9/same/0 win=focus id=007c wp=fffffff0 lp=02b5e774
+C9 msg arr=9/same/0 win=focus id=007d wp=fffffff0 lp=02b5e774
+C9 msg arr=9/same/0 win=focus id=007e wp=00000020 lp=03000400
+C9 msg arr=9/same/0 win=focus id=0046 wp=00000000 lp=02b5e85c
+C9 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e834
+C9 msg arr=9/same/0 win=focus id=0047 wp=00000000 lp=02b5e85c
+C9 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e2ec
+C9 msg arr=9/same/0 win=focus id=031f wp=00000001 lp=00000000
+C9 subclass arr=9/same/0 at=windowed hr=00000000 top=app2 seen2=1 seen1=1
+C9 msg arr=9/same/0 win=focus id=007e wp=00000020 lp=02580320
+C9 msg arr=9/same/0 win=focus id=0046 wp=00000000 lp=02b5e85c
+C9 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e834
+C9 msg arr=9/same/0 win=focus id=0047 wp=00000000 lp=02b5e85c
+C9 msg arr=9/same/0 win=focus id=031f wp=00000000 lp=00000000
+C9 subclass arr=9/same/0 at=fullscreen hr=00000000 top=app2 seen2=1 seen1=1
+C9 msg arr=9/same/0 win=focus id=007c wp=fffffff0 lp=02b5e814
+C9 msg arr=9/same/0 win=focus id=007d wp=fffffff0 lp=02b5e814
+C9 msg arr=9/same/0 win=focus id=007e wp=00000020 lp=03000400
+C9 msg arr=9/same/0 win=focus id=0046 wp=00000000 lp=02b5e85c
+C9 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e834
+C9 msg arr=9/same/0 win=focus id=0047 wp=00000000 lp=02b5e85c
+C9 msg arr=9/same/0 win=focus id=0083 wp=00000001 lp=02b5e2ec
+C9 msg arr=9/same/0 win=focus id=031f wp=00000001 lp=00000000
+C9 subclass arr=9/same/0 at=released hr=na top=app2 seen2=1 seen1=1
+C8 released arr=9/same/0 proc_focus=app2 proc_dev=app2 fg=other iconic=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+# C14 skipped no-foreground arr=9/same/0
+C1 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e054
+C1 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e054
+C1 msg arr=9/split/0 win=dev id=007c wp=ffffffec lp=02b5e054
+C1 msg arr=9/split/0 win=dev id=007d wp=ffffffec lp=02b5e054
+C1 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e0bc
+C1 msg arr=9/split/0 win=dev id=0024 wp=00000000 lp=02b5dd8c
+C1 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e094
+C1 msg arr=9/split/0 win=dev id=0085 wp=44040963 lp=00000000
+C1 msg arr=9/split/0 win=dev id=0014 wp=08010885 lp=00000000
+C1 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e0bc
+C1 msg arr=9/split/0 win=dev id=0003 wp=00000000 lp=00000000
+C1 msg arr=9/split/0 win=dev id=0005 wp=00000000 lp=02580320
+C1 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=02580320
+C1 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=02580320
+C1 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C1 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C1 msg arr=9/split/0 win=dev id=0085 wp=bc0408ce lp=00000000
+C1 msg arr=9/split/0 win=dev id=0014 wp=0201086d lp=00000000
+C1 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C1 msg arr=9/split/0 win=dev id=031f wp=00000000 lp=00000000
+C1 msg arr=9/split/0 win=focus id=0282 wp=00000001 lp=00000000
+C1 msg arr=9/split/0 win=dev id=000f wp=00000000 lp=00000000
+C1 create arr=9/split/0 hr=00000000
+C1 state arr=9/split/0 at=created tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C2 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e774
+C2 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e774
+C2 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=03000400
+C2 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=03000400
+C2 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9/split/0 win=dev id=0085 wp=6f040177 lp=00000000
+C2 msg arr=9/split/0 win=dev id=0014 wp=08010885 lp=00000000
+C2 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9/split/0 win=dev id=031f wp=00000001 lp=00000000
+C2 reset arr=9/split/0 to=windowed hr=00000000
+C2 state arr=9/split/0 at=windowed tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C2 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e3f4
+C2 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e3f4
+C2 msg arr=9/split/0 win=dev id=007c wp=ffffffec lp=02b5e3f4
+C2 msg arr=9/split/0 win=dev id=007d wp=ffffffec lp=02b5e3f4
+C2 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e45c
+C2 msg arr=9/split/0 win=dev id=0024 wp=00000000 lp=02b5e12c
+C2 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e434
+C2 msg arr=9/split/0 win=dev id=0085 wp=d00408dd lp=00000000
+C2 msg arr=9/split/0 win=dev id=0014 wp=08010885 lp=00000000
+C2 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e45c
+C2 msg arr=9/split/0 win=dev id=0003 wp=00000000 lp=00000000
+C2 msg arr=9/split/0 win=dev id=0005 wp=00000000 lp=02580320
+C2 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=02580320
+C2 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=02580320
+C2 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9/split/0 win=dev id=0085 wp=6c0408ad lp=00000000
+C2 msg arr=9/split/0 win=dev id=0014 wp=08010885 lp=00000000
+C2 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9/split/0 win=dev id=031f wp=00000000 lp=00000000
+C2 msg arr=9/split/0 win=dev id=000f wp=00000000 lp=00000000
+C2 reset arr=9/split/0 to=fullscreen hr=00000000
+C2 state arr=9/split/0 at=fullscreen2 tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C2 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e714
+C2 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e714
+C2 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e3f4
+C2 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e3f4
+C2 msg arr=9/split/0 win=dev id=007c wp=ffffffec lp=02b5e3f4
+C2 msg arr=9/split/0 win=dev id=007d wp=ffffffec lp=02b5e3f4
+C2 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e45c
+C2 msg arr=9/split/0 win=dev id=0024 wp=00000000 lp=02b5e12c
+C2 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e434
+C2 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e45c
+C2 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9/split/0 win=dev id=031f wp=00000001 lp=00000000
+C2 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9/split/0 win=dev id=031f wp=00000000 lp=00000000
+C2 reset arr=9/split/0 to=fullscreen hr=00000000
+C2 state arr=9/split/0 at=fullscreen3 tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C2 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e714
+C2 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e714
+C2 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=03000400
+C2 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=03000400
+C2 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e7c4
+C2 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e79c
+C2 msg arr=9/split/0 win=dev id=0085 wp=9d040944 lp=00000000
+C2 msg arr=9/split/0 win=dev id=0014 wp=0201086d lp=00000000
+C2 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e7c4
+C2 msg arr=9/split/0 win=dev id=031f wp=00000001 lp=00000000
+C2 reset-refused arr=9/split/0 se=0 hr=8876086c
+C2 state arr=9/split/0 at=refused tcl=88760869 present=8876086c cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C2 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e3f4
+C2 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e3f4
+C2 msg arr=9/split/0 win=dev id=007c wp=ffffffec lp=02b5e3f4
+C2 msg arr=9/split/0 win=dev id=007d wp=ffffffec lp=02b5e3f4
+C2 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e45c
+C2 msg arr=9/split/0 win=dev id=0024 wp=00000000 lp=02b5e12c
+C2 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e434
+C2 msg arr=9/split/0 win=dev id=0085 wp=9a040967 lp=00000000
+C2 msg arr=9/split/0 win=dev id=0014 wp=310108a7 lp=00000000
+C2 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e45c
+C2 msg arr=9/split/0 win=dev id=0003 wp=00000000 lp=00000000
+C2 msg arr=9/split/0 win=dev id=0005 wp=00000000 lp=02580320
+C2 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=02580320
+C2 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=02580320
+C2 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9/split/0 win=dev id=0085 wp=d10408c2 lp=00000000
+C2 msg arr=9/split/0 win=dev id=0014 wp=0201086d lp=00000000
+C2 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9/split/0 win=dev id=031f wp=00000000 lp=00000000
+C2 msg arr=9/split/0 win=dev id=000f wp=00000000 lp=00000000
+C2 reset arr=9/split/0 to=fullscreen hr=00000000
+C2 state arr=9/split/0 at=refused-reset tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C3 asc arr=9/split/0 hr=8876086c
+C3 state arr=9/split/0 at=asc tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+# C4 send arr=9/split/0 msg=001c wp=0 ret=0
+C4 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=03000400
+C4 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=03000400
+C4 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e5b4
+C4 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e5b4
+C4 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e61c
+C4 msg arr=9/split/0 win=dev id=0024 wp=00000000 lp=02b5e2ec
+C4 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e5f4
+C4 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e61c
+C4 msg arr=9/split/0 win=dev id=0003 wp=00000000 lp=83008300
+C4 msg arr=9/split/0 win=dev id=0005 wp=00000001 lp=00000000
+C4 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e0ac
+C4 msg arr=9/split/0 win=focus id=001c wp=00000000 lp=00000000
+C4 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e814
+C4 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e7ec
+C4 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e814
+C4 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e2a4
+C4 msg arr=9/split/0 win=dev id=031f wp=00000001 lp=00000000
+C4 state arr=9/split/0 at=sim-away tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+# C4 send arr=9/split/0 msg=001c wp=0 ret=0
+C4 msg arr=9/split/0 win=dev id=0013 wp=00000000 lp=00000000
+C4 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5eaa4
+C4 msg arr=9/split/0 win=dev id=0024 wp=00000000 lp=02b5e774
+C4 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5ea7c
+C4 msg arr=9/split/0 win=dev id=0085 wp=00000001 lp=00000000
+C4 msg arr=9/split/0 win=dev id=0014 wp=0201086d lp=00000000
+C4 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5eaa4
+C4 msg arr=9/split/0 win=dev id=0003 wp=00000000 lp=001f0008
+C4 msg arr=9/split/0 win=dev id=0005 wp=00000000 lp=02310310
+C4 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e534
+C4 msg arr=9/split/0 win=dev id=0085 wp=00000001 lp=00000000
+C4 msg arr=9/split/0 win=dev id=0014 wp=08010885 lp=00000000
+C4 msg arr=9/split/0 win=dev id=000f wp=00000000 lp=00000000
+C4 msg arr=9/split/0 win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9/split/0 at=sim-away2 tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C5 asc-lost arr=9/split/0 hr=8876086c
+C5 state arr=9/split/0 at=asc-lost tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C4 reset-refused arr=9/split/0 se=0 hr=88760868
+C4 state arr=9/split/0 at=sim-away-refused tcl=88760869 present=8876086c cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C4 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e3f4
+C4 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e3f4
+C4 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5de84
+C4 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5de5c
+C4 msg arr=9/split/0 win=dev id=0085 wp=0604096e lp=00000000
+C4 msg arr=9/split/0 win=dev id=0014 wp=08010885 lp=00000000
+C4 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5de84
+C4 msg arr=9/split/0 win=dev id=0003 wp=00000000 lp=00000000
+C4 msg arr=9/split/0 win=dev id=0005 wp=00000000 lp=02580320
+C4 msg arr=9/split/0 win=dev id=007c wp=ffffffec lp=02b5e3f4
+C4 msg arr=9/split/0 win=dev id=007d wp=ffffffec lp=02b5e3f4
+C4 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e45c
+C4 msg arr=9/split/0 win=dev id=0024 wp=00000000 lp=02b5e12c
+C4 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e434
+C4 msg arr=9/split/0 win=dev id=0085 wp=0b04096e lp=00000000
+C4 msg arr=9/split/0 win=dev id=0014 wp=310108a7 lp=00000000
+C4 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e45c
+C4 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=02580320
+C4 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=02580320
+C4 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C4 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C4 msg arr=9/split/0 win=dev id=0085 wp=9604090a lp=00000000
+C4 msg arr=9/split/0 win=dev id=0014 wp=0201086d lp=00000000
+C4 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C4 msg arr=9/split/0 win=dev id=031f wp=00000000 lp=00000000
+C4 msg arr=9/split/0 win=dev id=000f wp=00000000 lp=00000000
+C4 reset-away arr=9/split/0 hr=00000000
+C4 state arr=9/split/0 at=sim-away-reset tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+# C4 send arr=9/split/0 msg=001c wp=1 ret=0
+C4 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=03000400
+C4 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=03000400
+C4 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e5b4
+C4 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e5b4
+C4 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e61c
+C4 msg arr=9/split/0 win=dev id=0024 wp=00000000 lp=02b5e2ec
+C4 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e5f4
+C4 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e61c
+C4 msg arr=9/split/0 win=dev id=0003 wp=00000000 lp=83008300
+C4 msg arr=9/split/0 win=dev id=0005 wp=00000001 lp=00000000
+C4 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e0ac
+C4 msg arr=9/split/0 win=focus id=001c wp=00000000 lp=00000000
+C4 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e814
+C4 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e7ec
+C4 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e814
+C4 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e2a4
+C4 msg arr=9/split/0 win=dev id=031f wp=00000001 lp=00000000
+C4 state arr=9/split/0 at=sim-back tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C4 reset-back arr=9/split/0 hr=88760868
+C4 state arr=9/split/0 at=sim-back-reset tcl=88760869 present=8876086c cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C4 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=03000400
+C4 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=03000400
+C4 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e5b4
+C4 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e5b4
+C4 msg arr=9/split/0 win=focus id=001c wp=00000000 lp=00000000
+C4 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e814
+C4 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e7ec
+C4 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e814
+C4 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e2a4
+C4 msg arr=9/split/0 win=dev id=031f wp=00000001 lp=00000000
+C4 state arr=9/split/0 at=sim-away-noreset tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C4 msg arr=9/split/0 win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9/split/0 at=sim-back-noreset tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C4 reset-noreset arr=9/split/0 hr=88760868
+C4 state arr=9/split/0 at=sim-back-noreset-reset tcl=88760869 present=8876086c cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+# C6 skipped no-foreground arr=9/split/0
+C10 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e3f4
+C10 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e3f4
+C10 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5de84
+C10 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5de5c
+C10 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5de84
+C10 msg arr=9/split/0 win=dev id=007c wp=ffffffec lp=02b5e3f4
+C10 msg arr=9/split/0 win=dev id=007d wp=ffffffec lp=02b5e3f4
+C10 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e45c
+C10 msg arr=9/split/0 win=dev id=0024 wp=00000000 lp=02b5e12c
+C10 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e434
+C10 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e45c
+C10 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=02580320
+C10 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=02580320
+C10 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e85c
+C10 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e834
+C10 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e85c
+C10 msg arr=9/split/0 win=dev id=031f wp=00000000 lp=00000000
+C10 in-reset arr=9/split/0 from=ok hr=00000000 trigger=1 trig_win=dev trig_msg=007c
+C10 state arr=9/split/0 at=in-reset-ok tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=800x600
+# C10 arr=9/split/0 device made again create=00000000
+C10 state arr=9/split/0 at=pre-notreset tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C10 in-reset arr=9/split/0 from=notreset size=640x480 hr=88760868 trigger=0 trig_win=na trig_msg=na
+C10 state arr=9/split/0 at=in-reset-notreset tcl=88760869 present=8876086c cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C10 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e774
+C10 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=03000400
+C10 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=03000400
+C10 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e044
+C10 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e044
+C10 msg arr=9/split/0 win=focus id=001c wp=00000000 lp=00000000
+C10 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e774
+C10 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e85c
+C10 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e834
+C10 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e85c
+C10 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e2ec
+C10 msg arr=9/split/0 win=dev id=031f wp=00000001 lp=00000000
+C10 in-reset arr=9/split/0 from=ok-to-windowed hr=88760868 trigger=1 trig_win=dev trig_msg=007c
+C10 state arr=9/split/0 at=in-reset-ok-to-windowed tcl=88760869 present=8876086c cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C10 in-reset-again arr=9/split/0 hr=00000000
+C11 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=01e00280
+C11 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=01e00280
+C11 tempmode arr=9/split/0 set=640x480 cds=0
+C11 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e3f4
+C11 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e3f4
+C11 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5de84
+C11 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5de5c
+C11 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5de84
+C11 msg arr=9/split/0 win=dev id=007c wp=ffffffec lp=02b5e3f4
+C11 msg arr=9/split/0 win=dev id=007d wp=ffffffec lp=02b5e3f4
+C11 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e45c
+C11 msg arr=9/split/0 win=dev id=0024 wp=00000000 lp=02b5e12c
+C11 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e434
+C11 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e45c
+C11 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=02580320
+C11 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=02580320
+C11 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C11 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C11 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C11 msg arr=9/split/0 win=dev id=031f wp=00000000 lp=00000000
+C11 reset arr=9/split/0 to=fullscreen hr=00000000
+C11 state arr=9/split/0 at=temp-fullscreen tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=800x600
+C11 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=03000400
+C11 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=03000400
+C11 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e5b4
+C11 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e5b4
+C11 msg arr=9/split/0 win=focus id=001c wp=00000000 lp=00000000
+C11 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e814
+C11 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e7ec
+C11 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e814
+C11 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e2a4
+C11 msg arr=9/split/0 win=dev id=031f wp=00000001 lp=00000000
+C11 state arr=9/split/0 at=temp-away tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C11 reset arr=9/split/0 to=windowed hr=00000000
+C11 state arr=9/split/0 at=temp-windowed tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C11 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e814
+C11 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e814
+C11 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=03000400
+C11 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=03000400
+C11 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e85c
+C11 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e834
+C11 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e85c
+C11 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e2ec
+C11 msg arr=9/split/0 win=dev id=031f wp=00000001 lp=00000000
+C11 released arr=9/split/0 ret=0 proc_focus=app proc_dev=app fg=other iconic=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C8 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e814
+C8 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e814
+C8 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=03000400
+C8 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=03000400
+C8 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e85c
+C8 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e834
+C8 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e85c
+C8 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e2ec
+C8 msg arr=9/split/0 win=dev id=031f wp=00000001 lp=00000000
+C8 released arr=9/split/0 proc_focus=app proc_dev=app fg=other iconic=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C13 state arr=9/split/0 at=before tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C13 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e714
+C13 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=03000400
+C13 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=03000400
+C13 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5dfe4
+C13 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5dfe4
+C13 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e04c
+C13 msg arr=9/split/0 win=dev id=0024 wp=00000000 lp=02b5dd1c
+C13 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e024
+C13 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e04c
+C13 msg arr=9/split/0 win=dev id=0003 wp=00000000 lp=83008300
+C13 msg arr=9/split/0 win=dev id=0005 wp=00000001 lp=00000000
+C13 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5dadc
+C13 msg arr=9/split/0 win=focus id=001c wp=00000000 lp=00000000
+C13 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e714
+C13 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e85c
+C13 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e834
+C13 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e85c
+C13 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e2ec
+C13 msg arr=9/split/0 win=dev id=031f wp=00000001 lp=00000000
+C13 in-reset arr=9/split/0 from=ok size=640x480 hr=88760868 trigger=1 trig_win=dev trig_msg=007c
+C13 state arr=9/split/0 at=in-reset-fs tcl=88760869 present=8876086c cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C13 msg arr=9/split/0 win=focus id=007e wp=00000020 lp=03000400
+C13 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=03000400
+C13 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e5b4
+C13 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e5b4
+C13 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e61c
+C13 msg arr=9/split/0 win=dev id=0024 wp=00000000 lp=02b5e2ec
+C13 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e5f4
+C13 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e61c
+C13 msg arr=9/split/0 win=dev id=0003 wp=00000000 lp=83008300
+C13 msg arr=9/split/0 win=dev id=0005 wp=00000001 lp=00000000
+C13 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e0ac
+C13 msg arr=9/split/0 win=focus id=001c wp=00000000 lp=00000000
+C13 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e814
+C13 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e7ec
+C13 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e814
+C13 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e2a4
+C13 msg arr=9/split/0 win=dev id=031f wp=00000001 lp=00000000
+C13 state arr=9/split/0 at=away tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C13 msg arr=9/split/0 win=focus id=0090 wp=00000000 lp=00000000
+C13 msg arr=9/split/0 win=focus id=0046 wp=00000000 lp=02b5eaa4
+C13 msg arr=9/split/0 win=focus id=0047 wp=00000000 lp=02b5eaa4
+C13 msg arr=9/split/0 win=focus id=0086 wp=00000000 lp=00420040
+C13 msg arr=9/split/0 win=focus id=0006 wp=00000000 lp=00420040
+C13 msg arr=9/split/0 win=focus id=0008 wp=00420040 lp=00000000
+C13 msg arr=9/split/0 win=focus id=0281 wp=00000000 lp=c000000f
+C13 msg arr=9/split/0 win=focus id=0002 wp=00000000 lp=00000000
+C13 msg arr=9/split/0 win=focus id=0082 wp=00000000 lp=00000000
+C13 state arr=9/split/0 at=destroyed tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=na proc_dev=app fg=other active=other iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C13 reset arr=9/split/0 n=1 to=fullscreen hr=88760868
+C13 state arr=9/split/0 at=destroyed-fs1 tcl=88760869 present=8876086c cds_null=na cds_dev=na cds_other=na proc_focus=na proc_dev=app fg=other active=other iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C13 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e3f4
+C13 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e3f4
+C13 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5de84
+C13 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5de5c
+C13 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5de84
+C13 msg arr=9/split/0 win=dev id=007c wp=ffffffec lp=02b5e3f4
+C13 msg arr=9/split/0 win=dev id=007d wp=ffffffec lp=02b5e3f4
+C13 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e45c
+C13 msg arr=9/split/0 win=dev id=0024 wp=00000000 lp=02b5e12c
+C13 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e434
+C13 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e45c
+C13 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=02580320
+C13 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C13 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C13 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C13 msg arr=9/split/0 win=dev id=031f wp=00000000 lp=00000000
+C13 reset arr=9/split/0 n=2 to=fullscreen hr=00000000
+C13 state arr=9/split/0 at=destroyed-fs2 tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=na proc_dev=app fg=other active=other iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=800x600
+C13 msg arr=9/split/0 win=dev id=007c wp=fffffff0 lp=02b5e774
+C13 msg arr=9/split/0 win=dev id=007d wp=fffffff0 lp=02b5e774
+C13 msg arr=9/split/0 win=dev id=007e wp=00000020 lp=03000400
+C13 msg arr=9/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C13 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C13 msg arr=9/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C13 msg arr=9/split/0 win=dev id=0083 wp=00000001 lp=02b5e2b4
+C13 msg arr=9/split/0 win=dev id=031f wp=00000001 lp=00000000
+C13 reset arr=9/split/0 n=3 to=windowed hr=00000000
+C13 state arr=9/split/0 at=destroyed-win tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=na proc_dev=app fg=other active=other iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+# C14 skipped no-foreground arr=9/split/0
+# C arr=9ex/same/0 no-foreground: the fullscreen lines of steps 2 to 6 are not answers
+C1 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C1 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C1 msg arr=9ex/same/0 win=focus id=0085 wp=1a040947 lp=00000000
+C1 msg arr=9ex/same/0 win=focus id=0014 wp=0201086d lp=00000000
+C1 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C1 msg arr=9ex/same/0 win=focus id=031f wp=00000000 lp=00000000
+C1 msg arr=9ex/same/0 win=focus id=0322 wp=00000000 lp=00000000
+C1 msg arr=9ex/same/0 win=focus id=0282 wp=00000001 lp=00000000
+C1 msg arr=9ex/same/0 win=focus id=000f wp=00000000 lp=00000000
+C1 create arr=9ex/same/0 hr=00000000
+C1 msg arr=9ex/same/0 win=focus id=007e wp=00000020 lp=02580320
+C1 state arr=9ex/same/0 at=created tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C2 msg arr=9ex/same/0 win=focus id=007c wp=fffffff0 lp=02b5e874
+C2 msg arr=9ex/same/0 win=focus id=007d wp=fffffff0 lp=02b5e874
+C2 msg arr=9ex/same/0 win=focus id=007e wp=00000020 lp=03000400
+C2 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9ex/same/0 win=focus id=0085 wp=a704087e lp=00000000
+C2 msg arr=9ex/same/0 win=focus id=0014 wp=0201086d lp=00000000
+C2 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/same/0 win=focus id=031f wp=00000001 lp=00000000
+C2 reset arr=9ex/same/0 to=windowed hr=00000000
+C2 state arr=9ex/same/0 at=windowed tcl=00000000 present=08760877 cds_null=08760877 cds_dev=08760877 cds_other=08760877 proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C2 mode-changed arr=9ex/same/0 p1=08760877 p2=08760877 reset=00000000
+C2 state arr=9ex/same/0 at=windowed2 tcl=00000000 present=00000000 cds_null=00000000 cds_dev=00000000 cds_other=00000000 proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C2 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9ex/same/0 win=focus id=0085 wp=6f0408c7 lp=00000000
+C2 msg arr=9ex/same/0 win=focus id=0014 wp=310108a7 lp=00000000
+C2 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/same/0 win=focus id=031f wp=00000000 lp=00000000
+C2 msg arr=9ex/same/0 win=focus id=000f wp=00000000 lp=00000000
+C2 reset arr=9ex/same/0 to=fullscreen hr=00000000
+C2 msg arr=9ex/same/0 win=focus id=007e wp=00000020 lp=02580320
+C2 state arr=9ex/same/0 at=fullscreen2 tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C2 msg arr=9ex/same/0 win=focus id=007c wp=fffffff0 lp=02b5e814
+C2 msg arr=9ex/same/0 win=focus id=007d wp=fffffff0 lp=02b5e814
+C2 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/same/0 win=focus id=031f wp=00000001 lp=00000000
+C2 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/same/0 win=focus id=031f wp=00000000 lp=00000000
+C2 reset arr=9ex/same/0 to=fullscreen hr=00000000
+C2 state arr=9ex/same/0 at=fullscreen3 tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C2 msg arr=9ex/same/0 win=focus id=007c wp=fffffff0 lp=02b5e824
+C2 msg arr=9ex/same/0 win=focus id=007d wp=fffffff0 lp=02b5e824
+C2 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5e7c4
+C2 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e79c
+C2 msg arr=9ex/same/0 win=focus id=0085 wp=76040894 lp=00000000
+C2 msg arr=9ex/same/0 win=focus id=0014 wp=08010885 lp=00000000
+C2 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5e7c4
+C2 msg arr=9ex/same/0 win=focus id=031f wp=00000001 lp=00000000
+C2 reset-refused arr=9ex/same/0 se=0 hr=8876086c
+C2 state arr=9ex/same/0 at=refused tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C2 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9ex/same/0 win=focus id=0085 wp=de04081b lp=00000000
+C2 msg arr=9ex/same/0 win=focus id=0014 wp=0201086d lp=00000000
+C2 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/same/0 win=focus id=031f wp=00000000 lp=00000000
+C2 msg arr=9ex/same/0 win=focus id=000f wp=00000000 lp=00000000
+C2 reset arr=9ex/same/0 to=fullscreen hr=00000000
+C2 state arr=9ex/same/0 at=refused-reset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C3 asc arr=9ex/same/0 hr=8876086c
+C3 state arr=9ex/same/0 at=asc tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+# C4 send arr=9ex/same/0 msg=001c wp=0 ret=0
+C4 msg arr=9ex/same/0 win=focus id=007e wp=00000020 lp=03000400
+C4 msg arr=9ex/same/0 win=focus id=001c wp=00000000 lp=00000000
+C4 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5e814
+C4 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e7ec
+C4 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5e814
+C4 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e2a4
+C4 msg arr=9ex/same/0 win=focus id=031f wp=00000001 lp=00000000
+C4 state arr=9ex/same/0 at=sim-away tcl=00000000 present=08760878 cds_null=00000000 cds_dev=08760878 cds_other=00000000 proc_focus=other proc_dev=other fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+# C4 send arr=9ex/same/0 msg=001c wp=0 ret=0
+C4 msg arr=9ex/same/0 win=focus id=0013 wp=00000000 lp=00000000
+C4 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5eaa4
+C4 msg arr=9ex/same/0 win=focus id=0024 wp=00000000 lp=02b5e4f4
+C4 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5ea7c
+C4 msg arr=9ex/same/0 win=focus id=0085 wp=00000001 lp=00000000
+C4 msg arr=9ex/same/0 win=focus id=0014 wp=310108a7 lp=00000000
+C4 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5eaa4
+C4 msg arr=9ex/same/0 win=focus id=0003 wp=00000000 lp=001f0008
+C4 msg arr=9ex/same/0 win=focus id=0005 wp=00000000 lp=02310310
+C4 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e534
+C4 msg arr=9ex/same/0 win=focus id=0085 wp=00000001 lp=00000000
+C4 msg arr=9ex/same/0 win=focus id=0014 wp=08010885 lp=00000000
+C4 msg arr=9ex/same/0 win=focus id=000f wp=00000000 lp=00000000
+C4 msg arr=9ex/same/0 win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9ex/same/0 at=sim-away2 tcl=00000000 present=08760878 cds_null=00000000 cds_dev=08760878 cds_other=00000000 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C5 asc-lost arr=9ex/same/0 hr=8876086c
+C5 state arr=9ex/same/0 at=asc-lost tcl=00000000 present=08760878 cds_null=00000000 cds_dev=08760878 cds_other=00000000 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C4 reset-refused arr=9ex/same/0 se=0 hr=8876086c
+C4 state arr=9ex/same/0 at=sim-away-refused tcl=00000000 present=08760878 cds_null=00000000 cds_dev=08760878 cds_other=00000000 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C4 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C4 msg arr=9ex/same/0 win=focus id=0085 wp=ff04076a lp=00000000
+C4 msg arr=9ex/same/0 win=focus id=0014 wp=08010885 lp=00000000
+C4 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/same/0 win=focus id=031f wp=00000000 lp=00000000
+C4 msg arr=9ex/same/0 win=focus id=000f wp=00000000 lp=00000000
+C4 reset-away arr=9ex/same/0 hr=00000000
+C4 msg arr=9ex/same/0 win=focus id=007e wp=00000020 lp=02580320
+C4 state arr=9ex/same/0 at=sim-away-reset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+# C4 send arr=9ex/same/0 msg=001c wp=1 ret=0
+C4 msg arr=9ex/same/0 win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9ex/same/0 at=sim-back tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C4 msg arr=9ex/same/0 win=focus id=007c wp=fffffff0 lp=02b5e814
+C4 msg arr=9ex/same/0 win=focus id=007d wp=fffffff0 lp=02b5e814
+C4 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C4 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/same/0 win=focus id=031f wp=00000001 lp=00000000
+C4 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C4 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/same/0 win=focus id=031f wp=00000000 lp=00000000
+C4 reset-back arr=9ex/same/0 hr=00000000
+C4 state arr=9ex/same/0 at=sim-back-reset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C4 msg arr=9ex/same/0 win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9ex/same/0 at=sim-away-noreset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C4 msg arr=9ex/same/0 win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9ex/same/0 at=sim-back-noreset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C4 msg arr=9ex/same/0 win=focus id=007c wp=fffffff0 lp=02b5e814
+C4 msg arr=9ex/same/0 win=focus id=007d wp=fffffff0 lp=02b5e814
+C4 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C4 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/same/0 win=focus id=031f wp=00000001 lp=00000000
+C4 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e7fc
+C4 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/same/0 win=focus id=031f wp=00000000 lp=00000000
+C4 reset-noreset arr=9ex/same/0 hr=00000000
+C4 state arr=9ex/same/0 at=sim-back-noreset-reset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+# C4 send arr=9ex/same/0 msg=001c wp=0 ret=0
+C4 msg arr=9ex/same/0 win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9ex/same/0 at=sim-away-nested displaychange=0 nested_seen=na tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+# C6 skipped no-foreground arr=9ex/same/0
+C9 subclass arr=9ex/same/0 at=installed hr=na top=app2 seen2=1 seen1=1
+C9 msg arr=9ex/same/0 win=focus id=007c wp=fffffff0 lp=02b5e874
+C9 msg arr=9ex/same/0 win=focus id=007d wp=fffffff0 lp=02b5e874
+C9 msg arr=9ex/same/0 win=focus id=007e wp=00000020 lp=03000400
+C9 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5e85c
+C9 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e834
+C9 msg arr=9ex/same/0 win=focus id=0085 wp=6f0406e1 lp=00000000
+C9 msg arr=9ex/same/0 win=focus id=0014 wp=0201086d lp=00000000
+C9 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5e85c
+C9 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e2ec
+C9 msg arr=9ex/same/0 win=focus id=0085 wp=0b04076a lp=00000000
+C9 msg arr=9ex/same/0 win=focus id=0014 wp=08010885 lp=00000000
+C9 msg arr=9ex/same/0 win=focus id=031f wp=00000001 lp=00000000
+C9 subclass arr=9ex/same/0 at=windowed hr=00000000 top=app2 seen2=1 seen1=1
+C9 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5e85c
+C9 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e834
+C9 msg arr=9ex/same/0 win=focus id=0085 wp=830406e1 lp=00000000
+C9 msg arr=9ex/same/0 win=focus id=0014 wp=0201086d lp=00000000
+C9 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5e85c
+C9 msg arr=9ex/same/0 win=focus id=031f wp=00000000 lp=00000000
+C9 msg arr=9ex/same/0 win=focus id=000f wp=00000000 lp=00000000
+C9 subclass arr=9ex/same/0 at=fullscreen hr=00000000 top=app2 seen2=1 seen1=1
+C9 msg arr=9ex/same/0 win=focus id=007c wp=fffffff0 lp=02b5e814
+C9 msg arr=9ex/same/0 win=focus id=007d wp=fffffff0 lp=02b5e814
+C9 msg arr=9ex/same/0 win=focus id=007e wp=00000020 lp=03000400
+C9 msg arr=9ex/same/0 win=focus id=0046 wp=00000000 lp=02b5e85c
+C9 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e834
+C9 msg arr=9ex/same/0 win=focus id=0085 wp=98040948 lp=00000000
+C9 msg arr=9ex/same/0 win=focus id=0014 wp=310108a7 lp=00000000
+C9 msg arr=9ex/same/0 win=focus id=0047 wp=00000000 lp=02b5e85c
+C9 msg arr=9ex/same/0 win=focus id=0083 wp=00000001 lp=02b5e2ec
+C9 msg arr=9ex/same/0 win=focus id=0085 wp=9c040948 lp=00000000
+C9 msg arr=9ex/same/0 win=focus id=0014 wp=0201086d lp=00000000
+C9 msg arr=9ex/same/0 win=focus id=031f wp=00000001 lp=00000000
+C9 subclass arr=9ex/same/0 at=released hr=na top=app2 seen2=1 seen1=1
+C8 released arr=9ex/same/0 proc_focus=app2 proc_dev=app2 fg=other iconic=0 rect=0,0,800,600 mode=1024x768
+# C14 skipped no-foreground arr=9ex/same/0
+# C15 skipped no-foreground arr=9ex/same/0
+# C arr=9ex/split/0 no-foreground: the fullscreen lines of steps 2 to 6 are not answers
+C1 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e384
+C1 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e384
+C1 msg arr=9ex/split/0 win=dev id=007c wp=ffffffec lp=02b5e384
+C1 msg arr=9ex/split/0 win=dev id=007d wp=ffffffec lp=02b5e384
+C1 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e3ec
+C1 msg arr=9ex/split/0 win=dev id=0024 wp=00000000 lp=02b5e0bc
+C1 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e3c4
+C1 msg arr=9ex/split/0 win=dev id=0085 wp=7e0408c7 lp=00000000
+C1 msg arr=9ex/split/0 win=dev id=0014 wp=08010885 lp=00000000
+C1 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e3ec
+C1 msg arr=9ex/split/0 win=dev id=0003 wp=00000000 lp=00000000
+C1 msg arr=9ex/split/0 win=dev id=0005 wp=00000000 lp=02580320
+C1 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C1 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C1 msg arr=9ex/split/0 win=dev id=0085 wp=820408c7 lp=00000000
+C1 msg arr=9ex/split/0 win=dev id=0014 wp=310108a7 lp=00000000
+C1 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C1 msg arr=9ex/split/0 win=dev id=031f wp=00000000 lp=00000000
+C1 msg arr=9ex/split/0 win=focus id=0282 wp=00000001 lp=00000000
+C1 msg arr=9ex/split/0 win=dev id=000f wp=00000000 lp=00000000
+C1 create arr=9ex/split/0 hr=00000000
+C1 msg arr=9ex/split/0 win=focus id=007e wp=00000020 lp=02580320
+C1 msg arr=9ex/split/0 win=dev id=007e wp=00000020 lp=02580320
+C1 state arr=9ex/split/0 at=created tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C2 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e874
+C2 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e874
+C2 msg arr=9ex/split/0 win=focus id=007e wp=00000020 lp=03000400
+C2 msg arr=9ex/split/0 win=dev id=007e wp=00000020 lp=03000400
+C2 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9ex/split/0 win=dev id=0085 wp=d40408b5 lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=0014 wp=08010885 lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/split/0 win=dev id=031f wp=00000001 lp=00000000
+C2 reset arr=9ex/split/0 to=windowed hr=00000000
+C2 state arr=9ex/split/0 at=windowed tcl=00000000 present=08760877 cds_null=08760877 cds_dev=08760877 cds_other=08760877 proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C2 mode-changed arr=9ex/split/0 p1=08760877 p2=08760877 reset=00000000
+C2 state arr=9ex/split/0 at=windowed2 tcl=00000000 present=00000000 cds_null=00000000 cds_dev=00000000 cds_other=00000000 proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=1024x768
+C2 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e6d4
+C2 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e6d4
+C2 msg arr=9ex/split/0 win=dev id=007c wp=ffffffec lp=02b5e6d4
+C2 msg arr=9ex/split/0 win=dev id=007d wp=ffffffec lp=02b5e6d4
+C2 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e73c
+C2 msg arr=9ex/split/0 win=dev id=0024 wp=00000000 lp=02b5e40c
+C2 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e714
+C2 msg arr=9ex/split/0 win=dev id=0085 wp=4f0408dd lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=0014 wp=310108a7 lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e73c
+C2 msg arr=9ex/split/0 win=dev id=0003 wp=00000000 lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=0005 wp=00000000 lp=02580320
+C2 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9ex/split/0 win=dev id=0085 wp=530408dd lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=0014 wp=0201086d lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/split/0 win=dev id=031f wp=00000000 lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=000f wp=00000000 lp=00000000
+C2 reset arr=9ex/split/0 to=fullscreen hr=00000000
+C2 msg arr=9ex/split/0 win=focus id=007e wp=00000020 lp=02580320
+C2 msg arr=9ex/split/0 win=dev id=007e wp=00000020 lp=02580320
+C2 state arr=9ex/split/0 at=fullscreen2 tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C2 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e814
+C2 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e814
+C2 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e6d4
+C2 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e6d4
+C2 msg arr=9ex/split/0 win=dev id=007c wp=ffffffec lp=02b5e6d4
+C2 msg arr=9ex/split/0 win=dev id=007d wp=ffffffec lp=02b5e6d4
+C2 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e73c
+C2 msg arr=9ex/split/0 win=dev id=0024 wp=00000000 lp=02b5e40c
+C2 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e714
+C2 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e73c
+C2 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/split/0 win=dev id=031f wp=00000001 lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/split/0 win=dev id=031f wp=00000000 lp=00000000
+C2 reset arr=9ex/split/0 to=fullscreen hr=00000000
+C2 state arr=9ex/split/0 at=fullscreen3 tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C2 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e824
+C2 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e824
+C2 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e7c4
+C2 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e79c
+C2 msg arr=9ex/split/0 win=dev id=0085 wp=1d04085d lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=0014 wp=310108a7 lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e7c4
+C2 msg arr=9ex/split/0 win=dev id=031f wp=00000001 lp=00000000
+C2 reset-refused arr=9ex/split/0 se=0 hr=8876086c
+C2 state arr=9ex/split/0 at=refused tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C2 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e6d4
+C2 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e6d4
+C2 msg arr=9ex/split/0 win=dev id=007c wp=ffffffec lp=02b5e6d4
+C2 msg arr=9ex/split/0 win=dev id=007d wp=ffffffec lp=02b5e6d4
+C2 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e73c
+C2 msg arr=9ex/split/0 win=dev id=0024 wp=00000000 lp=02b5e40c
+C2 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e714
+C2 msg arr=9ex/split/0 win=dev id=0085 wp=d40406e1 lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=0014 wp=310108a7 lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e73c
+C2 msg arr=9ex/split/0 win=dev id=0003 wp=00000000 lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=0005 wp=00000000 lp=02580320
+C2 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C2 msg arr=9ex/split/0 win=dev id=0085 wp=d90406e1 lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=0014 wp=0201086d lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C2 msg arr=9ex/split/0 win=dev id=031f wp=00000000 lp=00000000
+C2 msg arr=9ex/split/0 win=dev id=000f wp=00000000 lp=00000000
+C2 reset arr=9ex/split/0 to=fullscreen hr=00000000
+C2 state arr=9ex/split/0 at=refused-reset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C3 asc arr=9ex/split/0 hr=8876086c
+C3 state arr=9ex/split/0 at=asc tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+# C4 send arr=9ex/split/0 msg=001c wp=0 ret=0
+C4 msg arr=9ex/split/0 win=focus id=007e wp=00000020 lp=03000400
+C4 msg arr=9ex/split/0 win=dev id=007e wp=00000020 lp=03000400
+C4 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e5b4
+C4 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e5b4
+C4 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e61c
+C4 msg arr=9ex/split/0 win=dev id=0024 wp=00000000 lp=02b5e2ec
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e5f4
+C4 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e61c
+C4 msg arr=9ex/split/0 win=dev id=0003 wp=00000000 lp=83008300
+C4 msg arr=9ex/split/0 win=dev id=0005 wp=00000001 lp=00000000
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e0ac
+C4 msg arr=9ex/split/0 win=focus id=001c wp=00000000 lp=00000000
+C4 msg arr=9ex/split/0 win=focus id=007e wp=00000020 lp=02580320
+C4 msg arr=9ex/split/0 win=dev id=007e wp=00000020 lp=02580320
+C4 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e814
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7ec
+C4 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e814
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e2a4
+C4 msg arr=9ex/split/0 win=dev id=031f wp=00000001 lp=00000000
+C4 state arr=9ex/split/0 at=sim-away tcl=00000000 present=00000000 cds_null=08760878 cds_dev=08760878 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=800x600
+# C4 send arr=9ex/split/0 msg=001c wp=0 ret=0
+C4 msg arr=9ex/split/0 win=dev id=0013 wp=00000000 lp=00000000
+C4 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5eaa4
+C4 msg arr=9ex/split/0 win=dev id=0024 wp=00000000 lp=02b5e774
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5ea7c
+C4 msg arr=9ex/split/0 win=dev id=0085 wp=00000001 lp=00000000
+C4 msg arr=9ex/split/0 win=dev id=0014 wp=310108a7 lp=00000000
+C4 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5eaa4
+C4 msg arr=9ex/split/0 win=dev id=0003 wp=00000000 lp=001f0008
+C4 msg arr=9ex/split/0 win=dev id=0005 wp=00000000 lp=02310310
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e534
+C4 msg arr=9ex/split/0 win=dev id=0085 wp=00000001 lp=00000000
+C4 msg arr=9ex/split/0 win=dev id=0014 wp=08010885 lp=00000000
+C4 msg arr=9ex/split/0 win=dev id=000f wp=00000000 lp=00000000
+C4 msg arr=9ex/split/0 win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9ex/split/0 at=sim-away2 tcl=00000000 present=00000000 cds_null=08760878 cds_dev=08760878 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C5 asc-lost arr=9ex/split/0 hr=8876086c
+C5 state arr=9ex/split/0 at=asc-lost tcl=00000000 present=00000000 cds_null=08760878 cds_dev=08760878 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C4 reset-refused arr=9ex/split/0 se=0 hr=8876086c
+C4 state arr=9ex/split/0 at=sim-away-refused tcl=00000000 present=00000000 cds_null=08760878 cds_dev=08760878 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C4 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e6d4
+C4 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e6d4
+C4 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e164
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e13c
+C4 msg arr=9ex/split/0 win=dev id=0085 wp=120406e3 lp=00000000
+C4 msg arr=9ex/split/0 win=dev id=0014 wp=310108a7 lp=00000000
+C4 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e164
+C4 msg arr=9ex/split/0 win=dev id=0003 wp=00000000 lp=00000000
+C4 msg arr=9ex/split/0 win=dev id=0005 wp=00000000 lp=02580320
+C4 msg arr=9ex/split/0 win=dev id=007c wp=ffffffec lp=02b5e6d4
+C4 msg arr=9ex/split/0 win=dev id=007d wp=ffffffec lp=02b5e6d4
+C4 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e73c
+C4 msg arr=9ex/split/0 win=dev id=0024 wp=00000000 lp=02b5e40c
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e714
+C4 msg arr=9ex/split/0 win=dev id=0085 wp=170406e3 lp=00000000
+C4 msg arr=9ex/split/0 win=dev id=0014 wp=08010885 lp=00000000
+C4 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e73c
+C4 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C4 msg arr=9ex/split/0 win=dev id=0085 wp=1b0406e3 lp=00000000
+C4 msg arr=9ex/split/0 win=dev id=0014 wp=310108a7 lp=00000000
+C4 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/split/0 win=dev id=031f wp=00000000 lp=00000000
+C4 msg arr=9ex/split/0 win=dev id=000f wp=00000000 lp=00000000
+C4 reset-away arr=9ex/split/0 hr=00000000
+C4 state arr=9ex/split/0 at=sim-away-reset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+# C4 send arr=9ex/split/0 msg=001c wp=1 ret=0
+C4 msg arr=9ex/split/0 win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9ex/split/0 at=sim-back tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C4 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e814
+C4 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e814
+C4 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e6d4
+C4 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e6d4
+C4 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e164
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e13c
+C4 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e164
+C4 msg arr=9ex/split/0 win=dev id=007c wp=ffffffec lp=02b5e6d4
+C4 msg arr=9ex/split/0 win=dev id=007d wp=ffffffec lp=02b5e6d4
+C4 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e73c
+C4 msg arr=9ex/split/0 win=dev id=0024 wp=00000000 lp=02b5e40c
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e714
+C4 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e73c
+C4 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C4 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/split/0 win=dev id=031f wp=00000001 lp=00000000
+C4 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C4 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/split/0 win=dev id=031f wp=00000000 lp=00000000
+C4 reset-back arr=9ex/split/0 hr=00000000
+C4 state arr=9ex/split/0 at=sim-back-reset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C4 msg arr=9ex/split/0 win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9ex/split/0 at=sim-away-noreset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C4 msg arr=9ex/split/0 win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9ex/split/0 at=sim-back-noreset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C4 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e814
+C4 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e814
+C4 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e6d4
+C4 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e6d4
+C4 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e164
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e13c
+C4 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e164
+C4 msg arr=9ex/split/0 win=dev id=007c wp=ffffffec lp=02b5e6d4
+C4 msg arr=9ex/split/0 win=dev id=007d wp=ffffffec lp=02b5e6d4
+C4 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e73c
+C4 msg arr=9ex/split/0 win=dev id=0024 wp=00000000 lp=02b5e40c
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e714
+C4 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e73c
+C4 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C4 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/split/0 win=dev id=031f wp=00000001 lp=00000000
+C4 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C4 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C4 msg arr=9ex/split/0 win=dev id=031f wp=00000000 lp=00000000
+C4 reset-noreset arr=9ex/split/0 hr=00000000
+C4 state arr=9ex/split/0 at=sim-back-noreset-reset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+# C6 skipped no-foreground arr=9ex/split/0
+C10 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e6d4
+C10 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e6d4
+C10 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e164
+C10 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e13c
+C10 msg arr=9ex/split/0 win=dev id=0085 wp=ae040930 lp=00000000
+C10 msg arr=9ex/split/0 win=dev id=0014 wp=310108a7 lp=00000000
+C10 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e164
+C10 msg arr=9ex/split/0 win=dev id=0003 wp=00000000 lp=00000000
+C10 msg arr=9ex/split/0 win=dev id=0005 wp=00000000 lp=02580320
+C10 msg arr=9ex/split/0 win=dev id=007c wp=ffffffec lp=02b5e6d4
+C10 msg arr=9ex/split/0 win=dev id=007d wp=ffffffec lp=02b5e6d4
+C10 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e73c
+C10 msg arr=9ex/split/0 win=dev id=0024 wp=00000000 lp=02b5e40c
+C10 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e714
+C10 msg arr=9ex/split/0 win=dev id=0085 wp=b3040930 lp=00000000
+C10 msg arr=9ex/split/0 win=dev id=0014 wp=0201086d lp=00000000
+C10 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e73c
+C10 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e85c
+C10 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e834
+C10 msg arr=9ex/split/0 win=dev id=0085 wp=b7040930 lp=00000000
+C10 msg arr=9ex/split/0 win=dev id=0014 wp=310108a7 lp=00000000
+C10 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e85c
+C10 msg arr=9ex/split/0 win=dev id=031f wp=00000000 lp=00000000
+C10 msg arr=9ex/split/0 win=dev id=000f wp=00000000 lp=00000000
+C10 in-reset arr=9ex/split/0 from=ok hr=00000000 trigger=1 trig_win=dev trig_msg=007c
+C10 msg arr=9ex/split/0 win=dev id=007e wp=00000020 lp=02580320
+C10 msg arr=9ex/split/0 win=focus id=007e wp=00000020 lp=02580320
+C10 state arr=9ex/split/0 at=in-reset-ok tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C10 msg arr=9ex/split/0 win=focus id=007e wp=00000020 lp=02580320
+C10 msg arr=9ex/split/0 win=dev id=007e wp=00000020 lp=02580320
+C10 state arr=9ex/split/0 at=pre-notreset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=800x600
+C10 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e814
+C10 msg arr=9ex/split/0 win=focus id=001c wp=00000000 lp=00000000
+C10 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e814
+C10 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e6d4
+C10 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e6d4
+C10 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e164
+C10 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e13c
+C10 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e164
+C10 msg arr=9ex/split/0 win=dev id=007c wp=ffffffec lp=02b5e6d4
+C10 msg arr=9ex/split/0 win=dev id=007d wp=ffffffec lp=02b5e6d4
+C10 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e73c
+C10 msg arr=9ex/split/0 win=dev id=0024 wp=00000000 lp=02b5e40c
+C10 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e714
+C10 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e73c
+C10 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e85c
+C10 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e834
+C10 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e85c
+C10 msg arr=9ex/split/0 win=dev id=031f wp=00000001 lp=00000000
+C10 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e85c
+C10 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e834
+C10 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e85c
+C10 msg arr=9ex/split/0 win=dev id=031f wp=00000000 lp=00000000
+C10 in-reset arr=9ex/split/0 from=lost size=640x480 hr=00000000 trigger=1 trig_win=dev trig_msg=007c
+C10 msg arr=9ex/split/0 win=focus id=007e wp=00000020 lp=01e00280
+C10 msg arr=9ex/split/0 win=dev id=007e wp=00000020 lp=01e00280
+C10 state arr=9ex/split/0 at=in-reset-lost tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=640x480
+C10 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e874
+C10 msg arr=9ex/split/0 win=focus id=001c wp=00000000 lp=00000000
+C10 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e874
+C10 msg arr=9ex/split/0 win=focus id=007e wp=00000020 lp=03000400
+C10 msg arr=9ex/split/0 win=dev id=007e wp=00000020 lp=03000400
+C10 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e85c
+C10 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e834
+C10 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e85c
+C10 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e2ec
+C10 msg arr=9ex/split/0 win=dev id=031f wp=00000001 lp=00000000
+C10 in-reset arr=9ex/split/0 from=ok-to-windowed hr=00000000 trigger=1 trig_win=dev trig_msg=007c
+C10 state arr=9ex/split/0 at=in-reset-ok-to-windowed tcl=00000000 present=08760878 cds_null=00000000 cds_dev=08760878 cds_other=00000000 proc_focus=app proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C10 in-reset-again arr=9ex/split/0 hr=00000000
+C12 modearg arr=9ex/split/0 call=resetex case=full-null hr=8876086c tcl=00000000 display=1024x768
+C12 modearg arr=9ex/split/0 call=resetex case=full-othersize hr=8876086c tcl=00000000 display=1024x768
+C12 modearg arr=9ex/split/0 call=resetex case=win-mode hr=8876086c tcl=00000000 display=1024x768
+C12 modearg arr=9ex/split/0 call=createdeviceex case=full-null hr=8876086c display=1024x768
+C12 modearg arr=9ex/split/0 call=createdeviceex case=full-othersize hr=8876086c display=1024x768
+C12 modearg arr=9ex/split/0 call=createdeviceex case=win-mode hr=8876086c display=1024x768
+C8 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e814
+C8 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e814
+C8 msg arr=9ex/split/0 win=focus id=007e wp=00000020 lp=03000400
+C8 msg arr=9ex/split/0 win=dev id=007e wp=00000020 lp=03000400
+C8 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e85c
+C8 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e834
+C8 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e85c
+C8 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e2ec
+C8 msg arr=9ex/split/0 win=dev id=031f wp=00000001 lp=00000000
+C8 released arr=9ex/split/0 proc_focus=app proc_dev=app fg=other iconic=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+C13 msg arr=9ex/split/0 win=focus id=007e wp=00000020 lp=02580320
+C13 msg arr=9ex/split/0 win=dev id=007e wp=00000020 lp=02580320
+C13 state arr=9ex/split/0 at=before tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=0 visible=1 rect=0,0,800,600 mode=800x600
+C13 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e814
+C13 msg arr=9ex/split/0 win=focus id=007e wp=00000020 lp=03000400
+C13 msg arr=9ex/split/0 win=dev id=007e wp=00000020 lp=03000400
+C13 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e0e4
+C13 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e0e4
+C13 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e14c
+C13 msg arr=9ex/split/0 win=dev id=0024 wp=00000000 lp=02b5de1c
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e124
+C13 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e14c
+C13 msg arr=9ex/split/0 win=dev id=0003 wp=00000000 lp=83008300
+C13 msg arr=9ex/split/0 win=dev id=0005 wp=00000001 lp=00000000
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5dbdc
+C13 msg arr=9ex/split/0 win=focus id=001c wp=00000000 lp=00000000
+C13 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e814
+C13 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e6d4
+C13 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e6d4
+C13 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e164
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e13c
+C13 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e164
+C13 msg arr=9ex/split/0 win=dev id=007c wp=ffffffec lp=02b5e6d4
+C13 msg arr=9ex/split/0 win=dev id=007d wp=ffffffec lp=02b5e6d4
+C13 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e73c
+C13 msg arr=9ex/split/0 win=dev id=0024 wp=00000000 lp=02b5e40c
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e714
+C13 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e73c
+C13 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e85c
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e834
+C13 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e85c
+C13 msg arr=9ex/split/0 win=dev id=031f wp=00000001 lp=00000000
+C13 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e85c
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e834
+C13 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e85c
+C13 msg arr=9ex/split/0 win=dev id=031f wp=00000000 lp=00000000
+C13 in-reset arr=9ex/split/0 from=ok size=640x480 hr=00000000 trigger=1 trig_win=dev trig_msg=007c
+C13 msg arr=9ex/split/0 win=focus id=007e wp=00000020 lp=01e00280
+C13 msg arr=9ex/split/0 win=dev id=007e wp=00000020 lp=01e00280
+C13 state arr=9ex/split/0 at=in-reset-fs tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=640x480
+C13 msg arr=9ex/split/0 win=focus id=007e wp=00000020 lp=03000400
+C13 msg arr=9ex/split/0 win=dev id=007e wp=00000020 lp=03000400
+C13 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e5b4
+C13 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e5b4
+C13 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e61c
+C13 msg arr=9ex/split/0 win=dev id=0024 wp=00000000 lp=02b5e2ec
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e5f4
+C13 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e61c
+C13 msg arr=9ex/split/0 win=dev id=0003 wp=00000000 lp=83008300
+C13 msg arr=9ex/split/0 win=dev id=0005 wp=00000001 lp=00000000
+C13 msg arr=9ex/split/0 win=focus id=001c wp=00000000 lp=00000000
+C13 msg arr=9ex/split/0 win=focus id=007e wp=00000020 lp=02580320
+C13 msg arr=9ex/split/0 win=dev id=007e wp=00000020 lp=02580320
+C13 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e814
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7ec
+C13 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e814
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e2a4
+C13 msg arr=9ex/split/0 win=dev id=031f wp=00000000 lp=00000000
+C13 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e814
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7ec
+C13 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e814
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e2a4
+C13 msg arr=9ex/split/0 win=dev id=031f wp=00000001 lp=00000000
+C13 state arr=9ex/split/0 at=away tcl=00000000 present=00000000 cds_null=08760878 cds_dev=08760878 cds_other=08760878 proc_focus=other proc_dev=app fg=other active=focus iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=800x600
+C13 msg arr=9ex/split/0 win=focus id=0090 wp=00000000 lp=00000000
+C13 msg arr=9ex/split/0 win=focus id=0046 wp=00000000 lp=02b5eaa4
+C13 msg arr=9ex/split/0 win=focus id=0047 wp=00000000 lp=02b5eaa4
+C13 msg arr=9ex/split/0 win=focus id=0086 wp=00000000 lp=00420040
+C13 msg arr=9ex/split/0 win=focus id=0006 wp=00000000 lp=00420040
+C13 msg arr=9ex/split/0 win=focus id=0008 wp=00420040 lp=00000000
+C13 msg arr=9ex/split/0 win=focus id=0281 wp=00000000 lp=c000000f
+C13 msg arr=9ex/split/0 win=focus id=0002 wp=00000000 lp=00000000
+C13 msg arr=9ex/split/0 win=focus id=0082 wp=00000000 lp=00000000
+C13 state arr=9ex/split/0 at=destroyed tcl=00000000 present=00000000 cds_null=na cds_dev=08760878 cds_other=na proc_focus=na proc_dev=app fg=other active=other iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=800x600
+C13 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e6d4
+C13 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e6d4
+C13 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e164
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e13c
+C13 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e164
+C13 msg arr=9ex/split/0 win=dev id=007c wp=ffffffec lp=02b5e6d4
+C13 msg arr=9ex/split/0 win=dev id=007d wp=ffffffec lp=02b5e6d4
+C13 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e73c
+C13 msg arr=9ex/split/0 win=dev id=0024 wp=00000000 lp=02b5e40c
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e714
+C13 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e73c
+C13 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C13 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C13 msg arr=9ex/split/0 win=dev id=031f wp=00000000 lp=00000000
+C13 reset arr=9ex/split/0 n=1 to=fullscreen hr=00000000
+C13 state arr=9ex/split/0 at=destroyed-fs1 tcl=00000000 present=08760878 cds_null=na cds_dev=00000000 cds_other=na proc_focus=na proc_dev=app fg=other active=other iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=800x600
+C13 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e814
+C13 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e814
+C13 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e6d4
+C13 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e6d4
+C13 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e164
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e13c
+C13 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e164
+C13 msg arr=9ex/split/0 win=dev id=007c wp=ffffffec lp=02b5e6d4
+C13 msg arr=9ex/split/0 win=dev id=007d wp=ffffffec lp=02b5e6d4
+C13 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e73c
+C13 msg arr=9ex/split/0 win=dev id=0024 wp=00000000 lp=02b5e40c
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e714
+C13 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e73c
+C13 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C13 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C13 msg arr=9ex/split/0 win=dev id=031f wp=00000001 lp=00000000
+C13 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C13 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C13 msg arr=9ex/split/0 win=dev id=031f wp=00000000 lp=00000000
+C13 reset arr=9ex/split/0 n=2 to=fullscreen hr=00000000
+C13 state arr=9ex/split/0 at=destroyed-fs2 tcl=00000000 present=08760878 cds_null=na cds_dev=00000000 cds_other=na proc_focus=na proc_dev=app fg=other active=other iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=800x600
+C13 msg arr=9ex/split/0 win=dev id=007c wp=fffffff0 lp=02b5e874
+C13 msg arr=9ex/split/0 win=dev id=007d wp=fffffff0 lp=02b5e874
+C13 msg arr=9ex/split/0 win=dev id=007e wp=00000020 lp=03000400
+C13 msg arr=9ex/split/0 win=dev id=0046 wp=00000000 lp=02b5e824
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e7fc
+C13 msg arr=9ex/split/0 win=dev id=0047 wp=00000000 lp=02b5e824
+C13 msg arr=9ex/split/0 win=dev id=0083 wp=00000001 lp=02b5e2b4
+C13 msg arr=9ex/split/0 win=dev id=031f wp=00000001 lp=00000000
+C13 reset arr=9ex/split/0 n=3 to=windowed hr=00000000
+C13 state arr=9ex/split/0 at=destroyed-win tcl=00000000 present=08760878 cds_null=na cds_dev=08760878 cds_other=na proc_focus=na proc_dev=app fg=other active=other iconic=1 visible=1 rect=-32000,-32000,-31840,-31972 mode=1024x768
+# C14 skipped no-foreground arr=9ex/split/0
+# C15 skipped no-foreground arr=9ex/split/0
+C1 msg arr=9/same/nwc win=focus id=007e wp=00000020 lp=02580320
+C1 msg arr=9/same/nwc win=focus id=0282 wp=00000001 lp=00000000
+C1 create arr=9/same/nwc hr=00000000
+C1 state arr=9/same/nwc at=created tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+C2 msg arr=9/same/nwc win=focus id=007e wp=00000020 lp=03000400
+C2 reset arr=9/same/nwc to=windowed hr=00000000
+C2 state arr=9/same/nwc at=windowed tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=1024x768
+C2 msg arr=9/same/nwc win=focus id=007e wp=00000020 lp=02580320
+C2 reset arr=9/same/nwc to=fullscreen hr=00000000
+C2 state arr=9/same/nwc at=fullscreen2 tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+C2 reset arr=9/same/nwc to=fullscreen hr=00000000
+C2 state arr=9/same/nwc at=fullscreen3 tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+C2 msg arr=9/same/nwc win=focus id=007e wp=00000020 lp=03000400
+C2 reset-refused arr=9/same/nwc se=0 hr=8876086c
+C2 state arr=9/same/nwc at=refused tcl=88760869 present=8876086c cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=1024x768
+C2 msg arr=9/same/nwc win=focus id=007e wp=00000020 lp=02580320
+C2 reset arr=9/same/nwc to=fullscreen hr=00000000
+C2 state arr=9/same/nwc at=refused-reset tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+# C4 send arr=9/same/nwc msg=001c wp=0 ret=0
+C4 msg arr=9/same/nwc win=focus id=007e wp=00000020 lp=03000400
+C4 msg arr=9/same/nwc win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9/same/nwc at=sim-away tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=1024x768
+# C4 send arr=9/same/nwc msg=001c wp=0 ret=0
+C4 msg arr=9/same/nwc win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9/same/nwc at=sim-away2 tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=1024x768
+C4 reset-refused arr=9/same/nwc se=0 hr=88760868
+C4 state arr=9/same/nwc at=sim-away-refused tcl=88760869 present=8876086c cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=1024x768
+C4 msg arr=9/same/nwc win=focus id=007e wp=00000020 lp=02580320
+C4 reset-away arr=9/same/nwc hr=00000000
+C4 state arr=9/same/nwc at=sim-away-reset tcl=00000000 present=00000000 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+# C4 send arr=9/same/nwc msg=001c wp=1 ret=0
+C4 msg arr=9/same/nwc win=focus id=007e wp=00000020 lp=03000400
+C4 msg arr=9/same/nwc win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9/same/nwc at=sim-back tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=1024x768
+C4 reset-back arr=9/same/nwc hr=88760868
+C4 state arr=9/same/nwc at=sim-back-reset tcl=88760869 present=8876086c cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=1024x768
+C4 msg arr=9/same/nwc win=focus id=007e wp=00000020 lp=03000400
+C4 msg arr=9/same/nwc win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9/same/nwc at=sim-away-noreset tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=1024x768
+C4 msg arr=9/same/nwc win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9/same/nwc at=sim-back-noreset tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=1024x768
+C4 reset-noreset arr=9/same/nwc hr=88760868
+C4 state arr=9/same/nwc at=sim-back-noreset-reset tcl=88760869 present=8876086c cds_null=na cds_dev=na cds_other=na proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=1024x768
+# C4 send arr=9/same/nwc msg=001c wp=0 ret=0
+C4 msg arr=9/same/nwc win=focus id=007e wp=00000020 lp=03000400
+C4 msg arr=9/same/nwc win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9/same/nwc at=sim-away-nested displaychange=1 nested_seen=0 tcl=88760868 present=88760868 cds_null=na cds_dev=na cds_other=na proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=1024x768
+# C6 skipped no-foreground arr=9/same/nwc
+# C8 arr=9/same/nwc device made again create=00000000
+C8 msg arr=9/same/nwc win=focus id=007e wp=00000020 lp=03000400
+C8 released arr=9/same/nwc proc_focus=app proc_dev=app fg=other iconic=0 rect=80,80,720,560 mode=1024x768
+# C arr=9ex/same/nwc no-foreground: the fullscreen lines of steps 2 to 6 are not answers
+C1 msg arr=9ex/same/nwc win=focus id=0282 wp=00000001 lp=00000000
+C1 create arr=9ex/same/nwc hr=00000000
+C1 msg arr=9ex/same/nwc win=focus id=007e wp=00000020 lp=02580320
+C1 state arr=9ex/same/nwc at=created tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+C2 msg arr=9ex/same/nwc win=focus id=007e wp=00000020 lp=03000400
+C2 reset arr=9ex/same/nwc to=windowed hr=00000000
+C2 state arr=9ex/same/nwc at=windowed tcl=00000000 present=08760877 cds_null=08760877 cds_dev=08760877 cds_other=08760877 proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=1024x768
+C2 mode-changed arr=9ex/same/nwc p1=08760877 p2=08760877 reset=00000000
+C2 state arr=9ex/same/nwc at=windowed2 tcl=00000000 present=00000000 cds_null=00000000 cds_dev=00000000 cds_other=00000000 proc_focus=app proc_dev=app fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=1024x768
+C2 reset arr=9ex/same/nwc to=fullscreen hr=00000000
+C2 msg arr=9ex/same/nwc win=focus id=007e wp=00000020 lp=02580320
+C2 state arr=9ex/same/nwc at=fullscreen2 tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+C2 reset arr=9ex/same/nwc to=fullscreen hr=00000000
+C2 state arr=9ex/same/nwc at=fullscreen3 tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+C2 reset-refused arr=9ex/same/nwc se=0 hr=8876086c
+C2 state arr=9ex/same/nwc at=refused tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+C2 reset arr=9ex/same/nwc to=fullscreen hr=00000000
+C2 state arr=9ex/same/nwc at=refused-reset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+# C4 send arr=9ex/same/nwc msg=001c wp=0 ret=0
+C4 msg arr=9ex/same/nwc win=focus id=007e wp=00000020 lp=03000400
+C4 msg arr=9ex/same/nwc win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9ex/same/nwc at=sim-away tcl=00000000 present=08760878 cds_null=00000000 cds_dev=08760878 cds_other=00000000 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=1024x768
+# C4 send arr=9ex/same/nwc msg=001c wp=0 ret=0
+C4 msg arr=9ex/same/nwc win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9ex/same/nwc at=sim-away2 tcl=00000000 present=08760878 cds_null=00000000 cds_dev=08760878 cds_other=00000000 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=1024x768
+C4 reset-refused arr=9ex/same/nwc se=0 hr=8876086c
+C4 state arr=9ex/same/nwc at=sim-away-refused tcl=00000000 present=08760878 cds_null=00000000 cds_dev=08760878 cds_other=00000000 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=1024x768
+C4 reset-away arr=9ex/same/nwc hr=00000000
+C4 msg arr=9ex/same/nwc win=focus id=007e wp=00000020 lp=02580320
+C4 state arr=9ex/same/nwc at=sim-away-reset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+# C4 send arr=9ex/same/nwc msg=001c wp=1 ret=0
+C4 msg arr=9ex/same/nwc win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9ex/same/nwc at=sim-back tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+C4 reset-back arr=9ex/same/nwc hr=00000000
+C4 state arr=9ex/same/nwc at=sim-back-reset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+C4 msg arr=9ex/same/nwc win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9ex/same/nwc at=sim-away-noreset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+C4 msg arr=9ex/same/nwc win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9ex/same/nwc at=sim-back-noreset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+C4 reset-noreset arr=9ex/same/nwc hr=00000000
+C4 state arr=9ex/same/nwc at=sim-back-noreset-reset tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+# C4 send arr=9ex/same/nwc msg=001c wp=0 ret=0
+C4 msg arr=9ex/same/nwc win=focus id=001c wp=00000000 lp=00000000
+C4 state arr=9ex/same/nwc at=sim-away-nested displaychange=0 nested_seen=na tcl=00000000 present=00000000 cds_null=08760878 cds_dev=00000000 cds_other=08760878 proc_focus=other proc_dev=other fg=other active=focus iconic=0 visible=1 rect=80,80,720,560 mode=800x600
+# C6 skipped no-foreground arr=9ex/same/nwc
+C8 msg arr=9ex/same/nwc win=focus id=007e wp=00000020 lp=03000400
+C8 released arr=9ex/same/nwc proc_focus=app proc_dev=app fg=other iconic=0 rect=80,80,720,560 mode=1024x768
+# C15 skipped no-foreground arr=9ex/same/nwc
+D1 show n=1 ret=0 cur=same
+D1 show n=2 ret=0 cur=same
+D2 props case=argb32 size=32x32 hot=0,0 hr=00000000 mode=1024x768
+D2 props case=argb16x64 size=16x64 hot=0,0 hr=00000000
+D2 props case=xrgb32 size=32x32 hot=0,0 hr=8876086c
+D2 props case=argb48x32 size=48x32 hot=0,0 hr=8876086c
+D2 props case=argb32x48 size=32x48 hot=0,0 hr=8876086c
+D2 props case=modew size=1024x32 hot=0,0 hr=00000000
+D2 props case=modeh size=32x768 hot=0,0 hr=na
+D2 props case=over size=2048x1024 hot=0,0 hr=8876086c
+D2 props case=null size=0x0 hot=0,0 hr=8876086c
+D2 props case=hot31 size=32x32 hot=31,31 hr=00000000
+D2 props case=hot32 size=32x32 hot=32,32 hr=8876086c
+D2 props case=hot1000 size=32x32 hot=1000,1000 hr=8876086c
+D2 props case=texlevel size=32x32 hot=0,0 hr=00000000
+D2 props case=rt size=32x32 hot=0,0 hr=8876086c
+D2 props case=rtms size=32x32 hot=0,0 hr=8876086c
+D2 props case=rttex size=32x32 hot=0,0 hr=8876086c
+D2 props case=modew-fs size=1024x32 hot=0,0 hr=00000000 mode=1024x768
+D2 props case=modeh-fs size=32x1024 hot=0,0 hr=00000000 mode=1280x1024
+D3 show arg=1 ret=0 cur=new
+D3 show arg=1 ret=1 cur=new
+D3 show arg=0 ret=1 cur=null
+D3 show arg=0 ret=0 cur=null
+D3 failed-props hr=8876086c cur=same
+D4 reset shown=1 hr=00000000 show_ret=0 cur=null show2_ret=0 base=set
+D4 reset shown=0 hr=00000000 show_ret=0 cur=null show2_ret=0 base=null
+D4 reset-failed shown=1 hr=8876086c show_ret=0 cur=null show2_ret=0 base=set
+D4 reset-9ex shown=1 hr=00000000 show_ret=0 cur=null show2_ret=0 base=set
+E1 reset ms=0 hr=00000000 lockable=00000000
+E1 discard ms=0 present=00000000 before=ff336699 after=ff336699
+E1 reset ms=2 hr=00000000 lockable=8876086c
+E1 discard ms=2 present=00000000 before=ff336699 after=ff336699
+E1 reset ms=4 hr=00000000 lockable=8876086c
+E1 discard ms=4 present=00000000 before=ff336699 after=ff336699
+# nprobe done
+exit 0 346.2

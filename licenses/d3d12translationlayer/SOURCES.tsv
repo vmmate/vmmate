@@ -1,0 +1,2 @@
+# microsoft/D3D12TranslationLayer: its MIT licence. scripts/gen-dxbc-opcodes.py takes operand counts and instruction classes from its src/ShaderBinary.cpp. Columns: name, file, sha256, source.
+d3d12translationlayer	LICENSE	903df5512f7d02609fed0c780a9b704f5a3eeb6e4d84ebe42a29845c81899a3c	github.com/microsoft/D3D12TranslationLayer LICENSE at 4b9c8f8a49c9b68df19be817d56f123d65704fd2

@@ -1,0 +1,18 @@
+jscript: the Error constructor converts its number through INT64 (board-fix5)
+
+new Error(-2146828218) kept number 0 in the ARM64/ARM64EC jscript: a negative double converted straight
+to UINT saturates to 0 with fcvtzu, x86 wraps it. Through INT64 both give the HRESULT.
+
+--- a/dlls/jscript/error.c
++++ b/dlls/jscript/error.c
+@@ -223,7 +223,9 @@
+             hres = to_string(ctx, argv[0], &msg);
+         if(FAILED(hres))
+             return hres;
+-        num = n;
++        /* through INT64: a negative number (an HRESULT such as -2146828218) wraps as on x86; a direct
++         * double-to-UINT conversion saturates it to 0 on ARM64 (fcvtzu) */
++        num = (UINT)(INT64)n;
+     }
+ 
+     if(!msg) {

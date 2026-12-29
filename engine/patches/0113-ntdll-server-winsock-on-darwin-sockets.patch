@@ -1,0 +1,347 @@
+vmmate engine patch 0113 (K3): Winsock on Darwin sockets: option values, IPv4 control messages, urgent data, address
+changes (crates/vmmate-nt src/net/, docs/designs/k3-sync.md section 16).
+Wine's AFD layer assumes Linux socket semantics. On macOS:
+- ntdll do_getsockopt/do_setsockopt ask vmm_sock_getopt/vmm_sock_setopt first: booleans read back as 0/1 (Darwin
+  gives the flag bit, SO_BROADCAST 0x20, TCP_NODELAY 4), IPv4 options take and give a byte, IPv6/TCP options take
+  a value longer than an int, TCP_KEEPCNT above 255 is refused, IPV6_MULTICAST_IF 0 is the default interface.
+- IP_UNICAST_IF / IPV6_UNICAST_IF are Darwin's IP_BOUND_IF / IPV6_BOUND_IF (network byte order converted).
+- convert_control_headers maps Darwin's IP_RECVTTL / IP_RECVTOS messages (one byte) to IP_TTL / IP_TOS (int).
+- Darwin's poll() never reports urgent TCP data: the server's kqueue loop adds an edge-triggered EVFILT_EXCEPT/NOTE_OOB
+  filter for POLLPRI (it also fires for ordinary data and at end of file; net/oob.rs vmm_sock_except_event decides), and its
+  one-socket poll() checks ask vmm_sock_pollpri (a kqueue probe; a MSG_OOB|MSG_PEEK peek loses the byte on Darwin).
+  Darwin keeps the mark after the byte was read: recv_socket tells vmm_sock_oob_taken when it lets a MSG_OOB read
+  through, the byte stays hidden until the mark is gone, and a closed descriptor's record is dropped. A queued
+  MSG_OOB read is not tracked (the read queue wakes only its head, which may be a normal read): after it the next
+  poll can report the byte once more. IP_UNICAST_IF answers "not supported" as before when
+  sock_opts is off (the byte order conversion is Rust's).
+- SIO_ADDRESS_LIST_CHANGE waits on a PF_ROUTE socket (IPv4 RTM_NEWADDR/RTM_DELADDR) instead of netlink.
+Switch: VMMATE_NT_OFF=sock_opts (or VMMATE_NT_NET=0, VMMATE_NT=0) for the option values and control messages.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/socket.c
++++ b/dlls/ntdll/unix/socket.c
+@@ -455,8 +455,26 @@
+ #endif /* IP_TTL */
+ 
+                     default:
++                    {
++                        /* vmmate: patch 0113 ("winsock"), Darwin's IP_RECVTTL / IP_RECVTOS messages (net/cmsg.rs) */
++                        uint32_t ws_type, value;
++
++                        char *vmm_end = (char *)hdr->msg_control + hdr->msg_controllen;
++
++                        if (cmsg_unix->cmsg_len > CMSG_LEN(0) && (char *)CMSG_DATA(cmsg_unix) < vmm_end &&
++                            vmm_sock_cmsg_int( IPPROTO_IP, cmsg_unix->cmsg_type, CMSG_DATA(cmsg_unix),
++                                               min( cmsg_unix->cmsg_len - CMSG_LEN(0),
++                                                    (size_t)(vmm_end - (char *)CMSG_DATA(cmsg_unix)) ),
++                                               &ws_type, &value ))
++                        {
++                            INT v = value;
++                            ptr = fill_control_message( WS_IPPROTO_IP, ws_type, ptr, &ctlsize, &v, sizeof(INT) );
++                            if (!ptr) goto error;
++                            break;
++                        }
+                         FIXME("Unhandled IPPROTO_IP message header type %d\n", cmsg_unix->cmsg_type);
+                         break;
++                    }
+                 }
+                 break;
+ 
+@@ -1596,7 +1614,15 @@
+     if ((status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, NULL )))
+         return status;
+ 
+-    ret = getsockopt( fd, level, option, out_buffer, &len );
++    /* vmmate: patch 0113 ("winsock"), Windows' option values on Darwin sockets (crates/vmmate-nt net/sockopt.rs) */
++    {
++        uint32_t vmm_len;
++        int vmm_r = vmm_sock_getopt( fd, level, option, out_buffer, out_size, &vmm_len );
++
++        if (vmm_r == VMM_SOCK_NOT_HANDLED) ret = getsockopt( fd, level, option, out_buffer, &len );
++        else if (vmm_r) { errno = vmm_r; ret = -1; }
++        else { len = vmm_len; ret = 0; }
++    }
+     if (ret && level != SOL_SOCKET && vmm_netns_enabled() && vmm_netns_is_ns_fd( fd ))
+     {
+         /* VMMate 0035: a namespace socket has no IP layer */
+@@ -1625,7 +1651,14 @@
+     if ((status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, NULL )))
+         return status;
+ 
+-    ret = setsockopt( fd, level, option, optval, optlen );
++    /* vmmate: patch 0113 ("winsock"), Windows' option values on Darwin sockets (crates/vmmate-nt net/sockopt.rs) */
++    {
++        int vmm_r = vmm_sock_setopt( fd, level, option, optval, optlen );
++
++        if (vmm_r == VMM_SOCK_NOT_HANDLED) ret = setsockopt( fd, level, option, optval, optlen );
++        else if (vmm_r) { errno = vmm_r; ret = -1; }
++        else ret = 0;
++    }
+     if (ret && level != SOL_SOCKET && vmm_netns_enabled() && vmm_netns_is_ns_fd( fd ))
+         ret = 0;  /* VMMate 0035: a namespace socket has no IP layer */
+     if (needs_close) close( fd );
+@@ -2384,6 +2417,15 @@
+ 
+         case IOCTL_AFD_WINE_SET_IP_UNICAST_IF:
+             return do_setsockopt( handle, io, IPPROTO_IP, IP_UNICAST_IF, in_buffer, in_size );
++#elif defined(IP_BOUND_IF)
++        /* vmmate: patch 0113 ("winsock"), Darwin's IP_BOUND_IF (net/sockopt.rs converts the byte order) */
++        case IOCTL_AFD_WINE_GET_IP_UNICAST_IF:
++            if (!vmm_sock_opts_on()) return STATUS_NOT_SUPPORTED;  /* the switch off: Wine's answer */
++            return do_getsockopt( handle, io, IPPROTO_IP, IP_BOUND_IF, out_buffer, out_size );
++
++        case IOCTL_AFD_WINE_SET_IP_UNICAST_IF:
++            if (!vmm_sock_opts_on()) return STATUS_NOT_SUPPORTED;
++            return do_setsockopt( handle, io, IPPROTO_IP, IP_BOUND_IF, in_buffer, in_size );
+ #endif
+ 
+ #ifdef IPV6_ADD_MEMBERSHIP
+@@ -2556,6 +2598,15 @@
+ 
+         case IOCTL_AFD_WINE_SET_IPV6_UNICAST_IF:
+             return do_setsockopt( handle, io, IPPROTO_IPV6, IPV6_UNICAST_IF, in_buffer, in_size );
++#elif defined(IPV6_BOUND_IF)
++        /* vmmate: patch 0113 ("winsock"), Darwin's IPV6_BOUND_IF */
++        case IOCTL_AFD_WINE_GET_IPV6_UNICAST_IF:
++            if (!vmm_sock_opts_on()) return STATUS_NOT_SUPPORTED;  /* the switch off: Wine's answer */
++            return do_getsockopt( handle, io, IPPROTO_IPV6, IPV6_BOUND_IF, out_buffer, out_size );
++
++        case IOCTL_AFD_WINE_SET_IPV6_UNICAST_IF:
++            if (!vmm_sock_opts_on()) return STATUS_NOT_SUPPORTED;
++            return do_setsockopt( handle, io, IPPROTO_IPV6, IPV6_BOUND_IF, in_buffer, in_size );
+ #endif
+ 
+         case IOCTL_AFD_WINE_GET_IPV6_V6ONLY:
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -157,6 +157,7 @@
+     unsigned int         cacheable :1;/* can the fd be cached on the client side? */
+     unsigned int         fs_locks :1; /* can we use filesystem locks for this fd? */
+     unsigned int         vmm_nodefer :1; /* VMMate: patch 0065, had a lock or an async (handle.c) */
++    unsigned int         vmm_except :1;  /* vmmate: patch 0113 ("winsock"), an EVFILT_EXCEPT filter is registered */
+     unsigned int         vmm_img_out :1; /* VMMate: patch 0081, kept out of the shared image table */
+     int                  poll_index;  /* index of fd in poll array */
+     struct async_queue   read_q;      /* async readers of this fd */
+@@ -665,7 +666,25 @@
+         if (pollfd[user].events == events) return;  /* nothing to do */
+         ev[0].flags |= (events & POLLIN) ? EV_ENABLE : EV_DISABLE;
+         ev[1].flags |= (events & POLLOUT) ? EV_ENABLE : EV_DISABLE;
++    }
++
++    /* vmmate: patch 0113 ("winsock"), Darwin's poll() never reports urgent TCP data; a socket asked for POLLPRI
++     * gets an EVFILT_EXCEPT/NOTE_OOB filter (added on first use, disabled or deleted when not asked).
++     * Darwin's filter also fires for ordinary data (fflags 0) and at end of file (EV_EOF, the error in fflags):
++     * edge-triggered, and net/oob.rs vmm_sock_except_event decides */
++    if (events != -1 && (events & POLLPRI))
++    {
++        struct kevent ex;
++        EV_SET( &ex, fd->unix_fd, EVFILT_EXCEPT, EV_ADD | EV_ENABLE | EV_CLEAR, NOTE_OOB, 0, (void *)(long)user );
++        if (!kevent( kqueue_fd, &ex, 1, NULL, 0, NULL )) fd->vmm_except = 1;
+     }
++    else if (fd->vmm_except && (events == -1 || (pollfd[user].events & POLLPRI)))
++    {
++        struct kevent ex;
++        EV_SET( &ex, fd->unix_fd, EVFILT_EXCEPT, events == -1 ? EV_DELETE : EV_DISABLE, 0, 0, 0 );
++        kevent( kqueue_fd, &ex, 1, NULL, 0, NULL );
++        if (events == -1) fd->vmm_except = 0;
++    }
+ 
+     /* VMMate: one result per filter (EV_RECEIPT). A descriptor with no write filter (a kqueue,
+      * patch 0082's directory watcher) rejects that one alone; it only ever waits for reads. */
+@@ -708,6 +727,12 @@
+         EV_SET( &ev[0], fd->unix_fd, EVFILT_READ, EV_DELETE, 0, 0, 0 );
+         EV_SET( &ev[1], fd->unix_fd, EVFILT_WRITE, EV_DELETE, 0, 0, 0 );
+         kevent( kqueue_fd, ev, 2, NULL, 0, NULL );
++        if (fd->vmm_except)  /* vmmate: patch 0113 ("winsock") */
++        {
++            EV_SET( &ev[0], fd->unix_fd, EVFILT_EXCEPT, EV_DELETE, 0, 0, 0 );
++            kevent( kqueue_fd, ev, 1, NULL, 0, NULL );
++            fd->vmm_except = 0;
++        }
+     }
+ }
+ 
+@@ -741,6 +766,12 @@
+             long user = (long)events[i].udata;
+             if (events[i].filter == EVFILT_READ) pollfd[user].revents |= POLLIN;
+             else if (events[i].filter == EVFILT_WRITE) pollfd[user].revents |= POLLOUT;
++            else if (events[i].filter == EVFILT_EXCEPT)  /* vmmate: K3 "winsock", urgent data only */
++            {
++                if (vmm_sock_except_event( pollfd[user].fd, events[i].flags, events[i].fflags ))
++                    pollfd[user].revents |= POLLPRI;
++                continue;
++            }
+             if (events[i].flags & EV_EOF) pollfd[user].revents |= POLLHUP;
+             if (events[i].flags & EV_ERROR) pollfd[user].revents |= POLLERR;
+         }
+@@ -1738,6 +1769,7 @@
+     }
+     else  /* no inode, close it right away */
+     {
++        if (fd->unix_fd != -1) vmm_sock_oob_taken( fd->unix_fd, 0 );  /* vmmate: K3 "winsock", the number may be reused */
+         if (fd->unix_fd != -1) close( fd->unix_fd );
+         free( fd->unix_name );
+     }
+@@ -1886,6 +1918,7 @@
+     fd->nt_namelen = 0;
+     fd->cacheable  = 0;
+     fd->vmm_nodefer = 0;
++    fd->vmm_except = 0;
+     fd->vmm_img_out = 0;  /* VMMate: patch 0081 */
+     fd->fs_locks   = 1;
+     fd->poll_index = -1;
+@@ -1930,6 +1963,7 @@
+     fd->unix_fd    = -1;
+     fd->cacheable  = 0;
+     fd->vmm_nodefer = 0;
++    fd->vmm_except = 0;
+     fd->vmm_img_out = 0;  /* VMMate: patch 0081 */
+     fd->fs_locks   = 0;
+     fd->poll_index = -1;
+@@ -1961,6 +1995,7 @@
+     fd->options    = options;
+     fd->cacheable  = orig->cacheable;
+     fd->vmm_nodefer = 0;
++    fd->vmm_except = 0;
+     fd->vmm_img_out = 0;  /* VMMate: patch 0081 */
+ 
+     if (orig->unix_name)
+@@ -2624,8 +2659,9 @@
+ 
+     pfd.fd     = fd->unix_fd;
+     pfd.events = events;
+-    if (poll( &pfd, 1, 0 ) <= 0) return 0;
+-    return pfd.revents;
++    pfd.revents = 0;
++    if (poll( &pfd, 1, 0 ) < 0) return 0;
++    return vmm_sock_pollpri( fd->unix_fd, events, pfd.revents );  /* vmmate: patch 0113 ("winsock"), urgent data */
+ }
+ 
+ /* default get_sync() routine for objects that poll() on an fd */
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -62,6 +62,9 @@
+ #endif
+ #ifdef HAVE_LINUX_RTNETLINK_H
+ # include <linux/rtnetlink.h>
++#elif defined(__APPLE__)
++# define VMM_ROUTE_IFCHANGE 1  /* vmmate: patch 0113 ("winsock"), address changes from a PF_ROUTE socket */
++# include <net/route.h>
+ #endif
+ 
+ #ifdef HAVE_NETIPX_IPX_H
+@@ -121,6 +124,7 @@
+ #include "request.h"
+ #include "user.h"
+ #include "vmmate_ntmem.h"
++#include "vmmate_nt.h"
+ 
+ #if defined(linux) && !defined(IP_UNICAST_IF)
+ #define IP_UNICAST_IF 50
+@@ -4100,8 +4104,9 @@
+ 
+         pollfd.fd = get_unix_fd( sock->fd );
+         pollfd.events = poll_flags_from_afd( sock, mask );
++        pollfd.revents = 0;
+         if (pollfd.events >= 0 && poll( &pollfd, 1, 0 ) >= 0)
+-            sock_poll_event( sock->fd, pollfd.revents );
++            sock_poll_event( sock->fd, vmm_sock_pollpri( pollfd.fd, pollfd.events, pollfd.revents ) );  /* vmmate: K3 "winsock" */
+ 
+         /* FIXME: do other error conditions deserve a similar treatment? */
+         if (sock->state != SOCK_CONNECTING && sock->errors[AFD_POLL_BIT_CONNECT_ERR] && (mask & AFD_POLL_CONNECT_ERR))
+@@ -4127,7 +4132,7 @@
+     set_error( STATUS_PENDING );
+ }
+ 
+-#ifdef HAVE_LINUX_RTNETLINK_H
++#if defined(HAVE_LINUX_RTNETLINK_H) || defined(VMM_ROUTE_IFCHANGE)
+ 
+ /* only keep one ifchange object around, all sockets waiting for wakeups will look to it */
+ static struct object *ifchange_object;
+@@ -4248,8 +4253,14 @@
+             return;  /* retry when poll() says the socket is ready */
+         status = sock_get_ntstatus( errno );
+     }
++#ifdef VMM_ROUTE_IFCHANGE
+     else if (r > 0)
+     {
++        if (vmm_route_addr_change( (const uint8_t *)buffer, r )) status = STATUS_SUCCESS;
++    }
++#else
++    else if (r > 0)
++    {
+         struct nlmsghdr *nlh;
+ 
+         for (nlh = (struct nlmsghdr *)buffer; NLMSG_OK(nlh, r); nlh = NLMSG_NEXT(nlh, r))
+@@ -4260,6 +4271,7 @@
+                 status = STATUS_SUCCESS;
+         }
+     }
++#endif
+     else status = STATUS_CANCELLED;
+ 
+     if (status != STATUS_PENDING) ifchange_wake_up( ifchange, status );
+@@ -4271,9 +4283,11 @@
+  * it will wake up when a notification event occurs */
+  static struct object *get_ifchange( void )
+  {
+-#ifdef HAVE_LINUX_RTNETLINK_H
++#if defined(HAVE_LINUX_RTNETLINK_H) || defined(VMM_ROUTE_IFCHANGE)
+     struct ifchange *ifchange;
++#ifndef VMM_ROUTE_IFCHANGE
+     struct sockaddr_nl addr;
++#endif
+     int unix_fd;
+ 
+     if (ifchange_object)
+@@ -4283,6 +4297,17 @@
+     }
+ 
+     /* create the socket we need for processing interface change notifications */
++#ifdef VMM_ROUTE_IFCHANGE
++    /* IPv4 routing messages only, as the netlink group below is IPv4 addresses */
++    unix_fd = socket( PF_ROUTE, SOCK_RAW, AF_INET );
++    if (unix_fd == -1)
++    {
++        set_error( sock_get_ntstatus( errno ));
++        return NULL;
++    }
++    fcntl( unix_fd, F_SETFL, O_NONBLOCK );
++    fcntl( unix_fd, F_SETFD, FD_CLOEXEC );
++#else
+     unix_fd = socket( PF_NETLINK, SOCK_RAW, NETLINK_ROUTE );
+     if (unix_fd == -1)
+     {
+@@ -4300,6 +4325,7 @@
+         set_error( sock_get_ntstatus( errno ));
+         return NULL;
+     }
++#endif
+     if (!(ifchange = alloc_object( &ifchange_ops )))
+     {
+         close( unix_fd );
+@@ -4327,7 +4353,7 @@
+ /* add the socket to the interface change notification list */
+ static void ifchange_add_sock( struct object *obj, struct sock *sock )
+ {
+-#ifdef HAVE_LINUX_RTNETLINK_H
++#if defined(HAVE_LINUX_RTNETLINK_H) || defined(VMM_ROUTE_IFCHANGE)
+     struct ifchange *ifchange = (struct ifchange *)obj;
+ 
+     list_add_tail( &ifchange->sockets, &sock->ifchange_entry );
+@@ -4477,6 +4503,15 @@
+ 
+     if (status == STATUS_PENDING && !req->force_async && sock->nonblocking)
+         status = STATUS_DEVICE_NOT_READY;
++
++    /* vmmate: patch 0113 ("winsock"), Darwin keeps reporting the urgent mark after the byte was read:
++     * an OOB read let through now takes it (a queued one is not tracked: read_q wakes only its head, which
++     * may be a normal read, so the next poll can report the read byte once more) */
++    if (req->oob && status == STATUS_ALERTED && !is_oobinline( sock ) && sock->fd)
++    {
++        int ufd = get_unix_fd( sock->fd );
++        if (ufd != -1) vmm_sock_oob_taken( ufd, 1 );
++    }
+ 
+     sock->pending_events &= ~(req->oob ? AFD_POLL_OOB : AFD_POLL_READ);
+     sock->reported_events &= ~(req->oob ? AFD_POLL_OOB : AFD_POLL_READ);

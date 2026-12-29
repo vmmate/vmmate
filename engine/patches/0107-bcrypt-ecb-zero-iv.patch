@@ -1,0 +1,26 @@
+vmmate engine patch 0107: AES-ECB decryption no longer aborts the process. bcrypt emulates
+ECB as CBC with a zero IV reset per block, but created the GnuTLS cipher without an IV; with GnuTLS on nettle (macOS)
+the first CBC decrypt then failed nettle's block-size assertion and abort()ed the whole process (bcrypt:bcrypt on
+every engine, Rosetta included). The cipher now gets the zero IV explicitly. Glue.
+
+--- a/dlls/bcrypt/gnutls.c
++++ b/dlls/bcrypt/gnutls.c
+@@ -682,7 +682,17 @@
+     vector.data = key->u.s.vector;
+     vector.size = key->u.s.vector_len;
+ 
+-    if ((ret = pgnutls_cipher_init( &key_data(key)->cipher, cipher, &secret, key->u.s.vector ? &vector : NULL )))
++    /* vmmate: patch 0107. ECB is CBC with a zero IV per block: give it that IV explicitly. Without one,
++     * GnuTLS on nettle (macOS) ends in nettle_cbc_decrypt's block-size assertion, which aborts
++     * the process (bcrypt:bcrypt on every engine). */
++    if (key->u.s.mode == CHAIN_MODE_ECB && !key->u.s.vector)
++    {
++        static UCHAR zero_iv[16];
++        vector.data = zero_iv;
++        vector.size = sizeof(zero_iv);
++    }
++
++    if ((ret = pgnutls_cipher_init( &key_data(key)->cipher, cipher, &secret, vector.data ? &vector : NULL )))
+     {
+         pgnutls_perror( ret );
+         return STATUS_INTERNAL_ERROR;

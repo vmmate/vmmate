@@ -1,0 +1,28 @@
+[package]
+name = "vmmate-ucrtbase"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "vmmate's ucrtbase.dll face: the CRT functions of vmmate-crt on the native faces (aarch64, ARM64EC), every other export and every declined call forwarded to Wine's ucrtbase (ucrtbase_wine.dll)"
+publish = false
+
+[lib]
+name = "vmmate_ucrtbase"
+# rlib for clippy/host builds; the DLL is built per face by scripts/build-module.py ucrtbase
+crate-type = ["rlib"]
+
+[dependencies]
+vmmate-modrt = { path = "../vmmate-modrt" }
+vmmate-crt = { path = "../vmmate-crt" }
+
+[package.metadata.vmmate-module]
+module = "ucrtbase"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "wine-linked"
+evidence = "Own code (src/lib.rs) is export glue forwarding to ucrtbase_wine.dll; statically links vmmate-crt (Wine port) into vmmate_ucrtbase_*.dll (Cargo.toml deps; package.sh:595)."

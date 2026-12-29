@@ -1,0 +1,195 @@
+vmmate engine patch 0110 (user-handle family, docs/designs/user-handles.md): the round trips of
+icon churn. Generated against main 7b17d86 (0002-0102, arm64, arm64ec); a lane patch, renumbered at merge.
+Notepad++ starts by creating about 1,080 icons and destroying about 950 (toolbar image lists: three created,
+then three destroyed, over and over). Each creation was an alloc_user_handle request; each DestroyIcon was
+a set_cursor request (NtUserGetCursor, to see whether the icon is the cursor) and a free_user_handle request.
+- win32u NtUserGetCursor reads the cursor from the thread input's shared memory (input_shm->cursor, what
+  set_cursor's prev_handle returns), as GetCursorInfo and GetKeyState already read it; a thread with no
+  input yet still asks the server, which creates its queue as before.
+- win32u free_user_handle takes the handle out of the process's table first (compare-and-swap: one of two
+  racing frees wins) and marks the request VMM_REQ_DEFER. ntdll keeps it (patch 0050's kept requests: its
+  reply is only the status) until the thread's next request or wait. Until then the handle is invalid in
+  the process (its table slot is empty) and the server still holds its entry, which no other process uses.
+  alloc_user_handle and free_user_handle carry kept requests (ntdll vmm_batch_carrier, server
+  vmm_batchable).
+- win32u next_thread_user_object skips an own entry whose table slot is empty (a free being kept), so walks
+  such as ImmEnumInputContext do not stop there.
+- win32u alloc_user_handle of an icon takes a handle from a process pool. When the pool is empty, its
+  request asks for up to 31 more in the reply data; the server allocates them as the process's icon entries
+  (an older client sets no reply room and gets none). Unused pool handles are freed with the process's
+  other icons at its exit. Switch: VMMATE_ICON_POOL=0.
+Engine probe uhandles (tests/engine/uhandles.c). LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/win32u/cursoricon.c
++++ b/dlls/win32u/cursoricon.c
+@@ -135,8 +135,17 @@
+  */
+ HCURSOR WINAPI NtUserGetCursor(void)
+ {
+-    HCURSOR ret;
++    struct object_lock lock = OBJECT_LOCK_INIT;
++    const input_shm_t *input_shm;
++    NTSTATUS status;
++    HCURSOR ret = 0;
+ 
++    /* vmmate: patch 0110, read from this thread's input in shared memory, as set_cursor answers
++     * (its prev_handle); a thread without an input yet asks the server, which makes its queue */
++    while ((status = get_shared_input( GetCurrentThreadId(), &lock, &input_shm )) == STATUS_PENDING)
++        ret = wine_server_ptr_handle( input_shm->cursor );
++    if (!status) return ret;
++
+     SERVER_START_REQ( set_cursor )
+     {
+         req->flags = 0;
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -79,11 +79,56 @@
+ /***********************************************************************
+  *           alloc_user_handle
+  */
++/* vmmate: patch 0110, icon handles the server allocated ahead for this process (one request
++ * per VMMATE_ICON_POOL icons); they are this process's icon entries in the server's table from then
++ * on, freed by it at process exit like any icon */
++#define VMMATE_ICON_POOL 32
++static pthread_mutex_t vmmate_icon_pool_lock = PTHREAD_MUTEX_INITIALIZER;
++static user_handle_t vmmate_icon_pool[VMMATE_ICON_POOL];
++static unsigned int vmmate_icon_pool_count;
++static int vmmate_icon_pool_on = -1;
++
++static HANDLE vmmate_icon_pool_take(void)
++{
++    HANDLE handle = 0;
++    user_handle_t more[VMMATE_ICON_POOL - 1];
++    data_size_t got = 0;
++
++    if (vmmate_icon_pool_on == -1)
++    {
++        const char *e = getenv( "VMMATE_ICON_POOL" );
++        vmmate_icon_pool_on = !(e && e[0] == '0');
++    }
++    if (!vmmate_icon_pool_on) return 0;
++    pthread_mutex_lock( &vmmate_icon_pool_lock );
++    if (vmmate_icon_pool_count)
++        handle = wine_server_ptr_handle( vmmate_icon_pool[--vmmate_icon_pool_count] );
++    else
++    {
++        SERVER_START_REQ( alloc_user_handle )
++        {
++            req->type = NTUSER_OBJ_ICON;
++            wine_server_set_reply( req, more, sizeof(more) );
++            if (!wine_server_call_err( req ))
++            {
++                handle = wine_server_ptr_handle( reply->handle );
++                got = wine_server_reply_size( reply ) / sizeof(more[0]);
++            }
++        }
++        SERVER_END_REQ;
++        /* handed out last first: the next icon gets the lowest of them */
++        while (got) vmmate_icon_pool[vmmate_icon_pool_count++] = more[--got];
++    }
++    pthread_mutex_unlock( &vmmate_icon_pool_lock );
++    return handle;
++}
++
+ HANDLE alloc_user_handle( void *ptr, unsigned short type )
+ {
+     HANDLE handle = 0;
+ 
+-    SERVER_START_REQ( alloc_user_handle )
++    if (type == NTUSER_OBJ_ICON) handle = vmmate_icon_pool_take();
++    if (!handle) SERVER_START_REQ( alloc_user_handle )
+     {
+         req->type = type;
+         if (!wine_server_call_err( req )) handle = wine_server_ptr_handle( reply->handle );
+@@ -223,6 +268,9 @@
+         if (!get_user_entry_at( i, type, &entry, handle )) continue;
+         if (entry.pid != GetCurrentProcessId()) continue;
+         if (tid != -1 && entry.tid != tid) continue;
++        /* vmmate: patch 0110, an object being freed (its free kept, its slot already empty) is
++         * skipped: a NULL here would end the caller's walk */
++        if (!client_objects[i]) continue;
+         return client_objects[i];
+     }
+ 
+@@ -258,12 +306,20 @@
+ 
+     if ((ptr = get_user_handle_ptr( handle, type )) && ptr != OBJ_OTHER_PROCESS)
+     {
+-        SERVER_START_REQ( free_user_handle )
++        /* vmmate: patch 0110, the handle leaves this process's table first, so the free may wait
++         * for this thread's next request (ntdll keeps it: its reply is only the status, and an own
++         * object the table still holds is freed by the server) */
++        if (InterlockedCompareExchangePointer( &client_objects[index], NULL, ptr ) != ptr) ptr = NULL;
++        else SERVER_START_REQ( free_user_handle )
+         {
+             req->type = type;
+             req->handle = wine_server_user_handle( handle );
+-            if (wine_server_call( req )) ptr = NULL;
+-            else InterlockedCompareExchangePointer( &client_objects[index], NULL, ptr );
++            __req.u.req.request_header.req |= VMM_REQ_DEFER;
++            if (wine_server_call( req ))
++            {
++                InterlockedCompareExchangePointer( &client_objects[index], ptr, NULL );
++                ptr = NULL;
++            }
+         }
+         SERVER_END_REQ;
+         user_unlock();
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -1890,6 +1890,8 @@
+         if (!vmm_predict( b->overlay, req, &reply )) return 0;
+         break;
+     case REQ_set_window_text:
++        break;
++    case REQ_free_user_handle:  /* vmmate patch 0110: win32u took the handle out of its table first */
+         break;
+     default:
+         return 0;
+@@ -1920,6 +1922,7 @@
+     case REQ_set_foreground_window: case REQ_set_queue_mask: case REQ_get_queue_status:
+     case REQ_is_window_hung: case REQ_get_clipboard_info: case REQ_send_hardware_message:
+     case REQ_accept_hardware_message:
++    case REQ_alloc_user_handle: case REQ_free_user_handle:  /* vmmate patch 0110 */
+         return 1;
+     }
+     return 0;
+--- a/server/request.c
++++ b/server/request.c
+@@ -490,6 +490,7 @@
+     case REQ_set_window_info:
+     case REQ_set_caret_info:   /* patch 0060 */
+     case REQ_get_update_region:  /* patch 0061: predicted in the client */
++    case REQ_free_user_handle:   /* vmmate patch 0110: kept by the client */
+         return 1;
+     case REQ_get_message:
+     case REQ_send_message:
+@@ -528,6 +529,7 @@
+     case REQ_get_clipboard_info:
+     case REQ_send_hardware_message:
+     case REQ_accept_hardware_message:
++    case REQ_alloc_user_handle:  /* vmmate patch 0110: carries the kept frees */
+         return last;
+     default:
+         return 0;
+--- a/server/user.c
++++ b/server/user.c
+@@ -227,6 +227,18 @@
+ DECL_HANDLER(alloc_user_handle)
+ {
+     reply->handle = alloc_user_handle( (void *)-1 /* never used */, NULL, req->type );
++
++    /* vmmate: patch 0110, more icon handles for the process's pool when it has room for them in
++     * the reply (win32u alloc_user_handle); an older client asks for none */
++    if (reply->handle && req->type == NTUSER_OBJ_ICON)
++    {
++        user_handle_t more[64];
++        data_size_t i, n = min( get_reply_max_size() / sizeof(more[0]), ARRAY_SIZE(more) );
++
++        for (i = 0; i < n; i++)
++            if (!(more[i] = alloc_user_handle( (void *)-1, NULL, NTUSER_OBJ_ICON ))) break;
++        if (i) set_reply_data( more, i * sizeof(more[0]) );
++    }
+ }
+ 
+ 

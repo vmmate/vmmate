@@ -1,0 +1,124 @@
+vmmate engine patch 0068 (own runtime, early K6 signals):
+the wineserver kills threads with SIGQUIT, which server_block_set leaves open. A thread already in
+exit_thread/abort_thread (inside pthread_exit, holding libpthread's list lock or with its TSD half destroyed)
+took the SIGQUIT of a process exit and ran pthread_exit a second time from the handler: "BUG IN CLIENT OF
+LIBPLATFORM: Trying to recursively lock an os_unfair_lock" and a macOS crash report at every such exit.
+- exit_thread and abort_thread block SIGQUIT with server_block_set before anything else;
+- NtTerminateProcess( 0 ) (ExitProcess killing the other threads) sets vmm_exit_pending before its request:
+  the threads it kills park in their SIGQUIT handler (every signal blocked, sigsuspend) after releasing their
+  vmmate-nt sync state (vmm_sync_thread_gone: owned mutexes abandoned, waits unlinked), instead of unwinding
+  through pthread_exit, TSD destructors and free() from a signal handler at an arbitrary point; the exiting
+  thread's _exit ends them (a parked thread counts out of nb_threads like abort_thread, so the last one ends
+  the process when another process terminates it meanwhile). A failed request clears the flag. NtTerminateThread
+  of one thread is unchanged.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -1590,6 +1590,12 @@
+     unsigned int ret;
+     BOOL self;
+ 
++    /* VMMate: patch 0068, the threads killed now park (VMMATE_EXIT_PARK=0: they unwind as before) */
++    if (!handle)
++    {
++        const char *park = getenv( "VMMATE_EXIT_PARK" );
++        vmm_exit_pending = !(park && park[0] == '0');
++    }
+     SERVER_START_REQ( terminate_process )
+     {
+         req->handle    = wine_server_obj_handle( handle );
+@@ -1598,6 +1604,7 @@
+         self = reply->self;
+     }
+     SERVER_END_REQ;
++    if (!handle && ret) vmm_exit_pending = 0;
+     if (self)
+     {
+         if (!handle) process_exiting = TRUE;
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1279,6 +1279,7 @@
+ {
+     ucontext_t *context = sigcontext;
+     if (vmm_sync_defer_signal( signal )) return;  /* VMMate: patch 0064, inside the dispatcher lock */
++    if (vmm_exit_pending) vmm_park_thread();  /* VMMate: patch 0068 */
+ 
+     if (!is_inside_syscall( SP_sig(context) )) user_mode_abort_thread( 0, get_syscall_frame() );
+     abort_thread(0);
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -2785,6 +2785,7 @@
+ {
+     ucontext_t *ucontext = init_handler( sigcontext );
+     if (vmm_sync_defer_signal( signal )) return;  /* VMMate: patch 0064, inside the dispatcher lock */
++    if (vmm_exit_pending) vmm_park_thread();  /* VMMate: patch 0068 */
+ 
+     if (!is_inside_syscall( RSP_sig(ucontext) )) user_mode_abort_thread( 0, get_syscall_frame() );
+     abort_thread( 0 );
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -1498,9 +1498,41 @@
+ /***********************************************************************
+  *           abort_thread
+  */
++/* VMMate: patch 0068 (docs/designs/k3-sync.md 8). The wineserver kills threads with SIGQUIT, which
++ * server_block_set leaves open: a thread already in exit_thread/abort_thread (inside pthread_exit, with
++ * libpthread's list lock held or its TSD half destroyed) took it and ran pthread_exit a second time
++ * from the handler ("Trying to recursively lock an os_unfair_lock"). Exiting threads block it first. */
++void vmm_block_exit_signals(void)
++{
++    sigset_t set = server_block_set;
++
++    sigaddset( &set, SIGQUIT );
++    pthread_sigmask( SIG_BLOCK, &set, NULL );
++}
++
++/* VMMate: patch 0068. Set by NtTerminateProcess( 0 ) (ExitProcess killing the other threads) before
++ * its request: the threads it kills park in their SIGQUIT handler instead of unwinding through
++ * pthread_exit from a signal handler (TSD destructors and free() at an arbitrary point, racing the
++ * exiting thread); the process's _exit ends them. Their K3 state (owned mutexes, waits) is released
++ * first, as a thread exit would. */
++volatile int vmm_exit_pending;
++
++void DECLSPEC_NORETURN vmm_park_thread(void)
++{
++    sigset_t all;
++
++    sigfillset( &all );
++    pthread_sigmask( SIG_SETMASK, &all, NULL );
++    vmm_sync_thread_gone();
++    /* as abort_thread: the last thread ends the process (another process's TerminateProcess during
++     * ExitProcess kills the exiting thread too, and nobody else would) */
++    if (InterlockedDecrement( &nb_threads ) <= 0) abort_process( 0 );
++    for (;;) sigsuspend( &all );
++}
++
+ void abort_thread( int status )
+ {
+-    pthread_sigmask( SIG_BLOCK, &server_block_set, NULL );
++    vmm_block_exit_signals();  /* VMMate: patch 0068 */
+     if (InterlockedDecrement( &nb_threads ) <= 0) abort_process( status );
+     pthread_exit_wrapper( status );
+ }
+@@ -1523,7 +1555,7 @@
+     static void *prev_teb;
+     TEB *teb;
+ 
+-    pthread_sigmask( SIG_BLOCK, &server_block_set, NULL );
++    vmm_block_exit_signals();  /* VMMate: patch 0068 */
+ 
+     if (InterlockedDecrement( &nb_threads ) <= 0) exit_process( status );
+ 
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -215,6 +215,9 @@
+ extern unsigned int supported_machines_count;
+ extern USHORT supported_machines[8];
+ extern BOOL process_exiting;
++extern volatile int vmm_exit_pending;  /* VMMate: patch 0068 */
++extern void vmm_block_exit_signals(void);  /* VMMate: patch 0068 */
++extern void DECLSPEC_NORETURN vmm_park_thread(void);  /* VMMate: patch 0068 */
+ extern HANDLE keyed_event;
+ extern int inproc_device_fd;
+ extern timeout_t server_start_time;

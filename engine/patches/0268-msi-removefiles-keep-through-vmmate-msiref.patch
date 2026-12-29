@@ -1,0 +1,67 @@
+MSI1 lane patch (docs/designs/msi-refcount.md): msi's RemoveFiles asks vmmate-msiref
+(crates/vmmate-msiref, Rust, vmmate_msiref.dll in system32 / syswow64) before it deletes a file. Windows keeps a
+file whose SharedDLLs count is still above zero after the package's own decrement, and a file another installed
+product's component (a different GUID) owns at the same key path; Wine computes the count (refcount_component)
+but RemoveFiles never reads it, so an older Visual C++ redistributable's major-upgrade removal deleted the
+vcruntime140.dll a newer one had just written (The Alters: 'RefCount=4294967295 Clients=0'
+then 'ACTION_RemoveFiles removing L"vcruntime140.dll"'). Switch VMMATE_MSIREF=1 (default off); without it, or
+without the module, the file is deleted as before. Glue only.
+Licence: LGPL-2.1-or-later (Wine's msi; the patch is Wine code; the Rust module is reached by GetProcAddress only).
+
+--- a/dlls/msi/files.c
++++ b/dlls/msi/files.c
+@@ -1565,6 +1565,44 @@
+     }
+ }
+ 
++/* vmmate (engine patch): Windows keeps a file another installed product still uses: its SharedDLLs
++ * count stays above zero, or the product's component at the same key path still has a client. Wine
++ * computes the count (refcount_component) but never reads it here, so an older Visual C++ redist's
++ * major-upgrade removal deleted the vcruntime140.dll a newer one had just written (The Alters). That
++ * rule is vmmate-msiref (crates/vmmate-msiref, Rust), asked only for a file Wine is about to delete
++ * and only with VMMATE_MSIREF=1. Without the switch or the module: deleted, as before. */
++static UINT (CDECL *vmm_msiref)(const WCHAR *, const WCHAR *, const WCHAR *);
++
++static BOOL WINAPI vmm_msiref_init(INIT_ONCE *once, void *param, void **context)
++{
++    WCHAR value[8];
++    DWORD len = GetEnvironmentVariableW(L"VMMATE_MSIREF", value, ARRAY_SIZE(value));
++    unsigned int (CDECL *version)(void);
++    HMODULE module;
++
++    if (len != 1 || value[0] != '1') return TRUE;
++    if (!(module = LoadLibraryExW(L"vmmate_msiref.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32))) return TRUE;
++    version = (void *)GetProcAddress(module, "vmmate_msiref_version");
++    if (version && version() == 1)
++        vmm_msiref = (void *)GetProcAddress(module, "vmmate_msiref_keep");
++    if (!vmm_msiref) FreeLibrary(module);
++    return TRUE;
++}
++
++static BOOL vmm_msiref_keep( MSIPACKAGE *package, MSIFILE *file )
++{
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++    UINT reason;
++
++    InitOnceExecuteOnce( &once, vmm_msiref_init, NULL, NULL );
++    if (!vmm_msiref) return FALSE;
++    msi_disable_fs_redirection( package );
++    reason = vmm_msiref( file->TargetPath, file->Version, package->ProductCode );
++    msi_revert_fs_redirection( package );
++    if (reason) WARN( "vmmate msiref: keeping %s (reason %u)\n", debugstr_w(file->TargetPath), reason );
++    return reason != 0;
++}
++
+ UINT ACTION_RemoveFiles( MSIPACKAGE *package )
+ {
+     MSIQUERY *view;
+@@ -1617,6 +1655,9 @@
+             free( ver );
+         }
+ 
++        if (vmm_msiref_keep( package, file ))
++            continue;
++
+         if (file->state == msifs_installed)
+             WARN("removing installed file %s\n", debugstr_w(file->TargetPath));
+ 

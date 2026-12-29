@@ -1,0 +1,75 @@
+# cargo-fuzz targets for vmmate-crt (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). The CRT parsers take app-controlled sizes
+# and the faces are panic=abort: any panic, overflow, out-of-bounds access or hang found here is a
+# crash in the user's app. The per-target logic is src/lib.rs, shared by
+#   - the libFuzzer targets (x86_64 or i686 Linux, debug assertions on):
+#       cd crates/vmmate-crt/fuzz && cargo +nightly fuzz run -a scanf -- -timeout=10
+#   - src/bin/wine_fuzz.rs, a corpus replay and mutation driver without libFuzzer for the i686
+#     Windows build under 32-bit Wine (usize wraps that never show on 64-bit); see run-fuzz.sh.
+# Targets: scanf, printf_s, num, time, sort. Crashing inputs become regression tests in the
+# owning module's tests.
+[package]
+name = "vmmate-crt-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "LGPL-2.1-or-later"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+vmmate-crt = { path = ".." }
+
+[target.'cfg(not(windows))'.dependencies]
+libfuzzer-sys = "0.4"
+
+[features]
+# the wine_fuzz driver (--features driver): left out of cargo fuzz's --bins builds, whose coverage
+# instrumentation needs libFuzzer's runtime
+driver = []
+
+[workspace]
+
+[[bin]]
+name = "wine_fuzz"
+path = "src/bin/wine_fuzz.rs"
+required-features = ["driver"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scanf"
+path = "fuzz_targets/scanf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "printf_s"
+path = "fuzz_targets/printf_s.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "num"
+path = "fuzz_targets/num.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "time"
+path = "fuzz_targets/time.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sort"
+path = "fuzz_targets/sort.rs"
+test = false
+doc = false
+bench = false

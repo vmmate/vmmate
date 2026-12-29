@@ -1,0 +1,314 @@
+From: vmmate (own runtime, zero wineserver round trips)
+Subject: server + ntdll: opens of names BaseNamedObjects does not hold, answered in the process (K9a)
+
+K9a (docs/designs/k9-server-trips.md). By default (DF3; VMMATE_NT_OFF=names in the wineserver's environment: off), the server also
+tracks the BaseNamedObjects directories (the global one and each session's) in K5.5's published name sets
+(crates/vmmate-nt/src/section/kdirs.rs): each is tracked at its first link or lookup once the views area is
+active, and its set is rewritten inside the request that links or unlinks a name, before that request's reply,
+so nothing negative is ever cached (a listener that creates DBWIN_BUFFER is seen by the next open). ntdll's
+NtOpenEvent, NtOpenMutant and NtOpenSemaphore check the set as NtOpenSection does (K5.5), after
+validate_open_object_attributes; verify mode (VMMATE_NT_VERIFY=SECTION) compares with the server's answer.
+OutputDebugString without a debugger (one open of DBWIN_BUFFER per line: 151,363 requests in 20 s of ImageGlass)
+no longer reaches the server. Switches: VMMATE_NT_OFF=names (server; on by default, vmmate-nt vmm_names_srv_on),
+VMMATE_NT_OFF=kobj_negative (client).
+K9b: the server counts each tracked directory's names and names outside ASCII; while its set must stay
+unusable (over 1,024 names, a name outside ASCII) a link or unlink only counts, with no whole rewrite.
+Applies on top of patches-arm64ec/0032 (lane patch 0003). Bridge; Rust destination: vmmate-nt's object namespace (K8).
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -1327,7 +1327,30 @@
+ GPT_ABI_WRAPPER( NtCreateSemaphore );
+ 
+ #endif
++
++/* VMMate K9a (docs/designs/k9-server-trips.md): an open by name of a name its directory's published set does
++ * not hold (K5.5's sets; with VMMATE_NT_ON=names the server publishes BaseNamedObjects too) is answered here.
++ * After validate_open_object_attributes, as NtOpenSection; a name buffer that cannot be read takes the request
++ * path (the server's status). 1 = not found */
++static int vmm_open_absent( const OBJECT_ATTRIBUTES *attr )
++{
++    if ((vmm_sec_features() & (VMM_SEC_KOBJ_NEG | VMM_SEC_VERIFY)) != VMM_SEC_KOBJ_NEG) return 0;
++    if (!attr->ObjectName || !attr->ObjectName->Length ||
++        !virtual_check_buffer_for_read( attr->ObjectName->Buffer, attr->ObjectName->Length )) return 0;
++    return vmm_sec_kobj_absent( HandleToULong( attr->RootDirectory ), (const uint8_t *)attr->ObjectName->Buffer,
++                                attr->ObjectName->Length, attr->Attributes );
++}
+ 
++/* verify mode: would the process have answered "not found"? */
++static void vmm_open_absent_check( const OBJECT_ATTRIBUTES *attr, unsigned int status )
++{
++    if ((vmm_sec_features() & (VMM_SEC_KOBJ_NEG | VMM_SEC_VERIFY)) != (VMM_SEC_KOBJ_NEG | VMM_SEC_VERIFY)) return;
++    if (!attr->ObjectName || !attr->ObjectName->Length ||
++        !virtual_check_buffer_for_read( attr->ObjectName->Buffer, attr->ObjectName->Length )) return;
++    vmm_sec_kobj_absent_check( HandleToULong( attr->RootDirectory ), (const uint8_t *)attr->ObjectName->Buffer,
++                               attr->ObjectName->Length, attr->Attributes, status );
++}
++
+ /******************************************************************************
+  *              NtOpenSemaphore (NTDLL.@)
+  */
+@@ -1339,6 +1362,7 @@
+ 
+     *handle = 0;
+     if ((ret = validate_open_object_attributes( attr ))) return ret;
++    if (vmm_open_absent( attr )) return STATUS_OBJECT_NAME_NOT_FOUND;  /* VMMate K9a */
+ 
+     SERVER_START_REQ( open_semaphore )
+     {
+@@ -1351,6 +1375,7 @@
+         *handle = wine_server_ptr_handle( reply->handle );
+     }
+     SERVER_END_REQ;
++    vmm_open_absent_check( attr, ret );  /* VMMate K9a */
+     return ret;
+ }
+ 
+@@ -1678,6 +1703,7 @@
+ 
+     *handle = 0;
+     if ((ret = validate_open_object_attributes( attr ))) return ret;
++    if (vmm_open_absent( attr )) return STATUS_OBJECT_NAME_NOT_FOUND;  /* VMMate K9a */
+ 
+     SERVER_START_REQ( open_event )
+     {
+@@ -1690,6 +1716,7 @@
+         *handle = wine_server_ptr_handle( reply->handle );
+     }
+     SERVER_END_REQ;
++    vmm_open_absent_check( attr, ret );  /* VMMate K9a */
+     return ret;
+ }
+ 
+@@ -1940,6 +1967,7 @@
+ 
+     *handle = 0;
+     if ((ret = validate_open_object_attributes( attr ))) return ret;
++    if (vmm_open_absent( attr )) return STATUS_OBJECT_NAME_NOT_FOUND;  /* VMMate K9a */
+ 
+     SERVER_START_REQ( open_mutex )
+     {
+@@ -1952,6 +1980,7 @@
+         *handle = wine_server_ptr_handle( reply->handle );
+     }
+     SERVER_END_REQ;
++    vmm_open_absent_check( attr, ret );  /* VMMate K9a */
+     return ret;
+ }
+ 
+--- a/server/directory.c
++++ b/server/directory.c
+@@ -25,6 +25,7 @@
+ #include <stdarg.h>
+ #include <stdlib.h>
+ #include <stdio.h>
++#include <string.h>
+ #include <sys/types.h>
+ 
+ #include "ntstatus.h"
+@@ -112,6 +113,8 @@
+ static struct object *directory_lookup_name( struct object *obj, struct unicode_str *name,
+                                              unsigned int attr, struct object *root );
+ static void directory_destroy( struct object *obj );
++static inline void vmm_bno_touch( struct directory *dir );  /* VMMate K9a */
++static inline int vmm_name_unhashed( const WCHAR *name, data_size_t len );  /* VMMate K9b */
+ 
+ static const struct object_ops directory_ops =
+ {
+@@ -201,6 +204,7 @@
+     assert( obj->ops == &directory_ops );
+ 
+     if (!name) return NULL;  /* open the directory itself */
++    vmm_bno_touch( dir );  /* VMMate K9a */
+ 
+     tmp.str = name->str;
+     tmp.len = get_path_element( name->str, name->len );
+@@ -241,9 +245,10 @@
+         set_error( STATUS_OBJECT_TYPE_MISMATCH );
+         return 0;
+     }
++    vmm_bno_touch( dir );  /* VMMate K9a: a first tracking publishes the set without the new name */
+     namespace_add( dir->entries, name );
+     name->parent = grab_object( parent );
+-    vmm_kdir_changed( parent );  /* VMMate K5.5 */
++    vmm_kdir_name( parent, name->name, name->len, 1 );  /* VMMate K5.5, K9a: in place */
+     return 1;
+ }
+ 
+@@ -253,18 +258,64 @@
+  * "not found" for a name outside it. Tracked directories hold no reference: destroying one frees
+  * its slot. */
+ static struct directory *vmm_kdirs[VMM_KDIR_SLOTS];
++
++/* VMMate K9a (docs/designs/k9-server-trips.md): the BaseNamedObjects directories (the global one and each
++ * session's) are tracked too (on by default; VMMATE_NT_OFF=names in the wineserver's environment: off), so a process
++ * answers an open of a name that is not there (OutputDebugString's DBWIN_BUFFER: one per debug line) without a
++ * request. Tracked at the first link or lookup once the views area is active; held without a reference
++ * (directory_destroy forgets it) */
++static struct directory *vmm_bno_dirs[4];
++
++static int vmm_names_on(void)
++{
++    return vmm_names_srv_on();  /* vmmate-nt kdirs.rs: on by default; VMMATE_NT_OFF=names in the environment: off */
++}
++
++static void vmm_bno_note( struct directory *dir )
++{
++    unsigned int i;
++    if (!vmm_names_on()) return;
++    for (i = 0; i < ARRAY_SIZE(vmm_bno_dirs); i++) if (vmm_bno_dirs[i] == dir) return;
++    for (i = 0; i < ARRAY_SIZE(vmm_bno_dirs); i++) if (!vmm_bno_dirs[i]) { vmm_bno_dirs[i] = dir; return; }
++}
++
++/* K9b: a name the published sets cannot hold (crates/vmmate-nt kdirs.rs name_hash: empty, odd length, or a code
++ * unit outside ASCII, where Wine's case folding goes beyond ASCII's) */
++static inline int vmm_name_unhashed( const WCHAR *name, data_size_t len )
++{
++    data_size_t i;
++    if (!len || (len & 1)) return 1;
++    for (i = 0; i < len / sizeof(WCHAR); i++) if (name[i] >= 0x80) return 1;
++    return 0;
++}
++
++static inline void vmm_bno_touch( struct directory *dir )
++{
++    unsigned int i;
++    for (i = 0; i < ARRAY_SIZE(vmm_bno_dirs); i++)
++        if (vmm_bno_dirs[i] == dir) { vmm_kdir_track( &dir->obj ); return; }  /* (once: it then finds its slot) */
++}
+ 
++/* VMMate K9b: per tracked directory, its number of names and of names without a hash (empty, odd
++ * length or a code unit outside ASCII), and whether its published set is usable. While the set must stay unusable
++ * (a name without a hash, more than VMM_KDIR_CAP names) a link or unlink only counts: no whole rewrite (an O(n)
++ * count + malloc + copy in the server per named create and close); the set is republished once it may be usable */
++static struct vmm_kdir_count vmm_kdir_counts[VMM_KDIR_SLOTS];  /* (kdirs.rs VmmKdirCount: a failed count recounts) */
++
+ static void vmm_kdir_publish_dir( unsigned int slot )
+ {
+     struct directory *dir = vmm_kdirs[slot];
++    struct vmm_kdir_count *c = &vmm_kdir_counts[slot];
+     unsigned char *buf = NULL;
+     unsigned int *lens = NULL;
+     data_size_t total = 0;
+     int n = vmm_namespace_names( dir->entries, NULL, 0, NULL, 0, &total );
+ 
+-    if (n >= 0 && n <= 1024 && (buf = malloc( total ? total : 1 )) && (lens = malloc( (n ? n : 1) * sizeof(*lens) )) &&
++    /* (n < 0: not counted, the counts stay unknown and the next link or unlink recounts) */
++    if (vmm_kdir_count_reset( c, n, n < 0 ? 0 : vmm_namespace_unhashed( dir->entries ) ) &&
++        (buf = malloc( total ? total : 1 )) && (lens = malloc( (n ? n : 1) * sizeof(*lens) )) &&
+         vmm_namespace_names( dir->entries, buf, total, lens, n, &total ) == n)
+-        vmm_kdir_publish( slot, (unsigned long)dir, buf, lens, n );
++        c->usable = vmm_kdir_publish( slot, (unsigned long)dir, buf, lens, n ) == 1;
+     else
+         vmm_kdir_publish( slot, (unsigned long)dir, NULL, NULL, ~0u );  /* tracked, not usable */
+     free( buf );
+@@ -286,6 +337,38 @@
+     vmm_kdir_publish_dir( slot );
+ }
+ 
++/* VMMate K9a: one name linked or unlinked: the published set is updated in place (a sorted insert or removal,
++ * crates/vmmate-nt kdirs.rs vmm_kdir_update), or rewritten whole when that cannot be done (a name outside
++ * ASCII, a full or unusable set). A whole rewrite of 1,000 names cost ~65 us per change (namebench churn9) */
++void vmm_kdir_name( struct object *parent, const WCHAR *name, data_size_t len, int add )
++{
++    unsigned int i;
++    int bad;
++
++    if (parent->ops != &directory_ops) return;
++    bad = vmm_name_unhashed( name, len );
++    for (i = 0; i < VMM_KDIR_SLOTS; i++)
++    {
++        if (vmm_kdirs[i] != (struct directory *)parent) continue;
++        /* K9b: the counts follow every link and unlink (kdirs.rs VmmKdirCount::step: a count that would go below 0
++         * or wrap, or one a failed recount left unknown, recounts) */
++        switch (vmm_kdir_count_step( &vmm_kdir_counts[i], add, bad ))
++        {
++        case VMM_KDIR_STEP_COUNT:
++            break;
++        case VMM_KDIR_STEP_UNUSABLE:  /* it just became unusable: one O(1) write */
++            vmm_kdir_publish( i, (unsigned long)parent, NULL, NULL, ~0u );
++            break;
++        case VMM_KDIR_STEP_UPDATE:
++            if (vmm_kdir_update( i, (unsigned long)parent, (const uint8_t *)name, len, add )) break;
++            /* fall through: an in-place update failed, rewritten whole */
++        default:  /* VMM_KDIR_STEP_RECOUNT: usable again, or counts not known */
++            vmm_kdir_publish_dir( i );
++            break;
++        }
++    }
++}
++
+ void vmm_kdir_changed( struct object *parent )
+ {
+     unsigned int i;
+@@ -306,6 +389,8 @@
+         vmm_kdirs[i] = NULL;
+         vmm_kdir_clear( i );
+     }
++    for (i = 0; i < ARRAY_SIZE(vmm_bno_dirs); i++)  /* VMMate K9a */
++        if (vmm_bno_dirs[i] == dir) vmm_bno_dirs[i] = NULL;
+     free( dir->entries );
+ }
+ 
+@@ -374,6 +459,7 @@
+     if (!id)
+     {
+         dir_bno_global = create_directory( &root_directory->obj, &dir_bno_str, OBJ_PERMANENT, HASH_SIZE, NULL );
++        if (dir_bno_global) vmm_bno_note( dir_bno_global );  /* VMMate K9a */
+         dir_sessions   = create_directory( &root_directory->obj, &dir_sessions_str, OBJ_PERMANENT, HASH_SIZE, NULL );
+         dir_bnolinks   = create_directory( &dir_sessions->obj, &dir_bnolinks_str, OBJ_PERMANENT, HASH_SIZE, NULL );
+         release_object( dir_bno_global );
+@@ -400,6 +486,7 @@
+     {
+         /* use a larger hash table for this one since it can contain a lot of objects */
+         dir_bno     = create_directory( &dir_id->obj, &dir_bno_str, 0, 37, NULL );
++        if (dir_bno) vmm_bno_note( dir_bno );  /* VMMate K9a */
+         dir_windows = create_directory( &dir_id->obj, &dir_windows_str, 0, HASH_SIZE, NULL );
+     }
+     dir_winstation = create_directory( &dir_windows->obj, &dir_winstations_str, OBJ_PERMANENT, HASH_SIZE, NULL );
+--- a/server/object.c
++++ b/server/object.c
+@@ -529,7 +529,7 @@
+     if (!name_ptr) return;
+     obj->name = NULL;
+     obj->ops->unlink_name( obj, name_ptr );
+-    if (name_ptr->parent) vmm_kdir_changed( name_ptr->parent );  /* VMMate K5.5 */
++    if (name_ptr->parent) vmm_kdir_name( name_ptr->parent, name_ptr->name, name_ptr->len, 0 );  /* VMMate K5.5, K9a */
+     if (name_ptr->parent) release_object( name_ptr->parent );
+     free( name_ptr );
+ }
+@@ -630,6 +630,24 @@
+         }
+     }
+     *total = at;
++    return n;
++}
++
++/* VMMate K9b: the number of names without a published hash (empty, odd length, a code unit outside ASCII) */
++unsigned int vmm_namespace_unhashed( const struct namespace *namespace )
++{
++    const struct object_name *ptr;
++    unsigned int i, n = 0;
++    data_size_t k;
++
++    for (i = 0; i < namespace->hash_size; i++)
++    {
++        LIST_FOR_EACH_ENTRY( ptr, &namespace->names[i], const struct object_name, entry )
++        {
++            if (!ptr->len || (ptr->len & 1)) { n++; continue; }
++            for (k = 0; k < ptr->len / sizeof(WCHAR); k++) if (ptr->name[k] >= 0x80) { n++; break; }
++        }
++    }
+     return n;
+ }
+ 
+--- a/server/object.h
++++ b/server/object.h
+@@ -173,6 +173,8 @@
+                                 unsigned int *lens, unsigned int max, data_size_t *total );
+ extern void vmm_kdir_track( struct object *obj );
+ extern void vmm_kdir_changed( struct object *parent );
++extern void vmm_kdir_name( struct object *parent, const WCHAR *name, data_size_t len, int add );  /* VMMate K9a */
++extern unsigned int vmm_namespace_unhashed( const struct namespace *namespace );  /* VMMate K9b */
+ extern int no_add_queue( struct object *obj, struct wait_queue_entry *entry );
+ extern void no_satisfied( struct object *obj, struct wait_queue_entry *entry );
+ extern int no_signal( struct object *obj, unsigned int access, int signal );

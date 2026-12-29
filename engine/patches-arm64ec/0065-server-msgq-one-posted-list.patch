@@ -1,0 +1,123 @@
+From: vmmate
+Subject: server: msgq post bits follow Wine's one posted list across the local and server halves
+engine/patches-arm64ec 0065.
+
+Glue only (CLAUDE.md): every decision is vmmate-nt's (crates/vmmate-nt/src/msgq).
+With the in-process queue (0045) a thread's posted list has two halves: the process's local one and the server's
+msg_list[POST_MESSAGE] (plus WM_QUIT). Wine clears the post bits, changed bits included, only when its one list is
+empty and no WM_QUIT waits. Keeping post changed bits on the server while local posts remained (msgq-fuzz-t75) left
+stale QS_ALLPOSTMESSAGE in queue_shm->changed_bits once the remaining local posts were dropped for a destroyed window
+or taken by a filtered peek, so zero-timeout MsgWaitForMultipleObjects(0, NULL, FALSE, 0, QS_ALLPOSTMESSAGE) returned
+WAIT_OBJECT_0 (0) on an empty queue instead of WAIT_TIMEOUT (258) (diff-fuzz msgq seed 91, regress msgq entry 12).
+- The server's half: remove_queue_message and get_quit_message settle through vmm_msgq_clear_posted, which calls
+  vmm_msgq_srv_settle (carrying changed post bits to the owner's area while local posts remain, or storing CARRY_CLEAR
+  when both halves are empty, with a Dekker wake of an armed waiter via msync_wake_thread) and always runs Wine's own
+  clear_queue_bits so queue_shm never keeps stale post bits.
+- Detach: vmm_msgq_detach reconciles `changed` through vmm_msgq_srv_detach_changed (consuming any bits carried while
+  detached messages were in flight with held > 0, clearing post bits if the server's list and WM_QUIT are empty, and
+  clearing held for that generation).
+- The local half: srv_posted counts a pending WM_QUIT (vmm_msgq_posted reports vmm_posted + !!quit_message at every
+  change of quit_message and at the area's allocation), so vmmate-nt's settle_empty keeps a local post's changed bit
+  while the quit waits. Posts made while a quit waits go to the server (Area::post refuses at srv_posted != 0): correct,
+  and only between PostQuitMessage and the WM_QUIT's retrieval.
+Proof: diff-fuzz.py regress msgq entries 2, 3, 6, 7 and 12; vmmate-nt msgq unit and loom tests.
+
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -45,6 +45,7 @@
+ #include "process.h"
+ #include "request.h"
+ #include "vmmate_nt.h"  /* VMMate msgq */
++#include "msync.h"  /* VMMate msgq */
+ #include "user.h"
+ #include "vmmate_server.h"
+ #include <errno.h>  /* VMMate msgq */
+@@ -171,7 +172,8 @@ static inline void vmm_msgq_posted( struct msg_queue *
+ static inline void vmm_msgq_posted( struct msg_queue *queue, int delta )
+ {
+     queue->vmm_posted += delta;
+-    if (queue->vmm_msgq) vmm_msgq_srv_posted( queue->vmm_msgq, queue->vmm_area, queue->vmm_posted );
++    /* VMMate msgq-fuzz-t75: a pending WM_QUIT counts, so the local half keeps a post's changed bit while it waits */
++    if (queue->vmm_msgq) vmm_msgq_srv_posted( queue->vmm_msgq, queue->vmm_area, queue->vmm_posted + !!queue->quit_message );
+ }
+ 
+ static inline void vmm_msgq_timers( struct msg_queue *queue, int delta )
+@@ -851,6 +853,24 @@ static inline void clear_queue_bits( struct msg_queue 
+         queue->keystate_lock = 0;
+     }
+     if (!get_queue_status( queue )) reset_sync( queue->sync );
++}
++
++/* VMMate msgq-wait-clear: the server's posted list (and WM_QUIT) emptied. Hand its changed bits
++ * to the owner via Area::carry while local posts remain (or send CARRY_CLEAR when both halves are
++ * empty), then clear the server's bits as Wine does so queue_shm never keeps stale post bits. */
++static void vmm_msgq_clear_posted( struct msg_queue *queue )
++{
++    unsigned int wake = 0;
++
++    if (queue->vmm_msgq)
++        wake = vmm_msgq_srv_settle( queue->vmm_msgq, queue->vmm_area,
++                                    queue->shared->changed_bits & (QS_POSTMESSAGE|QS_ALLPOSTMESSAGE) );
++    clear_queue_bits( queue, QS_POSTMESSAGE|QS_ALLPOSTMESSAGE );
++#ifdef __APPLE__
++    if (wake && do_msync()) msync_wake_thread( wake );
++#else
++    (void)wake;
++#endif
+ }
+ 
+ /* check if message is matched by the filter */
+@@ -1100,7 +1120,7 @@ static void remove_queue_message( struct msg_queue *qu
+     case POST_MESSAGE:
+         vmm_msgq_posted( queue, -1 );  /* VMMate msgq */
+         if (list_empty( &queue->msg_list[kind] ) && !queue->quit_message)
+-            clear_queue_bits( queue, QS_POSTMESSAGE|QS_ALLPOSTMESSAGE );
++            vmm_msgq_clear_posted( queue );  /* VMMate msgq-fuzz-t75 */
+         if (msg->msg == WM_HOTKEY && --queue->hotkey_count == 0)
+             clear_queue_bits( queue, QS_HOTKEY );
+         break;
+@@ -1316,8 +1336,9 @@ static int get_quit_message( struct msg_queue *queue, 
+         if (flags & PM_REMOVE)
+         {
+             queue->quit_message = 0;
++            vmm_msgq_posted( queue, 0 );  /* VMMate msgq-fuzz-t75 */
+             if (list_empty( &queue->msg_list[POST_MESSAGE] ))
+-                clear_queue_bits( queue, QS_POSTMESSAGE|QS_ALLPOSTMESSAGE );
++                vmm_msgq_clear_posted( queue );
+         }
+         return 1;
+     }
+@@ -2968,6 +2989,7 @@ void queue_cleanup_window( struct thread *thread, user
+                 {
+                     queue->quit_message = 1;
+                     queue->exit_code = msg->wparam;
++                    vmm_msgq_posted( queue, 0 );  /* VMMate msgq-fuzz-t75 */
+                 }
+                 remove_queue_message( queue, msg, i );
+             }
+@@ -3387,6 +3409,7 @@ DECL_HANDLER(post_quit_message)
+ 
+     queue->quit_message = 1;
+     queue->exit_code = req->exit_code;
++    vmm_msgq_posted( queue, 0 );  /* VMMate msgq-fuzz-t75 */
+     set_queue_bits( queue, QS_POSTMESSAGE|QS_ALLPOSTMESSAGE );
+ }
+ 
+@@ -4412,7 +4435,7 @@ DECL_HANDLER(vmm_msgq_area)
+     case 1:
+         if (!(queue = get_current_queue())) return;
+         if (queue->vmm_msgq || !process->vmm_msgq) set_error( STATUS_NOT_SUPPORTED );
+-        else if (!vmm_msgq_srv_alloc( process->vmm_msgq, current->id, queue->vmm_posted, queue->vmm_timers, &idx, &gen ))
++        else if (!vmm_msgq_srv_alloc( process->vmm_msgq, current->id, queue->vmm_posted + !!queue->quit_message, queue->vmm_timers, &idx, &gen ))
+             set_error( STATUS_NO_MEMORY );
+         else
+         {
+@@ -4525,6 +4548,8 @@ DECL_HANDLER(vmm_msgq_detach)
+         set_next_timer( queue );
+     }
+     /* set_queue_bits would raise the changed bits too, and the client says which of them are still up */
++    changed = vmm_msgq_srv_detach_changed( queue->vmm_msgq, queue->vmm_area, changed, added,
++                                           list_empty( &queue->msg_list[POST_MESSAGE] ) && !queue->quit_message );
+     if (added || changed)
+     {
+         queue_shm_t *queue_shm = queue->shared;

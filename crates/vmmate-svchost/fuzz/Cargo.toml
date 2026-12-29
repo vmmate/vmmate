@@ -1,0 +1,71 @@
+# cargo-fuzz targets for vmmate-svchost (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). Any guest process can open the service
+# host's pipes and devices, and the binary is panic=abort: a panic, OOM or hang found here
+# takes the SCM, COM activation and networking down for the whole environment.
+#   cd crates/vmmate-svchost/fuzz && ./run-fuzz.sh [secs] [target...]
+# Targets: pdu (DCE/RPC framing, bind, fragment reassembly, response fragmentation), ndr (the
+# NDR reader and writer), scm_svcctl (every svcctl opnum on an in-memory SCM), rpcss (irpcss,
+# irot, epm, plugplay, protocol towers), devproto (the driver host: IRP parsing, mountmgr,
+# disks, nsi, ICMP echo, change notifications, raw input), boot (SMBIOS, SIDs, font list,
+# a DLL's import names). Bodies in ../tests/fuzz_bodies; seeds in seeds/<target> (written by
+# ../tests/fuzz_regress.rs); crashing inputs become cases in ../tests/fuzz_regress/<target>/.
+[package]
+name = "vmmate-svchost-fuzz"
+license = "LGPL-2.1-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-svchost = { path = ".." }
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "pdu"
+path = "fuzz_targets/pdu.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ndr"
+path = "fuzz_targets/ndr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scm_svcctl"
+path = "fuzz_targets/scm_svcctl.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rpcss"
+path = "fuzz_targets/rpcss.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "devproto"
+path = "fuzz_targets/devproto.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "boot"
+path = "fuzz_targets/boot.rs"
+test = false
+doc = false
+bench = false

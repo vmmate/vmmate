@@ -1,0 +1,119 @@
+server: namespace stream poll results TCP's, UDP disconnect and port-0 connect (board-fix5)
+
+The loopback namespace's sockets are AF_UNIX (patch 0034), and Darwin's poll() answers differently for them than
+TCP and Windows do:
+- POLLPRI at the peer's end of stream (with POLLIN and POLLHUP): it read as urgent data (AFD_POLL_OOB,
+  POLLRDBAND after the peer closed or reset). A namespace socket's urgent data is the server's own (patch 0166),
+  so the kernel's bit is dropped.
+- no POLLOUT once the peer is gone, where TCP and Windows still report the socket writable;
+- POLLHUP, and no POLLOUT, on a stream whose own write side is shut down while the peer is still there: now a
+  hangup only at the peer's end of stream (a 0-byte peek).
+- connect(AF_UNSPEC) dissolves a UDP socket's association on Windows: Darwin disconnects an AF_UNIX datagram
+  socket and then fails the lookup (ENOENT), which is ignored; no peer remains.
+- a UDP connect to the loopback address's port 0 succeeds on Windows: it goes to the namespace's sink as for a
+  port nobody holds (patch 0138), with the loopback address as the local one.
+ws2_32:sock 6866, 8465, 8483, 8504, 13930, 13941-13948, 14326-14330 and ws2_32:afd 477, 479, 502, 1424, both
+architectures.
+
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -1493,7 +1493,14 @@
+  * urgent byte waits (Darwin's AF_UNIX never reports POLLPRI itself) */
+ static int vmm_lo_pollpri( struct sock *sock, int events, int revents )
+ {
++    /* Darwin's AF_UNIX stream does report POLLPRI, at the peer's end of stream (with POLLIN
++     * and POLLHUP), which read as urgent data (AFD_POLL_OOB: ws2_32:sock 8483, 13930 got POLLRDBAND after
++     * the peer closed); a namespace socket's urgent data is the server's own, so the kernel's bit is dropped */
++    if (sock->vmm_lo) revents &= ~POLLPRI;
+     if (sock->vmm_lo && sock->vmm_oob_pending && (events & POLLPRI)) revents |= POLLPRI;
++    /* And no POLLOUT once the peer is gone (POLLHUP), where TCP and Windows still report the
++     * socket writable (a send then fails): ws2_32:sock 8483, 13930, 13939-13942 */
++    if (sock->vmm_lo && sock->type == WS_SOCK_STREAM && (revents & POLLHUP) && (events & POLLOUT)) revents |= POLLOUT;
+     return revents;
+ }
+ 
+@@ -1863,6 +1870,19 @@
+     if (debug_level)
+         fprintf(stderr, "socket %p select event: %x\n", sock, event);
+ 
++    /* Darwin reports POLLHUP (and no POLLOUT) on an AF_UNIX stream whose own write side
++     * is shut down, though its peer is still there; TCP (and Windows) report it writable, and a hangup only
++     * when the peer goes (ws2_32:sock 8465/8483/8504). A namespace stream that shut down its sends sees a
++     * hangup only at the peer's end of stream (a 0-byte peek). */
++    if (sock->vmm_lo && sock->type == WS_SOCK_STREAM && sock->wr_shutdown && (event & POLLHUP) && !(event & POLLERR))
++    {
++        char dummy;
++        int nr = recv( get_unix_fd( fd ), &dummy, 1, MSG_PEEK | MSG_DONTWAIT );
++
++        if (nr > 0 || (nr < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)))
++            event = (event & ~POLLHUP) | POLLOUT;
++    }
++
+     if (event & (POLLERR | POLLHUP))
+         error = sock_error( sock, &event );
+ 
+@@ -3309,6 +3329,26 @@
+             }
+             errno = saved_errno;
+         }
++        else if (sock->vmm_lo && sock->type == WS_SOCK_DGRAM && params->addr_len >= sizeof(addr->sa_family)
++                 && addr->sa_family == WS_AF_UNSPEC)
++        {
++            /* (review: a never-bound socket gets its name first, as the other branches give it, or
++             * it would be marked bound without one) */
++            if (!sock->bound)
++            {
++                union win_sockaddr any;
++                int any_len = vmm_lo_any( sock, &any );
++                if (vmm_lo_bind( sock, unix_fd, &any.addr, any_len )) return;
++            }
++            /* Connecting a UDP socket to AF_UNSPEC dissolves its association (Windows,
++             * ws2_32:sock test_connect_udp). macOS disconnects an AF_UNIX datagram socket first and
++             * then fails the AF_UNSPEC lookup (ENOENT), so the error is ignored; no peer remains. */
++            struct sockaddr unspec = { .sa_family = AF_UNSPEC };
++            connect( unix_fd, &unspec, sizeof(unspec) );
++            memset( &peer_addr, 0, sizeof(peer_addr) );
++            peer_addr.addr.sa_family = AF_UNSPEC;
++            ret = 0;
++        }
+         else if (sock->vmm_lo)
+         {
+             /* VMMate 0034: loopback destinations only; the socket gets a name first, so the
+@@ -3352,6 +3392,37 @@
+                 }
+                 ret = 0;
+             }
++            else if (len == -EADDRNOTAVAIL && sock->type == WS_SOCK_DGRAM
++                     && ((addr->sa_family == WS_AF_INET && params->addr_len >= sizeof(struct WS_sockaddr_in)
++                          && ((const struct WS_sockaddr_in *)addr)->sin_addr.WS_s_addr == htonl( INADDR_LOOPBACK )
++                          && !((const struct WS_sockaddr_in *)addr)->sin_port)
++                         || (addr->sa_family == WS_AF_INET6 && params->addr_len >= sizeof(struct WS_sockaddr_in6)
++                             && IN6_IS_ADDR_LOOPBACK( (const struct in6_addr *)&((const struct WS_sockaddr_in6 *)addr)->sin6_addr )
++                             && !((const struct WS_sockaddr_in6 *)addr)->sin6_port))
++                     && sockaddr_to_unix( addr, params->addr_len, &peer_addr ))
++            {
++                /* A UDP connect to the loopback address's port 0 succeeds on Windows
++                 * (ws2_32:sock 6866) and its sends go nowhere: the namespace's sink, as for a port nobody
++                 * holds (patch 0138), with the loopback address as the local one */
++                int err;
++                if (!sock->bound)
++                {
++                    union win_sockaddr any;
++                    int any_len = vmm_lo_any( sock, &any );
++                    if (vmm_lo_bind( sock, unix_fd, &any.addr, any_len )) return;
++                }
++                if ((err = vmm_netns_sink_connect( unix_fd )))
++                {
++                    set_error( sock_get_ntstatus( err ) );
++                    return;
++                }
++                if (sock->addr.addr.sa_family == WS_AF_INET && !sock->addr.in.sin_addr.WS_s_addr)
++                    sock->addr.in.sin_addr.WS_s_addr = htonl( INADDR_LOOPBACK );
++                else if (sock->addr.addr.sa_family == WS_AF_INET6
++                         && IN6_IS_ADDR_UNSPECIFIED( (struct in6_addr *)&sock->addr.in6.sin6_addr ))
++                    memcpy( &sock->addr.in6.sin6_addr, &in6addr_loopback, sizeof(in6addr_loopback) );
++                ret = 0;
++            }
+             else if (len < 0)
+             {
+                 set_error( len == -EAFNOSUPPORT ? STATUS_INVALID_ADDRESS : sock_get_ntstatus( -len ) );

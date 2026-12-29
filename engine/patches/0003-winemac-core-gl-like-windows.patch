@@ -1,0 +1,30 @@
+--- a/dlls/winemac.drv/opengl.c
++++ b/dlls/winemac.drv/opengl.c
+@@ -2159,6 +2159,15 @@
+         }
+     }
+ 
++
++    /* VMMate: Windows drivers return the newest compatible context they have, so a 3.0 /
++       3.1 request (no profiles exist below 3.2) gets 3.2+ core here, macOS's only 3.x
++       kind. Refusing it sent apps like Endless Sky (SDL2, GL 3.0) to broken fallbacks. */
++    if (major == 3 && minor <= 1)
++    {
++        minor = 2;
++        profile = WGL_CONTEXT_CORE_PROFILE_BIT_ARB;
++    }
+ 
+     if ((major == 3 && (minor == 2 || minor == 3)) ||
+         (major == 4 && (minor == 0 || minor == 1)))
+@@ -2170,6 +2179,11 @@
+             if (!(flags & WGL_CONTEXT_FORWARD_COMPATIBLE_BIT_ARB))
+                 flags |= WGL_CONTEXT_FORWARD_COMPATIBLE_BIT_ARB;
+         }
++        /* VMMate: always. Windows never requires the forward-compatible bit for a core
++           context, and macOS core contexts are forward-compatible anyway, so refusing
++           gave SDL2/Qt/game engines no context at all (black windows). */
++        if (profile == WGL_CONTEXT_CORE_PROFILE_BIT_ARB)
++            flags |= WGL_CONTEXT_FORWARD_COMPATIBLE_BIT_ARB;
+ 
+         if (!(flags & WGL_CONTEXT_FORWARD_COMPATIBLE_BIT_ARB))
+         {

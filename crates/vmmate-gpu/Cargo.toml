@@ -1,0 +1,56 @@
+[package]
+name = "vmmate-gpu"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "VMMate's GPU executor (macOS side): drains the vmmate-gpucmd ring and runs every D3D11 command on Metal"
+publish = false
+
+[dependencies]
+# product names and environment switches
+vmmate-brand = { path = "../vmmate-brand" }
+# single runtime switch registry (docs/designs/switch-registry.md)
+vmmate-switches = { path = "../vmmate-switches" }
+vmmate-gpucmd = { path = "../vmmate-gpucmd" }
+# boundary counters (VMMATE_BOUNDARY_STATS=1): copies and presents in the executor
+vmmate-bstats = { path = "../vmmate-bstats" }
+vmmate-metal = { path = "../vmmate-metal" }
+# MetalFX upscaling: the profile switch and the jitter convention (upscale.rs)
+vmmate-upscale = { path = "../vmmate-upscale" }
+vmmate-dxbc = { path = "../vmmate-dxbc" }
+# AIR for DXBC compute shaders, loaded with newLibraryWithData (VMMATE_AIR, air.rs)
+vmmate-air = { path = "../vmmate-air" }
+# DXIL (Shader Model 6) for Direct3D 12 pipelines (docs/designs/d3d12.md 12.3)
+vmmate-dxil = { path = "../vmmate-dxil" }
+# RootSig12 records → rootpack::RootPack → vmmate-dxil rootsig::from_pack
+vmmate-d3d12 = { path = "../vmmate-d3d12" }
+# Translation off the executor thread and the translated-shader cache (docs/designs/shader-xlate.md)
+vmmate-xlate = { path = "../vmmate-xlate" }
+# The presenter thread's QoS class (present.rs).
+libc = "=0.2.177"
+# P-core count for the pipeline prewarm pool
+vmmate-hostcaps = { path = "../vmmate-hostcaps" }
+# the host-wide GS/stream-output lease token (VMMATE_GPU_SO_SERIAL, docs/designs/gpu-so-serial.md)
+vmmate-gpuso = { path = "../vmmate-gpuso" }
+vmmate-gpuclear = { path = "../vmmate-gpuclear" }
+
+[dev-dependencies]
+vmmate-gpulock = { path = "../vmmate-gpulock" }
+# The present benchmark measures process CPU time (getrusage).
+libc = "=0.2.177"
+
+# model checking of the encode-ahead claim protocol (src/d12n/ahead/loom_tests.rs; test-only, never
+# shipped): RUSTFLAGS="--cfg loom" CARGO_TARGET_DIR=<lane target>/loom cargo test -p vmmate-gpu --release
+# --lib ahead::loom_tests
+[target.'cfg(loom)'.dev-dependencies]
+loom = "=0.7.2"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "MoltenVK (Apache-2.0) and ANGLE cited as design prior art only; Wine d3d11 test bytecode (LGPL) read by tests/dxbc_tessellation.rs at test time only"
+evidence = "32 Wine mentions, all behaviour or Wine test references (src/formats.rs:459 'same as wined3d' winding fact; src/bind.rs:1908 Wine test d3d11.c:17441); ships inside libvmmate_display.dylib and vmmate-gpu-host, which winemagic.so loads at run time (engine/notices.tsv:55-56,72-73). Statically links vmmate-dxbc and vmmate-upscale: own only once those are cleaned. Also links vmmate-air (own; AIR for compute shaders, VMMATE_AIR)."

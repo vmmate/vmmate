@@ -1,0 +1,31 @@
+K6d lane patch 0003 (merged as arm64ec/0019 at integ-1030a): kernelbase's Wow64GetThreadContext and
+Wow64SetThreadContext on ARM64 hosts. Wine builds them only for i386 (NtGet/SetContextThread) and x86_64
+(RtlWow64Get/SetThreadContext); its aarch64 kernelbase returned STATUS_NOT_IMPLEMENTED (ERROR_INVALID_FUNCTION),
+so a native ARM64 debugger or injector could not read or set an i386 (WoW64) thread's context; Windows on ARM
+supports it. aarch64 now takes the x86_64 path: RtlWow64GetThreadContext -> NtQueryInformationThread
+(ThreadWow64Context) -> get_thread_wow64_context, which ntdll.so's arm64 side already implements (cross-process
+through the wineserver's i386 record, the thread's own from its WoW64 CPU area).
+Probe suspstart: parent=arm64 child=suspstart32.exe mode=wow (was XFAIL "Wine's aarch64 Wow64GetThreadContext is a
+stub") passes.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/kernelbase/thread.c
++++ b/dlls/kernelbase/thread.c
+@@ -836,7 +836,7 @@
+ {
+ #ifdef __i386__
+     return set_ntstatus( NtGetContextThread( handle, (CONTEXT *)context ));
+-#elif defined(__x86_64__)
++#elif defined(__x86_64__) || defined(__aarch64__)  /* vmmate K6d: ARM64 hosts have WoW64 too (i386 via the emulator) */
+     return set_ntstatus( RtlWow64GetThreadContext( handle, context ));
+ #else
+     return set_ntstatus( STATUS_NOT_IMPLEMENTED );
+@@ -851,7 +851,7 @@
+ {
+ #ifdef __i386__
+     return set_ntstatus( NtSetContextThread( handle, (const CONTEXT *)context ));
+-#elif defined(__x86_64__)
++#elif defined(__x86_64__) || defined(__aarch64__)  /* vmmate K6d: ARM64 hosts have WoW64 too (i386 via the emulator) */
+     return set_ntstatus( RtlWow64SetThreadContext( handle, context ));
+ #else
+     return set_ntstatus( STATUS_NOT_IMPLEMENTED );

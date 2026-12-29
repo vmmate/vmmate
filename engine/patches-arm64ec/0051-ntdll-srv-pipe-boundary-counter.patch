@@ -1,0 +1,23 @@
+vmmate patch patches-arm64ec/0051 (SC1; docs/designs/stall-counters.md;
+applies on top of patches-arm64ec/0040 server_call_unlocked_nolog):
+glue only. Every request on Wine's pipe transport (send_request + wait_reply in server_call_unlocked_nolog,
+which server_call_unlocked, the registry fallback and server_select use) is counted in the boundary
+counters' srv_pipe and timed into srv_pipe_ns (VMMATE_BOUNDARY_STATS=1, crates/vmmate-bstats) through
+vmmate-nt's vmm_nt_srv_pipe_begin/_end (engine/nt/vmmate_nt.h). Off, begin returns 0 after one relaxed
+load and end is not called. Rust destination: the counting is already Rust; the request transport itself
+moves with vmmate-server's client (srv ring).
+
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -311,7 +311,9 @@
+     struct __server_request_info * const req = req_ptr;
+     unsigned int ret;
++    uint64_t vmm_t0 = vmm_nt_srv_pipe_begin();  /* VMMate SC1: boundary counters srv_pipe (0: off) */
+ 
+-    if ((ret = send_request( req ))) return ret;
+-    return wait_reply( req );
++    if (!(ret = send_request( req ))) ret = wait_reply( req );
++    if (vmm_t0) vmm_nt_srv_pipe_end( vmm_t0 );
++    return ret;
+ }
+ 

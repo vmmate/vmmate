@@ -1,0 +1,61 @@
+From: vmmate
+Subject: [PATCH] d2d1: bounded cubic flattening in Simplify(LINES)
+
+Wine's d2d1 bug, independent of vmmate: d2d_geometry_flatten_cubic halves a
+curve until its control polygon is within the tolerance, with no depth bound. A NaN control point makes the
+flatness test NaN (never below the tolerance), so it recursed until the stack overflowed; huge finite
+coordinates, whose f32 midpoints stop converging, made up to ~2^30 lines. Simplify(LINES) feeds
+CombineWithGeometry, Outline and Widen (patch 0224's collector), FillContainsPoint-style callers and apps.
+Now at most 16 levels (2^16 lines per curve, enough for a curve 4^16 times the tolerance), and a NaN test counts
+as flat, so the NaN point reaches the sink and vmmate-d2dgeom rejects it (E_INVALIDARG). Curves within 16
+levels flatten exactly as before. Prior art: Skia and Vello size the subdivision with Wang's formula and clamp
+the segment count (Skia 2^10 per curve); the depth bound keeps Wine's output identical for normal curves.
+Licence: LGPL-2.1-or-later (Wine's d2d1; the patch is Wine code).
+---
+--- a/dlls/d2d1/geometry.c
++++ b/dlls/d2d1/geometry.c
+@@ -3708,8 +3708,13 @@
+     return E_NOTIMPL;
+ }
+ 
++/* At most 2^16 lines per curve: each level halves the curve, so 16 levels flatten a curve 4^16 times longer
++ * than the tolerance. Unbounded, NaN control points (d is NaN, never below the tolerance) recursed until the
++ * stack overflowed, and huge coordinates whose f32 midpoints stop converging made ~2^30 lines. */
++#define D2D_FLATTEN_MAX_DEPTH 16
++
+ static void d2d_geometry_flatten_cubic(ID2D1SimplifiedGeometrySink *sink, const D2D1_POINT_2F *p0,
+-        const D2D1_BEZIER_SEGMENT *b, float tolerance)
++        const D2D1_BEZIER_SEGMENT *b, float tolerance, unsigned int depth)
+ {
+     D2D1_BEZIER_SEGMENT b0, b1;
+     D2D1_POINT_2F q;
+@@ -3731,7 +3736,7 @@
+     d2d_point_lerp(&q, &b->point1, &b->point3, 0.5f);
+     d2d_point_subtract(&q, &b->point2, &q);
+     d += fabsf(q.x) + fabsf(q.y);
+-    if (d < tolerance)
++    if (!(d >= tolerance) || depth >= D2D_FLATTEN_MAX_DEPTH)
+     {
+         ID2D1SimplifiedGeometrySink_AddLines(sink, &b->point3, 1);
+         return;
+@@ -3747,9 +3752,9 @@
+     d2d_point_lerp(&b0.point2, &b0.point1, &q, 0.5f);
+     d2d_point_lerp(&b0.point3, &b0.point2, &b1.point1, 0.5f);
+ 
+-    d2d_geometry_flatten_cubic(sink, p0, &b0, tolerance);
++    d2d_geometry_flatten_cubic(sink, p0, &b0, tolerance, depth + 1);
+     ID2D1SimplifiedGeometrySink_SetSegmentFlags(sink, D2D1_PATH_SEGMENT_FORCE_ROUND_LINE_JOIN);
+-    d2d_geometry_flatten_cubic(sink, &b0.point3, &b1, tolerance);
++    d2d_geometry_flatten_cubic(sink, &b0.point3, &b1, tolerance, depth + 1);
+     ID2D1SimplifiedGeometrySink_SetSegmentFlags(sink, D2D1_PATH_SEGMENT_NONE);
+ }
+ 
+@@ -3807,7 +3812,7 @@
+                 }
+ 
+                 if (option == D2D1_GEOMETRY_SIMPLIFICATION_OPTION_LINES)
+-                    d2d_geometry_flatten_cubic(sink, &p, &b, tolerance);
++                    d2d_geometry_flatten_cubic(sink, &p, &b, tolerance, 0);
+                 else
+                     ID2D1SimplifiedGeometrySink_AddBeziers(sink, &b, 1);
+                 p = b.point3;

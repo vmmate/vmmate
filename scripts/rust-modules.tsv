@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# The Rust module sets (scripts/build-module.py, crates/vmmate/src/rustmods.rs): module, crate, faces.
+# scripts/package.sh builds and ships each set from this table; the engine's LGPL source drop
+# (scripts/engine-source-drop.sh) carries it with build-module.py, so a set rebuilds from the drop
+# with: scripts/build-module.py <module> --crate <crate> --faces <faces> --engine <Wine.app>.
+# A set whose crate is vmmate's own (comdlg32) is not in the drop.
+gdi32	vmmate-gdi32	aarch64,arm64ec,i386
+ucrtbase	vmmate-ucrtbase	aarch64,arm64ec
+msvcrt	vmmate-msvcrt	aarch64,arm64ec
+dsound	vmmate-dsound	aarch64,arm64ec,i386
+xinput1_4	vmmate-xinput	aarch64,arm64ec,i386
+xinput1_3	vmmate-xinput	aarch64,arm64ec,i386
+xinput9_1_0	vmmate-xinput	aarch64,arm64ec,i386
+xinput1_2	vmmate-xinput	aarch64,arm64ec,i386
+xinput1_1	vmmate-xinput	aarch64,arm64ec,i386
+windowscodecs	vmmate-wic	aarch64,arm64ec,i386
+bcrypt	vmmate-bcrypt	aarch64,arm64ec
+comdlg32	vmmate-comdlg32	aarch64,arm64ec,i386

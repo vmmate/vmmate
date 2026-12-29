@@ -1,0 +1,2 @@
+# Project Wycheproof (Apache-2.0). Columns: name, file, sha256, source.
+wycheproof	LICENSE	58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd	https://github.com/C2SP/wycheproof/blob/d17cc89fa5c8f4f4d378b5385ebf75da5d0926c9/LICENSE (test vectors vendored in crates/vmmate-crypto/tests/wycheproof, see SOURCE.txt there)

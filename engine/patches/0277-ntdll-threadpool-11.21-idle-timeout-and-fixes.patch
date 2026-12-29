@@ -1,0 +1,45 @@
+vmmate engine lane patch (TP-RUST): three thread-pool changes backported from Wine 11.21,
+dlls/ntdll/threadpool.c, so a rebase onto 11.21 drops them.
+Crash fix under the 6 Nov rule; its Rust successor is TP-RUST (the Rust Tp* pool, VMMATE_TP_RUST).
+
+1. THREADPOOL_WORKER_TIMEOUT 5000 -> 60000 (upstream c37cb58e4c05, MR 12502, "ntdll: Increase the threadpool
+   worker timeout to 60 seconds"): Windows 10 retires idle pool workers after about 67 s. With 5 s, worker
+   threads of bursty pool users exit and are re-created between bursts, and a thread exit at the wrong moment
+   runs a TLS callback that crashes Denuvo titles (Dead Cells). It also covers the timer-queue, wait-bucket and
+   I/O completion threads, as upstream.
+2. tp_object_wait stops waiting once DLL shutdown is in progress (11.21 threadpool.c:2166): a
+   WaitForThreadpool*Callbacks from DLL_PROCESS_DETACH at process exit no longer hangs on callbacks whose
+   workers are already gone (a FreeLibrary detach still waits).
+3. TpAllocIoCompletion returns STATUS_NO_MEMORY when its completion array cannot be allocated
+   (11.21 threadpool.c:2531); it returned STATUS_SUCCESS with *out unset.
+
+diff -urN a/dlls/ntdll/threadpool.c b/dlls/ntdll/threadpool.c
+--- a/dlls/ntdll/threadpool.c
++++ b/dlls/ntdll/threadpool.c
+@@ -96,7 +96,7 @@
+  * Object-oriented thread pooling API
+  */
+ 
+-#define THREADPOOL_WORKER_TIMEOUT 5000
++#define THREADPOOL_WORKER_TIMEOUT 60000
+ #define MAXIMUM_WAITQUEUE_OBJECTS (MAXIMUM_WAIT_OBJECTS - 1)
+ 
+ /* internal threadpool representation */
+@@ -2083,7 +2083,7 @@
+     struct threadpool *pool = object->pool;
+ 
+     RtlEnterCriticalSection( &pool->cs );
+-    while (!object_is_finished( object, group_wait ))
++    while (!RtlDllShutdownInProgress() && !object_is_finished( object, group_wait ))
+     {
+         if (group_wait)
+             RtlSleepConditionVariableCS( &object->group_finished_event, &pool->cs, NULL );
+@@ -2448,7 +2448,7 @@
+     {
+         tp_threadpool_unlock( pool );
+         RtlFreeHeap( GetProcessHeap(), 0, object );
+-        return status;
++        return STATUS_NO_MEMORY;
+     }
+ 
+     if ((status = tp_ioqueue_lock( object, file )))

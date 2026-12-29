@@ -1,0 +1,332 @@
+Engine patch 0191: Wine's powershell.exe stub runs no command and exits 0, so electron-builder's NSIS installers
+(Obsidian, Signal, most Electron apps) asking "is the app running from its install folder?"
+(`if ((Get-CimInstance -ClassName Win32_Process | ? {$_.Path -and $_.Path.StartsWith('<dir>', ...)}).Count -gt 0)
+{ exit 0 } else { exit 1 }`) read "running" five times, could not close it and quit with exit code 2 before
+installing anything. The stub now answers that kind of query (Win32_Process with a Path.StartsWith filter,
+`Get-Process [-Name] <name>` as the whole command, which fails when none runs) against the real process list (toolhelp snapshot, full image paths) and returns
+the exit code the real command would; an unknown filter reads as "nothing matched". Review fixes at integ-1029d:
+the query words match whole words only (Get-ProcessMitigation, Win32_ProcessStartup are not queries); an `if`
+is answered only for the condition shapes installers use (`((query))`, `.Count -gt 0`, `-ne $null`, `-eq 0`,
+`-lt 1`, `-eq $null`, a bare `(query)`), anything else (-not, !, other comparisons) keeps exit code 0; wildcard
+and list names are unknown (exit 0). Every other command keeps
+exit code 0, as before: installers that run PowerShell for side work and check the result (Add-MpPreference,
+Unblock-File, scheduled tasks, MSI custom actions with Return=check, nsExec) must not abort on the stub.
+"-Command -" (and its abbreviations, e.g. "-c -") keeps the stdin handling. Glue only. LGPL-2.1-or-later, like the
+file it changes.
+
+--- a/programs/powershell/main.c
++++ b/programs/powershell/main.c
+@@ -16,10 +16,262 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
++#include <stdio.h>
++#include <stdlib.h>
++#include <wchar.h>
++#include <wctype.h>
++#include <windows.h>
++#include <tlhelp32.h>
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(powershell);
+ 
++/* vmmate engine patch 0191: whether `name` (a switch without its leading '-' or '/') is an
++ * abbreviation of `full` at least `min` characters long, as PowerShell accepts them. */
++static BOOL is_switch( const WCHAR *name, const WCHAR *full, size_t min )
++{
++    size_t len = wcslen( name );
++    return len >= min && len <= wcslen( full ) && !wcsnicmp( name, full, len );
++}
++
++static const WCHAR *skip_spaces( const WCHAR *p )
++{
++    while (*p && iswspace( *p )) p++;
++    return p;
++}
++
++/* "{ exit N }" at p (lower case): N, and p moved past the brace */
++static BOOL exit_block( const WCHAR **p, int *code )
++{
++    const WCHAR *q = skip_spaces( *p );
++    WCHAR *end;
++
++    if (*q != '{') return FALSE;
++    q = skip_spaces( q + 1 );
++    if (wcsncmp( q, L"exit", 4 ) || !iswspace( q[4] )) return FALSE;
++    *code = wcstol( skip_spaces( q + 4 ), &end, 10 );
++    if (end == skip_spaces( q + 4 )) return FALSE;
++    q = skip_spaces( end );
++    if (*q != '}') return FALSE;
++    *p = q + 1;
++    return TRUE;
++}
++
++/* "if (cond) { exit A } else { exit B }" (lower case): A, B and where the first block starts */
++static const WCHAR *if_exit( const WCHAR *l, int *a, int *b )
++{
++    const WCHAR *p;
++
++    for (p = wcschr( l, '{' ); p; p = wcschr( p + 1, '{' ))
++    {
++        const WCHAR *q = p;
++        if (!exit_block( &q, a )) continue;
++        q = skip_spaces( q );
++        if (wcsncmp( q, L"else", 4 )) return NULL;
++        q += 4;
++        if (!exit_block( &q, b )) return NULL;
++        return p;
++    }
++    return NULL;
++}
++
++/* A quoted argument at p ('...' or "..."), copied into buf. */
++static BOOL quoted( const WCHAR *p, WCHAR *buf, size_t size )
++{
++    const WCHAR *end;
++    WCHAR quote;
++
++    p = skip_spaces( p );
++    if (*p != '\'' && *p != '"') return FALSE;
++    quote = *p++;
++    if (!(end = wcschr( p, quote )) || end == p || end - p >= size) return FALSE;
++    memcpy( buf, p, (end - p) * sizeof(WCHAR) );
++    buf[end - p] = 0;
++    return TRUE;
++}
++
++/* Whether a process runs from below `prefix` (full image path) or, without a prefix, is named
++ * `name` (with or without ".exe"). */
++static BOOL find_process( const WCHAR *prefix, const WCHAR *name )
++{
++    PROCESSENTRY32W pe = { .dwSize = sizeof(pe) };
++    HANDLE snap = CreateToolhelp32Snapshot( TH32CS_SNAPPROCESS, 0 );
++    BOOL found = FALSE;
++
++    if (snap == INVALID_HANDLE_VALUE) return FALSE;
++    if (Process32FirstW( snap, &pe )) do
++    {
++        if (pe.th32ProcessID == GetCurrentProcessId()) continue;
++        if (prefix)
++        {
++            WCHAR path[MAX_PATH];
++            DWORD len = ARRAY_SIZE(path);
++            HANDLE h = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID );
++
++            if (!h) continue;
++            if (QueryFullProcessImageNameW( h, 0, path, &len ) && !wcsnicmp( path, prefix, wcslen( prefix ) ))
++                found = TRUE;
++            CloseHandle( h );
++        }
++        else
++        {
++            size_t n = wcslen( name );
++            found = !wcsnicmp( pe.szExeFile, name, n ) &&
++                    (!pe.szExeFile[n] || !wcsicmp( pe.szExeFile + n, L".exe" ));
++        }
++    } while (!found && Process32NextW( snap, &pe ));
++    CloseHandle( snap );
++    return found;
++}
++
++/* An unquoted argument at p (up to whitespace, ';', '|' or ')'), copied into buf. */
++static BOOL bare_word( const WCHAR *p, WCHAR *buf, size_t size )
++{
++    size_t n = 0;
++
++    while (p[n] && !iswspace( p[n] ) && !wcschr( L";|)", p[n] ))
++        if (++n >= size) return FALSE;
++    memcpy( buf, p, n * sizeof(WCHAR) );
++    buf[n] = 0;
++    return n != 0;
++}
++
++/* vmmate engine patch 0191: `token` in l (lower case) as a whole word: not inside a longer name
++ * (Get-ProcessMitigation, Win32_ProcessStartup) */
++static const WCHAR *find_word( const WCHAR *l, const WCHAR *token )
++{
++    size_t n = wcslen( token );
++    const WCHAR *p;
++
++    for (p = wcsstr( l, token ); p; p = wcsstr( p + 1, token ))
++    {
++        if (p > l && (iswalnum( p[-1] ) || p[-1] == '_' || p[-1] == '-')) continue;
++        if (!p[n] || iswspace( p[n] ) || wcschr( L";|)}('\"", p[n] )) return p;
++    }
++    return NULL;
++}
++
++/* p at '(' (lower case): the matching ')', skipping quoted text ('C:\Program Files (x86)\...') */
++static const WCHAR *close_paren( const WCHAR *p )
++{
++    int depth = 0;
++
++    for (; *p; p++)
++    {
++        if (*p == '\'' || *p == '"')
++        {
++            const WCHAR *q = wcschr( p + 1, *p );
++            if (!q) return NULL;
++            p = q;
++        }
++        else if (*p == '(') depth++;
++        else if (*p == ')' && !--depth) return p;
++    }
++    return NULL;
++}
++
++/* Strip whitespace from [p, end) into buf. */
++static void squeeze( const WCHAR *p, const WCHAR *end, WCHAR *buf, size_t size )
++{
++    size_t n = 0;
++
++    for (; p < end && n + 1 < size; p++) if (!iswspace( *p )) buf[n++] = *p;
++    buf[n] = 0;
++}
++
++/* The if's condition before the block at blk (lower case), when it has a shape installers use:
++ * `if ((<query>)<test>) {` with <test> one of "", ".count -gt 0", "-ne $null", "-gt 0" (1: true when
++ * something runs) or ".count -eq 0", ".count -lt 1", "-eq 0", "-lt 1", "-eq $null" (0: true when
++ * nothing runs), or `if (<query>) {` without operators (1). Anything else (-not, !, other
++ * comparisons): -1, and the stub keeps exit code 0. */
++static int condition( const WCHAR *l, const WCHAR *blk )
++{
++    static const WCHAR *pos[] = { L"", L".count-gt0", L".count-ne0", L".count-ge1", L"-ne$null", L"-gt0" };
++    static const WCHAR *neg[] = { L".count-eq0", L".count-lt1", L"-eq0", L"-lt1", L"-eq$null" };
++    const WCHAR *p, *open = NULL, *close, *inner, *inner_end;
++    WCHAR tail[32];
++    unsigned int i;
++
++    /* the last "if (" before the block whose parenthesis closes right before it */
++    for (p = find_word( l, L"if" ); p && p < blk; p = find_word( p + 1, L"if" ))
++    {
++        const WCHAR *q = skip_spaces( p + 2 );
++        if (*q == '(' && (close = close_paren( q )) && skip_spaces( close + 1 ) == blk) open = q;
++    }
++    if (!open) return -1;
++    close = close_paren( open );
++    inner = skip_spaces( open + 1 );
++    if (*inner != '(')
++    {
++        /* if (Get-Process x) { */
++        for (p = inner; p < close; p++)
++            if (*p == '!' || (*p == '-' && p > inner && iswspace( p[-1] ) &&
++                (!wcsncmp( p, L"-not", 4 ) || !wcsncmp( p, L"-eq", 3 ) || !wcsncmp( p, L"-ne", 3 ) ||
++                 !wcsncmp( p, L"-lt", 3 ) || !wcsncmp( p, L"-le", 3 ) || !wcsncmp( p, L"-gt", 3 ) ||
++                 !wcsncmp( p, L"-ge", 3 ) || !wcsncmp( p, L"-and", 4 ) || !wcsncmp( p, L"-or", 3 ))))
++                return -1;
++        return 1;
++    }
++    if (!(inner_end = close_paren( inner )) || inner_end >= close) return -1;
++    squeeze( inner_end + 1, close, tail, ARRAY_SIZE(tail) );
++    if (close - inner_end > ARRAY_SIZE(tail)) return -1;
++    for (i = 0; i < ARRAY_SIZE(pos); i++) if (!wcscmp( tail, pos[i] )) return 1;
++    for (i = 0; i < ARRAY_SIZE(neg); i++) if (!wcscmp( tail, neg[i] )) return 0;
++    return -1;
++}
++
++/* vmmate engine patch 0191: the one kind of command this stub answers, "is this program running?"
++ * as installers ask it (electron-builder's NSIS CHECK_APP_RUNNING: `if ((Get-CimInstance
++ * -ClassName Win32_Process | ? {$_.Path -and $_.Path.StartsWith('<install dir>', ...)}).Count
++ * -gt 0) { exit 0 } else { exit 1 }`; `Get-Process -Name <name>`, which fails when none runs).
++ * The query is run against the real process list. Any other command keeps exit code 0 (Wine's
++ * stub): installers that run PowerShell for side work (Add-MpPreference, Unblock-File,
++ * scheduled tasks, MSI custom actions that check the result) must not abort on it. */
++static int process_query( const WCHAR *cmd )
++{
++    WCHAR *l = wcsdup( cmd ), *p, arg[MAX_PATH];
++    const WCHAR *blk, *s;
++    BOOL getproc, running = FALSE, known = FALSE;
++    int yes, no, ret = 0;
++
++    if (!l) return 0;
++    for (p = l; *p; p++) *p = towlower( *p );
++    getproc = find_word( l, L"get-process" ) != NULL;
++    if (!getproc && !find_word( l, L"win32_process" )) goto done;
++
++    if ((p = wcsstr( l, L".startswith(" )) && quoted( cmd + (p - l) + 12, arg, ARRAY_SIZE(arg) ))
++    {
++        running = find_process( arg, NULL );
++        known = TRUE;
++    }
++    else if (getproc)
++    {
++        s = skip_spaces( find_word( l, L"get-process" ) + 11 );
++        if (!wcsncmp( s, L"-name", 5 ) && iswspace( s[5] )) s = skip_spaces( s + 5 );
++        /* only a name (not -Id, -InputObject ...) */
++        if ((quoted( s, arg, ARRAY_SIZE(arg) ) || (iswalnum( *s ) && bare_word( cmd + (s - l), arg, ARRAY_SIZE(arg) ))) &&
++            !wcspbrk( arg, L"*?,[" )) /* wildcards and lists: unknown (no match is not an error) */
++        {
++            running = find_process( NULL, arg );
++            known = TRUE;
++        }
++    }
++    /* an unknown filter: as if nothing matched */
++    TRACE( "process query %s: %s\n", debugstr_w( cmd ), known ? (running ? "running" : "not running") : "unknown" );
++
++    if ((blk = if_exit( l, &yes, &no )))
++    {
++        /* the condition: only shapes installers use (see condition()); others keep exit code 0 */
++        int c = condition( l, blk );
++        if (c >= 0) ret = (c ? running : !running) ? yes : no;
++    }
++    else if (getproc && known && !wcspbrk( l, L"|;" ) && !wcsncmp( skip_spaces( l ), L"get-process", 11 ))
++        ret = running ? 0 : 1; /* a bare `Get-Process [-Name] <name> [switches]` fails when nothing runs as it */
++done:
++    free( l );
++    return ret;
++}
++
+ int __cdecl wmain(int argc, WCHAR *argv[])
+ {
+     int i;
+@@ -28,20 +280,40 @@
+     for (i = 0; i < argc; i++)
+     {
+         WINE_FIXME("argv[%d] %s\n", i, wine_dbgstr_w(argv[i]));
+-        if (!wcsicmp(argv[i], L"-command") && i < argc - 1 && !wcscmp(argv[i + 1], L"-"))
++        if (i && (argv[i][0] == '-' || argv[i][0] == '/') && is_switch( argv[i] + 1, L"command", 1 ) &&
++            i < argc - 1)
+         {
+-            char command[4096], *p;
++            WCHAR *cmd;
++            size_t len = 1;
++            int j, ret;
+ 
+-            ++i;
+-            while (fgets(command, sizeof(command), stdin))
++            if (!wcscmp(argv[i + 1], L"-"))
+             {
+-                WINE_FIXME("command %s.\n", debugstr_a(command));
+-                p = command;
+-                while (*p && !isspace(*p)) ++p;
+-                *p = 0;
+-                if (!stricmp(command, "exit"))
+-                    break;
++                char command[4096], *p;
++
++                ++i;
++                while (fgets(command, sizeof(command), stdin))
++                {
++                    WINE_FIXME("command %s.\n", debugstr_a(command));
++                    p = command;
++                    while (*p && !isspace(*p)) ++p;
++                    *p = 0;
++                    if (!stricmp(command, "exit"))
++                        break;
++                }
++                continue;
+             }
++            /* vmmate engine patch 0191: the rest of the line is the command */
++            for (j = i + 1; j < argc; j++) len += wcslen( argv[j] ) + 1;
++            if (!(cmd = calloc( len, sizeof(WCHAR) ))) return 0;
++            for (j = i + 1; j < argc; j++)
++            {
++                if (j > i + 1) wcscat( cmd, L" " );
++                wcscat( cmd, argv[j] );
++            }
++            ret = process_query( cmd );
++            free( cmd );
++            return ret;
+         }
+     }
+     return 0;

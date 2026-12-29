@@ -1,0 +1,172 @@
+vmmate engine patch (OPT-LAUNCH R21; docs/designs/opt-launch-dirbulk.md; Rust: crates/vmmate-ntmem/src/dirbulk.rs):
+glue only. NtQueryDirectoryFile takes the attributes of a scan's entries from one getattrlistbulk sweep of the
+directory instead of an lstat per entry, plus a stat of "<sub>/.." per subdirectory (the mount-point test).
+Switch VMMATE_DIRBULK=1, default off (see the design note). Every decision is made in dirbulk.rs: the
+switch, when a scan is swept (64 entries, a quarter of the directory), the 100 ms window, the directory-unchanged
+and file-change-generation checks, which entries a sweep stands for, and the struct stat it gives. file.c only:
+- keeps the scan's state in struct dir_data (vmm_bulk, freed with it) and the listing's size (vmm_total, from
+  patch 0037's listing);
+- calls vmm_vfs_bulk_prepare once per NtQueryDirectoryFile call (pthread_fchdir_np path) and vmm_vfs_bulk_stat
+  per returned entry; when it answers, get_file_info (now vmm_get_file_info(path, swept, ...)) skips lstat and
+  the mount-point test, and the rest (attributes, xattr probes through 0037's absence table) runs unchanged;
+- bumps the process's file-change generation in NtWriteFile, NtWriteFileGather, NtSetInformationFile,
+  NtCreateFile (vmm_vfs_file_opened: truncating dispositions) and xattr_fset/xattr_fremove.
+With the switch off, prepare returns at once, no sweep exists and every entry is stat'ed by Wine's code.
+Needs engine/ntmem/vmmate_ntmem.h and libvmmate_ntmem.a (patch 0014); applies after patch 0037. Trace channel +vfs.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -252,6 +252,8 @@
+     struct dir_data_names  *names;   /* directory file names */
+     struct dir_data_buffer *buffer;  /* head of data buffers list */
+     UNICODE_STRING          mask;    /* the mask used when creating the cache entry */
++    void                   *vmm_bulk;   /* VMMate patch arm64ec/0069: the scan's sweep state (dirbulk.rs) */
++    unsigned int            vmm_total;  /* entries of the whole directory listing, 0 = unknown */
+ };
+ 
+ static const unsigned int dir_data_buffer_initial_size = 4096;
+@@ -412,6 +414,7 @@
+ 
+ static int xattr_fremove( int filedes, const char *name )
+ {
++    vmm_vfs_file_changed();  /* VMMate patch arm64ec/0069 */
+ #ifdef HAVE_SYS_XATTR_H
+ # ifdef XATTR_ADDITIONAL_OPTIONS
+     return fremovexattr( filedes, name, 0 );
+@@ -429,6 +432,7 @@
+ 
+ static int xattr_fset( int filedes, const char *name, const void *value, size_t size )
+ {
++    vmm_vfs_file_changed();  /* VMMate patch arm64ec/0069 */
+ #ifdef HAVE_SYS_XATTR_H
+ # ifdef XATTR_ADDITIONAL_OPTIONS
+     return fsetxattr( filedes, name, value, size, 0, 0 );
+@@ -712,6 +716,7 @@
+     }
+     free( data->names );
+     free( data->mask.Buffer );
++    vmm_vfs_bulk_free( data->vmm_bulk );
+     free( data );
+ }
+ 
+@@ -1938,8 +1943,9 @@
+ }
+ 
+ 
+-/* get the stat info and file attributes for a file (by name) */
+-static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG *reparse_tag )
++/* get the stat info and file attributes for a file (by name); VMMate patch arm64ec/0069: swept = *st
++ * already holds the file's lstat from its directory's sweep (dirbulk.rs: no link, no mount point) */
++static int vmm_get_file_info( const char *path, BOOL swept, struct stat *st, ULONG *attr, ULONG *reparse_tag )
+ {
+     char buffer[MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
+     size_t len = strlen( path );
+@@ -1951,6 +1957,9 @@
+     /* VMMate: patch 0066, 0 unless a reparse point is found below (fd_get_file_info does the
+      * same); callers such as the directory listing read it for every entry */
+     if (reparse_tag) *reparse_tag = 0;
++    if (swept) ret = 0;
++    else
++    {
+     ret = lstat( path, st );
+     if (ret == -1) return ret;
+     if (S_ISLNK( st->st_mode ))
+@@ -1980,6 +1989,7 @@
+ 
+         free( parent_path );
+     }
++    }
+     *attr |= get_file_attributes( st );
+ 
+     if (vmm_vfs_on())
+@@ -2026,6 +2036,11 @@
+     return ret;
+ }
+ 
++static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG *reparse_tag )
++{
++    return vmm_get_file_info( path, FALSE, st, attr, reparse_tag );
++}
++
+ 
+ #if defined(__ANDROID__) && !defined(HAVE_FUTIMENS)
+ static int futimens( int fd, const struct timespec spec[2] )
+@@ -2728,8 +2743,9 @@
+     union file_directory_info *info;
+     struct stat st;
+     ULONG name_len, start, dir_size, attributes, reparse_tag;
++    BOOL swept = vmm_vfs_bulk_stat( dir_data->vmm_bulk, names->unix_name, &st );  /* VMMate patch arm64ec/0069 */
+ 
+-    if (get_file_info( names->unix_name, &st, &attributes, &reparse_tag ) == -1)
++    if (vmm_get_file_info( names->unix_name, swept, &st, &attributes, &reparse_tag ) == -1)
+     {
+         TRACE( "file no longer exists %s\n", debugstr_a(names->unix_name) );
+         return STATUS_SUCCESS;
+@@ -3072,6 +3088,7 @@
+                      (long long)st->st_ino, count );
+         for (i = 0; i < count; i++)
+             if (!vmm_add_listed( data, &names[i], mask )) return STATUS_NO_MEMORY;
++        data->vmm_total = count;  /* VMMate patch arm64ec/0069 */
+         return STATUS_SUCCESS;
+     }
+ 
+@@ -3090,6 +3107,7 @@
+ 
+     kept = vmm_vfs_dir_put( st->st_dev, st->st_ino, stamp, (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec,
+                             full->names, full->count );
++    count = full->count;
+     TRACE_(vfs)( "listing of dev %llx ino %llx read (%u names), kept %d\n", (long long)st->st_dev,
+                  (long long)st->st_ino, full->count, kept );
+     if (!mask)
+@@ -3108,6 +3126,7 @@
+             }
+     }
+     free_dir_data( full );
++    data->vmm_total = count;  /* VMMate patch arm64ec/0069 */
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -3492,7 +3511,11 @@
+             if (!(status = get_cached_dir_data( handle, &data, fd, mask, restart_scan )))
+             {
+                 union file_directory_info *last_info = NULL;
++                /* VMMate patch arm64ec/0069: whether this call uses an attribute sweep (dirbulk.rs decides) */
++                int bulk_step = vmm_vfs_bulk_prepare( &data->vmm_bulk, fd, restart_scan, data->pos, data->count,
++                                                      data->vmm_total );
+ 
++                TRACE_(vfs)( "dirbulk step %d, %u entries swept\n", bulk_step, vmm_vfs_bulk_count( data->vmm_bulk ) );
+                 while (!status && data->pos < data->count)
+                 {
+                     status = get_dir_data_entry( data, buffer, io, length, info_class, &last_info );
+@@ -5370,6 +5393,7 @@
+     BOOL created = FALSE;
+     unsigned int status;
+ 
++    vmm_vfs_file_opened( disposition );  /* VMMate patch arm64ec/0069 */
+     TRACE( "handle=%p access=%08x name=%s objattr=%08x root=%p sec=%p io=%p alloc_size=%p "
+            "attr=%08x sharing=%08x disp=%d options=%08x ea=%p.0x%08x\n",
+            handle, access, debugstr_us(attr->ObjectName), attr->Attributes,
+@@ -5921,6 +5945,7 @@
+     int fd, needs_close;
+     unsigned int status = STATUS_SUCCESS;
+ 
++    vmm_vfs_file_changed();  /* VMMate patch arm64ec/0069 */
+     TRACE( "(%p,%p,%p,0x%08x,0x%08x)\n", handle, io, ptr, len, class );
+ 
+     switch (class)
+@@ -7467,6 +7492,7 @@
+     BOOL send_completion = FALSE, async_write, append_write = FALSE, timeout_init_done = FALSE;
+     LARGE_INTEGER offset_eof;
+ 
++    vmm_vfs_file_changed();  /* VMMate patch arm64ec/0069 */
+     TRACE( "(%p,%p,%p,%p,%p,%p,0x%08x,%p,%p)\n",
+            handle, event, apc, apc_user, io, buffer, length, offset, key );
+ 
+@@ -7687,6 +7713,7 @@
+     UINT pos = 0, total = 0;
+     enum server_fd_type type;
+ 
++    vmm_vfs_file_changed();  /* VMMate patch arm64ec/0069 */
+     TRACE( "(%p,%p,%p,%p,%p,%p,0x%08x,%p,%p),partial stub!\n",
+            file, event, apc, apc_user, io, segments, length, offset, key );
+ 

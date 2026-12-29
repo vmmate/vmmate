@@ -1,0 +1,174 @@
+From: vmmate
+Subject: ntdll: the per-file install path asks Rust (glue for crates/vmmate-nt file/inst.rs)
+engine/patches-arm64ec 0061 (INST1).
+
+INST1 part 1. Wine's msi.dll extracts each file with CreateFileW(CREATE_ALWAYS), a WriteFile per 32 KiB block,
+SetFileTime and CloseHandle; on msi-inkscape (11,671 files) NtSetInformationFile is 8.13 % of msiexec's critical
+thread (fchmod 2.50, fremovexattr 2.23, fstat 0.12 inside fd_set_file_info) and NtCreateFile 19.34 % (fstatat 3.72,
+getattrlistat 1.24, K4.6's parent stat 1.05). Routing glue only; every decision is Rust (crates/vmmate-nt
+src/file/inst.rs), and with VMMATE_INSTALL_FAST unset each function answers "as today":
+- NtSetInformationFile(FileBasicInformation) (A1): vmm_inst_basic(FileAttributes) = 1 for attributes 0 (what
+  SetFileTime sends) leaves the attributes alone, as Windows does (MS-FSA 2.1.5.15.2: they change only "if
+  InputBuffer.FileAttributes != 0"): no hidden-bit lookup (patch 0070's cached bit or server_get_unix_name) and no
+  fd_set_file_info, whose fstat, fchmod and fremovexattr cleared READONLY, HIDDEN and SYSTEM. Times are still set.
+- fd_set_file_info (A2): vmm_inst_chmod(mode from its fstat, mode it computed) = 0 skips the fchmod to the mode
+  the file already has. The xattr step is unchanged.
+- lookup_unix_name, patch 0037's fstatat of the directory that holds a missing last element (B, C): the
+  directory's spelling and st_dev go to vmm_inst_parent (only for an absolute name without a root handle), so
+  K4.6's creation (vmm_file_open_local2, open.rs) need not stat the parent again; and vmm_inst_case_dev gets
+  fs_cache's answer for that device (vmm_fs_cache_case, a lookup by device under fs_cache_mutex; -1 on platforms
+  without the cache), which becomes the preset of 0037's case_memo for the one iteration that looks the last
+  element up in that directory (last_missing: name was advanced to the last element, so the loop runs once), in
+  place of get_dir_case_sensitivity's getattrlistat. Both are called only when vmm_inst_features() != 0; the note
+  only for a lookup that may create (not FILE_OPEN or FILE_OVERWRITE), fs_cache only when the case piece is on, and
+  Rust answers the case only for a device it already knows as a local APFS or HFS+ disk. A name the shortcut
+  fstatat finds whole drops the thread's note (vmm_inst_parent( NULL, 0, 0 )).
+Default off: VMMATE_INSTALL_FAST=1 (a list of basic, chmod, parent, case, files picks
+pieces; VMMATE_NT=0 or VMMATE_NT_FILE=0 kills them). Set to any value (0 too) the hooks count and the process
+prints a 'vmmate-nt: inst1 pid N: ...' census line on stderr at exit.
+Native series only, after patches 0037 (the last-element shortcut and case_memo), 0070 (K4.1's hidden bit) and
+0186 (K4.6). Needs vmmate_nt.h with vmm_inst_* (unix_private.h includes it) and libvmmate_ntmem.a from the
+same commit.
+Bridge; Rust destination: vmmate-nt's file family (K4: the name lookup and FileBasicInformation in Rust).
+Licence: LGPL-2.1-or-later (Wine code; the Rust module is LGPL-2.1-or-later too).
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -1277,6 +1277,19 @@
+     return NULL;
+ }
+ 
++/* VMMate INST1 (C): the cached case sensitivity of the volume with this device, -1 when not cached */
++static int vmm_fs_cache_case( dev_t dev )
++{
++    struct fs_cache *entry;
++    int ret;
++
++    mutex_lock( &fs_cache_mutex );
++    entry = look_up_fs_cache( dev );
++    ret = entry ? entry->case_sensitive : -1;
++    mutex_unlock( &fs_cache_mutex );
++    return ret;
++}
++
+ /***********************************************************************
+  *           add_fs_cache
+  *
+@@ -1378,6 +1391,8 @@
+     mutex_unlock( &fs_cache_mutex );
+     return ret;
+ }
++#else
++static int vmm_fs_cache_case( dev_t dev ) { return -1; }
+ #endif
+ 
+ /***********************************************************************
+@@ -1892,8 +1907,10 @@
+ static NTSTATUS fd_set_file_info( int fd, UINT attr, BOOL force_set_xattr )
+ {
+     struct stat st;
++    mode_t old_mode;
+ 
+     if (fstat( fd, &st ) == -1) return errno_to_status( errno );
++    old_mode = st.st_mode;
+     if (attr & FILE_ATTRIBUTE_READONLY)
+     {
+         if (S_ISDIR( st.st_mode))
+@@ -1906,7 +1923,8 @@
+         /* add write permission only where we already have read permission */
+         st.st_mode |= (0600 | ((st.st_mode & 044) >> 1)) & (~start_umask);
+     }
+-    if (fchmod( fd, st.st_mode ) == -1) return errno_to_status( errno );
++    /* VMMate INST1 (A2): no fchmod to the mode the file has; crates/vmmate-nt file/inst.rs decides */
++    if (vmm_inst_chmod( old_mode, st.st_mode ) && fchmod( fd, st.st_mode ) == -1) return errno_to_status( errno );
+ 
+     /* if the file has multiple names, we can't be sure that it is safe to not
+        set the extended attribute, since any of the names could start with a dot */
+@@ -4149,6 +4167,7 @@
+     char *unix_name = *buffer;
+     const WCHAR *ptr, *end;
+     BOOL full_missing = FALSE, last_missing = FALSE;
++    int vmm_parent_case = -1;
+ 
+     /* check syntax of individual components */
+ 
+@@ -4185,6 +4204,8 @@
+         for (p = unix_name + pos ; *p; p++) if (*p == '\\') *p = '/';
+         if (!fstatat( root_fd, unix_name, &st, 0 ))
+         {
++            /* VMMate INST1 (B): a name found whole drops this thread's parent note */
++            if (vmm_inst_features() & VMM_INST_PARENT) vmm_inst_parent( NULL, 0, 0 );
+             if (disposition == FILE_CREATE) return STATUS_OBJECT_NAME_COLLISION;
+             return STATUS_SUCCESS;
+         }
+@@ -4220,6 +4241,16 @@
+                     name_len -= last + 1 - name;
+                     name = last + 1;
+                     last_missing = TRUE;
++                    /* VMMate INST1 (B, C): this fstatat's device spares the creation its stat of the
++                     * parent and the lookup below its volume query; crates/vmmate-nt file/inst.rs decides */
++                    if (vmm_inst_features())
++                    {
++                        if (root_fd == AT_FDCWD && unix_name[0] == '/' &&
++                            disposition != FILE_OPEN && disposition != FILE_OVERWRITE)
++                            vmm_inst_parent( unix_name, pos, st.st_dev );
++                        vmm_parent_case = vmm_inst_case_dev( st.st_dev, (vmm_inst_features() & VMM_INST_CASE) ?
++                                                             vmm_fs_cache_case( st.st_dev ) : -1 );
++                    }
+                 }
+             }
+         }
+@@ -4231,7 +4262,7 @@
+     {
+         const WCHAR *end, *next;
+         WCHAR *reparse_name;
+-        int case_memo = -1, *memo = vmm_vfs_on() ? &case_memo : NULL;
++        int case_memo = last_missing ? vmm_parent_case : -1, *memo = vmm_vfs_on() ? &case_memo : NULL;
+ 
+         end = name;
+         while (end < name + name_len && *end != '\\') end++;
+@@ -5901,26 +5932,31 @@
+             LARGE_INTEGER mtime, atime;
+             char *unix_name;
+ 
+-            int hidden = -1;
++            int hidden = -1, inst;
+             unsigned int k4 = vmm_nt_file_features();
+ 
+             if ((status = server_get_unix_fd( handle, 0, &fd, &needs_close, NULL, NULL )))
+                 return io->Status = status;
+ 
++            /* VMMate INST1 (A1): FileAttributes 0 leaves the attributes alone, as on Windows
++             * (MS-FSA 2.1.5.15.2); crates/vmmate-nt file/inst.rs decides */
++            inst = vmm_inst_basic( info->FileAttributes );
++
+             /* VMMate: patch 0070 (K4.1), the hidden bit cached with the descriptor */
+-            if (k4 & VMM_FILE_HIDDEN_BIT)
++            if (inst) hidden = 0;
++            else if (k4 & VMM_FILE_HIDDEN_BIT)
+             {
+                 unsigned int f = vmm_nt_fd_flags( HandleToULong( handle ));
+                 if (f & VMM_FD_NAME) hidden = !!(f & VMM_FD_HIDDEN);
+             }
+             unix_name = NULL;
+-            if (hidden < 0 || (k4 & VMM_FILE_VERIFY))
++            if (!inst && (hidden < 0 || (k4 & VMM_FILE_VERIFY)))
+             {
+                 if (server_get_unix_name( handle, &unix_name )) unix_name = NULL;
+                 if (hidden >= 0) vmm_nt_file_count( VMM_FILE_CTR_VERIFY, hidden == (unix_name && is_hidden_file( unix_name )) );
+                 else if (k4) vmm_nt_file_count( VMM_FILE_CTR_HIDDEN_SERVER, 1 );
+             }
+-            else vmm_nt_file_count( VMM_FILE_CTR_HIDDEN_LOCAL, 1 );
++            else if (!inst) vmm_nt_file_count( VMM_FILE_CTR_HIDDEN_LOCAL, 1 );
+             if (hidden < 0) hidden = unix_name && is_hidden_file( unix_name );
+ 
+             mtime.QuadPart = info->LastWriteTime.QuadPart == -1 ? 0 : info->LastWriteTime.QuadPart;
+@@ -5929,7 +5965,7 @@
+             if (atime.QuadPart || mtime.QuadPart)
+                 status = set_file_times( fd, &mtime, &atime );
+ 
+-            if (status == STATUS_SUCCESS)
++            if (status == STATUS_SUCCESS && !inst)
+                 status = fd_set_file_info( fd, info->FileAttributes, hidden );
+ 
+             if (needs_close) close( fd );

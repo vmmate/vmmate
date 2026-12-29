@@ -1,0 +1,98 @@
+From: vmmate
+Subject: ntdll: overlapped reads of plain files on vmmate-nt's read pool (VMMATE_IO_POOL=1 or VMMATE_NT_ON=io_pool)
+
+Wine serves an overlapped read of a plain file at an explicit offset as one pread on the calling thread and
+only then returns STATUS_PENDING, so an I/O thread with 8-32 reads outstanding gets queue depth 1. With the
+pool on (vmmate-nt io/pool.rs, off by default; the default flip waits for M-IO1's game half), NtReadFile
+hands a read of >= VMM_IO_POOL_MIN bytes whose IOSB (the 32-bit one under WoW64) and buffer are not on the
+calling thread's stack to vmm_io_pool_read with the unix fd and a pread wrapper (virtual_locked_pread: write
+watches, the x86 emulator's kernel-write hook). The pool takes it only when its event and completion port
+are local K3 objects and there is no APC; it then returns STATUS_PENDING and a worker writes the IOSB, sets
+the event and posts the packet. Otherwise (VMM_IO_NOT_TAKEN) Wine's path runs unchanged.
+
+cancel_io (NtCancelIoFile and NtCancelIoFileEx) asks vmm_io_pool_cancel before its server call:
+the pool marks a matching read still queued as cancelled (its worker completes it with
+STATUS_CANCELLED and 0 bytes, without reading) and counts one already in its pread as found, and returns
+only once every read it found has completed (row 259 M1: as Wine's cancel_io waits on the server's cancel
+handle); a cancel that the server answers STATUS_NOT_FOUND then succeeds, as on Windows, and an app may free
+the buffer or the OVERLAPPED as soon as it returns. The pool takes only reads on local volumes (row 240 L1). All decisions are Rust's; this
+patch only routes the calls.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -6596,6 +6596,34 @@
+         wine_server_call( req );
+     }
+     SERVER_END_REQ;
++}
++
++/* VMMate IO1 part b (crates/vmmate-nt io/pool.rs; VMMATE_IO_POOL=1 or VMMATE_NT_ON=io_pool): the
++ * read pool's pread, on a worker thread with no TEB (virtual_locked_pread takes only the virtual mutex) */
++static uint32_t vmm_io_pool_pread( int fd, void *buf, uint32_t len, int64_t off, uint32_t *got )
++{
++    ssize_t r;
++
++    while ((r = virtual_locked_pread( fd, buf, len, off )) == -1)
++        if (errno != EINTR) return errno_to_status( errno );
++    *got = r;
++    return 0;
++}
++
++/* Windows cancels a thread's unbound I/O when it exits, because its IOSB or buffer may be on its stack;
++ * the pool never takes such a read, so it never has to */
++static BOOL vmm_io_pool_on_stack( const void *iosb, const void *buffer, ULONG length )
++{
++    TEB *teb = NtCurrentTeb();
++    WOW_TEB *wow = get_wow_teb( teb );
++    const char *b = buffer, *i = iosb;
++    const char *lo = teb->DeallocationStack, *hi = teb->Tib.StackBase;
++
++    if ((i >= lo && i < hi) || (b < hi && b + length > lo)) return TRUE;
++    if (!wow) return FALSE;
++    lo = ULongToPtr( wow->DeallocationStack );
++    hi = ULongToPtr( wow->Tib.StackBase );
++    return (i >= lo && i < hi) || (b < hi && b + length > lo);
+ }
+ 
+ /* do a read call through the server */
+@@ -7161,6 +7189,23 @@
+ 
+         if (offset && offset->QuadPart != FILE_USE_FILE_POINTER_POSITION)
+         {
++            /* VMMate IO1 part b: a large overlapped read runs on the read pool, which completes it */
++            if (async_read && length >= VMM_IO_POOL_MIN)
++            {
++                void *iosb = in_wow64_call() ? io->Pointer : io;
++
++                if (!vmm_io_pool_on_stack( iosb, buffer, length ))
++                {
++                    unsigned int st = vmm_io_pool_read( HandleToULong( handle ), unix_handle, (ULONG_PTR)event,
++                                                        (ULONG_PTR)apc, cvalue, iosb, in_wow64_call(), buffer,
++                                                        length, offset->QuadPart, vmm_io_pool_pread );
++                    if (st != VMM_IO_NOT_TAKEN)
++                    {
++                        if (needs_close) close( unix_handle );
++                        return st;
++                    }
++                }
++            }
+             /* async I/O doesn't make sense on regular files */
+             while ((result = virtual_locked_pread( unix_handle, buffer, length, offset->QuadPart )) == -1)
+             {
+@@ -8248,6 +8293,8 @@
+ {
+     HANDLE cancel_handle;
+     unsigned int status;
++    /* VMMate IO1 part b: reads on vmmate-nt's read pool are cancelled there */
++    int vmm_found = vmm_io_pool_cancel( HandleToULong( handle ), (ULONG_PTR)io, only_thread );
+ 
+     SERVER_START_REQ( cancel_async )
+     {
+@@ -8271,6 +8318,7 @@
+     {
+         return status;
+     }
++    if (status == STATUS_NOT_FOUND && vmm_found) status = STATUS_SUCCESS;  /* VMMate IO1 part b */
+ 
+     io_status->Status = status;
+     io_status->Information = 0;

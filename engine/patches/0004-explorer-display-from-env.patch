@@ -1,0 +1,16 @@
+--- a/programs/explorer/desktop.c
++++ b/programs/explorer/desktop.c
+@@ -1008,8 +1008,12 @@
+     {
+         lstrcpyW( buffer, default_driver );
+ 
++        /* VMMate: the runtime picks the display per run (VMMATE_DISPLAY=null: headless,
++           no Cocoa in any process; half the memory) without a registry round trip. */
++        if (GetEnvironmentVariableW( L"VMMATE_DISPLAY", buffer, ARRAY_SIZE(buffer) ))
++            TRACE( "display driver %s from VMMATE_DISPLAY\n", debugstr_w(buffer) );
+         /* @@ Wine registry key: HKCU\Software\Wine\Drivers */
+-        if (!RegOpenKeyW( HKEY_CURRENT_USER, L"Software\\Wine\\Drivers", &hkey ))
++        else if (!RegOpenKeyW( HKEY_CURRENT_USER, L"Software\\Wine\\Drivers", &hkey ))
+         {
+             DWORD count = sizeof(buffer);
+             RegQueryValueExW( hkey, L"Graphics", 0, NULL, (LPBYTE)buffer, &count );

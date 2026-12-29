@@ -1,0 +1,249 @@
+vmmate engine patch 0069 (own runtime, early K6): the wineserver no longer dies
+when it cannot map a page of msync shm records. On the native engines about 2 threadpool test runs in 10
+under heavy machine load ended with "msync: error: mach_vm_map failed with 3: (os/kern) no space
+available" and "wineserver crashed": get_shm went on with an uninitialised address after the failed map
+(one page holds 1024 records) and the memset faulted.
+- server/msync.c: a failed page map is retried (1, 2, 4 ms) and then fails only the object being created
+  (STATUS_NO_MEMORY through create_msync's existing NULL path; msync_destroy takes the NULL), with one
+  diagnostic line (regions, shared regions, MB mapped, largest region); the pump wakes a waiter whose record
+  has no page; VMMATE_MSYNC_FAIL_MAP=N fails every Nth new page for the msyncmap probe.
+- server/msync.c and dlls/ntdll/unix/msync.c: the page table (one slot per page of the 28-bit index space,
+  2 MB of untouched address space) is mapped once and never moves. It grew with realloc while the server's
+  pump thread (and ntdll's lock-free get_shm fast path) read it: a use-after-free under load.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/msync.c
++++ b/dlls/ntdll/unix/msync.c
+@@ -518,15 +518,29 @@
+ 
+     os_unfair_lock_lock( &shm_addrs_lock );
+ 
+-    if (entry >= shm_addrs_size)
++    /* VMMate: patch 0069. One slot per page of the 28-bit index space, mapped once (untouched slots cost
++     * nothing): get_shm's fast path reads the table without the lock, so it must never move (it was grown
++     * with realloc here). The size is published after the table. */
++    if (!shm_addrs)
+     {
+-        int new_size = max(shm_addrs_size * 2, entry + 1);
++        int size = (int)(((1ull << 28) * 16) / pagesize);
++        void **table = mmap( NULL, size * sizeof(table[0]), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0 );
+ 
+-        if (!(shm_addrs = realloc( shm_addrs, new_size * sizeof(shm_addrs[0]) )))
+-            ERR("Failed to grow shm_addrs array to size %d.\n", shm_addrs_size);
+-        memset( shm_addrs + shm_addrs_size, 0, (new_size - shm_addrs_size) * sizeof(shm_addrs[0]) );
+-        shm_addrs_size = new_size;
++        if (table == MAP_FAILED)
++        {
++            ERR( "Failed to map the shm page table.\n" );
++            os_unfair_lock_unlock( &shm_addrs_lock );
++            return NULL;
++        }
++        shm_addrs = table;
++        __atomic_store_n( &shm_addrs_size, size, __ATOMIC_RELEASE );
+     }
++    if (entry >= shm_addrs_size)
++    {
++        ERR( "shm index %u out of range.\n", idx );
++        os_unfair_lock_unlock( &shm_addrs_lock );
++        return NULL;
++    }
+ 
+     if (!shm_addrs[entry])
+     {
+@@ -552,7 +566,7 @@
+     int entry = idx >> (vm_kernel_page_shift - 4);
+     int offset = (idx << 4) & vm_kernel_page_mask;
+ 
+-    if (entry >= shm_addrs_size || !shm_addrs[entry])
++    if (entry >= __atomic_load_n( &shm_addrs_size, __ATOMIC_ACQUIRE ) || !shm_addrs[entry])
+         return get_shm_slow( idx );
+ 
+     return (void *)((unsigned long)shm_addrs[entry] + offset);
+--- a/server/msync.c
++++ b/server/msync.c
+@@ -27,6 +27,7 @@
+ #include <fcntl.h>
+ #include <limits.h>
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <stdarg.h>
+ #include <sys/mman.h>
+ #ifdef HAVE_SYS_STAT_H
+@@ -283,6 +284,7 @@
+ 
+ static void **shm_addrs;
+ static int shm_addrs_size;  /* length of the allocated shm_addrs array */
++static unsigned int msync_fail_map, msync_map_count;  /* VMMate: patch 0069, failure injection */
+ 
+ static void send_shm_to_client( mach_map_message_t *message )
+ {
+@@ -298,7 +300,8 @@
+         offset = (memory_object_offset_t)shm_tid_map;
+         entry_size = shm_tid_size;
+     }
+-    else if (message->entry < shm_addrs_size)
++    else if (message->entry < shm_addrs_size && (shm_addrs[message->entry] ||
++             get_shm( (unsigned int)(((unsigned long long)message->entry * pagesize) / 16) )))  /* VMMate: 0069 */
+     {
+         offset = (memory_object_offset_t)shm_addrs[message->entry];
+         entry_size = pagesize;
+@@ -380,8 +383,10 @@
+ static inline void destroy_all_internal( unsigned int shm_idx )
+ {
+     struct msync_shm *obj = get_shm( shm_idx );
+-    unsigned short refcount = __atomic_load_n( &obj->refcount, __ATOMIC_SEQ_CST );
++    unsigned short refcount;
+ 
++    if (!obj) return;  /* VMMate: patch 0069 */
++    refcount = __atomic_load_n( &obj->refcount, __ATOMIC_SEQ_CST );
+     if (!refcount)
+     {
+         fprintf( stderr, "msync: error: destroy_all on already destroyed shm idx %u with refcount %d\n", shm_idx, refcount );
+@@ -505,6 +510,12 @@
+             }
+             is_mutex = check_bit( 28, receive_message.shm_idx + i );
+             obj = get_shm( receive_message.shm_idx[i] );
++            if (!obj)  /* VMMate: patch 0069, no such page: wake the waiter, it looks again */
++            {
++                if (i > 1) unregister_wait( &receive_message, tid, i );
++                wake_tid( tid );
++                break;
++            }
+             val = __atomic_load_n( &obj->low, __ATOMIC_SEQ_CST );
+             if ((is_mutex && (val == 0 || val == ~0 || val == tid)) || (!is_mutex && val != 0))
+             {
+@@ -580,8 +591,13 @@
+ 
+     pagesize = (long)vm_kernel_page_size;
+ 
+-    shm_addrs = calloc( 128, sizeof(shm_addrs[0]) );
+-    shm_addrs_size = 128;
++    /* VMMate: patch 0069, one slot per page of the 28-bit index space, mapped once (untouched slots cost
++     * nothing) so the pump thread never reads a table being reallocated */
++    shm_addrs_size = (int)(((1ull << 28) * 16) / pagesize);
++    shm_addrs = mmap( NULL, shm_addrs_size * sizeof(shm_addrs[0]), PROT_READ | PROT_WRITE,
++                      MAP_PRIVATE | MAP_ANON, -1, 0 );
++    if (shm_addrs == MAP_FAILED) fatal_error( "could not map the msync page table\n" );
++    if (getenv( "VMMATE_MSYNC_FAIL_MAP" )) msync_fail_map = atoi( getenv( "VMMATE_MSYNC_FAIL_MAP" ) );
+ 
+     kr = mach_vm_map( mach_task_self(), (mach_vm_address_t *)&shm_tid_map, shm_tid_size, 0, VM_FLAGS_ANYWHERE,
+                       MACH_PORT_NULL, 0, FALSE, VM_PROT_DEFAULT, VM_PROT_DEFAULT, VM_INHERIT_SHARE );
+@@ -654,7 +670,10 @@
+ 
+ void msync_destroy( struct msync *msync )
+ {
+-    struct msync_shm *shm = get_shm( msync->shm_idx );
++    struct msync_shm *shm;
++
++    if (!msync) return;  /* VMMate: patch 0069, the create failed (no shm page) */
++    shm = get_shm( msync->shm_idx );
+ 
+     if (shm->msync_type == MSYNC_MUTEX)
+         list_remove( &msync->mutex_entry );
+@@ -664,31 +683,71 @@
+     free( msync );
+ }
+ 
+-static void *get_shm( unsigned int idx )
++/* VMMate: patch 0069. A page of shm records could not be mapped: say once what the server's address
++ * space looks like (regions, their total size, the largest one), so the cause can be told apart. */
++static void msync_map_failed( kern_return_t kr, int entry )
+ {
+-    int entry  = (idx * 16) / pagesize;
+-    int offset = (idx * 16) % pagesize;
++    static int told;
++    mach_vm_address_t addr = 0, largest = 0;
++    mach_vm_size_t size = 0, total = 0;
++    natural_t depth = 0;
++    unsigned int regions = 0, shared = 0;
+ 
+-    if (entry >= shm_addrs_size)
++    if (told++) return;
++    for (;;)
+     {
+-        int new_size = max(shm_addrs_size * 2, entry + 1);
++        struct vm_region_submap_info_64 info;
++        mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
+ 
+-        if (!(shm_addrs = realloc( shm_addrs, new_size * sizeof(shm_addrs[0]) )))
+-            fprintf( stderr, "msync: couldn't expand shm_addrs array to size %d\n", entry + 1 );
+-
+-        memset( shm_addrs + shm_addrs_size, 0, (new_size - shm_addrs_size) * sizeof(shm_addrs[0]) );
+-
+-        shm_addrs_size = new_size;
++        if (mach_vm_region_recurse( mach_task_self(), &addr, &size, &depth,
++                                    (vm_region_recurse_info_t)&info, &count ) != KERN_SUCCESS) break;
++        if (info.is_submap) { depth++; continue; }
++        regions++;
++        total += size;
++        if (info.inheritance == VM_INHERIT_SHARE) shared++;
++        if (size > largest) largest = size;
++        addr += size;
+     }
++    fprintf( stderr, "msync: error: mapping shm page %d (of %d) failed with %d: %s; %u regions (%u shared), "
++             "%llu MB mapped, largest %llu MB\n", entry, shm_addrs_size, kr, mach_error_string( kr ), regions,
++             shared, (unsigned long long)(total >> 20), (unsigned long long)(largest >> 20) );
++}
+ 
++static void *get_shm( unsigned int idx )
++{
++    /* VMMate: patch 0069. The index is 28 bits; the table of pages is mapped whole at startup and never
++     * moves (it grew with realloc while the pump thread read it). */
++    unsigned long long byte = (unsigned long long)(idx & 0x0fffffff) * 16;
++    int entry  = byte / pagesize;
++    int offset = byte % pagesize;
++
++    if (!shm_addrs || entry >= shm_addrs_size) return NULL;
++
+     if (!shm_addrs[entry])
+     {
+-        kern_return_t kr;
++        kern_return_t kr = KERN_FAILURE;
+         mach_vm_address_t address;
++        int try, inject = msync_fail_map && !(++msync_map_count % msync_fail_map);
+ 
+-        kr = mach_vm_map( mach_task_self(), (mach_vm_address_t *)&address, (mach_vm_size_t)pagesize, 0, VM_FLAGS_ANYWHERE,
+-                          MACH_PORT_NULL, 0, FALSE, VM_PROT_DEFAULT, VM_PROT_DEFAULT, VM_INHERIT_SHARE );
+-        MACH_CHECK_ERROR( kr, "mach_vm_map" );
++        /* VMMate: patch 0069. A failed page map (KERN_NO_SPACE seen under heavy load) is retried, then
++         * fails the one object (STATUS_NO_MEMORY) instead of the server; VMMATE_MSYNC_FAIL_MAP=N fails
++         * every Nth new page for the test. */
++        for (try = 0; try < 4; try++)
++        {
++            if (inject)
++                kr = KERN_NO_SPACE;
++            else
++                kr = mach_vm_map( mach_task_self(), (mach_vm_address_t *)&address, (mach_vm_size_t)pagesize, 0,
++                                  VM_FLAGS_ANYWHERE, MACH_PORT_NULL, 0, FALSE, VM_PROT_DEFAULT, VM_PROT_DEFAULT,
++                                  VM_INHERIT_SHARE );
++            if (kr == KERN_SUCCESS) break;
++            if (try < 3 && !inject) usleep( 1000 << try );
++        }
++        if (kr != KERN_SUCCESS)
++        {
++            msync_map_failed( kr, entry );
++            return NULL;
++        }
+         memset( (void *)address, 0, pagesize );
+ 
+         if (debug_level)
+@@ -711,6 +770,7 @@
+     for(;;)
+     {
+         shm = get_shm( shm_idx );
++        if (!shm) return 0;  /* VMMate: patch 0069 */
+         if (!__atomic_load_n( &shm->refcount, __ATOMIC_SEQ_CST ))
+             break;
+ 
+@@ -736,6 +796,11 @@
+     if (msync)
+     {
+         msync->shm_idx = msync_alloc_shm( low, high, type );
++        if (!msync->shm_idx)  /* VMMate: patch 0069, no shm page */
++        {
++            free( msync );
++            return NULL;
++        }
+         if (type == MSYNC_MUTEX)
+             list_add_tail( &mutex_list, &msync->mutex_entry );
+     }

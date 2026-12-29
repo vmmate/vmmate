@@ -1,0 +1,284 @@
+vmmate: recycled unnamed events (window manager + message queue phase 3).
+
+Programs that wait on a fresh event pay three wineserver round trips per wait: create_event,
+get_inproc_sync_fd (msync's shared-memory index, on the first wait) and close_handle. One 32-bit app
+does it ~46 times a second while idle (a thread loops CreateEventA(manual, unsignaled, unnamed),
+WaitForSingleObject(h, 20), CloseHandle(h)): 138 requests a second with nothing on screen changing.
+An unnamed, non-inheritable event with default security created with EVENT_ALL_ACCESS by this
+process, never duplicated and with unchanged handle flags, can only be reached through its handle;
+when the program closes that handle, ntdll keeps it open instead (up to 4 per event type) and the
+next such NtCreateEvent of the same type gets it back, set or reset in process (msync), with its
+inproc sync cache entry kept. A second close of a kept handle returns STATUS_INVALID_HANDLE.
+NtDuplicateObject from this process and NtSetInformationObject(ObjectHandleFlagInformation) make a
+handle non-recyclable. Not detected: another process duplicating the handle out of this one without
+DUPLICATE_CLOSE_SOURCE (it would share the next incarnation), and a thread still waiting on a
+handle that another thread closes (it would see the next incarnation's signal). Only with msync;
+VMMATE_EVENT_RECYCLE=0 turns it off. The patch 0049/0050 stats line gets events=<recycled>,<kept>,
+<created>.
+Bridge; Rust destination: vmmate-server's sync objects (process-private objects in process).
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -8429,6 +8429,7 @@
+ 
+         if (len < sizeof(*p)) return STATUS_INVALID_BUFFER_SIZE;
+ 
++        vmm_event_forget( handle );  /* VMMate: patch 0051, an inheritable event is not recycled */
+         SERVER_START_REQ( set_handle_info )
+         {
+             req->handle = wine_server_obj_handle( handle );
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -333,8 +333,9 @@
+     for (i = 0; i < 9; i++) n += snprintf( line + n, size - n, i ? ",%llu" : "%llu", st[i] );
+     n += snprintf( line + n, size - n, " misses=" );
+     for (i = 9; i < 18; i++) n += snprintf( line + n, size - n, i > 9 ? ",%llu" : "%llu", st[i] );
+-    n += snprintf( line + n, size - n, " verify_bad=%u batch=%u,%u,%u reqs", userfast_bad,
+-                   vmm_batch_counts[0], vmm_batch_counts[1], vmm_batch_counts[2] );
++    n += snprintf( line + n, size - n, " verify_bad=%u batch=%u,%u,%u events=%u,%u,%u reqs", userfast_bad,
++                   vmm_batch_counts[0], vmm_batch_counts[1], vmm_batch_counts[2],
++                   vmm_ev_stats[0], vmm_ev_stats[1], vmm_ev_stats[2] );  /* patch 0051: recycled, kept, created */
+     for (i = 0; i < REQ_NB_REQUESTS && n < size - 24; i++)
+         if (regfast_sent[i]) n += snprintf( line + n, size - n, " %u:%u", i, regfast_sent[i] );
+     n += snprintf( line + n, size - n, "\n" );
+@@ -3235,6 +3236,9 @@
+     int fd = -1;
+ 
+     if (dest) *dest = 0;
++
++    /* VMMate: patch 0051, a duplicated event is not recycled */
++    if (source_process == NtCurrentProcess()) vmm_event_forget( source );
+ 
+     if ((options & DUPLICATE_CLOSE_SOURCE) && source_process != NtCurrentProcess())
+     {
+@@ -3333,6 +3337,12 @@
+     if (HandleToLong( handle ) >= ~5 && HandleToLong( handle ) <= ~0)
+         return STATUS_SUCCESS;
+ 
++    switch (vmm_event_close( handle ))  /* VMMate: patch 0051, a recycled event is kept open */
++    {
++    case 1: return STATUS_SUCCESS;
++    case 2: return STATUS_INVALID_HANDLE;
++    }
++
+     /* hold fd_cache_mutex to prevent the fd from being added again between the
+      * call to remove_fd_from_cache and close_handle */
+     server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -1180,7 +1180,162 @@
+ GPT_ABI_WRAPPER( NtReleaseSemaphore );
+ 
+ #endif
++
++/* VMMate: patch 0051, recycled unnamed events. Programs that wait with a fresh
++ * event (one 32-bit app: CreateEvent, WaitForSingleObject(20 ms), CloseHandle, ~46 times a second)
++ * cost three wineserver round trips per wait: create_event, get_inproc_sync_fd, close_handle.
++ * An unnamed, non-inheritable event with default security and EVENT_ALL_ACCESS that this process
++ * created and never duplicated or changed the handle flags of can only be reached through its
++ * handle, so when the program closes that handle it is kept open here instead (a few per type),
++ * and the next such NtCreateEvent of the same type gets it back with its state set or reset in
++ * process (msync). Not detected: another process duplicating the handle out of this one without
++ * DUPLICATE_CLOSE_SOURCE, and a thread still waiting on the handle while another closes it (it
++ * would see the next incarnation's signal). Only with msync; VMMATE_EVENT_RECYCLE=0 turns it off.
++ * Rust destination: vmmate-server's sync objects (in-process for process-private objects). */
++#define VMM_EV_TRACK 64
++#define VMM_EV_POOL  4
++
++static pthread_mutex_t vmm_ev_mutex = PTHREAD_MUTEX_INITIALIZER;
++static HANDLE vmm_ev_track[VMM_EV_TRACK];          /* live recyclable handles */
++static unsigned char vmm_ev_manual[VMM_EV_TRACK];
++static HANDLE vmm_ev_pool[2][VMM_EV_POOL];         /* [manual reset]: closed by the program, kept open */
++static int vmm_ev_live;                            /* handles in the table and the pool */
++static int vmm_ev_state;                           /* 0 undecided, 1 on, -1 off */
++unsigned int vmm_ev_stats[3];                      /* recycled, kept at close, created by the server */
++
++static int vmm_ev_on(void)
++{
++    if (!vmm_ev_state)
++    {
++        const char *env = getenv( "VMMATE_EVENT_RECYCLE" );
++        vmm_ev_state = (inproc_device_fd >= 0 && do_msync() && !(env && !strcmp( env, "0" ))) ? 1 : -1;
++    }
++    return vmm_ev_state > 0;
++}
++
++static BOOL vmm_ev_eligible( ACCESS_MASK access, const OBJECT_ATTRIBUTES *attr )
++{
++    if (access != EVENT_ALL_ACCESS) return FALSE;
++    if (!attr) return TRUE;
++    if (attr->ObjectName || attr->RootDirectory || attr->SecurityDescriptor || attr->SecurityQualityOfService)
++        return FALSE;
++    return !(attr->Attributes & ~(OBJ_OPENIF | OBJ_CASE_INSENSITIVE));
++}
++
++/* the lock blocks signals: NtClose may run from an APC or a signal handler's path */
++static void vmm_ev_lock( sigset_t *sigset )
++{
++    server_enter_uninterrupted_section( &vmm_ev_mutex, sigset );
++}
+ 
++static void vmm_ev_unlock( sigset_t *sigset )
++{
++    server_leave_uninterrupted_section( &vmm_ev_mutex, sigset );
++}
++
++static int vmm_ev_find( HANDLE handle )
++{
++    int i;
++    for (i = 0; i < VMM_EV_TRACK; i++) if (vmm_ev_track[i] == handle) return i;
++    return -1;
++}
++
++static void vmm_ev_track_add( HANDLE handle, BOOL manual )
++{
++    sigset_t sigset;
++    int i;
++
++    vmm_ev_lock( &sigset );
++    if ((i = vmm_ev_find( 0 )) != -1)
++    {
++        vmm_ev_track[i] = handle;
++        vmm_ev_manual[i] = manual;
++        vmm_ev_live++;
++    }
++    vmm_ev_unlock( &sigset );
++}
++
++static HANDLE vmm_ev_pop( BOOL manual )
++{
++    HANDLE ret = 0;
++    sigset_t sigset;
++    int i;
++
++    if (!__atomic_load_n( &vmm_ev_live, __ATOMIC_RELAXED )) return 0;
++    vmm_ev_lock( &sigset );
++    for (i = 0; i < VMM_EV_POOL; i++)
++    {
++        if (!vmm_ev_pool[manual][i]) continue;
++        ret = vmm_ev_pool[manual][i];
++        vmm_ev_pool[manual][i] = 0;
++        vmm_ev_live--;
++        break;
++    }
++    vmm_ev_unlock( &sigset );
++    return ret;
++}
++
++/* lock-free first look: is the handle in the table or the pool? */
++static BOOL vmm_ev_maybe( HANDLE handle )
++{
++    int i, j;
++
++    if (!handle || !__atomic_load_n( &vmm_ev_live, __ATOMIC_RELAXED )) return FALSE;
++    for (i = 0; i < VMM_EV_TRACK; i++)
++        if (__atomic_load_n( &vmm_ev_track[i], __ATOMIC_RELAXED ) == handle) return TRUE;
++    for (i = 0; i < 2; i++)
++        for (j = 0; j < VMM_EV_POOL; j++)
++            if (__atomic_load_n( &vmm_ev_pool[i][j], __ATOMIC_RELAXED ) == handle) return TRUE;
++    return FALSE;
++}
++
++/* NtClose: 0 not a recyclable event (close it), 1 kept in the pool (the close succeeded),
++ * 2 the handle is already closed (it waits in the pool) */
++int vmm_event_close( HANDLE handle )
++{
++    sigset_t sigset;
++    int i, j, ret = 0;
++
++    if (!vmm_ev_maybe( handle )) return 0;
++    vmm_ev_lock( &sigset );
++    for (i = 0; i < 2 && !ret; i++)
++        for (j = 0; j < VMM_EV_POOL; j++)
++            if (vmm_ev_pool[i][j] == handle) { ret = 2; break; }
++    if (!ret && (i = vmm_ev_find( handle )) != -1)
++    {
++        BOOL manual = vmm_ev_manual[i];
++        vmm_ev_track[i] = 0;
++        vmm_ev_live--;
++        for (j = 0; j < VMM_EV_POOL; j++)
++        {
++            if (vmm_ev_pool[manual][j]) continue;
++            vmm_ev_pool[manual][j] = handle;
++            vmm_ev_live++;
++            vmm_ev_stats[1]++;
++            ret = 1;
++            break;
++        }
++    }
++    vmm_ev_unlock( &sigset );
++    return ret;
++}
++
++/* the handle was duplicated or its flags changed: the object may be reached otherwise now */
++void vmm_event_forget( HANDLE handle )
++{
++    sigset_t sigset;
++    int i;
++
++    if (!vmm_ev_maybe( handle )) return;
++    vmm_ev_lock( &sigset );
++    if ((i = vmm_ev_find( handle )) != -1)
++    {
++        vmm_ev_track[i] = 0;
++        vmm_ev_live--;
++    }
++    vmm_ev_unlock( &sigset );
++}
++
+ /**************************************************************************
+  *              NtCreateEvent (NTDLL.@)
+  */
+@@ -1190,12 +1345,29 @@
+     unsigned int ret;
+     data_size_t len;
+     struct object_attributes *objattr;
++    BOOL recycle;
+ 
+     TRACE( "access %#x, name %s, type %u, state %u\n", access,
+            attr ? debugstr_us(attr->ObjectName) : "(null)", type, state );
+ 
+     *handle = 0;
+     if (type != NotificationEvent && type != SynchronizationEvent) return STATUS_INVALID_PARAMETER;
++    /* VMMate: patch 0051, a kept unnamed event of the same type */
++    if ((recycle = vmm_ev_eligible( access, attr ) && vmm_ev_on()))
++    {
++        HANDLE h = vmm_ev_pop( type == NotificationEvent );
++        if (h)
++        {
++            if (!(ret = state ? NtSetEvent( h, NULL ) : NtResetEvent( h, NULL )))
++            {
++                __atomic_fetch_add( &vmm_ev_stats[0], 1, __ATOMIC_RELAXED );
++                vmm_ev_track_add( h, type == NotificationEvent );
++                *handle = h;
++                return STATUS_SUCCESS;
++            }
++            NtClose( h );
++        }
++    }
+     if ((ret = alloc_object_attributes( attr, &objattr, &len ))) return ret;
+ 
+     SERVER_START_REQ( create_event )
+@@ -1210,6 +1382,11 @@
+     SERVER_END_REQ;
+ 
+     free( objattr );
++    if (!ret && recycle)
++    {
++        __atomic_fetch_add( &vmm_ev_stats[2], 1, __ATOMIC_RELAXED );
++        vmm_ev_track_add( *handle, type == NotificationEvent );
++    }
+     return ret;
+ }
+ 
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -334,6 +334,9 @@
+ extern void vmm_note_image( const UNICODE_STRING *nt_name, USHORT machine );  /* VMMate patch 0006 */
+ #endif
+ extern void vmm_batch_thread_exit(void);  /* VMMate patch 0050 */
++extern int vmm_event_close( HANDLE handle );  /* VMMate patch 0051 */
++extern void vmm_event_forget( HANDLE handle );  /* VMMate patch 0051 */
++extern unsigned int vmm_ev_stats[3];  /* VMMate patch 0051 */
+ extern void DECLSPEC_NORETURN signal_start_thread( PRTL_THREAD_START_ROUTINE entry, void *arg,
+                                                    BOOL suspend, TEB *teb );
+ extern SYSTEM_SERVICE_TABLE KeServiceDescriptorTable[4];

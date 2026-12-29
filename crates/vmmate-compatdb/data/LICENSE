@@ -1,0 +1,5 @@
+The compatibility data in this directory is dedicated to the public domain under CC0 1.0 Universal
+(SPDX: CC0-1.0). Text: licenses/vmmate/CC0-1.0.txt in the repository root.
+
+The anti-cheat statuses in compatdb.json come from AreWeAntiCheatYet, under the MIT licence. Keep its
+notice with them: licenses/areweanticheatyet/LICENSE.

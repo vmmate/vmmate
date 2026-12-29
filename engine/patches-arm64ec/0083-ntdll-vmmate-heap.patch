@@ -1,0 +1,774 @@
+diff -urN a/dlls/ntdll/Makefile.in b/dlls/ntdll/Makefile.in
+--- a/dlls/ntdll/Makefile.in
++++ b/dlls/ntdll/Makefile.in
+@@ -8,10 +8,10 @@
+ UNIX_LIBS    = dlls/ntdll/libvmmate_ntmem.a $(IOKIT_LIBS) $(COREFOUNDATION_LIBS) $(CORESERVICES_LIBS) $(RT_LIBS) $(PTHREAD_LIBS) $(UNWIND_LIBS) $(I386_LIBS) $(PROCSTAT_LIBS) $(HWLOC_LIBS)
+ 
+ EXTRADLLFLAGS = -nodefaultlibs
+-i386_EXTRADLLFLAGS = -Wl,--image-base,0x7bc00000 dlls/ntdll/libvmmate_rtlsync-i386.a
+-x86_64_EXTRADLLFLAGS = -Wl,--image-base,0x170000000 dlls/ntdll/libvmmate_rtlsync-x86_64.a
+-aarch64_EXTRADLLFLAGS = dlls/ntdll/libvmmate_rtlsync-aarch64.a
+-arm64ec_EXTRADLLFLAGS = dlls/ntdll/libvmmate_rtlsync-arm64ec.a dlls/ntdll/libvmmate_rtlsync-aarch64.a
++i386_EXTRADLLFLAGS = -Wl,--image-base,0x7bc00000 dlls/ntdll/libvmmate_rtlsync-i386.a dlls/ntdll/libvmmate_heap-i386.a
++x86_64_EXTRADLLFLAGS = -Wl,--image-base,0x170000000 dlls/ntdll/libvmmate_rtlsync-x86_64.a dlls/ntdll/libvmmate_heap-x86_64.a
++aarch64_EXTRADLLFLAGS = dlls/ntdll/libvmmate_rtlsync-aarch64.a dlls/ntdll/libvmmate_heap-aarch64.a
++arm64ec_EXTRADLLFLAGS = dlls/ntdll/libvmmate_rtlsync-arm64ec.a dlls/ntdll/libvmmate_rtlsync-aarch64.a dlls/ntdll/libvmmate_heap-arm64ec.a dlls/ntdll/libvmmate_heap-aarch64.a
+ 
+ SOURCES = \
+ 	actctx.c \
+@@ -71,6 +71,7 @@
+ 	unix/thread.c \
+ 	unix/virtual.c \
+ 	unwind.c \
++	vmmate_heap.c \
+ 	version.c \
+ 	version.rc \
+ 	vmmate_rtlsync.c \
+diff -urN a/dlls/ntdll/heap.c b/dlls/ntdll/heap.c
+--- a/dlls/ntdll/heap.c
++++ b/dlls/ntdll/heap.c
+@@ -33,6 +33,7 @@
+ #include "winnt.h"
+ #include "winternl.h"
+ #include "ntdll_misc.h"
++#include "vmmate_heap_glue.h"
+ #include "wine/list.h"
+ #include "wine/debug.h"
+ 
+@@ -1509,13 +1510,14 @@
+     SIZE_T block_size;
+     SUBHEAP *subheap;
+     unsigned int i;
++    if (vmh_decide() && !vmh_decline( flags, addr )) return vmh_RtlCreateHeap( flags, addr, total_size, commit_size, lock, params );
+ 
+     TRACE( "flags %#lx, addr %p, total_size %#Ix, commit_size %#Ix, lock %p, params %p\n",
+            flags, addr, total_size, commit_size, lock, params );
+ 
+     flags &= ~(HEAP_TAIL_CHECKING_ENABLED|HEAP_FREE_CHECKING_ENABLED);
+-    if (process_heap) flags |= HEAP_PRIVATE;
+-    if (!process_heap || !total_size || (flags & HEAP_SHARED)) flags |= HEAP_GROWABLE;
++    if (process_heap || vmh_enabled) flags |= HEAP_PRIVATE;
++    if ((!process_heap && !vmh_enabled) || !total_size || (flags & HEAP_SHARED)) flags |= HEAP_GROWABLE;
+     commit_size = ROUND_SIZE( commit_size, INITIAL_COMMIT_ALIGN - 1 );
+     if (!total_size) total_size = ROUND_SIZE( commit_size + 1 /* + 1 is intentional */, REGION_ALIGN - 1 );
+ 
+@@ -1547,7 +1549,7 @@
+         if (i) list_add_after( &entry[-1].entry, &entry->entry );
+     }
+ 
+-    if (!process_heap)  /* do it by hand to avoid memory allocations */
++    if (!process_heap && !vmh_enabled)  /* do it by hand to avoid memory allocations */
+     {
+         heap->cs.DebugInfo      = &process_heap_cs_debug;
+         heap->cs.LockCount      = -1;
+@@ -1626,6 +1628,7 @@
+     ULONG heap_flags;
+     SIZE_T size;
+     void *addr;
++    if (vmh_dispatch( handle )) return vmh_RtlDestroyHeap( handle );
+ 
+     TRACE( "handle %p\n", handle );
+ 
+@@ -1652,9 +1655,12 @@
+     if (heap == process_heap) return handle; /* cannot delete the main process heap */
+ 
+     /* remove it from the per-process list */
+-    RtlEnterCriticalSection( &process_heap->cs );
+-    list_remove( &heap->entry );
+-    RtlLeaveCriticalSection( &process_heap->cs );
++    if (process_heap)
++    {
++        RtlEnterCriticalSection( &process_heap->cs );
++        list_remove( &heap->entry );
++        RtlLeaveCriticalSection( &process_heap->cs );
++    }
+ 
+     heap->cs.DebugInfo->Spare[0] = 0;
+     RtlDeleteCriticalSection( &heap->cs );
+@@ -2027,6 +2033,12 @@
+ {
+     struct heap *heap;
+ 
++    if (vmh_enabled)
++    {
++        vmh_thread_detach();
++        return;
++    }
++
+     RtlEnterCriticalSection( &process_heap->cs );
+ 
+     LIST_FOR_EACH_ENTRY( heap, &process_heap->entry, struct heap, entry )
+@@ -2047,6 +2059,7 @@
+     void *ptr = NULL;
+     ULONG heap_flags;
+     NTSTATUS status;
++    if (vmh_dispatch( handle )) return vmh_alloc( handle, flags, size );
+ 
+     heap = unsafe_heap_from_handle( handle, flags, &heap_flags );
+     if ((block_size = heap_get_block_size( heap, heap_flags, size )) == ~0U)
+@@ -2086,6 +2099,7 @@
+     struct heap *heap;
+     ULONG heap_flags;
+     NTSTATUS status;
++    if (vmh_dispatch( handle )) return vmh_free( handle, flags, ptr );
+ 
+     if (!ptr) return TRUE;
+ 
+@@ -2239,6 +2253,7 @@
+     ULONG heap_flags;
+     void *ret = NULL;
+     NTSTATUS status;
++    if (vmh_dispatch( handle )) return vmh_realloc( handle, flags, ptr, size );
+ 
+     if (!ptr) return NULL;
+ 
+@@ -2287,6 +2302,7 @@
+ ULONG WINAPI RtlCompactHeap( HANDLE handle, ULONG flags )
+ {
+     static BOOL reported;
++    if (vmh_dispatch( handle )) return vmh_RtlCompactHeap( handle, flags );
+     if (!reported++) FIXME( "handle %p, flags %#lx stub!\n", handle, flags );
+     return 0;
+ }
+@@ -2308,6 +2324,7 @@
+ {
+     struct heap *heap;
+     ULONG heap_flags;
++    if (vmh_dispatch( handle )) return vmh_RtlLockHeap( handle );
+     if (!(heap = unsafe_heap_from_handle( handle, 0, &heap_flags ))) return FALSE;
+     heap_lock( heap, heap_flags );
+     return TRUE;
+@@ -2330,6 +2347,7 @@
+ {
+     struct heap *heap;
+     ULONG heap_flags;
++    if (vmh_dispatch( handle )) return vmh_RtlUnlockHeap( handle );
+     if (!(heap = unsafe_heap_from_handle( handle, 0, &heap_flags ))) return FALSE;
+     heap_unlock( heap, heap_flags );
+     return TRUE;
+@@ -2358,6 +2376,7 @@
+     struct heap *heap;
+     ULONG heap_flags;
+     NTSTATUS status;
++    if (vmh_dispatch( handle )) return vmh_size( handle, flags, ptr );
+ 
+     if (!(heap = unsafe_heap_from_handle( handle, flags, &heap_flags )))
+         status = STATUS_INVALID_PARAMETER;
+@@ -2384,6 +2403,7 @@
+     struct heap *heap;
+     ULONG heap_flags;
+     BOOLEAN ret;
++    if (vmh_dispatch( handle )) return vmh_RtlValidateHeap( handle, flags, ptr );
+ 
+     if (!(heap = unsafe_heap_from_handle( handle, flags, &heap_flags )))
+         ret = FALSE;
+@@ -2510,6 +2530,7 @@
+     struct heap *heap;
+     ULONG heap_flags;
+     NTSTATUS status;
++    if (vmh_dispatch( handle )) return vmh_RtlWalkHeap( handle, entry_ptr );
+ 
+     if (!entry) return STATUS_INVALID_PARAMETER;
+ 
+@@ -2546,6 +2567,8 @@
+     ULONG total = 1;  /* main heap */
+     struct list *ptr;
+ 
++    if (vmh_enabled) return vmh_RtlGetProcessHeaps( count, heaps );
++
+     RtlEnterCriticalSection( &process_heap->cs );
+     LIST_FOR_EACH( ptr, &process_heap->entry ) total++;
+     if (total <= count)
+@@ -2566,6 +2589,7 @@
+ {
+     struct heap *heap;
+     ULONG flags;
++    if (vmh_dispatch( handle )) return vmh_RtlQueryHeapInformation( handle, info_class, info, size_in, size_out );
+ 
+     TRACE( "handle %p, info_class %u, info %p, size_in %Iu, size_out %p.\n", handle, info_class, info, size_in, size_out );
+ 
+@@ -2600,6 +2624,7 @@
+ {
+     struct heap *heap;
+     ULONG flags;
++    if (vmh_dispatch( handle )) return vmh_RtlSetHeapInformation( handle, info_class, info, size );
+ 
+     TRACE( "handle %p, info_class %u, info %p, size %Iu.\n", handle, info_class, info, size );
+ 
+@@ -2640,6 +2665,7 @@
+     struct heap *heap;
+     ULONG heap_flags;
+     char *tmp;
++    if (vmh_dispatch( handle )) return vmh_RtlGetUserInfoHeap( handle, flags, ptr, user_value, user_flags );
+ 
+     TRACE( "handle %p, flags %#lx, ptr %p, user_value %p, user_flags %p semi-stub!\n",
+            handle, flags, ptr, user_value, user_flags );
+@@ -2687,6 +2713,7 @@
+     ULONG heap_flags;
+     BOOLEAN ret;
+     char *tmp;
++    if (vmh_dispatch( handle )) return vmh_RtlSetUserValueHeap( handle, flags, ptr, user_value );
+ 
+     TRACE( "handle %p, flags %#lx, ptr %p, user_value %p.\n", handle, flags, ptr, user_value );
+ 
+@@ -2726,6 +2753,7 @@
+     struct heap *heap;
+     ULONG heap_flags;
+     BOOLEAN ret;
++    if (vmh_dispatch( handle )) return vmh_RtlSetUserFlagsHeap( handle, flags, ptr, clear, set );
+ 
+     TRACE( "handle %p, flags %#lx, ptr %p, clear %#lx, set %#lx.\n", handle, flags, ptr, clear, set );
+ 
+diff -urN a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -35,6 +35,7 @@
+ #include "wine/debug.h"
+ #include "wine/list.h"
+ #include "ntdll_misc.h"
++#include "vmmate_heap_glue.h"
+ #include "vmmate_rtlsync_glue.h"
+ #include "ddk/ntddk.h"
+ #include "ddk/wdm.h"
+@@ -5149,6 +5150,7 @@
+         /* TLS index 0 is always reserved, and wow64 reserves extra TLS entries */
+         RtlSetBits( peb->TlsBitmap, 0, NtCurrentTeb()->WowTebOffset ? WOW64_TLS_MAX_NUMBER : 1 );
+         RtlSetBits( peb->TlsBitmap, NTDLL_TLS_ERRNO, 1 );
++        vmh_tls_init();
+         vmr_decide();
+ 
+         if (!(tls_dirs = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, tls_module_count * sizeof(*tls_dirs) )))
+diff -urN a/dlls/ntdll/ntdll.spec b/dlls/ntdll/ntdll.spec
+--- a/dlls/ntdll/ntdll.spec
++++ b/dlls/ntdll/ntdll.spec
+@@ -1771,3 +1771,6 @@
+ 
+ # CW HACK 22435
+ @ stdcall __wine_unix_call(int64 long ptr) __wine_unix_call_exported
++
++# vmmate-heap: the x64 JIT's heap binding descriptor
++@ extern -arch=arm64ec vmmate_heap_x64_abi
+diff -urN a/dlls/ntdll/vmmate_heap.c b/dlls/ntdll/vmmate_heap.c
+--- a/dlls/ntdll/vmmate_heap.c
++++ b/dlls/ntdll/vmmate_heap.c
+@@ -0,0 +1,347 @@
++/*
++ * vmmate_heap_glue.c: Wine ntdll's side of vmmate-heap (crates/vmmate-heap, docs/designs/rust-heap.md).
++ *
++ * On 64-bit every heap of the process is a vmmate-heap heap unless VMMATE_HEAP is set to the
++ * exact single-character value "0" (any other value or unset leaves it on); 32-bit (i386 under
++ * WoW64) opts in only with the exact value "1". Decided when the process heap is created; when
++ * off this file does nothing and Wine's heap.c runs.
++ * heap.c forwards each Rtl*Heap export here while vmh is on (vmh_dispatch: every handle, unless a
++ * declined RtlCreateHeap made a Wine heap, vmh_decline); the Rust side refuses handles that are not
++ * its heaps. It returns NTSTATUS codes; this file reports them as Wine's heap_set_status does.
++ *
++ * Built into ntdll.dll (engine/patches-arm64ec/0083-ntdll-vmmate-heap.patch adds it as dlls/ntdll/vmmate_heap.c) and, with
++ * VMH_SHIM defined, into the oracle's vmh.dll (crates/vmmate-heap/oracle), where the Rtl* functions
++ * are exported directly.
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ */
++
++#include <stdarg.h>
++
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
++#include "windef.h"
++#include "winbase.h"
++#include "winternl.h"
++#include "vmmate_heap.h"
++#include "vmmate_heap_glue.h"
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(heap);
++
++#ifdef VMH_SHIM
++#define VMH_API __declspec(dllexport) WINAPI
++#else
++#define VMH_API WINAPI
++#endif
++
++NTSTATUS WINAPI RtlWaitOnAddress( const void *addr, const void *cmp, SIZE_T size, const LARGE_INTEGER *timeout );
++void WINAPI RtlWakeAddressAll( const void *addr );
++void WINAPI RtlWakeAddressSingle( const void *addr );
++ULONG WINAPI RtlGetNtGlobalFlags(void);
++void WINAPI RtlSetLastWin32ErrorAndNtStatusFromNtStatus( NTSTATUS status );
++void DECLSPEC_NORETURN WINAPI RtlRaiseStatus( NTSTATUS status );
++
++#ifndef HEAP_VALIDATE_PARAMS
++#define HEAP_VALIDATE_PARAMS 0x40000000
++#endif
++
++BOOL vmh_enabled;
++BOOL vmh_foreign;
++static ULONG vmh_tls = ~0u;
++
++#ifndef VMH_SHIM
++/* What the x64 JIT binds HeapAlloc/HeapFree call sites with (docs/designs/x64-heap-binding.md):
++ * exported as data from the ARM64EC side (ntdll.spec), filled by vmh_tls_init, enabled last. */
++struct vmh_x64_abi
++{
++    UINT version;          /* the leaves' ABI version (vmmate_heap_x64_leaves) */
++    UINT enabled;          /* nonzero once the fields below are set */
++    ULONG_PTR teb_slot;    /* offsetof(TEB, TlsSlots[i]) of the thread-cache slot */
++    ULONG_PTR alloc_leaf;
++    ULONG_PTR free_leaf;
++};
++struct vmh_x64_abi vmmate_heap_x64_abi;
++#endif
++
++static void *vmh_reserve( size_t size, int exec )
++{
++    void *addr = NULL;
++    SIZE_T s = size;
++    if (NtAllocateVirtualMemory( NtCurrentProcess(), &addr, 0, &s, MEM_RESERVE,
++                                 exec ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE )) return NULL;
++    return addr;
++}
++
++static int vmh_commit( void *addr, size_t size, int exec )
++{
++    SIZE_T s = size;
++    return !NtAllocateVirtualMemory( NtCurrentProcess(), &addr, 0, &s, MEM_COMMIT,
++                                     exec ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE );
++}
++
++static void vmh_decommit( void *addr, size_t size )
++{
++    SIZE_T s = size;
++    NtFreeVirtualMemory( NtCurrentProcess(), &addr, &s, MEM_DECOMMIT );
++}
++
++static void vmh_release( void *addr, size_t size )
++{
++    SIZE_T s = 0;
++    NtFreeVirtualMemory( NtCurrentProcess(), &addr, &s, MEM_RELEASE );
++}
++
++static unsigned int vmh_thread_id(void)
++{
++    return HandleToULong( NtCurrentTeb()->ClientId.UniqueThread );
++}
++
++static void vmh_wait( const unsigned int *addr, unsigned int expected, unsigned int timeout_ms )
++{
++    LARGE_INTEGER timeout;
++
++    timeout.QuadPart = -(LONGLONG)timeout_ms * 10000;
++    RtlWaitOnAddress( addr, &expected, sizeof(expected), timeout_ms == ~0u ? NULL : &timeout );
++}
++
++static void vmh_wake( const unsigned int *addr )
++{
++    RtlWakeAddressAll( addr );
++}
++
++static void vmh_wake_one( const unsigned int *addr )
++{
++    RtlWakeAddressSingle( addr );
++}
++
++static void **vmh_tls_slot(void)
++{
++    ULONG i = vmh_tls;
++    if (i >= ARRAY_SIZE( NtCurrentTeb()->TlsSlots )) return NULL;
++    return &NtCurrentTeb()->TlsSlots[i];
++}
++
++static struct vmmate_heap_os vmh_os =
++{
++    vmh_reserve, vmh_commit, vmh_decommit, vmh_release, vmh_thread_id, vmh_wait, vmh_wake, vmh_wake_one, vmh_tls_slot, 0x1000
++};
++
++/* Decide once, before the process heap exists (single-threaded then). */
++BOOL vmh_decide(void)
++{
++    static BOOL decided;
++    SYSTEM_BASIC_INFORMATION sbi;
++
++    if (decided) return vmh_enabled;
++    decided = TRUE;
++#ifndef VMH_SHIM
++    {
++        static const WCHAR nameW[] = {'V','M','M','A','T','E','_','H','E','A','P',0};
++        WCHAR buf[4];
++        UNICODE_STRING name, value;
++        NTSTATUS status;
++
++        RtlInitUnicodeString( &name, nameW );
++        value.Length = 0;
++        value.MaximumLength = sizeof(buf);
++        value.Buffer = buf;
++        status = RtlQueryEnvironmentVariable_U( NULL, &name, &value );
++#ifdef _WIN64
++        if (!status && value.Length == sizeof(WCHAR) && buf[0] == '0') return FALSE;
++#else
++        if (status || value.Length != sizeof(WCHAR) || buf[0] != '1') return FALSE;
++#endif
++    }
++#endif
++    if (!NtQuerySystemInformation( SystemBasicInformation, &sbi, sizeof(sbi), NULL ) && sbi.PageSize >= 0x1000)
++        vmh_os.page_size = sbi.PageSize;
++    vmh_enabled = vmmate_heap_init( &vmh_os );
++#ifndef VMH_SHIM
++    if (vmh_enabled)
++    {
++        /* J3: VMMATE_HEAP_LCACHE=0 keeps no released large region for reuse */
++        static const WCHAR lcW[] = {'V','M','M','A','T','E','_','H','E','A','P','_','L','C','A','C','H','E',0};
++        WCHAR buf[4];
++        UNICODE_STRING name, value;
++
++        RtlInitUnicodeString( &name, lcW );
++        value.Length = 0;
++        value.MaximumLength = sizeof(buf);
++        value.Buffer = buf;
++        if (!RtlQueryEnvironmentVariable_U( NULL, &name, &value ) && value.Length == sizeof(WCHAR) && buf[0] == '0')
++            vmmate_heap_set_lcache( 0 );
++    }
++#endif
++    return vmh_enabled;
++}
++
++/* The thread caches need a TLS slot: called once the PEB's TLS bitmap is set up. */
++void vmh_tls_init(void)
++{
++    ULONG i;
++
++    if (!vmh_enabled || vmh_tls != ~0u) return;
++#ifdef VMH_SHIM
++    i = TlsAlloc();
++#else
++    RtlAcquirePebLock();
++    i = RtlFindClearBitsAndSet( NtCurrentTeb()->Peb->TlsBitmap, 1, 1 );
++    RtlReleasePebLock();
++#endif
++    if (i >= ARRAY_SIZE( NtCurrentTeb()->TlsSlots )) return;
++    vmh_tls = i;
++    /* aarch64 and ARM64EC builds of this engine keep the TEB in TSD slot 6, not x18 (NtCurrentTeb) */
++#if (defined(__aarch64__) || defined(__arm64ec__)) && defined(WINE_ARM64_TEB_TSD)
++    vmmate_heap_set_teb_slot( FIELD_OFFSET( TEB, TlsSlots ) + i * sizeof(void *), 1 );
++#else
++    vmmate_heap_set_teb_slot( FIELD_OFFSET( TEB, TlsSlots ) + i * sizeof(void *), 0 );
++#endif
++#if defined(__arm64ec__) && !defined(VMH_SHIM)
++    {
++        const void *leaf[2];
++        UINT version = vmmate_heap_x64_leaves( leaf );
++
++        if (version)
++        {
++            vmmate_heap_x64_abi.version = version;
++            vmmate_heap_x64_abi.teb_slot = FIELD_OFFSET( TEB, TlsSlots ) + i * sizeof(void *);
++            vmmate_heap_x64_abi.alloc_leaf = (ULONG_PTR)leaf[0];
++            vmmate_heap_x64_abi.free_leaf = (ULONG_PTR)leaf[1];
++            __atomic_store_n( &vmmate_heap_x64_abi.enabled, 1, __ATOMIC_RELEASE );
++        }
++    }
++#endif
++}
++
++/* RtlCreateHeap options vmmate-heap does not take: Wine's heap.c creates that heap instead, and from
++ * then on heap.c asks vmh_ours for every handle (vmh_dispatch). Only a caller-supplied base that is
++ * not 64 KiB aligned (the radix map works in allocation-granularity units). */
++BOOL vmh_decline( ULONG flags, void *addr )
++{
++    if (!((ULONG_PTR)addr & 0xffff)) return FALSE;
++    FIXME( "heap at unaligned base %p (flags %#lx): Wine's heap\n", addr, (unsigned long)flags );
++    vmh_foreign = TRUE;
++    return TRUE;
++}
++
++BOOL vmh_ours( HANDLE heap )
++{
++    return vmh_enabled && vmmate_heap_is_ours( heap );
++}
++
++HANDLE VMH_API vmh_RtlCreateHeap( ULONG flags, void *addr, SIZE_T total_size, SIZE_T commit_size,
++                                  void *lock, RTL_HEAP_PARAMETERS *params )
++{
++    if (lock) WARN( "ignoring lock %p\n", lock );
++    if (params && params->CommitRoutine) WARN( "ignoring CommitRoutine %p\n", params->CommitRoutine );
++    return vmmate_heap_create( flags, addr, total_size, commit_size, RtlGetNtGlobalFlags() );
++}
++
++HANDLE VMH_API vmh_RtlDestroyHeap( HANDLE heap )
++{
++    /* Match Wine dlls/ntdll/heap.c RtlDestroyHeap (tested by ntdll/tests/rtl.c:3644-3645):
++     * when debugged and destroying an invalid heap whose _HEAP.Flags (WinPrefix::flags at
++     * offset 0x70 on 64-bit / 0x40 on 32-bit, checked in heap.rs) has HEAP_VALIDATE_PARAMS,
++     * report via DbgPrint and break. Check BeingDebugged before dereferencing the handle. */
++    if (heap && !vmmate_heap_is_ours( heap ) && NtCurrentTeb()->Peb->BeingDebugged)
++    {
++        const ULONG *flags = (const ULONG *)((const char *)heap + (sizeof(void *) == 8 ? 0x70 : 0x40));
++        if (*flags & HEAP_VALIDATE_PARAMS)
++        {
++            DbgPrint( "Attempt to destroy an invalid heap\n" );
++            DbgBreakPoint();
++        }
++        return heap;
++    }
++    return vmmate_heap_destroy( heap );
++}
++
++void * VMH_API vmh_RtlAllocateHeap( HANDLE heap, ULONG flags, SIZE_T size )
++{
++    return vmh_alloc( heap, flags, size );
++}
++
++BOOLEAN VMH_API vmh_RtlFreeHeap( HANDLE heap, ULONG flags, void *ptr )
++{
++    return vmh_free( heap, flags, ptr );
++}
++
++void * VMH_API vmh_RtlReAllocateHeap( HANDLE heap, ULONG flags, void *ptr, SIZE_T size )
++{
++    return vmh_realloc( heap, flags, ptr, size );
++}
++
++SIZE_T VMH_API vmh_RtlSizeHeap( HANDLE heap, ULONG flags, const void *ptr )
++{
++    return vmh_size( heap, flags, ptr );
++}
++
++BOOLEAN VMH_API vmh_RtlValidateHeap( HANDLE heap, ULONG flags, const void *ptr )
++{
++    return vmmate_heap_validate( heap, flags, ptr );
++}
++
++NTSTATUS VMH_API vmh_RtlWalkHeap( HANDLE heap, void *entry )
++{
++    return vmmate_heap_walk( heap, entry );
++}
++
++BOOLEAN VMH_API vmh_RtlLockHeap( HANDLE heap )
++{
++    return vmmate_heap_lock( heap );
++}
++
++BOOLEAN VMH_API vmh_RtlUnlockHeap( HANDLE heap )
++{
++    return vmmate_heap_unlock( heap );
++}
++
++ULONG VMH_API vmh_RtlCompactHeap( HANDLE heap, ULONG flags )
++{
++    SIZE_T ret = vmmate_heap_compact( heap, flags );
++    return ret > 0xffffffff ? 0xffffffff : ret;
++}
++
++NTSTATUS VMH_API vmh_RtlQueryHeapInformation( HANDLE heap, HEAP_INFORMATION_CLASS info_class, void *info,
++                                              SIZE_T size_in, SIZE_T *size_out )
++{
++    return vmmate_heap_query_info( heap, info_class, info, size_in, (size_t *)size_out );
++}
++
++NTSTATUS VMH_API vmh_RtlSetHeapInformation( HANDLE heap, HEAP_INFORMATION_CLASS info_class, void *info, SIZE_T size )
++{
++    return vmmate_heap_set_info( heap, info_class, info, size );
++}
++
++BOOLEAN VMH_API vmh_RtlGetUserInfoHeap( HANDLE heap, ULONG flags, void *ptr, void **user_value, ULONG *user_flags )
++{
++    unsigned int status, uf = 0;
++    int ret = vmmate_heap_get_user_info( heap, flags, ptr, user_value, &uf, &status );
++    *user_flags = uf;
++    vmh_status( heap, flags, status );
++    return ret;
++}
++
++BOOLEAN VMH_API vmh_RtlSetUserValueHeap( HANDLE heap, ULONG flags, void *ptr, void *user_value )
++{
++    return vmmate_heap_set_user_value( heap, flags, ptr, user_value );
++}
++
++BOOLEAN VMH_API vmh_RtlSetUserFlagsHeap( HANDLE heap, ULONG flags, void *ptr, ULONG clear, ULONG set )
++{
++    unsigned int status;
++    int ret = vmmate_heap_set_user_flags( heap, flags, ptr, clear, set, &status );
++    if (status) RtlSetLastWin32ErrorAndNtStatusFromNtStatus( status );
++    return ret;
++}
++
++ULONG VMH_API vmh_RtlGetProcessHeaps( ULONG count, HANDLE *heaps )
++{
++    return vmmate_heap_process_heaps( count, heaps );
++}
++
++void vmh_thread_detach(void)
++{
++    if (vmh_enabled) vmmate_heap_thread_detach();
++}
+diff -urN a/dlls/ntdll/vmmate_heap.h b/dlls/ntdll/vmmate_heap.h
+--- a/dlls/ntdll/vmmate_heap.h
++++ b/dlls/ntdll/vmmate_heap.h
+@@ -0,0 +1,68 @@
++/*
++ * vmmate_heap.h: the C ABI of vmmate-heap (crates/vmmate-heap/src/capi.rs), the Windows heap in Rust
++ * linked into ntdll.dll. Checked against the Rust exports by crates/vmmate-heap/tests/ffi_header.rs.
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ */
++#ifndef VMMATE_HEAP_H
++#define VMMATE_HEAP_H
++
++#include <stddef.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* Host services, installed once (vmmate_heap_init); every pointer is called with the C convention. */
++struct vmmate_heap_os
++{
++    void *(*reserve)( size_t size, int exec );               /* 64 KiB aligned, no access; NULL on failure */
++    int (*commit)( void *addr, size_t size, int exec );       /* read-write(-execute), zero-filled; nonzero on success */
++    void (*decommit)( void *addr, size_t size );
++    void (*release)( void *addr, size_t size );               /* a whole reservation */
++    unsigned int (*thread_id)( void );                         /* nonzero, unique among live threads */
++    void (*wait)( const unsigned int *addr, unsigned int expected, unsigned int timeout_ms );  /* while *addr == expected,
++                                                               at most timeout_ms (~0u: forever); may return early */
++    void (*wake)( const unsigned int *addr );                 /* every waiter */
++    void (*wake_one)( const unsigned int *addr );             /* one waiter */
++    void **(*tls)( void );                                     /* this thread's cache slot, or NULL */
++    size_t page_size;
++};
++
++int vmmate_heap_init( const struct vmmate_heap_os *os );
++/* offsetof(TEB, TlsSlots[i]) of os->tls(); teb_tsd: aarch64/ARM64EC read the TEB from TSD slot 6
++ * (WINE_ARM64_TEB_TSD) instead of x18. Ignored unless the slot it names is os->tls() on this thread. */
++void vmmate_heap_set_teb_slot( size_t teb_offset, int teb_tsd );
++void *vmmate_heap_create( unsigned int flags, void *addr, size_t total, size_t commit, unsigned int global_flags );
++int vmmate_heap_is_ours( void *heap );
++unsigned int vmmate_heap_flags( void *heap );
++void *vmmate_heap_process_heap( void );
++void *vmmate_heap_destroy( void *heap );
++void *vmmate_heap_alloc( void *heap, unsigned int flags, size_t size, unsigned int *status );
++unsigned int vmmate_heap_free( void *heap, unsigned int flags, void *ptr );
++void *vmmate_heap_realloc( void *heap, unsigned int flags, void *ptr, size_t size, unsigned int *status );
++size_t vmmate_heap_size( void *heap, unsigned int flags, const void *ptr, unsigned int *status );
++int vmmate_heap_validate( void *heap, unsigned int flags, const void *ptr );
++unsigned int vmmate_heap_walk( void *heap, void *entry );   /* struct rtl_heap_entry */
++int vmmate_heap_lock( void *heap );
++int vmmate_heap_unlock( void *heap );
++size_t vmmate_heap_compact( void *heap, unsigned int flags );
++unsigned int vmmate_heap_query_info( void *heap, unsigned int info_class, void *info, size_t size_in, size_t *size_out );
++unsigned int vmmate_heap_set_info( void *heap, unsigned int info_class, const void *info, size_t size );
++int vmmate_heap_get_user_info( void *heap, unsigned int flags, const void *ptr, void **user_value,
++                               unsigned int *user_flags, unsigned int *status );
++int vmmate_heap_set_user_value( void *heap, unsigned int flags, void *ptr, void *user_value );
++int vmmate_heap_set_user_flags( void *heap, unsigned int flags, void *ptr, unsigned int clear, unsigned int set,
++                                unsigned int *status );
++unsigned int vmmate_heap_process_heaps( unsigned int count, void **heaps );
++void vmmate_heap_set_lcache( int on );
++void vmmate_heap_lcache_stats( size_t *out );
++void vmmate_heap_thread_detach( void );
++/* The x64 JIT's leaves: out[0] alloc, out[1] free; returns their ABI version, 0 when this face has none. */
++unsigned int vmmate_heap_x64_leaves( const void **out );
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* VMMATE_HEAP_H */
+diff -urN a/dlls/ntdll/vmmate_heap_glue.h b/dlls/ntdll/vmmate_heap_glue.h
+--- a/dlls/ntdll/vmmate_heap_glue.h
++++ b/dlls/ntdll/vmmate_heap_glue.h
+@@ -0,0 +1,97 @@
++/*
++ * vmmate_heap_glue.h: what Wine's ntdll heap.c and loader.c call in vmmate_heap_glue.c
++ * (installed as dlls/ntdll/vmmate_heap_glue.h by engine/patches-arm64ec/0083-ntdll-vmmate-heap.patch).
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ */
++#ifndef VMMATE_HEAP_GLUE_H
++#define VMMATE_HEAP_GLUE_H
++
++#include "vmmate_heap.h"
++
++#ifndef HEAP_GENERATE_EXCEPTIONS
++#define HEAP_GENERATE_EXCEPTIONS 0x00000004
++#endif
++
++extern BOOL vmh_enabled;
++extern BOOL vmh_foreign;
++BOOL vmh_decide(void);
++BOOL vmh_decline( ULONG flags, void *addr );
++void vmh_tls_init(void);
++BOOL vmh_ours( HANDLE heap );
++
++/* heap.c's exports go to vmmate-heap while it is on: every handle, unless vmh_decline let Wine
++ * create a heap, then only the handles that are ours. */
++static inline BOOL vmh_dispatch( HANDLE heap )
++{
++    return vmh_enabled && (!vmh_foreign || vmh_ours( heap ));
++}
++
++/* Report a vmmate-heap status as Wine's heap_set_status does. */
++static inline void vmh_status( HANDLE heap, ULONG flags, unsigned int status )
++{
++    if (!status) return;
++    if (status == STATUS_NO_MEMORY && ((flags | vmmate_heap_flags( heap )) & HEAP_GENERATE_EXCEPTIONS))
++        RtlRaiseStatus( status );
++    RtlSetLastWin32ErrorAndNtStatusFromNtStatus( status );
++}
++
++/* The hot exports, inlined into heap.c's RtlAllocateHeap, RtlFreeHeap, RtlReAllocateHeap and
++ * RtlSizeHeap so a call reaches the crate without another function in between. */
++static inline void *vmh_alloc( HANDLE heap, ULONG flags, SIZE_T size )
++{
++    unsigned int status;
++    void *ret = vmmate_heap_alloc( heap, flags, size, &status );
++    if (status) vmh_status( heap, flags, status );
++    return ret;
++}
++
++static inline BOOLEAN vmh_free( HANDLE heap, ULONG flags, void *ptr )
++{
++    unsigned int status;
++    if (!ptr) return TRUE;
++    status = vmmate_heap_free( heap, flags, ptr );
++    if (status) vmh_status( heap, flags, status );
++    return !status;
++}
++
++static inline void *vmh_realloc( HANDLE heap, ULONG flags, void *ptr, SIZE_T size )
++{
++    unsigned int status;
++    void *ret;
++    if (!ptr) return NULL;
++    ret = vmmate_heap_realloc( heap, flags, ptr, size, &status );
++    if (status) vmh_status( heap, flags, status );
++    return ret;
++}
++
++static inline SIZE_T vmh_size( HANDLE heap, ULONG flags, const void *ptr )
++{
++    unsigned int status;
++    SIZE_T ret = vmmate_heap_size( heap, flags, ptr, &status );
++    if (status) vmh_status( heap, flags, status );
++    return ret;
++}
++void vmh_thread_detach(void);
++
++HANDLE WINAPI vmh_RtlCreateHeap( ULONG flags, void *addr, SIZE_T total_size, SIZE_T commit_size, void *lock,
++                                 RTL_HEAP_PARAMETERS *params );
++HANDLE WINAPI vmh_RtlDestroyHeap( HANDLE heap );
++void * WINAPI vmh_RtlAllocateHeap( HANDLE heap, ULONG flags, SIZE_T size );
++BOOLEAN WINAPI vmh_RtlFreeHeap( HANDLE heap, ULONG flags, void *ptr );
++void * WINAPI vmh_RtlReAllocateHeap( HANDLE heap, ULONG flags, void *ptr, SIZE_T size );
++SIZE_T WINAPI vmh_RtlSizeHeap( HANDLE heap, ULONG flags, const void *ptr );
++BOOLEAN WINAPI vmh_RtlValidateHeap( HANDLE heap, ULONG flags, const void *ptr );
++NTSTATUS WINAPI vmh_RtlWalkHeap( HANDLE heap, void *entry );
++BOOLEAN WINAPI vmh_RtlLockHeap( HANDLE heap );
++BOOLEAN WINAPI vmh_RtlUnlockHeap( HANDLE heap );
++ULONG WINAPI vmh_RtlCompactHeap( HANDLE heap, ULONG flags );
++NTSTATUS WINAPI vmh_RtlQueryHeapInformation( HANDLE heap, HEAP_INFORMATION_CLASS info_class, void *info,
++                                             SIZE_T size_in, SIZE_T *size_out );
++NTSTATUS WINAPI vmh_RtlSetHeapInformation( HANDLE heap, HEAP_INFORMATION_CLASS info_class, void *info, SIZE_T size );
++BOOLEAN WINAPI vmh_RtlGetUserInfoHeap( HANDLE heap, ULONG flags, void *ptr, void **user_value, ULONG *user_flags );
++BOOLEAN WINAPI vmh_RtlSetUserValueHeap( HANDLE heap, ULONG flags, void *ptr, void *user_value );
++BOOLEAN WINAPI vmh_RtlSetUserFlagsHeap( HANDLE heap, ULONG flags, void *ptr, ULONG clear, ULONG set );
++ULONG WINAPI vmh_RtlGetProcessHeaps( ULONG count, HANDLE *heaps );
++
++#endif /* VMMATE_HEAP_GLUE_H */

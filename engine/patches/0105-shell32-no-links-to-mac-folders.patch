@@ -1,0 +1,31 @@
+vmmate engine patch 0105: the user shell folders are never links to the Mac's folders.
+CodeWeavers' hack 12791 and Wine's create_link make Desktop/"My Mac Desktop", Documents, Pictures, Videos, Music,
+Downloads and Templates symlinks to $HOME's folders through the mount manager when shell32 creates a missing folder
+(and in wine_update_symbolic_links). vmmate's security model is that an environment sees nothing of the Mac unless
+the controller grants it: its mount manager (vmmate-svchost) already refuses IOCTL_MOUNTMGR_DEFINE_SHELL_FOLDER and
+the controller's link hygiene turns any such link into an empty directory; shell32 no longer asks. The caller
+creates a plain directory. Glue.
+
+--- a/dlls/shell32/shellpath.c
++++ b/dlls/shell32/shellpath.c
+@@ -2814,6 +2814,9 @@
+      * Create the Desktop folder and put a link to the native one inside.
+      */
+     CreateDirectoryW( path, NULL );
++    /* vmmate: patch 0105. An environment sees nothing of the Mac unless the controller grants it
++     * (its mount manager refuses shell folder links too): no "My Mac Desktop" link. */
++    return;
+     {
+ #       define szLinuxDesktop   L"/My Linux Desktop"
+ #       define szMacDesktop     L"/My Mac Desktop"
+@@ -2861,6 +2864,10 @@
+ {
+     DWORD folder = nFolder & CSIDL_FOLDER_MASK;
+ 
++    /* vmmate: patch 0105. The user shell folders are plain directories of the environment, never
++     * links to the Mac's Documents, Desktop, Pictures, ...; the caller creates the directory. */
++    return;
++
+     switch (folder) {
+         case CSIDL_PERSONAL:
+             create_link( path, "XDG_DOCUMENTS_DIR", "$HOME/Documents" );

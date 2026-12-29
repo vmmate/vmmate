@@ -1,0 +1,36 @@
+From: vmmate
+Subject: ntdll: on macOS take the memory status from vmmate-nt (standby, pressure, RAM-sized pagefile)
+
+Routing glue only: get_performance_info keeps Wine's code and, on macOS, takes the four numbers from
+vmmate-nt's vmm_nt_memstatus (crates/vmmate-nt/src/memstatus.rs) when it answers. The rules live there:
+available = free + inactive + purgeable pages capped at RAM (Windows' standby; Wine's free + inactive made
+MemoryLoad read high), only free pages while kern.memorystatus_vm_pressure_level is warn or critical (the
+levels the DXGI budget shrinks at), and macOS's dynamic swap reported as a pagefile of at least the
+RAM size with the unused part free (commit limit >= 2 x RAM; Titan Quest's TotalPageFile > TotalPhys rule
+holds). One host_statistics64 snapshot per call; unit tests in memstatus.rs.
+--- a/dlls/ntdll/unix/system.c
++++ b/dlls/ntdll/unix/system.c
+@@ -2698,7 +2698,23 @@
+                 freeswap = swap.xsu_avail;
+             }
+         }
++#endif
++    }
+ #endif
++
++#ifdef __APPLE__
++    {
++        /* VMMate OPT-PLAT-SYS: standby, memory pressure and pagefile rules in vmmate-nt
++         * memstatus.rs; Wine's numbers stay when it does not answer */
++        struct vmm_memstatus ms;
++
++        if (vmm_nt_memstatus( &ms ))
++        {
++            totalram = ms.total_phys;
++            freeram = ms.avail_phys;
++            totalswap = ms.total_swap;
++            freeswap = ms.avail_swap;
++        }
+     }
+ #endif
+ 

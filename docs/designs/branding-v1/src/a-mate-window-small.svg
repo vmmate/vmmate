@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Variant A for 16/32 px: bigger card, no traffic lights, heavier face. -->
+  <defs>
+    <linearGradient id="body" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#7B6CFF"/>
+      <stop offset="0.55" stop-color="#5136E8"/>
+      <stop offset="1" stop-color="#2E1A9E"/>
+    </linearGradient>
+    <clipPath id="cardclip"><rect x="196" y="226" width="632" height="580" rx="92"/></clipPath>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#body)"/>
+  <rect x="196" y="226" width="632" height="580" rx="92" fill="#FFFFFF"/>
+  <rect x="196" y="226" width="632" height="132" fill="#D9D4FF" clip-path="url(#cardclip)"/>
+  <ellipse cx="410" cy="510" rx="58" ry="64" fill="#3B23C9"/>
+  <ellipse cx="614" cy="510" rx="58" ry="64" fill="#3B23C9"/>
+  <path d="M 370 640 Q 512 770 654 640" fill="none" stroke="#3B23C9" stroke-width="76" stroke-linecap="round"/>
+</svg>

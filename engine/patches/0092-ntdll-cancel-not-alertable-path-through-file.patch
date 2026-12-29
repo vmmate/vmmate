@@ -1,0 +1,38 @@
+vmmate engine patch 0092 (file family, docs/designs/k4-file-io.md "Patch 0092"): two answers of
+ntdll's file layer made Windows' (bug fixes in Wine's own code, no new logic; the second is macOS-only).
+- cancel_io waited for the cancellation alertably (NtCancelIoFile only: NtCancelIoFileEx gets no cancel handle). The cancelled request's
+  completion APC, queued while the wait ran, was then delivered inside the cancel, which returned STATUS_USER_APC
+  (0xc0) to the caller and ran the APC before the program waited alertably. Windows runs no user APC there. The
+  wait is now non-alertable: the completions it waits for are APC_ASYNC_IO system APCs, run in any wait.
+  ntdll:pipe 618, 625, 1339, 1344, 1365, 1370 (x86_64 and i386).
+- find_file_in_dir: when the directory to search is a file ("cmd.exe\cmd.exe"), the shortcut's fstatat fails with
+  ENOTDIR. On a case-insensitive volume (APFS, HFS+) the function then skipped the directory read and answered
+  STATUS_OBJECT_NAME_NOT_FOUND; Windows (and Wine on a case-sensitive volume, through opendir's ENOTDIR) answers
+  STATUS_OBJECT_PATH_NOT_FOUND. ntdll:file 424, 427 and ntdll:path 736 (x86_64 and i386).
+Engine probe cancelio (tests/engine/cancelio.c). LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -3501,6 +3501,10 @@
+         unix_name[pos + ret] = 0;
+         /* VMMate patch 0037: exact_missing = the caller's fstatat of this very path just failed */
+         if (!exact_missing && !fstatat( root_fd, unix_name, &st, 0 )) return STATUS_SUCCESS;
++        /* VMMate patch 0092: the directory to search is a file. Windows says the path is not
++         * found; a case-insensitive volume would otherwise skip the directory read below, whose
++         * opendir gives the same answer on a case-sensitive one */
++        if (!exact_missing && errno == ENOTDIR) return STATUS_OBJECT_PATH_NOT_FOUND;
+     }
+     if (check_case) goto not_found;  /* we want an exact match */
+ 
+@@ -7837,7 +7841,10 @@
+ 
+     if (!status && cancel_handle)
+     {
+-        NtWaitForSingleObject( cancel_handle, TRUE, NULL );
++        /* VMMate patch 0092: not alertable. Windows runs no user APC inside NtCancelIoFile: an
++         * alertable wait ran the cancelled request's own completion APC and returned STATUS_USER_APC
++         * from the cancel. The completions themselves are system APCs, run in any wait. */
++        NtWaitForSingleObject( cancel_handle, FALSE, NULL );
+         NtClose( cancel_handle );
+     }
+     else if (status == STATUS_INVALID_HANDLE)

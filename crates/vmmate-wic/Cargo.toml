@@ -1,0 +1,56 @@
+[package]
+name = "vmmate-wic"
+version = "0.1.0"
+edition.workspace = true
+# Behaviour (native pixel formats, conversion math, error codes) follows Wine's windowscodecs
+# (LGPL-2.1-or-later): this crate is on the LGPL side of the open-source split.
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "vmmate's windowscodecs.dll (docs/designs/wic-rust.md): the Windows Imaging Component's factory, PNG/JPEG/BMP decoders, format converter (NEON), scaler and bitmaps in Rust on every face (aarch64, ARM64EC, i386); every other class, method and export forwarded to Wine's windowscodecs (windowscodecs_wine.dll)"
+publish = false
+
+[lib]
+name = "vmmate_wic"
+# rlib for the host tests; the DLL is built per face by
+# scripts/build-module.py windowscodecs --crate vmmate-wic
+crate-type = ["rlib"]
+
+[dependencies]
+vmmate-modrt = { path = "../vmmate-modrt" }
+zune-inflate = { version = "=0.2.54", default-features = false, features = ["zlib"] }
+zune-jpeg = { version = "=0.5.15", default-features = false, features = ["neon", "x86"] }
+zune-core = { version = "=0.5.3", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-core = "=0.62.2"
+windows = { version = "=0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Imaging",
+  "Win32_Graphics_Imaging_D2D",
+  "Win32_Graphics_Direct2D",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_System_Registry",
+  "Win32_System_Variant",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[package.metadata.vmmate-module]
+module = "windowscodecs"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "wine-port"
+wine-sources = ["dlls/windowscodecs/palette.c (median_cut, shrink_box, split_box, generate_*_palette)", "dlls/windowscodecs/metadatahandler.c (reference: load_IFD_entry item model, 4096 IFD cap)", "dlls/windowscodecs/converter.c, libpng.c, encoder.c, stream.c (reference implementation)", "dlls/windowscodecs/bmpdecode.c", "dlls/windowscodecs/bmpencode.c", "dlls/windowscodecs/clsfactory.c", "dlls/windowscodecs/gifformat.c", "dlls/windowscodecs/icoformat.c", "dlls/windowscodecs/info.c", "dlls/windowscodecs/libjpeg.c", "dlls/windowscodecs/libtiff.c", "dlls/windowscodecs/regsvr.c", "dlls/windowscodecs/ungif.c", "dlls/windowscodecs/wincodecs_common.c"]
+other-ancestry = "zune-inflate/zune-jpeg/zune-core and windows-rs are dependencies, not ancestry; codec/jpegscan.rs states it is written from ITU T.81"
+evidence = "src/palette.rs:195-300 adapts Wine's palette.c median cut (same R/G/B weights 2/3/1, set_avg split, two-phase count-then-score loop; compared); predefined palettes follow generate_halftone*; meta/ifd.rs:13 Wine's 4096 IFD limit; Cargo.toml:5 'Behaviour ... follows Wine's windowscodecs' from first commit d1b7d4126; the rest (decoders, converter kernels, ifd.rs structure) is fresh Rust tested against Wine."

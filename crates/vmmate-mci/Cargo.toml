@@ -1,0 +1,38 @@
+[package]
+name = "vmmate-mci"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's virtual CD audio MCI device (our own): a game's cdaudio tracks from TrackNN.ogg/.wav files or a .cue/.bin image, played through waveOut"
+publish = false
+
+# Sources (docs/designs/mci-cdaudio.md): Microsoft's MCI documentation
+# (DriverProc, the MCI command messages and their PARMS structures, mmsystem/mmddk constants)
+# and the CUE sheet and RIFF WAVE formats. Wine's winmm:mcicda tests check the
+# behaviour. Don't copy code from Wine's mcicda.c, mciwave.c or winmm (LGPL) into this crate.
+
+build = "build.rs"
+
+[lib]
+name = "vmmate_mcicda"
+# rlib for the host tests; vmmate_mcicda.dll is built for each PE target (check.sh, package.sh) with
+# `cargo rustc --release -p vmmate-mci --target <triple> --crate-type cdylib` (one crate type per build).
+crate-type = ["rlib"]
+
+[dependencies]
+# Ogg Vorbis (the TrackNN.ogg layout of digital re-releases): pure Rust, MIT OR Apache-2.0.
+lewton = { version = "=0.10.2", default-features = false, features = ["ogg"] }
+# lewton's own Ogg page reader (BSD-3-Clause), used to read the headers lewton will read and
+# check them first (vmmate-vorbishdr)
+ogg = "=0.8.0"
+vmmate-vorbishdr = { path = "../vmmate-vorbishdr" }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "lewton 0.10.2 (MIT OR Apache-2.0) and ogg 0.8.0 (BSD-3-Clause), vendored with fixes in third_party/ (Cargo.toml [patch.crates-io])"
+evidence = "Sources: Cargo.toml:10-13; build.rs links only a .def/resources; forwards to Wine's mcicda.dll DriverProc at run time (src/driver.rs:148-165)."

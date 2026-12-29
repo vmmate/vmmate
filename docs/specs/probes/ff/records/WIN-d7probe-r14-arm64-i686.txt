@@ -1,0 +1,59 @@
+# win-oracle probe record (scripts/win-oracle-run.ps1)
+# probe d7probe | source docs/specs/probes/ff/d7probe.c | sha256 a66c98e6da73ed46ab00ef70e59b2b45a45a7fd3e444067b28874445ab668d0c | commit 63f9f1302c51f7a83dca364c97e137fefd182a6d
+# answered-by WIN+WARP: runtime and ddraw.dll answers; device calls on this runner are answered by the software driver WARP (no GPU)
+# runner arm64 | arch i686 | windows Microsoft Windows 11 Enterprise build 26200.9725 (25H2) | display adapter Microsoft Hyper-V Video
+# SysWOW64\d3d9.dll 10.0.26100.9549 (WinBuild.160101.0800) | SysWOW64\ddraw.dll 10.0.26100.8115 (WinBuild.160101.0800) | SysWOW64\d3d10warp.dll 10.0.26100.9711 (WinBuild.160101.0800)
+# complete yes: the last line is '# d7probe done', exit 0
+# end header
+# d7probe 1, 32-bit
+D cooperative=00000000
+C4a query-d3d7=00000000
+C4a enum name="RGB Emulation" TextureCaps=000000df cube=0
+C4a enum name="Direct3D HAL" TextureCaps=00000cdd cube=1
+C4a enum name="Direct3D T&L HAL" TextureCaps=00000cdd cube=1
+C4a enum=00000000
+C4a tnlhal target=00000000 device=00000000 caps=00000000 TextureCaps=00000cdd cube=1
+C5 load allfaces->+x-x+z load=80070057 dst: ff102030 00000000 - - 00000000 -
+C5 load +x-x+z->allfaces load=80070057 dst: ff102030 00000000 00000000 00000000 00000000 00000000
+C5 load -y+y->+x load=80070057 dst: 00000000 - - - - -
+C5 load allfaces->allfaces load=00000000 dst: ff102030 ff102031 ff102032 ff102033 ff102034 ff102035
+J j10 before get=00000000,00000000 magfilter=3 zbias=3
+J j10 begin=00000000
+J j10 in-recording get=00000000,00000000 magfilter=3 zbias=3
+J j10 end=00000000 handle=1
+J j10 after-end get=00000000,00000000 magfilter=3 zbias=3
+J j10 apply=00000000
+J j10 after-apply get=00000000,00000000 magfilter=2 zbias=9
+J j3 create-before=00000000 handle=1
+J j3 begin=00000000
+J j3 create-in-recording=88760835 handle=0
+J j3 delete-b-in-recording=88760835
+J j3 delete-0-in-recording=88760835
+J j3 end=00000000 handle=2
+J j3 after-end get=00000000,00000000 magfilter=3 zbias=3
+J j3 apply-b=00000000
+J j3 after-apply-b get=00000000,00000000 magfilter=3 zbias=3
+J j3 apply-r=00000000
+J j3 after-apply-r get=00000000,00000000 magfilter=1 zbias=3
+J j3 delete-r=00000000
+J j3 delete-b=00000000
+TS7 MAGFILTER set=1 hr=00000000 get=00000000,1
+TS7 MAGFILTER set=2 hr=00000000 get=00000000,2
+TS7 MAGFILTER set=3 hr=00000000 get=00000000,3
+TS7 MAGFILTER set=4 hr=00000000 get=00000000,4
+TS7 MAGFILTER set=5 hr=00000000 get=00000000,5
+TS7 MINFILTER set=1 hr=00000000 get=00000000,1
+TS7 MINFILTER set=2 hr=00000000 get=00000000,2
+TS7 MINFILTER set=3 hr=00000000 get=00000000,3
+TS7 MIPFILTER set=1 hr=00000000 get=00000000,1
+TS7 MIPFILTER set=2 hr=00000000 get=00000000,2
+TS7 MIPFILTER set=3 hr=00000000 get=00000000,3
+TS7 ADDRESS set=3 hr=00000000 get=00000000,3 u=00000000,1 v=00000000,1
+ZB7 target=00000000 zbuffer16=00000000 attach=00000000 device=00000000
+ZB7 control d=0 n=0 green=0
+ZB7 D16 z0=0.50 n=1 pass-at-0=0 pass-at-0.01=0 offset=-1 get=1
+ZB7 D16 z0=0.50 n=8 pass-at-0=0 pass-at-0.01=0 offset=-1 get=8
+ZB7 D16 z0=0.50 n=16 pass-at-0=0 pass-at-0.01=0 offset=-1 get=16
+ZB7 range set17=00000000 get=00000000,17
+# d7probe done
+exit 0 10.7

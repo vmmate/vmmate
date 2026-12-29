@@ -1,0 +1,50 @@
+--- a/server/msync.c
++++ b/server/msync.c
+@@ -152,35 +152,35 @@
+ 
+ #define MAX_POOL_NODES 0x80000
+ 
++/* VMMate: the pool hands out nodes it has never used in order and keeps only freed nodes
++ * on its free stack. Filling the 512 Ki-entry free stack up front wrote 4 MB in every
++ * wineserver, most of which no environment ever touches.
++ * Rust destination: VMMate's sync service (native track). */
+ struct node_memory_pool
+ {
+     struct tid_node *nodes;
+     struct tid_node **free_nodes;
+-    unsigned int count;
++    unsigned int count; /* nodes on the free stack */
++    unsigned int used;  /* nodes handed out from `nodes` at least once */
+ };
+ 
+ static struct node_memory_pool *pool;
+ 
+ static void pool_init(void)
+ {
+-    unsigned int i;
+     pool = malloc( sizeof(struct node_memory_pool) );
+     pool->nodes = malloc( MAX_POOL_NODES * sizeof(struct tid_node) );
+     pool->free_nodes = malloc( MAX_POOL_NODES * sizeof(struct tid_node *) );
+-    pool->count = MAX_POOL_NODES;
+-
+-    for (i = 0; i < MAX_POOL_NODES; i++)
+-        pool->free_nodes[i] = &pool->nodes[i];
++    pool->count = 0;
++    pool->used = 0;
+ }
+ 
+ static inline struct tid_node *pool_alloc(void)
+ {
+-    if (pool->count == 0)
+-    {
+-        fprintf( stderr, "msync: warn: node memory pool exhausted\n" );
+-        return malloc( sizeof(struct tid_node) );
+-    }
+-    return pool->free_nodes[--pool->count];
++    if (pool->count) return pool->free_nodes[--pool->count];
++    if (pool->used < MAX_POOL_NODES) return &pool->nodes[pool->used++];
++    fprintf( stderr, "msync: warn: node memory pool exhausted\n" );
++    return malloc( sizeof(struct tid_node) );
+ }
+ 
+ static inline void pool_free( struct tid_node *node )

@@ -1,0 +1,28 @@
+# cargo-fuzz targets for vmmate-gpu (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). Debug assertions on:
+#   cd crates/vmmate-gpu/fuzz && cargo +nightly fuzz run -a -s none cmd12_ahead -- -max_total_time=300
+[package]
+name = "vmmate-gpu-fuzz"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-gpu = { path = ".." }
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "cmd12_ahead"
+path = "fuzz_targets/cmd12_ahead.rs"
+test = false
+doc = false
+bench = false

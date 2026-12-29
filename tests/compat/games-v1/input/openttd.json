@@ -1,0 +1,63 @@
+{
+ "title": "openttd",
+ "note": "OpenTTD title game: arrows scroll the intro map (the world view moves: counted as play).",
+ "validated": false,
+ "steps": [
+  {
+   "at": 0,
+   "phase": "play"
+  },
+  {
+   "at": 2,
+   "key": "right",
+   "hold_ms": 1500,
+   "probe": true
+  },
+  {
+   "at": 6,
+   "key": "down",
+   "hold_ms": 1500,
+   "probe": true
+  },
+  {
+   "at": 10,
+   "key": "left",
+   "hold_ms": 1500
+  },
+  {
+   "at": 14,
+   "key": "up",
+   "hold_ms": 1500
+  },
+  {
+   "at": 18,
+   "key": "right",
+   "hold_ms": 1500
+  },
+  {
+   "at": 22,
+   "key": "down",
+   "hold_ms": 1500
+  },
+  {
+   "at": 26,
+   "key": "left",
+   "hold_ms": 1500
+  },
+  {
+   "at": 30,
+   "key": "up",
+   "hold_ms": 1500
+  },
+  {
+   "at": 34,
+   "key": "right",
+   "hold_ms": 1500
+  },
+  {
+   "at": 38,
+   "key": "down",
+   "hold_ms": 1500
+  }
+ ]
+}

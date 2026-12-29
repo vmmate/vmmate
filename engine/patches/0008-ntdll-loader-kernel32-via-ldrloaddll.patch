@@ -1,0 +1,45 @@
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -91,6 +91,8 @@
+ static BOOL is_prefix_bootstrap;  /* are we bootstrapping the prefix? */
+ static BOOL wow64_using_32bit_prefix;  /* are we using a 32-bit-only prefix in wow64 mode? */
+ static BOOL imports_fixup_done = FALSE;  /* set once the imports have been fixed up, before attaching them */
++/* VMMate 0008: loader_init is loading kernel32 through LdrLoadDll and attaches it itself */
++static BOOL loading_bootstrap;
+ static BOOL process_detaching = FALSE;  /* set on process detach to avoid deadlocks with thread detach */
+ static int free_lib_count;   /* recursion depth of LdrUnloadDll calls */
+ static LONG path_safe_mode;  /* path mode set by RtlSetSearchPathMode */
+@@ -4080,7 +4082,7 @@
+ 
+     nts = load_dll( path_name, dllname ? dllname : libname->Buffer, flags, &wm, FALSE );
+ 
+-    if (nts == STATUS_SUCCESS)
++    if (nts == STATUS_SUCCESS && !loading_bootstrap)
+     {
+         nts = process_attach( wm->ldr.DdagNode, NULL );
+         if (nts != STATUS_SUCCESS)
+@@ -5139,7 +5141,23 @@
+         update_load_config( wm->ldr.DllBase );
+ #endif
+ 
+-        if ((status = load_dll( NULL, L"kernel32.dll", 0, &kernel32, FALSE )) != STATUS_SUCCESS)
++        /* VMMate 0008 (Rust destination: crates/vmmate-pe phase 4, docs/designs/rust-loader.md
++         * rule 4): load kernel32 through the exported, hookable LdrLoadDll (as Windows does)
++         * instead of the internal load_dll, so in-process LdrLoadDll hooks see a load frame
++         * around the kernel32/kernelbase mappings (Firefox's public launcher: mozilla-central,
++         * browser/app/winlauncher). The volatile pointer enters the (possibly patched) entry
++         * bytes; the attach stays below, after TLS and locale setup, as before. */
++        {
++            NTSTATUS (WINAPI *volatile ldr_load_dll)( LPCWSTR, DWORD, const UNICODE_STRING *, HMODULE * ) = LdrLoadDll;
++            UNICODE_STRING k32_name = RTL_CONSTANT_STRING( L"kernel32.dll" );
++            HMODULE k32_base = NULL;
++
++            loading_bootstrap = TRUE;
++            status = ldr_load_dll( NULL, 0, &k32_name, &k32_base );
++            loading_bootstrap = FALSE;
++            if (status == STATUS_SUCCESS && !(kernel32 = get_modref( k32_base ))) status = STATUS_DLL_NOT_FOUND;
++        }
++        if (status != STATUS_SUCCESS)
+         {
+             MESSAGE( "wine: could not load kernel32.dll, status %lx\n", status );
+             NtTerminateProcess( GetCurrentProcess(), status );

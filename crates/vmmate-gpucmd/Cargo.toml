@@ -1,0 +1,22 @@
+[package]
+name = "vmmate-gpucmd"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "GPU command transport: SPSC shared-memory ring + versioned D3D11 command encoding between VMMate's Windows-side Direct3D and its Metal backend"
+publish = false
+
+[dependencies]
+
+# G21 waitword::os: os_sync_wait_on_address / os_sync_wake_by_address_all (the host side only)
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = { version = "=0.2.177", default-features = false }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "No Wine code (5 mentions: Wine's QPC clock facts, src/vsync.rs:7). Linked statically by vmmate-d3d and vmmate-d3d9 (own) and by own vmmate-gpu, vmmate-display, vmmate-upscale and vmmate. Own-shared only if vmmate-d3d becomes engine."

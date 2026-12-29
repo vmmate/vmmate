@@ -1,0 +1,47 @@
+# Secret environment variables that no child of scripts/detach.sh, scripts/with-lock.sh,
+# scripts/queue-runner.py or the controller (VMMate, vmmate mcp, every Wine and helper process it
+# starts) may see. Leaks that made this list: 11-09 a bare `export` in a test
+# script printed CAPY_API_KEY into a log; 11-10 an install script's in-use process listing captured it.
+#
+# One entry per line, compared case-insensitively against each variable's name:
+#   NAME        an exact name
+#   PAT*TERN    a pattern: * is any run of characters (the only wildcard)
+#   !NAME       an exact name that is never removed although a pattern matches it (not a secret)
+# Readers (one list, three languages): crates/vmmate-envscrub (include_str!: the controller),
+# scripts/envscrub.py (queue-runner.py), scripts/envscrub-lib.sh (detach.sh, with-lock.sh).
+# Fail-safe: a list that cannot be read or holds no entry stops the job before it starts.
+# A job that really needs one: VMMATE_ENV_ALLOW=NAME[,NAME...] (exact names, in the caller's
+# environment; detach.sh --allow-env NAME: a path only a person drives, never a queue line). The controller
+# honours no override: no Windows app sees one.
+
+CAPY_API_KEY
+GBRAIN_DATABASE_URL
+GBRAIN_DIRECT_DATABASE_URL
+SUPABASE_ACCESS_TOKEN
+VOYAGE_API_KEY
+GITHUB_TOKEN
+GH_TOKEN
+# the agent's SSH agent: a job could sign with its keys (jobs never push)
+SSH_AUTH_SOCK
+# AWS keys by name only: AWS_PROFILE/AWS_CONFIG_FILE/AWS_REGION point at ~/.aws, which a same-uid job reads
+# anyway (scripts/feed-upload-r2.sh uses --profile); AWS_SESSION_TOKEN is *_TOKEN
+AWS_ACCESS_KEY_ID
+AWS_SECRET_ACCESS_KEY
+
+*_API_KEY
+*_API_KEY_*
+*_TOKEN
+*_TOKEN_*
+*_SECRET
+*_SECRET_ACCESS_KEY
+*_ACCESS_KEY_ID
+*_PRIVATE_KEY
+*_PASSWORD
+*_DSN
+*DATABASE_URL*
+
+# with-lock.sh's lock token (lock-lib.sh): a lock id, not a credential
+!LK_TOKEN
+# TOK1's on/off switch (crates/vmmate-nt obj/tokopen.rs; *_TOKEN_* matched it, so from 11-10 to the fix
+# no engine process saw it and the 11-12 msi-inkscape A/B ran both arms off)
+!VMMATE_TOKEN_FAST

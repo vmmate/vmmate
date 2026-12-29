@@ -1,0 +1,38 @@
+[package]
+name = "vmmate-d3d-ndll"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "WOW64-D3D-NATIVE provider: the native aarch64 D3D11/DXGI front core behind the i686 faces (NDLL ABI v2, slot 1)"
+publish = false
+
+# rlib for the tests (W3a's stream differential links it too). The shipped provider,
+# libvmmate_d3d_ndll.dylib, is built with `cargo rustc --crate-type cdylib`: one crate type per build
+# keeps fat LTO. vmmate-d3d is a cdylib only for the same reason, so its host-portable modules
+# (recorder, format, resdesc, viewdesc, dynpool, retire2 and what they use) are compiled in here from
+# its source by #[path] (as vmmate-d3d9's device tests do), never linked.
+
+[dependencies]
+vmmate-d3d-w64abi = { path = "../vmmate-d3d-w64abi" }
+# DXGI's budget (caps::budget, caps::BudgetEvents: the COM path's own answers, G24)
+vmmate-d3d12 = { path = "../vmmate-d3d12" }
+# D9N: Direct3D 9's portable device (vmmate-d3d's d3d9/core.rs, compiled in) and its CPU stores
+vmmate-d3d9 = { path = "../vmmate-d3d9" }
+vmmate-gpucmd = { path = "../vmmate-gpucmd" }
+# shader parsing for the recorder and pipestats (compiled in from vmmate-d3d)
+vmmate-dxbc = { path = "../vmmate-dxbc" }
+# the recorder's boundary counters (vmmate-d3d/src/bstats.rs, compiled in)
+vmmate-bstats = { path = "../vmmate-bstats" }
+# the recorder's switches (vmmate-d3d/src/recorder.rs reads them through vmmate_brand::var)
+vmmate-brand = { path = "../vmmate-brand" }
+# single runtime switch registry (docs/designs/switch-registry.md)
+vmmate-switches = { path = "../vmmate-switches" }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "Written 2026-11-21; links own and own-shared crates (vmmate-d3d-w64abi, vmmate-d3d12 (G24; links vmmate-crypto, LGPL-2.1-or-later), vmmate-d3d9 (D9N W3a, 07d2d0f15c, adda5f3c13), vmmate-gpucmd, vmmate-dxbc, vmmate-bstats, vmmate-brand, vmmate-switches) and no Wine-derived crate. No Wine port found in its own source: src/dxgi.rs qpc_now follows Wine ntdll's macOS QPC clock convention (mach_continuous_time scaled to 100 ns units) as a timing fact for guest interop. Compiles vmmate-d3d's host-portable modules from source via #[path] (including d3d9/mod.rs since 07d2d0f15c: core.rs, rules9.rs, stateblock.rs; d3d9/d3d8.rs is gated by #[cfg(windows)] and com/fullscreen.rs is not included). Dependency cleared by the replacement in vmmate-d3d9 (docs/licensing/provenance-2026-12.md); no provider code changed."

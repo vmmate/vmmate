@@ -1,0 +1,24 @@
+/* w11_rename.h: force-included into Wine 11.0's (CrossOver 26.3's) dlls/ntdll/sync.c for the oracle's sx.dll,
+ * so the routed family's exports become w11_Rtl* and never collide with the host ntdll's (oracle/README.md).
+ * SPDX-License-Identifier: LGPL-2.1-or-later */
+#define RtlRunOnceBeginInitialize w11_RtlRunOnceBeginInitialize
+#define RtlRunOnceComplete w11_RtlRunOnceComplete
+#define RtlRunOnceExecuteOnce w11_RtlRunOnceExecuteOnce
+#define RtlpWaitForCriticalSection w11_RtlpWaitForCriticalSection
+#define RtlpUnWaitCriticalSection w11_RtlpUnWaitCriticalSection
+#define RtlEnterCriticalSection w11_RtlEnterCriticalSection
+#define RtlTryEnterCriticalSection w11_RtlTryEnterCriticalSection
+#define RtlLeaveCriticalSection w11_RtlLeaveCriticalSection
+#define RtlAcquireSRWLockExclusive w11_RtlAcquireSRWLockExclusive
+#define RtlAcquireSRWLockShared w11_RtlAcquireSRWLockShared
+#define RtlReleaseSRWLockExclusive w11_RtlReleaseSRWLockExclusive
+#define RtlReleaseSRWLockShared w11_RtlReleaseSRWLockShared
+#define RtlTryAcquireSRWLockExclusive w11_RtlTryAcquireSRWLockExclusive
+#define RtlTryAcquireSRWLockShared w11_RtlTryAcquireSRWLockShared
+#define RtlWakeConditionVariable w11_RtlWakeConditionVariable
+#define RtlWakeAllConditionVariable w11_RtlWakeAllConditionVariable
+#define RtlSleepConditionVariableCS w11_RtlSleepConditionVariableCS
+#define RtlSleepConditionVariableSRW w11_RtlSleepConditionVariableSRW
+#define RtlWaitOnAddress w11_RtlWaitOnAddress
+#define RtlWakeAddressAll w11_RtlWakeAddressAll
+#define RtlWakeAddressSingle w11_RtlWakeAddressSingle

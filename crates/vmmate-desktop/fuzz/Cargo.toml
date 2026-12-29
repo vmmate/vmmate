@@ -1,0 +1,29 @@
+# cargo-fuzz target for vmmate-desktop's appbar server (outside the workspace: `cargo fuzz` needs
+# nightly and libfuzzer-sys, which the product build never uses). The WM_COPYDATA payload and every
+# message come from any application: appbar_msg parses random payloads and runs random command
+# sequences against the bar list (src/appbar.rs, included as is: it makes no OS calls).
+#   cd crates/vmmate-desktop/fuzz && cargo +nightly fuzz run -a appbar_msg -- -max_total_time=600
+# i686 under wine32 (no libFuzzer there): the same body through tests/fuzz32/driver.rs,
+#   VMMATE_FUZZ32_CORPUS=Z:<abs path>/corpus VMMATE_FUZZ32_SECS=600 cargo test --target i686-pc-windows-gnu \
+#     --test fuzz32 -- --ignored --exact --nocapture fuzz32_appbar_msg   (with CARGO_TARGET_I686_PC_WINDOWS_GNU_RUNNER=wine)
+[package]
+name = "vmmate-desktop-fuzz"
+license = "LGPL-2.1-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[target.'cfg(not(windows))'.dependencies]
+libfuzzer-sys = "0.4"
+
+[workspace]
+
+[[bin]]
+name = "appbar_msg"
+path = "fuzz_targets/appbar_msg.rs"
+test = false
+doc = false
+bench = false

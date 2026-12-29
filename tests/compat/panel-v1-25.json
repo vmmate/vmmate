@@ -1,0 +1,57 @@
+{
+ "size": 25,
+ "apps": [
+  "7zip-920",
+  "anki",
+  "audacity-302",
+  "avidemux",
+  "bleachbit",
+  "calibre",
+  "crystaldiskinfo",
+  "dbeaver",
+  "dymo",
+  "endlesssky",
+  "firefox",
+  "foobar2000",
+  "greenshot",
+  "heidisql",
+  "imageglass",
+  "mmex",
+  "npp-795-x86",
+  "peazip",
+  "pinta",
+  "sublime",
+  "temurin",
+  "thunderbird",
+  "tmnf",
+  "tuxpaint",
+  "winscp"
+ ],
+ "sources": [
+  "docs/compat/compat-v1/2026-10-31-text1-vmmate-wine-arm64x-wow-ref1.json",
+  "docs/compat/compat-v1/2026-10-31-text0-vmmate-wine-arm64x-wow-ref1.json",
+  "docs/compat/compat-v1/2026-10-28-vmmate-wine-arm64x-wow-ref1.json"
+ ],
+ "suite_sha256": "5af90d2993af91734a53dc4a8276e80547678e6da7a35aec6b46d3599b8ccc2f",
+ "generated": "2026-11-03T11:21:11",
+ "method": "compat-v1.py panel (build_panel)",
+ "categories": {
+  "archiver": 2,
+  "education": 2,
+  "media": 3,
+  "utility": 3,
+  "office": 1,
+  "dev": 3,
+  "game": 2,
+  "browser": 1,
+  "graphics": 3,
+  "finance": 1,
+  "editor": 2,
+  "communication": 2
+ },
+ "past_verdicts": {
+  "gaps": 8,
+  "works": 13,
+  "fails": 4
+ }
+}

@@ -1,0 +1,762 @@
+d2d2 lane patch (engine patch 0224 since integ-1103a, lane patch 0002 before the merge; applies after 0222; docs/designs/d2d-effects.md
+section 9): ID2D1Geometry::CombineWithGeometry, ::Outline and ::Widen in all six geometry
+classes (path, ellipse, rectangle, rounded rectangle, transformed, group) through vmmate-d2dgeom (crates/vmmate-d2dgeom,
+Rust, exported by vmmate_d3d.dll as vmmate_d2dgeom_{version,combine,widen,free}). Each operand is flattened by its own
+Simplify(LINES) into a collector sink (CombineWithGeometry: the input geometry with the caller's transform, the result
+in this geometry's space; Outline and Widen: with the world transform; filling drops hollow figures and closes open
+ones, Widen keeps both and records which figures are closed); the stroke style is read through ID2D1StrokeStyle's
+methods (caps, join, miter limit, dash style, offset, custom dashes). The result is written to the caller's sink as
+SetFillMode(ALTERNATE) and filled, closed line figures (non-overlapping, holes wound opposite: the same fill under
+WINDING); the sink is not closed (the caller closes it, as on Windows). Tolerance NaN or <= 0 is
+D2D1_DEFAULT_FLATTENING_TOLERANCE, floored at 1e-4 (Wine's recursive flattening). The module is the process's own
+vmmate_d3d.dll (vmmate's Direct3D 11) or, with VMMATE_D2D=ours|fx outside Steam's processes, system32's; absent, or
+with VMMATE_D2DGEOM=0, every method returns E_NOTIMPL as before. A combine mode above D2D1_COMBINE_MODE_EXCLUDE is
+E_INVALIDARG (the ABI's op 4 is Outline, internal only). ID2D1GeometryGroup::Simplify (was E_NOTIMPL) emits its members in order under the group's fill mode
+(members' SetFillMode and Close are not forwarded), so groups combine, outline and widen too.
+Licence: LGPL-2.1-or-later (Wine's d2d1; the patch is Wine code; the Rust module is reached by GetProcAddress only).
+
+--- a/dlls/d2d1/geometry.c
++++ b/dlls/d2d1/geometry.c
+@@ -3966,24 +3966,411 @@
+     TRACE("iface %p, transform %p, tolerance %.8e, sink %p.\n", iface, transform, tolerance, sink);
+ 
+     return d2d_geometry_tessellate(&geometry->ID2D1Geometry_iface, transform, tolerance, sink);
++}
++
++/* vmmate (engine patch): ID2D1Geometry::CombineWithGeometry and ::Outline through vmmate-d2dgeom (Rust,
++ * exported from vmmate_d3d.dll; docs/designs/d2d-effects.md section 9). Each operand is flattened with its
++ * own Simplify(LINES) into a collector (the input geometry with the caller's transform; hollow figures
++ * dropped; open figures count as closed, as for filling); vmmate-d2dgeom resolves each operand with its fill
++ * mode and runs the boolean with exact integer predicates; the result goes to the sink as non-overlapping,
++ * closed, filled line figures under ALTERNATE (holes wound opposite, so WINDING fills it the same). The sink
++ * is not closed (the caller closes it, as on Windows). Without the module (Wine's d3d11 and VMMATE_D2D
++ * unset), or with VMMATE_D2DGEOM=0: E_NOTIMPL as before. */
++struct vmm_geom_figures
++{
++    const D2D1_POINT_2F *points;
++    UINT32 point_count;
++    const UINT32 *figure_lens;
++    UINT32 figure_count;
++    UINT32 fill_mode;
++};
++
++struct vmm_geom_result
++{
++    const D2D1_POINT_2F *points;
++    UINT32 point_count;
++    const UINT32 *figure_lens;
++    UINT32 figure_count;
++    void *owner;
++};
++
++struct vmm_geom_stroke
++{
++    float width;
++    UINT32 start_cap, end_cap, dash_cap, line_join;
++    float miter_limit;
++    UINT32 dash_style;
++    float dash_offset;
++    const float *dashes;
++    UINT32 dash_count;
++};
++
++#define VMM_GEOM_ABI_VERSION 1
++#define VMM_GEOM_OUTLINE 4
++/* vmmate-d2dgeom's own cap (MAX_POINTS) per operand. */
++#define VMM_GEOM_MAX_POINTS (1u << 22)
++
++static struct
++{
++    UINT32 (WINAPI *version)(void);
++    HRESULT (WINAPI *combine)(const struct vmm_geom_figures *a, const struct vmm_geom_figures *b, UINT32 op,
++            struct vmm_geom_result *out);
++    HRESULT (WINAPI *widen)(const struct vmm_geom_figures *a, const BYTE *closed, const struct vmm_geom_stroke *stroke,
++            float tolerance, struct vmm_geom_result *out);
++    void (WINAPI *release)(struct vmm_geom_result *out);
++} vmm_geom;
++static INIT_ONCE vmm_geom_once = INIT_ONCE_STATIC_INIT;
++
++static BOOL vmm_geom_off(void)
++{
++    WCHAR value[4];
++    DWORD len = GetEnvironmentVariableW(L"VMMATE_D2DGEOM", value, ARRAY_SIZE(value));
++
++    return len && len < ARRAY_SIZE(value) && !wcscmp(value, L"0");
++}
++
++static BOOL CALLBACK vmm_geom_init(INIT_ONCE *once, void *param, void **context)
++{
++#if defined(__aarch64__) && !defined(__arm64ec__)
++    static const WCHAR name[] = L"vmmate_d3d_arm64.dll";
++#else
++    static const WCHAR name[] = L"vmmate_d3d.dll";
++#endif
++    HMODULE module = NULL;
++
++    if (vmm_geom_off())
++        return TRUE;
++    /* The process's own vmmate Direct3D, or (VMMATE_D2D=ours|fx, the switch that already routes the factory
++     * device there) system32's. Pinned: results and the function pointers outlive any one geometry. */
++    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, name, &module) && vmmate_d2d_routes())
++    {
++        if ((module = LoadLibraryExW(name, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32)))
++            GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, name, &module);
++    }
++    if (!module)
++        return TRUE;
++    vmm_geom.version = (void *)GetProcAddress(module, "vmmate_d2dgeom_version");
++    vmm_geom.combine = (void *)GetProcAddress(module, "vmmate_d2dgeom_combine");
++    vmm_geom.widen = (void *)GetProcAddress(module, "vmmate_d2dgeom_widen");
++    vmm_geom.release = (void *)GetProcAddress(module, "vmmate_d2dgeom_free");
++    if (!vmm_geom.version || !vmm_geom.combine || !vmm_geom.widen || !vmm_geom.release
++            || vmm_geom.version() != VMM_GEOM_ABI_VERSION)
++    {
++        WARN("vmmate-d2dgeom unusable in %s.\n", debugstr_w(name));
++        vmm_geom.combine = NULL;
++        return TRUE;
++    }
++    TRACE("Geometry booleans by vmmate-d2dgeom (%s).\n", debugstr_w(name));
++    return TRUE;
++}
++
++struct vmm_geom_collector
++{
++    ID2D1SimplifiedGeometrySink ID2D1SimplifiedGeometrySink_iface;
++    D2D1_POINT_2F *points;
++    size_t point_count, point_size;
++    UINT32 *lens;
++    size_t len_count, len_size;
++    BYTE *closed; /* per figure, with keep_hollow (Widen): D2D1_FIGURE_END_CLOSED */
++    size_t closed_size;
++    size_t figure_start;
++    UINT32 fill_mode;
++    BOOL keep_hollow; /* Widen strokes hollow figures; filling (Combine, Outline) drops them */
++    BOOL in_figure, hollow;
++    HRESULT hr;
++};
++
++static inline struct vmm_geom_collector *impl_from_vmm_geom_collector(ID2D1SimplifiedGeometrySink *iface)
++{
++    return CONTAINING_RECORD(iface, struct vmm_geom_collector, ID2D1SimplifiedGeometrySink_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_geom_collector_QueryInterface(ID2D1SimplifiedGeometrySink *iface,
++        REFIID iid, void **out)
++{
++    if (IsEqualGUID(iid, &IID_ID2D1SimplifiedGeometrySink) || IsEqualGUID(iid, &IID_IUnknown))
++    {
++        *out = iface;
++        return S_OK;
++    }
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++/* On the caller's stack for one call: no reference counting. */
++static ULONG STDMETHODCALLTYPE vmm_geom_collector_AddRef(ID2D1SimplifiedGeometrySink *iface)
++{
++    return 2;
++}
++
++static ULONG STDMETHODCALLTYPE vmm_geom_collector_Release(ID2D1SimplifiedGeometrySink *iface)
++{
++    return 1;
++}
++
++static void STDMETHODCALLTYPE vmm_geom_collector_SetFillMode(ID2D1SimplifiedGeometrySink *iface, D2D1_FILL_MODE mode)
++{
++    impl_from_vmm_geom_collector(iface)->fill_mode = mode;
++}
++
++static void STDMETHODCALLTYPE vmm_geom_collector_SetSegmentFlags(ID2D1SimplifiedGeometrySink *iface,
++        D2D1_PATH_SEGMENT flags)
++{
++}
++
++static void vmm_geom_collector_add(struct vmm_geom_collector *c, const D2D1_POINT_2F *p)
++{
++    if (FAILED(c->hr) || !c->in_figure || c->hollow)
++        return;
++    if (c->point_count >= VMM_GEOM_MAX_POINTS)
++    {
++        c->hr = E_OUTOFMEMORY;
++        return;
++    }
++    if (!d2d_array_reserve((void **)&c->points, &c->point_size, c->point_count + 1, sizeof(*c->points)))
++    {
++        c->hr = E_OUTOFMEMORY;
++        return;
++    }
++    c->points[c->point_count++] = *p;
++}
++
++static void STDMETHODCALLTYPE vmm_geom_collector_BeginFigure(ID2D1SimplifiedGeometrySink *iface,
++        D2D1_POINT_2F start_point, D2D1_FIGURE_BEGIN figure_begin)
++{
++    struct vmm_geom_collector *c = impl_from_vmm_geom_collector(iface);
++
++    c->in_figure = TRUE;
++    c->hollow = figure_begin == D2D1_FIGURE_BEGIN_HOLLOW && !c->keep_hollow;
++    c->figure_start = c->point_count;
++    vmm_geom_collector_add(c, &start_point);
++}
++
++static void STDMETHODCALLTYPE vmm_geom_collector_AddLines(ID2D1SimplifiedGeometrySink *iface,
++        const D2D1_POINT_2F *points, UINT32 count)
++{
++    struct vmm_geom_collector *c = impl_from_vmm_geom_collector(iface);
++
++    for (UINT32 i = 0; i < count; ++i)
++        vmm_geom_collector_add(c, &points[i]);
++}
++
++/* Simplify(LINES) never emits curves; should one arrive, its chord keeps the figure closed. */
++static void STDMETHODCALLTYPE vmm_geom_collector_AddBeziers(ID2D1SimplifiedGeometrySink *iface,
++        const D2D1_BEZIER_SEGMENT *beziers, UINT32 count)
++{
++    struct vmm_geom_collector *c = impl_from_vmm_geom_collector(iface);
++
++    for (UINT32 i = 0; i < count; ++i)
++        vmm_geom_collector_add(c, &beziers[i].point3);
++}
++
++static void STDMETHODCALLTYPE vmm_geom_collector_EndFigure(ID2D1SimplifiedGeometrySink *iface,
++        D2D1_FIGURE_END figure_end)
++{
++    struct vmm_geom_collector *c = impl_from_vmm_geom_collector(iface);
++
++    if (c->in_figure && !c->hollow && SUCCEEDED(c->hr) && c->point_count > c->figure_start)
++    {
++        if (!d2d_array_reserve((void **)&c->lens, &c->len_size, c->len_count + 1, sizeof(*c->lens))
++                || (c->keep_hollow && !d2d_array_reserve((void **)&c->closed, &c->closed_size, c->len_count + 1,
++                sizeof(*c->closed))))
++            c->hr = E_OUTOFMEMORY;
++        else
++        {
++            if (c->keep_hollow)
++                c->closed[c->len_count] = figure_end == D2D1_FIGURE_END_CLOSED;
++            c->lens[c->len_count++] = c->point_count - c->figure_start;
++        }
++    }
++    else if (!SUCCEEDED(c->hr) || c->hollow)
++        c->point_count = c->figure_start;
++    c->in_figure = FALSE;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_geom_collector_Close(ID2D1SimplifiedGeometrySink *iface)
++{
++    return S_OK;
++}
++
++static const struct ID2D1SimplifiedGeometrySinkVtbl vmm_geom_collector_vtbl =
++{
++    vmm_geom_collector_QueryInterface,
++    vmm_geom_collector_AddRef,
++    vmm_geom_collector_Release,
++    vmm_geom_collector_SetFillMode,
++    vmm_geom_collector_SetSegmentFlags,
++    vmm_geom_collector_BeginFigure,
++    vmm_geom_collector_AddLines,
++    vmm_geom_collector_AddBeziers,
++    vmm_geom_collector_EndFigure,
++    vmm_geom_collector_Close,
++};
++
++static HRESULT vmm_geom_collect(ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform, float tolerance,
++        BOOL keep_hollow, struct vmm_geom_collector *c, struct vmm_geom_figures *f)
++{
++    HRESULT hr;
++
++    memset(c, 0, sizeof(*c));
++    c->ID2D1SimplifiedGeometrySink_iface.lpVtbl = &vmm_geom_collector_vtbl;
++    c->keep_hollow = keep_hollow;
++    c->fill_mode = D2D1_FILL_MODE_ALTERNATE;
++    hr = ID2D1Geometry_Simplify(geometry, D2D1_GEOMETRY_SIMPLIFICATION_OPTION_LINES, transform, tolerance,
++            &c->ID2D1SimplifiedGeometrySink_iface);
++    if (SUCCEEDED(hr))
++        hr = c->hr;
++    /* A figure left open counts up to its last point, as for filling. */
++    if (SUCCEEDED(hr) && c->in_figure)
++        vmm_geom_collector_EndFigure(&c->ID2D1SimplifiedGeometrySink_iface, D2D1_FIGURE_END_OPEN);
++    if (SUCCEEDED(hr))
++        hr = c->hr;
++    f->points = c->points;
++    f->point_count = c->point_count;
++    f->figure_lens = c->lens;
++    f->figure_count = c->len_count;
++    f->fill_mode = c->fill_mode;
++    return hr;
++}
++
++/* The result into the caller's sink (not closed: the caller closes it), then released. */
++static void vmm_geom_emit(ID2D1SimplifiedGeometrySink *sink, struct vmm_geom_result *res)
++{
++    ID2D1SimplifiedGeometrySink_SetFillMode(sink, D2D1_FILL_MODE_ALTERNATE);
++    for (UINT32 i = 0, at = 0; i < res->figure_count; at += res->figure_lens[i++])
++    {
++        UINT32 n = res->figure_lens[i];
++
++        if (!n)
++            continue;
++        ID2D1SimplifiedGeometrySink_BeginFigure(sink, res->points[at], D2D1_FIGURE_BEGIN_FILLED);
++        if (n > 1)
++            ID2D1SimplifiedGeometrySink_AddLines(sink, &res->points[at + 1], n - 1);
++        ID2D1SimplifiedGeometrySink_EndFigure(sink, D2D1_FIGURE_END_CLOSED);
++    }
++    vmm_geom.release(res);
++}
++
++static HRESULT d2d_geometry_vmm_combine(ID2D1Geometry *geometry, ID2D1Geometry *input, UINT32 op,
++        const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
++{
++    struct vmm_geom_collector ca, cb;
++    struct vmm_geom_figures fa, fb;
++    struct vmm_geom_result res = {0};
++    HRESULT hr;
++
++    if (!InitOnceExecuteOnce(&vmm_geom_once, vmm_geom_init, NULL, NULL) || !vmm_geom.combine)
++        return E_NOTIMPL;
++    if (!sink || (op != VMM_GEOM_OUTLINE && !input))
++        return E_INVALIDARG;
++    /* NaN and non-positive: the default; a floor keeps Wine's recursive flattening bounded. */
++    if (!(tolerance > 0.0f))
++        tolerance = D2D1_DEFAULT_FLATTENING_TOLERANCE;
++    tolerance = max(tolerance, 1.0e-4f);
++
++    memset(&cb, 0, sizeof(cb));
++    memset(&fb, 0, sizeof(fb));
++    /* Combine: the result is in this geometry's space and only the input is transformed; Outline
++     * transforms its one operand. */
++    hr = vmm_geom_collect(geometry, op == VMM_GEOM_OUTLINE ? transform : NULL, tolerance, FALSE, &ca, &fa);
++    if (SUCCEEDED(hr) && op != VMM_GEOM_OUTLINE)
++        hr = vmm_geom_collect(input, transform, tolerance, FALSE, &cb, &fb);
++    if (SUCCEEDED(hr))
++        hr = vmm_geom.combine(&fa, op == VMM_GEOM_OUTLINE ? NULL : &fb, op, &res);
++    free(ca.points);
++    free(ca.lens);
++    free(cb.points);
++    free(cb.lens);
++    if (FAILED(hr))
++    {
++        WARN("vmmate-d2dgeom op %u failed, hr %#lx.\n", op, hr);
++        return hr;
++    }
++
++    TRACE("op %u: %u figures, %u points.\n", op, res.figure_count, res.point_count);
++    vmm_geom_emit(sink, &res);
++    return S_OK;
+ }
+ 
++/* ID2D1Geometry::Widen: the geometry flattened with the world transform (the stroke width is not
++ * transformed), hollow figures included, stroked with the style's caps, join, miter limit and dashes. */
++static HRESULT d2d_geometry_vmm_widen(ID2D1Geometry *geometry, float stroke_width, ID2D1StrokeStyle *stroke_style,
++        const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
++{
++    struct vmm_geom_stroke stroke = {0};
++    struct vmm_geom_result res = {0};
++    struct vmm_geom_collector c;
++    struct vmm_geom_figures f;
++    float *dashes = NULL;
++    HRESULT hr;
++
++    if (!InitOnceExecuteOnce(&vmm_geom_once, vmm_geom_init, NULL, NULL) || !vmm_geom.widen)
++        return E_NOTIMPL;
++    if (!sink)
++        return E_INVALIDARG;
++    if (!(tolerance > 0.0f))
++        tolerance = D2D1_DEFAULT_FLATTENING_TOLERANCE;
++    tolerance = max(tolerance, 1.0e-4f);
++
++    stroke.width = stroke_width;
++    stroke.line_join = D2D1_LINE_JOIN_MITER;
++    stroke.miter_limit = 10.0f;
++    if (stroke_style)
++    {
++        stroke.start_cap = ID2D1StrokeStyle_GetStartCap(stroke_style);
++        stroke.end_cap = ID2D1StrokeStyle_GetEndCap(stroke_style);
++        stroke.dash_cap = ID2D1StrokeStyle_GetDashCap(stroke_style);
++        stroke.line_join = ID2D1StrokeStyle_GetLineJoin(stroke_style);
++        stroke.miter_limit = ID2D1StrokeStyle_GetMiterLimit(stroke_style);
++        stroke.dash_style = ID2D1StrokeStyle_GetDashStyle(stroke_style);
++        stroke.dash_offset = ID2D1StrokeStyle_GetDashOffset(stroke_style);
++        if (stroke.dash_style == D2D1_DASH_STYLE_CUSTOM
++                && (stroke.dash_count = ID2D1StrokeStyle_GetDashesCount(stroke_style)))
++        {
++            if (stroke.dash_count > 1024)
++                return E_OUTOFMEMORY;
++            if (!(dashes = calloc(stroke.dash_count, sizeof(*dashes))))
++                return E_OUTOFMEMORY;
++            ID2D1StrokeStyle_GetDashes(stroke_style, dashes, stroke.dash_count);
++            stroke.dashes = dashes;
++        }
++    }
++
++    hr = vmm_geom_collect(geometry, transform, tolerance, TRUE, &c, &f);
++    if (SUCCEEDED(hr))
++        hr = vmm_geom.widen(&f, c.closed, &stroke, tolerance, &res);
++    free(c.points);
++    free(c.lens);
++    free(c.closed);
++    free(dashes);
++    if (FAILED(hr))
++    {
++        WARN("vmmate-d2dgeom widen failed, hr %#lx.\n", hr);
++        return hr;
++    }
++    TRACE("widen: %u figures, %u points.\n", res.figure_count, res.point_count);
++    vmm_geom_emit(sink, &res);
++    return S_OK;
++}
++
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_CombineWithGeometry(ID2D1PathGeometry1 *iface,
+         ID2D1Geometry *geometry, D2D1_COMBINE_MODE combine_mode, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p stub!\n",
++    TRACE("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p\n",
+             iface, geometry, combine_mode, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    if (combine_mode > D2D1_COMBINE_MODE_EXCLUDE)
++        return E_INVALIDARG;
++    return d2d_geometry_vmm_combine((ID2D1Geometry *)iface, geometry, combine_mode, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_Outline(ID2D1PathGeometry1 *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
++    TRACE("iface %p, transform %p, tolerance %.8e, sink %p\n", iface, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_vmm_combine((ID2D1Geometry *)iface, NULL, VMM_GEOM_OUTLINE, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_ComputeArea(ID2D1PathGeometry1 *iface,
+@@ -4017,10 +4404,10 @@
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p\n",
+             iface, stroke_width, stroke_style, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_vmm_widen((ID2D1Geometry *)iface, stroke_width, stroke_style, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_Open(ID2D1PathGeometry1 *iface, ID2D1GeometrySink **sink)
+@@ -4316,18 +4703,20 @@
+         ID2D1Geometry *geometry, D2D1_COMBINE_MODE combine_mode, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p stub!\n",
++    TRACE("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p\n",
+             iface, geometry, combine_mode, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    if (combine_mode > D2D1_COMBINE_MODE_EXCLUDE)
++        return E_INVALIDARG;
++    return d2d_geometry_vmm_combine((ID2D1Geometry *)iface, geometry, combine_mode, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_Outline(ID2D1EllipseGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
++    TRACE("iface %p, transform %p, tolerance %.8e, sink %p\n", iface, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_vmm_combine((ID2D1Geometry *)iface, NULL, VMM_GEOM_OUTLINE, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_ComputeArea(ID2D1EllipseGeometry *iface,
+@@ -4362,10 +4751,10 @@
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p\n",
+             iface, stroke_width, stroke_style, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_vmm_widen((ID2D1Geometry *)iface, stroke_width, stroke_style, transform, tolerance, sink);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_ellipse_geometry_GetEllipse(ID2D1EllipseGeometry *iface, D2D1_ELLIPSE *ellipse)
+@@ -4726,18 +5115,20 @@
+         ID2D1Geometry *geometry, D2D1_COMBINE_MODE combine_mode, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p stub!\n",
++    TRACE("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p\n",
+             iface, geometry, combine_mode, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    if (combine_mode > D2D1_COMBINE_MODE_EXCLUDE)
++        return E_INVALIDARG;
++    return d2d_geometry_vmm_combine((ID2D1Geometry *)iface, geometry, combine_mode, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_Outline(ID2D1RectangleGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
++    TRACE("iface %p, transform %p, tolerance %.8e, sink %p\n", iface, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_vmm_combine((ID2D1Geometry *)iface, NULL, VMM_GEOM_OUTLINE, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_ComputeArea(ID2D1RectangleGeometry *iface,
+@@ -4791,10 +5182,10 @@
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p\n",
+             iface, stroke_width, stroke_style, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_vmm_widen((ID2D1Geometry *)iface, stroke_width, stroke_style, transform, tolerance, sink);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_rectangle_geometry_GetRect(ID2D1RectangleGeometry *iface, D2D1_RECT_F *rect)
+@@ -5092,18 +5483,20 @@
+         ID2D1RoundedRectangleGeometry *iface, ID2D1Geometry *geometry, D2D1_COMBINE_MODE combine_mode,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p stub!\n",
++    TRACE("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p\n",
+             iface, geometry, combine_mode, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    if (combine_mode > D2D1_COMBINE_MODE_EXCLUDE)
++        return E_INVALIDARG;
++    return d2d_geometry_vmm_combine((ID2D1Geometry *)iface, geometry, combine_mode, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_Outline(ID2D1RoundedRectangleGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
++    TRACE("iface %p, transform %p, tolerance %.8e, sink %p\n", iface, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_vmm_combine((ID2D1Geometry *)iface, NULL, VMM_GEOM_OUTLINE, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_ComputeArea(ID2D1RoundedRectangleGeometry *iface,
+@@ -5138,10 +5531,10 @@
+         float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p\n",
+             iface, stroke_width, stroke_style, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_vmm_widen((ID2D1Geometry *)iface, stroke_width, stroke_style, transform, tolerance, sink);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_GetRoundedRect(ID2D1RoundedRectangleGeometry *iface,
+@@ -5440,18 +5833,20 @@
+         ID2D1Geometry *geometry, D2D1_COMBINE_MODE combine_mode, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p stub!\n",
++    TRACE("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p\n",
+             iface, geometry, combine_mode, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    if (combine_mode > D2D1_COMBINE_MODE_EXCLUDE)
++        return E_INVALIDARG;
++    return d2d_geometry_vmm_combine((ID2D1Geometry *)iface, geometry, combine_mode, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_Outline(ID2D1TransformedGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
++    TRACE("iface %p, transform %p, tolerance %.8e, sink %p\n", iface, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_vmm_combine((ID2D1Geometry *)iface, NULL, VMM_GEOM_OUTLINE, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_ComputeArea(ID2D1TransformedGeometry *iface,
+@@ -5491,10 +5886,10 @@
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p\n",
+             iface, stroke_width, stroke_style, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_vmm_widen((ID2D1Geometry *)iface, stroke_width, stroke_style, transform, tolerance, sink);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_transformed_geometry_GetSourceGeometry(ID2D1TransformedGeometry *iface,
+@@ -5682,16 +6077,121 @@
+             iface, geometry, transform, tolerance, relation);
+ 
+     return E_NOTIMPL;
++}
++
++/* vmmate (engine patch): a geometry group simplifies as its members in order, filled with the group's own
++ * fill mode (the members' SetFillMode and any Close are not forwarded; the caller closes its sink). Groups
++ * then also flatten for CombineWithGeometry, Outline and Widen. */
++struct d2d_group_sink
++{
++    ID2D1SimplifiedGeometrySink ID2D1SimplifiedGeometrySink_iface;
++    ID2D1SimplifiedGeometrySink *sink;
++};
++
++static inline struct d2d_group_sink *impl_from_d2d_group_sink(ID2D1SimplifiedGeometrySink *iface)
++{
++    return CONTAINING_RECORD(iface, struct d2d_group_sink, ID2D1SimplifiedGeometrySink_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_group_sink_QueryInterface(ID2D1SimplifiedGeometrySink *iface,
++        REFIID iid, void **out)
++{
++    if (IsEqualGUID(iid, &IID_ID2D1SimplifiedGeometrySink) || IsEqualGUID(iid, &IID_IUnknown))
++    {
++        *out = iface;
++        return S_OK;
++    }
++    *out = NULL;
++    return E_NOINTERFACE;
+ }
+ 
++static ULONG STDMETHODCALLTYPE d2d_group_sink_AddRef(ID2D1SimplifiedGeometrySink *iface)
++{
++    return 2;
++}
++
++static ULONG STDMETHODCALLTYPE d2d_group_sink_Release(ID2D1SimplifiedGeometrySink *iface)
++{
++    return 1;
++}
++
++static void STDMETHODCALLTYPE d2d_group_sink_SetFillMode(ID2D1SimplifiedGeometrySink *iface, D2D1_FILL_MODE mode)
++{
++}
++
++static void STDMETHODCALLTYPE d2d_group_sink_SetSegmentFlags(ID2D1SimplifiedGeometrySink *iface,
++        D2D1_PATH_SEGMENT flags)
++{
++    ID2D1SimplifiedGeometrySink_SetSegmentFlags(impl_from_d2d_group_sink(iface)->sink, flags);
++}
++
++static void STDMETHODCALLTYPE d2d_group_sink_BeginFigure(ID2D1SimplifiedGeometrySink *iface,
++        D2D1_POINT_2F start, D2D1_FIGURE_BEGIN begin)
++{
++    ID2D1SimplifiedGeometrySink_BeginFigure(impl_from_d2d_group_sink(iface)->sink, start, begin);
++}
++
++static void STDMETHODCALLTYPE d2d_group_sink_AddLines(ID2D1SimplifiedGeometrySink *iface,
++        const D2D1_POINT_2F *points, UINT32 count)
++{
++    ID2D1SimplifiedGeometrySink_AddLines(impl_from_d2d_group_sink(iface)->sink, points, count);
++}
++
++static void STDMETHODCALLTYPE d2d_group_sink_AddBeziers(ID2D1SimplifiedGeometrySink *iface,
++        const D2D1_BEZIER_SEGMENT *beziers, UINT32 count)
++{
++    ID2D1SimplifiedGeometrySink_AddBeziers(impl_from_d2d_group_sink(iface)->sink, beziers, count);
++}
++
++static void STDMETHODCALLTYPE d2d_group_sink_EndFigure(ID2D1SimplifiedGeometrySink *iface, D2D1_FIGURE_END end)
++{
++    ID2D1SimplifiedGeometrySink_EndFigure(impl_from_d2d_group_sink(iface)->sink, end);
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_group_sink_Close(ID2D1SimplifiedGeometrySink *iface)
++{
++    return S_OK;
++}
++
++static const struct ID2D1SimplifiedGeometrySinkVtbl d2d_group_sink_vtbl =
++{
++    d2d_group_sink_QueryInterface,
++    d2d_group_sink_AddRef,
++    d2d_group_sink_Release,
++    d2d_group_sink_SetFillMode,
++    d2d_group_sink_SetSegmentFlags,
++    d2d_group_sink_BeginFigure,
++    d2d_group_sink_AddLines,
++    d2d_group_sink_AddBeziers,
++    d2d_group_sink_EndFigure,
++    d2d_group_sink_Close,
++};
++
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_Simplify(ID2D1GeometryGroup *iface,
+         D2D1_GEOMETRY_SIMPLIFICATION_OPTION option, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, option %#x, transform %p, tolerance %.8e, sink %p stub!.\n",
++    struct d2d_geometry *geometry = impl_from_ID2D1GeometryGroup(iface);
++    struct d2d_group_sink group_sink;
++    unsigned int i;
++    HRESULT hr;
++
++    TRACE("iface %p, option %#x, transform %p, tolerance %.8e, sink %p.\n",
+             iface, option, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    if (!sink)
++        return E_INVALIDARG;
++    group_sink.ID2D1SimplifiedGeometrySink_iface.lpVtbl = &d2d_group_sink_vtbl;
++    group_sink.sink = sink;
++    ID2D1SimplifiedGeometrySink_SetFillMode(sink, geometry->u.group.fill_mode);
++    for (i = 0; i < geometry->u.group.geometry_count; ++i)
++    {
++        if (FAILED(hr = ID2D1Geometry_Simplify(geometry->u.group.src_geometries[i], option, transform, tolerance,
++                &group_sink.ID2D1SimplifiedGeometrySink_iface)))
++            return hr;
++    }
++
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_Tessellate(ID2D1GeometryGroup *iface,
+@@ -5706,18 +6206,20 @@
+         ID2D1Geometry *geometry, D2D1_COMBINE_MODE combine_mode, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p stub!\n",
++    TRACE("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p\n",
+             iface, geometry, combine_mode, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    if (combine_mode > D2D1_COMBINE_MODE_EXCLUDE)
++        return E_INVALIDARG;
++    return d2d_geometry_vmm_combine((ID2D1Geometry *)iface, geometry, combine_mode, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_Outline(ID2D1GeometryGroup *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
++    TRACE("iface %p, transform %p, tolerance %.8e, sink %p\n", iface, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_vmm_combine((ID2D1Geometry *)iface, NULL, VMM_GEOM_OUTLINE, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_ComputeArea(ID2D1GeometryGroup *iface,
+@@ -5750,10 +6252,10 @@
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p\n",
+             iface, stroke_width, stroke_style, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_vmm_widen((ID2D1Geometry *)iface, stroke_width, stroke_style, transform, tolerance, sink);
+ }
+ 
+ static D2D1_FILL_MODE STDMETHODCALLTYPE d2d_geometry_group_GetFillMode(ID2D1GeometryGroup *iface)

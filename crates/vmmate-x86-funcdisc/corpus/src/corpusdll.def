@@ -1,0 +1,13 @@
+; build.sh prepends LIBRARY <name>.dll and decorates corpus_stdcall as @12 on i686.
+EXPORTS
+    corpus_get_callback
+    corpus_add
+    corpus_tail
+    corpus_switch
+    corpus_checked
+    corpus_stdcall
+    corpus_format
+    corpus_by_ordinal @42 NONAME
+    corpus_dll_counter DATA
+    corpus_dll_version DATA
+    fwd_GetCurrentProcessId = KERNEL32.GetCurrentProcessId

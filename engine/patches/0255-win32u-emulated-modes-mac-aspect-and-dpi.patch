@@ -1,0 +1,191 @@
+vmmate engine patch 0255 (LGPL-2.1-or-later, like the file it changes; docs/designs/display-modes.md):
+win32u emulates display modes for winemagic (one host mode) and for winemac with EmulateModeset.
+Two rules for those emulated modes:
+- get_screen_sizes: a screen whose aspect none of the fixed sizes has (a Mac panel, about 1.54:1: 3024x1964,
+  3456x2234, 2560x1664) also lists 75, 67, 59 and 50 % of its own size, even, at least 640x480 (59: the balanced
+  performance-mode preset). A game offering modes
+  of the desktop's aspect below it finds some (the fixed list is 4:3, 16:9, 16:10, 3:2, 21:9, 12:5, 5:4 and 5:3
+  only). 16:9 and 16:10 desktops (headless VMMATE_SCREEN=1920x1080) list nothing new. The same rule is
+  vmmate-upscale's profile::mac_aspect_modes (host-tested).
+- monitor_get_dpi: in a mode other than the physical size, the effective DPI is at most 96 (Windows' default scale
+  for a lower resolution). Before, a DPI-unaware game in a 1280x720 mode on the presented Retina desktop (source DPI
+  192) sized its window at twice the mode (2560x1440 px in a 1280x720 screen). Headless (96 DPI)
+  and the native mode are unchanged.
+- map_point_raw_to_virt (GetCursorPos, mouse messages): while a display mode is emulated, a raw position maps to the
+  virtual pixel that holds the raw pixel's centre (map_monitor_rect's transform, floored), clamped into the
+  monitor's virtual rect. With rounding the last raw column of a 1280-wide mode on a 2560-wide screen was 1280, one
+  past the mode (Windows clamps to 1279); an empty-rect rule is wrong above a ratio of 2 (640x480 on 3024x1964: raw
+  0 -> -1). Without an emulated mode positions keep Wine's rounding. Window rects keep map_rect_raw_to_virt.
+  Not handled: a per-monitor-aware window created before a mode change keeps its DPI (no WM_DPICHANGED is sent).
+--- a/dlls/win32u/sysparams.c
++++ b/dlls/win32u/sysparams.c
+@@ -2067,14 +2067,30 @@
+     const DEVMODEW *mode;
+     UINT i, count;
+ 
+-    count = 1 + ARRAY_SIZE(default_sizes) + modes_count;
++    static const UINT mac_aspect_percents[] = {75, 67, 59, 50};
++    BOOL fixed_aspect = FALSE;
++
++    count = 1 + ARRAY_SIZE(default_sizes) + ARRAY_SIZE(mac_aspect_percents) + modes_count;
+     if (!(sizes = malloc( count * sizeof(*sizes) ))) return NULL;
+ 
+     count = add_screen_size( sizes, 0, max_size );
+     for (i = 0; i < ARRAY_SIZE(default_sizes); i++)
+     {
++        if ((UINT64)default_sizes[i].cx * max_size.cy == (UINT64)default_sizes[i].cy * max_size.cx)
++            fixed_aspect = TRUE;
+         if (default_sizes[i].cx > max_size.cx || default_sizes[i].cy > max_size.cy) continue;
+         count += add_screen_size( sizes, count, default_sizes[i] );
++    }
++
++    /* vmmate: a screen of an aspect no fixed size has (a Mac panel, about 1.54:1) also lists
++     * 75, 67, 59 and 50 % of its own size (even, at least 640x480), so a game offering modes of
++     * the desktop's aspect finds some below it (vmmate-upscale profile::mac_aspect_modes) */
++    for (i = 0; !fixed_aspect && max_size.cy > 0 && i < ARRAY_SIZE(mac_aspect_percents); i++)
++    {
++        SIZE size = {.cx = (LONG)(((UINT64)max_size.cx * mac_aspect_percents[i] / 100) & ~(UINT64)1),
++                     .cy = (LONG)(((UINT64)max_size.cy * mac_aspect_percents[i] / 100) & ~(UINT64)1)};
++        if (size.cx < 640 || size.cy < 480) continue;
++        count += add_screen_size( sizes, count, size );
+     }
+ 
+     for (mode = modes; mode && modes_count; mode = NEXT_DEVMODEW(mode), modes_count--)
+@@ -2286,6 +2302,14 @@
+     UINT dpi;
+ 
+     if (!source || !(dpi = source->dpi)) dpi = system_dpi;
++    /* vmmate: in an emulated mode other than the physical size the effective DPI is at most
++     * 96, Windows' default scale for a lower resolution: a DPI-unaware game in a 1280x720 mode
++     * on a Retina desktop (192 DPI) sizes its window at the mode, not at twice it */
++    if (source && type == MDT_EFFECTIVE_DPI && dpi > USER_DEFAULT_SCREEN_DPI &&
++        source->current.dmPelsWidth && source->current.dmPelsHeight &&
++        (source->current.dmPelsWidth != source->physical.dmPelsWidth ||
++         source->current.dmPelsHeight != source->physical.dmPelsHeight))
++        dpi = USER_DEFAULT_SCREEN_DPI;
+     if (source && type != MDT_EFFECTIVE_DPI)
+     {
+         scale_x = source->physical.dmPelsWidth / (float)source->current.dmPelsWidth;
+@@ -3012,8 +3036,73 @@
+     unlock_display_devices();
+ 
+     return rect;
++}
++
++/* the largest integer <= v (no libm in win32u.so's dependencies) */
++static INT floor_to_int( double v )
++{
++    INT64 i;
++
++    if (v >= (double)INT_MAX) return INT_MAX;
++    if (v <= (double)INT_MIN) return INT_MIN;
++    i = (INT64)v;
++    return (INT)(i - (v < (double)i));
+ }
+ 
++/* map a pixel position (the cursor, a mouse message) from MDT_RAW_DPI to MDT_DEFAULT coordinates.
++   While a display mode is emulated (the mode's size is not the physical one): the virtual pixel that holds
++   the raw pixel's centre, clamped into the monitor's virtual rect, as on Windows, where the cursor never
++   leaves the mode (raw 2559 in a 1280-wide mode on a 2560-wide screen is 1279, not the rounded 1280; raw 0 of
++   a 640x480 mode on a 3024x1964 screen is 0, never -1; a pillarbox bar clamps to the mode's edge). Without an
++   emulated mode positions keep Wine's rounding (the DPI scaling of a DPI-unaware thread), unchanged.
++   vmmate patch 0255 */
++POINT map_point_raw_to_virt( POINT pt, UINT dpi_to )
++{
++    RECT pos = {pt.x, pt.y, pt.x, pt.y};
++    struct monitor *monitor;
++    POINT ret = pt;
++    UINT num, den;
++
++    if (!lock_display_devices( FALSE )) return pt;
++    if ((monitor = get_monitor_from_rect( pos, MONITOR_DEFAULTTONEAREST, 0, MDT_RAW_DPI )))
++    {
++        monitor_virt_to_raw_ratio( monitor, &den, &num );
++        if (monitor->source && num != den)
++        {
++            DEVMODEW current_mode = {.dmSize = sizeof(DEVMODEW)}, physical_mode = monitor->source->physical;
++            double p[2] = {pt.x + 0.5, pt.y + 0.5}, from[2], to[2];
++            UINT x, y, dpi;
++            RECT virt;
++
++            source_get_current_settings( monitor->source, &current_mode );
++            dpi = monitor_get_dpi( monitor, MDT_DEFAULT, &x, &y );
++            if (!dpi_to) dpi_to = dpi;
++            /* map_monitor_rect's raw -> virtual transform, on the pixel centre */
++            from[0] = physical_mode.dmPosition.x + physical_mode.dmPelsWidth / 2.0;
++            from[1] = physical_mode.dmPosition.y + physical_mode.dmPelsHeight / 2.0;
++            to[0] = current_mode.dmPosition.x + current_mode.dmPelsWidth / 2.0;
++            to[1] = current_mode.dmPosition.y + current_mode.dmPelsHeight / 2.0;
++            for (int i = 0; i < 2; i++) p[i] = ((p[i] - from[i]) * num / den + to[i]) * dpi_to / dpi;
++            ret.x = floor_to_int( p[0] );
++            ret.y = floor_to_int( p[1] );
++            virt = monitor_get_rect( monitor, dpi_to, MDT_DEFAULT );
++            if (virt.right > virt.left && virt.bottom > virt.top)
++            {
++                ret.x = max( virt.left, min( virt.right - 1, ret.x ) );
++                ret.y = max( virt.top, min( virt.bottom - 1, ret.y ) );
++            }
++        }
++        else
++        {
++            RECT rect = map_monitor_rect( monitor, pos, 0, MDT_RAW_DPI, dpi_to, MDT_DEFAULT );
++            ret.x = rect.left;
++            ret.y = rect.top;
++        }
++    }
++    unlock_display_devices();
++    return ret;
++}
++
+ /* map a monitor rect from MDT_DEFAULT to MDT_RAW_DPI coordinates */
+ RECT map_rect_virt_to_raw( RECT rect, UINT dpi_from )
+ {
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -179,6 +179,7 @@
+ extern HRGN map_dpi_region( HRGN region, UINT dpi_from, UINT dpi_to );
+ extern struct window_rects map_dpi_window_rects( struct window_rects rects, UINT dpi_from, UINT dpi_to );
+ extern RECT map_rect_raw_to_virt( RECT rect, UINT dpi_to );
++extern POINT map_point_raw_to_virt( POINT pt, UINT dpi_to );
+ extern RECT map_rect_virt_to_raw( RECT rect, UINT dpi_from );
+ extern struct window_rects map_window_rects_virt_to_raw( struct window_rects rects, UINT dpi_from );
+ extern POINT point_phys_to_win_dpi( HWND hwnd, POINT pt );
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -740,7 +740,6 @@
+     BOOL ret = TRUE;
+     DWORD last_change = 0;
+     NTSTATUS status;
+-    RECT rect;
+ 
+     if (!pt) return FALSE;
+ 
+@@ -756,9 +755,7 @@
+     if (NtGetTickCount() - last_change > 100) ret = user_driver->pGetCursorPos( pt );
+     if (!ret) return FALSE;
+ 
+-    SetRect( &rect, pt->x, pt->y, pt->x, pt->y );
+-    rect = map_rect_raw_to_virt( rect, get_thread_dpi() );
+-    *pt = *(POINT *)&rect.left;
++    *pt = map_point_raw_to_virt( *pt, get_thread_dpi() );
+     return ret;
+ }
+ 
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -2871,9 +2871,12 @@
+ 
+     /* hardware messages are always in raw physical coords */
+     context = set_thread_dpi_awareness_context( NTUSER_DPI_PER_MONITOR_AWARE );
+-    rect = map_rect_raw_to_virt( rect, get_thread_dpi() );
+-    msg->pt.x = rect.left;
+-    msg->pt.y = rect.top;
++    {
++        POINT pt = {rect.left, rect.top};
++        pt = map_point_raw_to_virt( pt, get_thread_dpi() );
++        msg->pt.x = pt.x;
++        msg->pt.y = pt.y;
++    }
+ 
+     if (msg->message == WM_INPUT || msg->message == WM_INPUT_DEVICE_CHANGE)
+         ret = process_rawinput_message( msg, hw_id, msg_data );

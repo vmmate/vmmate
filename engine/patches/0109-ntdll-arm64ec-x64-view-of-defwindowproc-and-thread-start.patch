@@ -1,0 +1,142 @@
+vmmate engine patch 0109 (follows patch 0103): two more ARM64X pointer identities, both
+fixed on the side x64 code reads, nothing that ARM64EC code calls through is changed.
+1. dlls/ntdll/rtl.c RtlRetrieveNtUserPfn: in an ARM64EC process the table it returns (which user32 also hands to
+   win32u, so GetClassInfo reports the same values) holds the procs that are ntdll exports, NtdllDefWindowProc_A/W
+   and NtdllDialogWndProc_A/W, as their export thunks: the addresses x64 code gets from GetProcAddress, also through
+   user32's DefWindowProc and DefDlgProc forwards (user32:class "wrong ptr A 4 DefWindowProc"). The table user32
+   registers with RtlInitializeNtUserPfn (user_procs, which the Ntdll* functions call) keeps user32's own procs:
+   putting the forwarded export there made NtdllDefWindowProc_A call itself (every x64 window unit hung).
+2. dlls/ntdll/signal_arm64ec.c NtGetContextThread: a thread that has not started yet is at RtlUserThreadStart's
+   ARM64EC code; the x64 context reports RtlUserThreadStart's export thunk instead (kernel32:process "wrong start
+   addr"), found once at process init from the thunk's fast-forward sequence. Only that exact address is
+   translated, and NtSetContextThread maps it back, so a get/set round trip resumes the thread natively on its
+   own stack as before (only when the context's Rsp is 16-aligned, as a not-yet-started thread's is; a
+   caller-built x64 stack keeps the thunk and the emulator).
+ARM64EC callers of the thunks do not enter the emulator (ntdll's indirect-call check fast-forwards them). Other
+builds are unchanged (#ifdef __arm64ec__ / the ARM64EC-only file).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/rtl.c
++++ b/dlls/ntdll/rtl.c
+@@ -172,6 +172,56 @@
+                                       const void **client_workers )
+ {
+     if (!user_procs_init_done) return STATUS_INVALID_PARAMETER;
++#ifdef __arm64ec__
++    {
++        /* vmmate engine patch 0109: in an ARM64EC process the table holds the procs that are ntdll
++         * exports (NtdllDefWindowProc_A/W, NtdllDialogWndProc_A/W) as x64 code sees them, the
++         * export thunks GetProcAddress returns (also through user32's DefWindowProc and DefDlgProc
++         * forwards), so class procs taken from it compare equal to them as on x64. ARM64EC callers
++         * reach the function through the thunk without the emulator. The table user32 registered
++         * (user_procs, what the Ntdll* functions call) is not changed. */
++        static struct ntuser_client_procs_table x64_view;
++        static LONG x64_view_done;
++
++        if (ReadAcquire( &x64_view_done ) != 1)  /* 0: not made, 2: being stored, 1: ready */
++        {
++            static const struct { const char *name; BOOL w; UINT proc; } exported[] =
++            {
++                { "NtdllDefWindowProc_A", FALSE, NTUSER_WNDPROC_DEFWND },
++                { "NtdllDefWindowProc_W", TRUE, NTUSER_WNDPROC_DEFWND },
++                { "NtdllDialogWndProc_A", FALSE, NTUSER_WNDPROC_DIALOG },
++                { "NtdllDialogWndProc_W", TRUE, NTUSER_WNDPROC_DIALOG },
++            };
++            struct ntuser_client_procs_table view = user_funcs;
++            HMODULE module;
++            unsigned int i;
++
++            if (RtlPcToFileHeader( (void *)RtlRetrieveNtUserPfn, (void **)&module ))
++            {
++                for (i = 0; i < ARRAY_SIZE(exported); i++)
++                {
++                    ANSI_STRING name;
++                    void *proc;
++
++                    RtlInitAnsiString( &name, exported[i].name );
++                    if (LdrGetProcedureAddress( module, &name, 0, &proc )) continue;
++                    if (exported[i].w) view.W[exported[i].proc][0] = proc;
++                    else view.A[exported[i].proc][0] = proc;
++                }
++            }
++            if (!InterlockedCompareExchange( &x64_view_done, 2, 0 ))  /* first one fills it */
++            {
++                x64_view = view;
++                WriteRelease( &x64_view_done, 1 );
++            }
++            else while (ReadAcquire( &x64_view_done ) != 1) YieldProcessor();
++        }
++        *client_procsA  = x64_view.A;
++        *client_procsW  = x64_view.W;
++        *client_workers = x64_view.workers;
++        return STATUS_SUCCESS;
++    }
++#endif
+     *client_procsA  = user_funcs.A;
+     *client_procsW  = user_funcs.W;
+     *client_workers = user_funcs.workers;
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -174,6 +174,26 @@
+ 
+ static void arm64x_check_call(void);
+ 
++/* vmmate engine patch 0109: RtlUserThreadStart as x64 code sees it (its export thunk) and the ARM64EC
++ * function the thunk forwards to (decoded from its fast-forward sequence, as arm64x_check_call
++ * does); both 0 when the export is not such a thunk. Set once at process init. */
++static ULONG_PTR thread_start_x64, thread_start_ec;
++
++static void init_thread_start_view(void)
++{
++    static const BYTE ffwd[] = { 0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x20, 0x55, 0x5d, 0xe9 };
++    HMODULE ntdll;
++    const BYTE *proc;
++    INT rel;
++
++    if (!RtlPcToFileHeader( (void *)NtGetContextThread, (void **)&ntdll )) return;
++    if (!(proc = RtlFindExportedRoutineByName( ntdll, "RtlUserThreadStart" ))) return;
++    if (((ULONG_PTR)proc & 15) || memcmp( proc, ffwd, sizeof(ffwd) )) return;
++    memcpy( &rel, proc + 10, sizeof(rel) );
++    thread_start_ec = (ULONG_PTR)proc + 14 + rel;
++    thread_start_x64 = (ULONG_PTR)proc;
++}
++
+ /*******************************************************************
+  *         arm64ec_process_init
+  */
+@@ -183,6 +203,7 @@
+     CHPEV2_PROCESS_INFO *info = (CHPEV2_PROCESS_INFO *)(RtlGetCurrentPeb() + 1);
+     const IMAGE_ARM64EC_METADATA *metadata = arm64ec_get_module_metadata( module );
+ 
++    init_thread_start_view();  /* vmmate engine patch 0109 */
+     __os_arm64x_dispatch_call_no_redirect = RtlFindExportedRoutineByName( module, "ExitToX64" );
+     __os_arm64x_dispatch_fptr = RtlFindExportedRoutineByName( module, "DispatchJump" );
+     __os_arm64x_dispatch_ret = RtlFindExportedRoutineByName( module, "RetToEntryThunk" );
+@@ -709,6 +730,14 @@
+     NTSTATUS status = syscall_NtGetContextThread( handle, &arm_ctx );
+ 
+     if (!status) context_arm_to_x64( (ARM64EC_NT_CONTEXT *)context, &arm_ctx );
++    /* vmmate engine patch 0109: a thread that has not started yet is at RtlUserThreadStart's
++     * ARM64EC code; x64 code expects the address GetProcAddress gives it (the export thunk).
++     * NtSetContextThread maps it back, so a get/set round trip resumes the thread as before. For
++     * another process's thread this matches when its ntdll is at our ntdll's address (usually);
++     * otherwise nothing is translated. */
++    if (!status && (context->ContextFlags & CONTEXT_AMD64_CONTROL) == CONTEXT_AMD64_CONTROL &&
++        thread_start_ec && context->Rip == thread_start_ec)
++        context->Rip = thread_start_x64;
+     return status;
+ }
+ 
+@@ -819,6 +848,12 @@
+     ARM64_NT_CONTEXT arm_ctx;
+ 
+     context_x64_to_arm( &arm_ctx, (ARM64EC_NT_CONTEXT *)context );
++    /* vmmate engine patch 0109: the x64 view of RtlUserThreadStart (NtGetContextThread) goes back to
++     * its ARM64EC code: the thread starts natively, on the stack it was created with (16-aligned;
++     * an x64-shaped stack set by the caller keeps the thunk and the emulator). */
++    if ((context->ContextFlags & CONTEXT_AMD64_CONTROL) == CONTEXT_AMD64_CONTROL &&
++        thread_start_x64 && arm_ctx.Pc == thread_start_x64 && !(context->Rsp & 15))
++        arm_ctx.Pc = thread_start_ec;
+     return syscall_NtSetContextThread( handle, &arm_ctx );
+ }
+ 

@@ -1,0 +1,25 @@
+//! T1: blocks staged with the live Config (STATEMAP and FLAGS2 on) are the blocks a compile with it makes, word for word. Its own test binary: the persistent cache keys one
+//! Config per process, and tier 2 needs guest faults installed.
+
+#[path = "xt1/common.rs"]
+mod common;
+#[path = "stage_eq/eq.rs"]
+mod eq;
+
+use common::*;
+use eq::*;
+use vmmate_x86::jit::{Config, fault, stage};
+
+#[test]
+fn live_staged_code_is_live_compiled_code() {
+    let _s = serial();
+    setup("1");
+    fault::install_guest_faults();
+    fresh(false, false);
+    let live = Config {
+        statemap: true,
+        flags2: true,
+        ..t1_config()
+    };
+    staged_code_is_compiled_code(stage::LIVE, live, live);
+}

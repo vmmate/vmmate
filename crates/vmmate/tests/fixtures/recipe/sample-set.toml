@@ -1,0 +1,237 @@
+# sample-set: test fixture recipe for Sample Settings (.vmset). Not shipped with VMMate.
+
+schema = 1
+name = "sample-set"
+version = 1
+title = "Change a sample setting"
+
+[app]
+name = "Sample Settings"
+installer = "sample-settings"
+base = "sample-settings-base"
+exe = 'C:\Program Files\Sample Settings\sample-settings.exe'
+exe_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[file]
+kind = "sections"
+save = "close_write"
+guest_path = 'C:\vmmate\work\sample.vmset'
+redact_after = ["Owner:"]
+
+[[file.private]]
+name = "owner"
+section = "HEADER"
+offset = 0x15
+encoding = "u16_len_ascii"
+
+[[file.volatile]]
+name = "save time"
+section = "VALUES"
+offset = 12
+width = 8
+
+[windows.main]
+class = "VMMateSampleSettings"
+
+[windows.message]
+class = "VMMateSampleMessage"
+
+[windows.confirm]
+class = "VMMateSampleMessage"
+title = "Confirm"
+
+[windows.file_dialog]
+class = "#32770"
+
+[windows.error]
+class = "VMMateSampleMessage"
+title = "Error"
+fail = true
+
+[[steps.start]]
+tool = "launch"
+ready_ms = 15000
+
+[[steps.start]]
+tool = "wait_window"
+window = "message"
+timeout_ms = 20000
+
+[[steps.start]]
+tool = "find"
+in = "message"
+label = "OK"
+bind = "ok"
+
+[[steps.start]]
+tool = "click"
+control = "ok"
+
+[[steps.start]]
+tool = "wait_window"
+window = "main"
+
+[[steps.open]]
+tool = "menu"
+in = "main"
+path = "File > Open"
+sync = false
+
+[[steps.open]]
+tool = "wait_window"
+window = "file_dialog"
+
+[[steps.open]]
+tool = "controls"
+in = "file_dialog"
+class = "Edit"
+ctrl_id = 1152
+bind = "file_name"
+
+[[steps.open]]
+tool = "controls"
+in = "file_dialog"
+class = "Button"
+ctrl_id = 1
+bind = "open_button"
+
+[[steps.open]]
+tool = "set_text"
+control = "file_name"
+text = "{file}"
+
+[[steps.open]]
+tool = "click"
+control = "open_button"
+sync = false
+
+[[steps.open]]
+tool = "wait_window"
+window = "file_dialog"
+gone = true
+
+[[steps.open]]
+tool = "wait_window"
+window = "message"
+
+[[steps.open]]
+tool = "find"
+in = "message"
+label = "OK"
+bind = "ok2"
+
+[[steps.open]]
+tool = "click"
+control = "ok2"
+
+[[steps.open]]
+tool = "find"
+in = "main"
+label = "{label}"
+bind = "field"
+timeout_ms = 20000
+
+[[steps.open]]
+tool = "get_text"
+control = "field"
+expect = "{current}"
+
+[[steps.edit]]
+tool = "set_text"
+control = "field"
+text = "{value}"
+
+[[steps.edit]]
+tool = "key"
+control = "field"
+key = "tab"
+
+[[steps.edit]]
+tool = "get_text"
+control = "field"
+expect = "{value}"
+
+[[steps.close]]
+tool = "close"
+in = "main"
+
+[[steps.close]]
+tool = "wait_window"
+window = "main"
+gone = true
+timeout_ms = 20000
+
+[[steps.close_edited]]
+tool = "close"
+in = "main"
+
+[[steps.close_edited]]
+tool = "wait_window"
+window = "confirm"
+
+[[steps.close_edited]]
+tool = "find"
+in = "confirm"
+label = "&Yes"
+bind = "yes"
+
+[[steps.close_edited]]
+tool = "click"
+control = "yes"
+sync = false
+
+[[steps.close_edited]]
+tool = "wait_window"
+window = "main"
+gone = true
+timeout_ms = 20000
+
+[[steps.read]]
+tool = "read_settings"
+in = "main"
+
+[[fingerprints]]
+device = "Sample Device (model 7)"
+format_version = "1.0"
+model = 7
+schema_sha256 = "10c24bde6e061ed0d5c4e13805f00259506695acf37e88e6af1fb1b8798b92ea"
+sections = ["HEADER:0x8-0x2e", "SCHEMA:0x2e-0x6a", "VALUES:0x6a-0xba"]
+
+[fields.brightness]
+label = "Brightness"
+type = "u16"
+unit = "%"
+min = 0
+max = 65535
+
+[fields.brightness.map]
+section = "VALUES"
+offset = 20
+width = 2
+mask = 0xffff
+
+[[fields.brightness.dependents]]
+name = "VALUES checksum"
+section = "VALUES"
+offset = 76
+width = 4
+mask = 0xffffffff
+relation = "section_checksum"
+
+[[fields.brightness.dependents]]
+name = "Schedule start"
+gui_label = "Use schedule"
+section = "VALUES"
+offset = 22
+width = 2
+mask = 0xffff
+relation = "zero_when_target_zero"
+
+[[fields.brightness.dependents]]
+name = "Schedule end"
+gui_label = "Use schedule"
+section = "VALUES"
+offset = 24
+width = 2
+mask = 0xffff
+relation = "zero_when_target_zero"

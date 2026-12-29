@@ -1,0 +1,121 @@
+From: vmmate
+Subject: ntdll: affinity and EcoQoS on another thread, process affinity and EcoQoS as P/E hints (VMMATE_CPU_TOPO=1)
+
+docs/designs/pecores.md "MC1", crates/vmmate-nt/src/cpus.rs (vmm_pe_affinity_store, vmm_pe_throttle_store,
+vmm_pe_proc_affinity, vmm_pe_proc_throttle, vmm_pe_hints_drop). Glue only: the decisions are Rust's. Engines set
+their workers' affinity from the creating thread (UE5 FRunnableThreadWin), which pecores accepted with no effect.
+(1) thread.c: ThreadAffinityMask / ThreadGroupInformation and ThreadPowerThrottlingState on a live thread of this
+    process other than the caller record a hint the target maps at its next wait; the caller's own goes through the
+    same table (an older hint from another thread is dropped). An exit between the store and a re-query drops the
+    record again. Never fails a call that succeeded before.
+(2) process.c: ProcessAffinityMask on the current process (after the server accepted it) and ProcessPowerThrottlingState
+    (a stub before: still STATUS_SUCCESS) on the current process become process-wide hints.
+Off (VMMATE_CPU_TOPO unset or 0, or no pecores): vmm_pe_topo_on() is 0 and every path is the one before, with no
+extra server call.
+---
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -2567,6 +2567,8 @@ NTSTATUS WINAPI NtSetInformationProcess( HANDLE handle, PROCESSINFOCLASS class,
+             ret = wine_server_call( req );
+         }
+         SERVER_END_REQ;
++        /* vmmate MC1 (VMMATE_CPU_TOPO=1): the process's mask is a P/E hint for every thread without its own */
++        if (!ret && vmm_pe_topo_on() && vmm_is_current_process( handle )) vmm_pe_proc_affinity( *(PDWORD_PTR)info );
+         break;
+     }
+     case ProcessPriorityClass:
+@@ -2736,6 +2738,15 @@ NTSTATUS WINAPI NtSetInformationProcess( HANDLE handle, PROCESSINFOCLASS class,
+         break;
+ 
+     case ProcessPowerThrottlingState:
++        /* vmmate MC1 (VMMATE_CPU_TOPO=1): process EcoQoS (PROCESS_POWER_THROTTLING_STATE: ULONG Version, ControlMask,
++         * StateMask) sends every thread to the efficiency cores at its next wait; never fails, as before */
++        if (vmm_pe_topo_on() && size == 3 * sizeof(ULONG) && info && vmm_is_current_process( handle ))
++        {
++            const ULONG *state = info;
++
++            vmm_pe_proc_throttle( state[1], state[2] );
++            return STATUS_SUCCESS;
++        }
+         FIXME( "ProcessPowerThrottlingState - stub\n" );
+         return STATUS_SUCCESS;
+ 
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -3477,12 +3477,51 @@ static BOOL vmm_is_current_thread( HANDLE handle )
+            tbi.ClientId.UniqueThread == NtCurrentTeb()->ClientId.UniqueThread;
+ }
+ 
++/* vmmate MC1 (VMMATE_CPU_TOPO=1, docs/designs/pecores.md "MC1"): the tid of a live thread of this process other
++ * than the caller, else 0 (another process's thread or an ended one keeps Wine's answer: accepted, no effect) */
++static ULONG vmm_other_live_tid( HANDLE handle )
++{
++    THREAD_BASIC_INFORMATION tbi;
++
++    if (handle == GetCurrentThread()) return 0;
++    if (NtQueryInformationThread( handle, ThreadBasicInformation, &tbi, sizeof(tbi), NULL )) return 0;
++    if (tbi.ClientId.UniqueProcess != NtCurrentTeb()->ClientId.UniqueProcess || tbi.ExitStatus != STATUS_PENDING ||
++        tbi.ClientId.UniqueThread == NtCurrentTeb()->ClientId.UniqueThread)
++        return 0;
++    return HandleToULong( tbi.ClientId.UniqueThread );
++}
++
++/* vmmate MC1: a hint recorded for another thread is dropped again if that thread ended meanwhile (its exit hook
++ * ran before the record, and tids are reused) */
++static void vmm_other_recheck( HANDLE handle, ULONG tid )
++{
++    THREAD_BASIC_INFORMATION tbi;
++
++    if (!NtQueryInformationThread( handle, ThreadBasicInformation, &tbi, sizeof(tbi), NULL ) &&
++        tbi.ExitStatus != STATUS_PENDING)
++        vmm_pe_hints_drop( tid );
++}
++
+ static void vmm_note_own_affinity( HANDLE handle, ULONG_PTR mask, ULONG_PTR system_mask )
+ {
++    ULONG tid;
++
++    /* vmmate MC1: another thread's mask is a hint too, mapped at that thread's next wait (engines set their
++     * workers' affinity from the creating thread) */
++    if (vmm_pe_topo_on() && (tid = vmm_other_live_tid( handle )))
++    {
++        vmm_pe_affinity_store( tid, mask, FALSE );
++        vmm_other_recheck( handle, tid );
++        return;
++    }
+     if (!vmm_is_current_thread( handle )) return;
+     ntdll_get_thread_data()->affinity = mask == system_mask ? 0 : mask;
+-    /* vmmate pecores: a mask of only P (or only E) cores becomes a QoS class (no-op unless VMMATE_NT_ON=pecores) */
+-    vmm_pe_thread_affinity( mask );
++    /* vmmate pecores: a mask of only P (or only E) cores becomes a QoS class (no-op unless VMMATE_NT_ON=pecores);
++     * MC1: through the record table, so an older hint another thread left for this one is dropped */
++    if (vmm_pe_topo_on())
++        vmm_pe_affinity_store( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), mask, TRUE );
++    else
++        vmm_pe_thread_affinity( mask );
+ }
+ 
+ 
+@@ -3688,6 +3727,22 @@ NTSTATUS WINAPI NtSetInformationThread( HANDLE handle, THREADINFOCLASS class,
+ 
+         if (length != sizeof(THREAD_POWER_THROTTLING_STATE)) return STATUS_INFO_LENGTH_MISMATCH;
+         if (!data) return STATUS_ACCESS_VIOLATION;
++        /* vmmate MC1 (VMMATE_CPU_TOPO=1): EcoQoS set on another thread of this process is a hint too (its next
++         * wait); the calling thread's own goes through the record table (drops an older hint from another thread) */
++        if (vmm_pe_topo_on())
++        {
++            ULONG tid = vmm_other_live_tid( handle );
++
++            if (tid)
++            {
++                vmm_pe_throttle_store( tid, state->ControlMask, state->StateMask, FALSE );
++                vmm_other_recheck( handle, tid );
++            }
++            else if (vmm_is_current_thread( handle ))
++                vmm_pe_throttle_store( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ),
++                                       state->ControlMask, state->StateMask, TRUE );
++            return STATUS_SUCCESS;
++        }
+         /* vmmate pecores: EcoQoS (EXECUTION_SPEED throttled) on the current thread -> QOS_CLASS_UTILITY */
+         if (vmm_pe_on() && vmm_is_current_thread( handle ))
+             vmm_pe_thread_throttle( state->ControlMask, state->StateMask );

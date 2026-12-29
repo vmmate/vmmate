@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- vmmate app icon, variant A "Mate window" (default). macOS 11+ grid: 824 body at (100,100), r 185. -->
+  <defs>
+    <linearGradient id="body" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#7B6CFF"/>
+      <stop offset="0.55" stop-color="#5136E8"/>
+      <stop offset="1" stop-color="#2E1A9E"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E9E7FF"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#EEEDFF"/>
+      <stop offset="1" stop-color="#DCD8FF"/>
+    </linearGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="14"/></filter>
+    <filter id="cardsoft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="18"/></filter>
+    <clipPath id="cardclip"><rect x="232" y="262" width="560" height="500" rx="76"/></clipPath>
+  </defs>
+  <rect x="100" y="114" width="824" height="824" rx="185" fill="#000" opacity="0.28" filter="url(#soft)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#body)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#sheen)"/>
+  <rect x="232" y="290" width="560" height="500" rx="76" fill="#1A0E66" opacity="0.45" filter="url(#cardsoft)"/>
+  <rect x="232" y="262" width="560" height="500" rx="76" fill="url(#card)"/>
+  <rect x="232" y="262" width="560" height="104" fill="url(#bar)" clip-path="url(#cardclip)"/>
+  <circle cx="304" cy="314" r="17" fill="#FF5F57"/>
+  <circle cx="354" cy="314" r="17" fill="#FEBC2E"/>
+  <circle cx="404" cy="314" r="17" fill="#28C840"/>
+  <ellipse cx="428" cy="498" rx="34" ry="40" fill="#3B23C9"/>
+  <ellipse cx="596" cy="498" rx="34" ry="40" fill="#3B23C9"/>
+  <path d="M 396 592 Q 512 700 628 592" fill="none" stroke="#3B23C9" stroke-width="44" stroke-linecap="round"/>
+</svg>

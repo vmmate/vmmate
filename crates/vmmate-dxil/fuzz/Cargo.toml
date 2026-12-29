@@ -1,0 +1,49 @@
+# cargo-fuzz targets for vmmate-dxil (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses).
+#   cd crates/vmmate-dxil/fuzz && cargo +nightly fuzz run translate -- -rss_limit_mb=1024 -timeout=10
+#   so_layout: seeds from ../tests/so (fuzz_targets/so_layout.rs says the input layout), run with -a.
+# Seed corpus: ../tests/corpus (copy the .cso files into corpus/translate).
+[package]
+name = "vmmate-dxil-fuzz"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-dxil = { path = ".." }
+vmmate-dxbc = { path = "../../vmmate-dxbc" }
+
+[workspace]
+
+[[bin]]
+name = "translate"
+path = "fuzz_targets/translate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bitcode"
+path = "fuzz_targets/bitcode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rootsig"
+path = "fuzz_targets/rootsig.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "so_layout"
+path = "fuzz_targets/so_layout.rs"
+test = false
+doc = false
+bench = false

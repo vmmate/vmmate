@@ -1,0 +1,167 @@
+vmmate engine patch 0130 (media-buf lane patch 0001 before the merge; media lane), on top of 0119: a TEMPORARY
+stopgap, removed once vmmate's media layer allocates its own samples (a pool in vmmate-media). Freed mfplat memory
+buffers of 1 MB or more are kept for reuse: a source reader allocates one 16.6 MB output buffer per decoded 4K frame,
+and fresh pages fault in during the decoder's copy every frame. Bounds: at most 3 blocks per exact size, 64 MB per
+process in all, blocks of 1 MB or more only, everything returned once no large buffer was allocated for about 2 s
+(a thread-pool timer; mfplat pinned once it exists; nothing cached without a timer). Reused blocks are not zeroed, so a
+buffer (1D or 2D) may hold an earlier buffer's bytes of this process: MFCreateMemoryBuffer and MFCreateAlignedMemoryBuffer promise no
+initial contents ("Allocates system memory and creates a media buffer to manage it", Microsoft's documentation), and
+no Wine test reads a fresh large buffer. 4K60 playback (mfbench, source reader, NV12): 0.258-0.297 cores before, 0.146-0.151
+after, host load 4-9.5 both times.
+
+--- a/dlls/mfplat/buffer.c
++++ b/dlls/mfplat/buffer.c
+@@ -33,6 +33,126 @@
+ #define ALIGN_SIZE(size, alignment) (((size) + (alignment)) & ~((alignment)))
+ 
+ typedef void (*p_copy_image_func)(BYTE *dest, LONG dest_stride, const BYTE *src, LONG src_stride, DWORD width, DWORD lines);
++
++/* vmmate stopgap, temporary until vmmate's media layer allocates its own samples (then removed):
++   memory buffers of 1 MB or more come from VirtualAlloc, and freed ones are kept for reuse, so a
++   source reader that allocates a frame buffer per decoded frame does not fault in fresh pages
++   every frame. Bounded: at most 3 blocks of one size, 64 MB in all, everything returned once no
++   large buffer was allocated for about 2 s (a thread-pool timer; mfplat is pinned in memory
++   once it exists, so the timer never fires into an unloaded module; without a timer nothing is
++   cached). A reused block is not zeroed: MFCreateMemoryBuffer and MFCreateAlignedMemoryBuffer do
++   not promise zeroed contents (Microsoft's documentation: "Allocates system memory and creates a
++   media buffer to manage it"); fresh blocks are zeroed pages. So a buffer (1D or 2D) may hold
++   an earlier buffer's bytes of this process past what it was given: within one process. */
++#define LARGE_BUFFER_MIN     0x100000
++#define LARGE_CACHE_SLOTS    8
++#define LARGE_CACHE_PER_SIZE 3
++#define LARGE_CACHE_BYTES    ((SIZE_T)64 << 20)
++#define LARGE_CACHE_IDLE_MS  2000
++
++static CRITICAL_SECTION large_cache_cs;
++static CRITICAL_SECTION_DEBUG large_cache_cs_debug =
++{
++    0, 0, &large_cache_cs,
++    { &large_cache_cs_debug.ProcessLocksList, &large_cache_cs_debug.ProcessLocksList },
++      0, 0, { (DWORD_PTR)(__FILE__ ": large_cache_cs") }
++};
++static CRITICAL_SECTION large_cache_cs = { &large_cache_cs_debug, -1, 0, 0, 0, 0 };
++static struct { void *data; SIZE_T size; } large_cache[LARGE_CACHE_SLOTS];
++static SIZE_T large_cache_bytes;
++static ULONGLONG large_cache_last_alloc;
++static PTP_TIMER large_cache_timer;
++
++static void CALLBACK large_cache_idle(PTP_CALLBACK_INSTANCE instance, void *context, PTP_TIMER timer);
++
++/* the cache's lock is held; FALSE when there is no timer (then nothing may be cached) */
++static BOOL large_cache_arm(DWORD ms)
++{
++    LONGLONG t = -(LONGLONG)ms * 10000;
++    FILETIME due = { (DWORD)t, (DWORD)(t >> 32) };
++    HMODULE self;
++
++    if (!large_cache_timer)
++    {
++        /* the timer's callback is this module's code: keep it loaded for the process's life */
++        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
++                (LPCWSTR)large_cache_idle, &self))
++            return FALSE;
++        if (!(large_cache_timer = CreateThreadpoolTimer(large_cache_idle, NULL, NULL)))
++            return FALSE;
++    }
++    SetThreadpoolTimer(large_cache_timer, &due, 0, 0);
++    return TRUE;
++}
++
++static void CALLBACK large_cache_idle(PTP_CALLBACK_INSTANCE instance, void *context, PTP_TIMER timer)
++{
++    void *freed[LARGE_CACHE_SLOTS];
++    unsigned int i, n = 0;
++    ULONGLONG idle;
++
++    EnterCriticalSection(&large_cache_cs);
++    idle = GetTickCount64() - large_cache_last_alloc;
++    if (idle >= LARGE_CACHE_IDLE_MS)
++    {
++        for (i = 0; i < LARGE_CACHE_SLOTS; i++)
++        {
++            if (large_cache[i].data) freed[n++] = large_cache[i].data;
++            large_cache[i].data = NULL;
++            large_cache[i].size = 0;
++        }
++        large_cache_bytes = 0;
++    }
++    else if (large_cache_bytes)
++        large_cache_arm(LARGE_CACHE_IDLE_MS - idle);
++    LeaveCriticalSection(&large_cache_cs);
++    for (i = 0; i < n; i++) VirtualFree(freed[i], 0, MEM_RELEASE);
++}
++
++static void *large_buffer_alloc(SIZE_T size)
++{
++    void *data = NULL;
++    unsigned int i;
++
++    EnterCriticalSection(&large_cache_cs);
++    large_cache_last_alloc = GetTickCount64();
++    for (i = 0; i < LARGE_CACHE_SLOTS; i++)
++    {
++        if (large_cache[i].data && large_cache[i].size == size)
++        {
++            data = large_cache[i].data;
++            large_cache[i].data = NULL;
++            large_cache[i].size = 0;
++            large_cache_bytes -= size;
++            break;
++        }
++    }
++    LeaveCriticalSection(&large_cache_cs);
++    if (!data) data = VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
++    return data;
++}
++
++static void large_buffer_free(void *data, SIZE_T size)
++{
++    unsigned int i, same = 0, slot = LARGE_CACHE_SLOTS;
++
++    EnterCriticalSection(&large_cache_cs);
++    for (i = 0; i < LARGE_CACHE_SLOTS; i++)
++    {
++        if (!large_cache[i].data) { if (slot == LARGE_CACHE_SLOTS) slot = i; }
++        else if (large_cache[i].size == size) same++;
++    }
++    if (slot < LARGE_CACHE_SLOTS && same < LARGE_CACHE_PER_SIZE && size <= LARGE_CACHE_BYTES - large_cache_bytes
++            && large_cache_arm(LARGE_CACHE_IDLE_MS))
++    {
++        large_cache[slot].data = data;
++        large_cache[slot].size = size;
++        large_cache_bytes += size;
++        data = NULL;
++    }
++    LeaveCriticalSection(&large_cache_cs);
++    if (data) VirtualFree(data, 0, MEM_RELEASE);
++}
+ 
+ struct buffer
+ {
+@@ -174,7 +294,7 @@
+         }
+         DeleteCriticalSection(&buffer->cs);
+         free(buffer->_2d.linear_buffer);
+-        if (buffer->virtual_data) VirtualFree(buffer->data, 0, MEM_RELEASE);
++        if (buffer->virtual_data) large_buffer_free(buffer->data, buffer->max_length);
+         else _aligned_free(buffer->data);
+         free(buffer);
+     }
+@@ -1352,12 +1472,12 @@
+         alignment++;
+     }
+ 
+-    /* vmmate: large buffers (decoded video frames) come zeroed and untouched from VirtualAlloc
+-       (64K-aligned, which covers every MF alignment); zeroing them with memset made a source
+-       reader touch 16 MB per 4K frame twice. */
+-    if (max_length >= 0x100000)
++    /* vmmate: large buffers (decoded video frames) come from VirtualAlloc (64K-aligned, which
++       covers every MF alignment) or the cache above, not zeroed with memset: that made a source
++       reader touch 16 MB per 4K frame twice. */
++    if (max_length >= LARGE_BUFFER_MIN)
+     {
+-        if (!(buffer->data = VirtualAlloc(NULL, max_length, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)))
++        if (!(buffer->data = large_buffer_alloc(max_length)))
+             return E_OUTOFMEMORY;
+         buffer->virtual_data = TRUE;
+     }

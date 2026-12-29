@@ -1,0 +1,6 @@
+0249 held by loader-appdir in flight (its 0246+ renumber to 0249+ at its merge)
+0254 unused: its replacement is patches-arm64ec/0096
+0257 held by text-coretext (provisional)
+0258 held by text-coretext (provisional)
+0262 held by CK1 (in flight)
+0263 held by UW1 (in flight)

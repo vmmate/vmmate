@@ -1,0 +1,1033 @@
+{
+ "engine": "wine-arm64x-wow-ref1",
+ "labels": "v2",
+ "made": "2026-10-30 15:17:50",
+ "play": {
+  "godot-occlusion:vmmate:in-comparison-label": {
+   "display": [
+    "desktop"
+   ],
+   "flag": null,
+   "game": "godot-occlusion",
+   "input_reaches_game": true,
+   "phases": {
+    "idle": {
+     "fps_low1": 31.0,
+     "fps_median": 32.0,
+     "fps_medians": [
+      32.0
+     ],
+     "longest_no_present_s": 0,
+     "runs": 1
+    },
+    "play": {
+     "fps_low1": 1.0,
+     "fps_median": 32.0,
+     "fps_medians": [
+      32.0
+     ],
+     "longest_no_present_s": 0,
+     "runs": 1
+    }
+   },
+   "runs": 1,
+   "runtime": "vmmate"
+  }
+ },
+ "restricted": false,
+ "results": {
+  "godot-gi:vmmate": {
+   "bench": {},
+   "clocks": [
+    {
+     "ecpu_mhz": 1484,
+     "gpu_mhz": 671,
+     "pcpu_mhz": 3122,
+     "samples": 79,
+     "thermal_heavy_s": 7,
+     "thermal_pressure_max": 2
+    }
+   ],
+   "d3d_profile": {
+    "draw": 1445.1,
+    "draw_ms": 2.4,
+    "fencewait": 35.3,
+    "fencewait_ms": 820.74,
+    "kick": 211.5,
+    "kick_ms": 0.77,
+    "present": 35.3,
+    "present_ms": 1.54,
+    "update": 2898.9,
+    "update_ms": 918.88,
+    "upload": 2898.9,
+    "upload_ms": 0.16
+   },
+   "display": [
+    "desktop"
+   ],
+   "exec_profile": {
+    "blit_uploads": 0.0,
+    "clears": 35.35,
+    "cmdbufs": 141.45,
+    "compile_ms": 0.0,
+    "dispatches": 35.35,
+    "drains": 304.8,
+    "draws": 1448.5,
+    "encoders": 353.55,
+    "gpu_ms": 609.8,
+    "merged": 35.35,
+    "passes": 282.9,
+    "pipeline_ms": 0.0,
+    "pipelines": 0.0,
+    "readbacks": 0.0,
+    "renamed": 812.55,
+    "shader_ms": 0.0,
+    "shaders": 0.0,
+    "sync_uploads": 0.0
+   },
+   "fails": [],
+   "fps": {
+    "low1": 1.0,
+    "mean": 31.35,
+    "median": 35.0,
+    "n": 46,
+    "p10": 15.5,
+    "p90": 36.0,
+    "spread": 0.586
+   },
+   "fps_used": [
+    "game"
+   ],
+   "frame_ms": 28.57,
+   "game": "godot-gi",
+   "loads": [
+    4.79
+   ],
+   "per_frame": {
+    "cmdbufs": 4.04,
+    "dispatches": 1.01,
+    "drains": 8.71,
+    "draws": 41.39,
+    "encoders": 10.1,
+    "gpu_ms": 17.42,
+    "gpu_ms_util": 20.86,
+    "passes": 8.08,
+    "pipelines": 0.0
+   },
+   "phase": "idle",
+   "play": null,
+   "played_runs": 0,
+   "probe": {
+    "game_cpu_pct": 54.0,
+    "gpu_dev_pct": 73.0,
+    "gpu_mem_mb": 1858.02,
+    "gpu_ren_pct": 69.0,
+    "gpu_til_pct": 69.0,
+    "split_scenes": 0,
+    "threads": [
+     [
+      "vmmate-gpu-exec-1",
+      30.15
+     ],
+     [
+      "?",
+      2.0
+     ]
+    ],
+    "top_thread_name": null,
+    "top_thread_pct": 30.15
+   },
+   "probe_only": true,
+   "runs": 1,
+   "runtime": "vmmate",
+   "sample_threads": [
+    [
+     "73 Thread_32861586: vmmate-gpu-exec-1",
+     73,
+     45,
+     [
+      [
+       "other native libraries (libsystem_platform)",
+       42
+      ],
+      [
+       "wait (idle / sync)",
+       28
+      ],
+      [
+       "other native libraries (CoreFoundation)",
+       1
+      ],
+      [
+       "other native libraries (libvmmate_display)",
+       1
+      ]
+     ]
+    ],
+    [
+     "73 Thread_32861280",
+     73,
+     26,
+     [
+      [
+       "wait (idle / sync)",
+       47
+      ],
+      [
+       "emulated guest code (translated)",
+       12
+      ],
+      [
+       "native PE code (ARM64EC/aarch64 DLLs)",
+       11
+      ],
+      [
+       "wineserver round trip (waiting for the reply)",
+       1
+      ]
+     ]
+    ],
+    [
+     "73 Thread_32862143: vmmate-fence",
+     73,
+     17,
+     [
+      [
+       "wait (idle / sync)",
+       56
+      ],
+      [
+       "other native libraries (IOKit)",
+       17
+      ]
+     ]
+    ],
+    [
+     "73 Thread_32862137",
+     73,
+     8,
+     [
+      [
+       "wait (idle / sync)",
+       65
+      ],
+      [
+       "emulated guest code (translated)",
+       3
+      ],
+      [
+       "ntdll.so (unix side) other",
+       2
+      ],
+      [
+       "native PE code (ARM64EC/aarch64 DLLs)",
+       2
+      ]
+     ]
+    ],
+    [
+     "73 Thread_32861281",
+     73,
+     6,
+     [
+      [
+       "wait (idle / sync)",
+       67
+      ],
+      [
+       "other native libraries (libsystem_malloc)",
+       4
+      ],
+      [
+       "other syscalls",
+       2
+      ]
+     ]
+    ],
+    [
+     "73 Thread_32862152: vmmate-present",
+     73,
+     5,
+     [
+      [
+       "wait (idle / sync)",
+       68
+      ],
+      [
+       "other native libraries (IOKit)",
+       5
+      ]
+     ]
+    ]
+   ],
+   "verdict": "sync/latency"
+  },
+  "godot-occlusion:vmmate": {
+   "bench": {},
+   "clocks": [
+    {
+     "ecpu_mhz": 2422,
+     "gpu_mhz": 572,
+     "pcpu_mhz": 1725,
+     "samples": 81,
+     "thermal_heavy_s": 11,
+     "thermal_pressure_max": 2
+    },
+    {
+     "ecpu_mhz": 1929,
+     "gpu_mhz": 518,
+     "pcpu_mhz": 3488,
+     "samples": 79,
+     "thermal_heavy_s": 46,
+     "thermal_pressure_max": 2
+    }
+   ],
+   "d3d_profile": {
+    "draw": 3348.0,
+    "draw_ms": 5.17,
+    "fencewait": 20.2,
+    "fencewait_ms": 419.92,
+    "kick": 121.0,
+    "kick_ms": 0.84,
+    "present": 20.2,
+    "present_ms": 1.28,
+    "update": 4215.3,
+    "update_ms": 542.33,
+    "upload": 4215.3,
+    "upload_ms": 0.44
+   },
+   "display": [
+    "desktop"
+   ],
+   "exec_profile": {
+    "blit_uploads": 0.0,
+    "clears": 0.0,
+    "cmdbufs": 80.15,
+    "compile_ms": 0.0,
+    "dispatches": 40.4,
+    "drains": 321.35,
+    "draws": 3347.5,
+    "encoders": 120.9,
+    "gpu_ms": 257.25,
+    "merged": 20.2,
+    "passes": 141.05,
+    "pipeline_ms": 0.0,
+    "pipelines": 0.0,
+    "readbacks": 0.0,
+    "renamed": 705.15,
+    "shader_ms": 0.0,
+    "shaders": 0.0,
+    "sync_uploads": 0.0
+   },
+   "fails": [],
+   "fps": {
+    "low1": 6.06,
+    "mean": 20.79,
+    "median": 20.0,
+    "n": 47,
+    "p10": 17.0,
+    "p90": 26.2,
+    "spread": 0.46
+   },
+   "fps_used": [
+    "game"
+   ],
+   "frame_ms": 50.0,
+   "game": "godot-occlusion",
+   "loads": [
+    22.84,
+    5.08
+   ],
+   "per_frame": {
+    "cmdbufs": 4.01,
+    "dispatches": 2.02,
+    "drains": 16.07,
+    "draws": 167.38,
+    "encoders": 6.04,
+    "gpu_ms": 12.86,
+    "gpu_ms_util": 19.5,
+    "passes": 7.05,
+    "pipelines": 0.0
+   },
+   "phase": "idle",
+   "play": {
+    "display": [
+     "desktop"
+    ],
+    "flag": null,
+    "input_reaches_game": true,
+    "phases": {
+     "idle": {
+      "fps_low1": 31.0,
+      "fps_median": 32.0,
+      "fps_medians": [
+       32.0
+      ],
+      "longest_no_present_s": 0,
+      "runs": 1
+     },
+     "play": {
+      "fps_low1": 1.0,
+      "fps_median": 32.0,
+      "fps_medians": [
+       32.0
+      ],
+      "longest_no_present_s": 0,
+      "runs": 1
+     }
+    },
+    "runs": 1
+   },
+   "played_runs": 1,
+   "probe": {
+    "game_cpu_pct": 95.45,
+    "gpu_dev_pct": 39.0,
+    "gpu_mem_mb": 2040.11,
+    "gpu_ren_pct": 36.0,
+    "gpu_til_pct": 36.0,
+    "split_scenes": 0,
+    "threads": [
+     [
+      "vmmate-gpu-exec-1",
+      29.65
+     ],
+     [
+      "?",
+      2.1
+     ]
+    ],
+    "top_thread_name": null,
+    "top_thread_pct": 47.25
+   },
+   "probe_only": true,
+   "runs": 2,
+   "runtime": "vmmate",
+   "sample_threads": [
+    [
+     "36 Thread_33623306: vmmate-gpu-exec-1",
+     36,
+     30,
+     [
+      [
+       "other native libraries (libsystem_platform)",
+       22
+      ],
+      [
+       "wait (idle / sync)",
+       6
+      ],
+      [
+       "other native libraries (libvmmate_display)",
+       4
+      ],
+      [
+       "other native libraries (IOKit)",
+       2
+      ]
+     ]
+    ],
+    [
+     "36 Thread_33622253",
+     36,
+     19,
+     [
+      [
+       "wait (idle / sync)",
+       17
+      ],
+      [
+       "native PE code (ARM64EC/aarch64 DLLs)",
+       12
+      ],
+      [
+       "emulated guest code (translated)",
+       5
+      ],
+      [
+       "VM syscalls (map/protect)",
+       1
+      ]
+     ]
+    ],
+    [
+     "36 Thread_33624338: audio_client_timer",
+     36,
+     13,
+     [
+      [
+       "wait (idle / sync)",
+       23
+      ],
+      [
+       "wineserver round trip (waiting for the reply)",
+       13
+      ]
+     ]
+    ],
+    [
+     "36 Thread_33624337",
+     36,
+     3,
+     [
+      [
+       "wait (idle / sync)",
+       33
+      ],
+      [
+       "native PE code (ARM64EC/aarch64 DLLs)",
+       2
+      ],
+      [
+       "ntdll.so (unix side) other",
+       1
+      ]
+     ]
+    ],
+    [
+     "36 Thread_33624389: vmmate-fence",
+     36,
+     3,
+     [
+      [
+       "wait (idle / sync)",
+       33
+      ],
+      [
+       "other native libraries (IOKit)",
+       3
+      ]
+     ]
+    ],
+    [
+     "35 Thread_33624342",
+     35,
+     3,
+     [
+      [
+       "wait (idle / sync)",
+       32
+      ],
+      [
+       "other native libraries (libsystem_pthread)",
+       3
+      ]
+     ]
+    ]
+   ],
+   "verdict": "sync/latency"
+  },
+  "godot-platformer:vmmate": {
+   "bench": {},
+   "clocks": [
+    {
+     "ecpu_mhz": 2156,
+     "gpu_mhz": 943,
+     "pcpu_mhz": 1911,
+     "samples": 79,
+     "thermal_heavy_s": 49,
+     "thermal_pressure_max": 2
+    }
+   ],
+   "d3d_profile": {
+    "draw": 7630.2,
+    "draw_ms": 13.1,
+    "kick": 242.2,
+    "kick_ms": 1.34,
+    "present": 40.4,
+    "present_ms": 2.15,
+    "update": 9285.4,
+    "update_ms": 25.05,
+    "upload": 9285.4,
+    "upload_ms": 1.01
+   },
+   "display": [
+    "desktop"
+   ],
+   "exec_profile": {
+    "blit_uploads": 0.0,
+    "clears": 40.4,
+    "cmdbufs": 161.75,
+    "compile_ms": 0.0,
+    "dispatches": 647.05,
+    "drains": 246.35,
+    "draws": 7643.0,
+    "encoders": 404.4,
+    "gpu_ms": 1881.75,
+    "merged": 40.4,
+    "passes": 323.55,
+    "pipeline_ms": 0.0,
+    "pipelines": 0.0,
+    "readbacks": 0.0,
+    "renamed": 1005.35,
+    "shader_ms": 0.0,
+    "shaders": 0.0,
+    "sync_uploads": 0.0
+   },
+   "fails": [],
+   "fps": {
+    "low1": 1.0,
+    "mean": 38.72,
+    "median": 42.0,
+    "n": 43,
+    "p10": 31.2,
+    "p90": 45.0,
+    "spread": 0.329
+   },
+   "fps_used": [
+    "game"
+   ],
+   "frame_ms": 23.81,
+   "game": "godot-platformer",
+   "loads": [
+    4.86
+   ],
+   "per_frame": {
+    "cmdbufs": 3.85,
+    "dispatches": 15.41,
+    "drains": 5.87,
+    "draws": 181.98,
+    "encoders": 9.63,
+    "gpu_ms": 44.8,
+    "gpu_ms_util": 18.69,
+    "passes": 7.7,
+    "pipelines": 0.0
+   },
+   "phase": "idle",
+   "play": null,
+   "played_runs": 0,
+   "probe": {
+    "game_cpu_pct": 158.0,
+    "gpu_dev_pct": 78.5,
+    "gpu_mem_mb": 2384.22,
+    "gpu_ren_pct": 74.0,
+    "gpu_til_pct": 74.5,
+    "split_scenes": 0,
+    "threads": [
+     [
+      "vmmate-gpu-exec-1",
+      24.5
+     ],
+     [
+      "?",
+      5.1
+     ]
+    ],
+    "top_thread_name": null,
+    "top_thread_pct": 97.6
+   },
+   "probe_only": true,
+   "runs": 1,
+   "runtime": "vmmate",
+   "sample_threads": [
+    [
+     "43 Thread_32715212",
+     43,
+     39,
+     [
+      [
+       "emulated guest code (translated)",
+       27
+      ],
+      [
+       "native PE code (ARM64EC/aarch64 DLLs)",
+       10
+      ],
+      [
+       "wait (idle / sync)",
+       4
+      ],
+      [
+       "other syscalls",
+       2
+      ]
+     ]
+    ],
+    [
+     "43 Thread_32715285: vmmate-x86-tc",
+     43,
+     26,
+     [
+      [
+       "other syscalls",
+       19
+      ],
+      [
+       "wait (idle / sync)",
+       17
+      ],
+      [
+       "I/O syscalls",
+       4
+      ],
+      [
+       "other native libraries (libcorecrypto)",
+       3
+      ]
+     ]
+    ],
+    [
+     "43 Thread_32715553: vmmate-gpu-exec-1",
+     43,
+     13,
+     [
+      [
+       "wait (idle / sync)",
+       30
+      ],
+      [
+       "other native libraries (libsystem_platform)",
+       8
+      ],
+      [
+       "other native libraries (IOGPU)",
+       1
+      ],
+      [
+       "other native libraries (libobjcMsgSend)",
+       1
+      ]
+     ]
+    ],
+    [
+     "43 Thread_32715213",
+     43,
+     7,
+     [
+      [
+       "wait (idle / sync)",
+       36
+      ],
+      [
+       "other native libraries (libsystem_malloc)",
+       4
+      ],
+      [
+       "other syscalls",
+       2
+      ],
+      [
+       "other native libraries (caulk)",
+       1
+      ]
+     ]
+    ],
+    [
+     "43 Thread_32716209: vmmate-fence",
+     43,
+     5,
+     [
+      [
+       "wait (idle / sync)",
+       38
+      ],
+      [
+       "other native libraries (IOKit)",
+       5
+      ]
+     ]
+    ],
+    [
+     "43 Thread_32716232: vmmate-present",
+     43,
+     4,
+     [
+      [
+       "wait (idle / sync)",
+       39
+      ],
+      [
+       "other native libraries (IOKit)",
+       3
+      ],
+      [
+       "other native libraries (libsystem_pthread)",
+       1
+      ]
+     ]
+    ]
+   ],
+   "verdict": "CPU (1 thread)"
+  },
+  "godot-volfog:vmmate": {
+   "bench": {},
+   "clocks": [
+    {
+     "ecpu_mhz": 2036,
+     "gpu_mhz": 659,
+     "pcpu_mhz": 2501,
+     "samples": 80,
+     "thermal_heavy_s": 44,
+     "thermal_pressure_max": 2
+    },
+    {
+     "ecpu_mhz": 1987,
+     "gpu_mhz": 656,
+     "pcpu_mhz": 2191,
+     "samples": 80,
+     "thermal_heavy_s": 80,
+     "thermal_pressure_max": 2
+    }
+   ],
+   "d3d_profile": {
+    "draw": 892.2,
+    "draw_ms": 2.49,
+    "fencewait": 23.8,
+    "fencewait_ms": 670.75,
+    "kick": 142.5,
+    "kick_ms": 0.74,
+    "present": 23.7,
+    "present_ms": 1.26,
+    "update": 2329.8,
+    "update_ms": 756.08,
+    "upload": 2329.8,
+    "upload_ms": 0.18
+   },
+   "display": [
+    "desktop"
+   ],
+   "exec_profile": {
+    "blit_uploads": 0.0,
+    "clears": 23.4,
+    "cmdbufs": 94.35,
+    "compile_ms": 0.0,
+    "dispatches": 257.3,
+    "drains": 284.1,
+    "draws": 878.0,
+    "encoders": 262.4,
+    "gpu_ms": 467.4,
+    "merged": 23.2,
+    "passes": 190.85,
+    "pipeline_ms": 0.0,
+    "pipelines": 0.0,
+    "readbacks": 0.0,
+    "renamed": 1000.1,
+    "shader_ms": 0.0,
+    "shaders": 0.0,
+    "sync_uploads": 0.0
+   },
+   "fails": [],
+   "fps": {
+    "low1": 1.0,
+    "mean": 22.67,
+    "median": 24.0,
+    "n": 86,
+    "p10": 20.5,
+    "p90": 26.5,
+    "spread": 0.25
+   },
+   "fps_used": [
+    "game"
+   ],
+   "frame_ms": 41.67,
+   "game": "godot-volfog",
+   "loads": [
+    10.46,
+    5.4
+   ],
+   "per_frame": {
+    "cmdbufs": 3.93,
+    "dispatches": 10.72,
+    "drains": 11.84,
+    "draws": 36.58,
+    "encoders": 10.93,
+    "gpu_ms": 19.47,
+    "gpu_ms_util": 28.96,
+    "passes": 7.95,
+    "pipelines": 0.0
+   },
+   "phase": "idle",
+   "play": null,
+   "played_runs": 0,
+   "probe": {
+    "game_cpu_pct": 64.2,
+    "gpu_dev_pct": 69.5,
+    "gpu_mem_mb": 2023.49,
+    "gpu_ren_pct": 67.5,
+    "gpu_til_pct": 67.5,
+    "split_scenes": 0.0,
+    "threads": [
+     [
+      "vmmate-gpu-exec-1",
+      26.85
+     ],
+     [
+      "?",
+      2.25
+     ]
+    ],
+    "top_thread_name": null,
+    "top_thread_pct": 32.1
+   },
+   "probe_only": true,
+   "runs": 2,
+   "runtime": "vmmate",
+   "sample_threads": [
+    [
+     "59 Thread_33014131: vmmate-gpu-exec-1",
+     59,
+     32,
+     [
+      [
+       "other native libraries (libsystem_platform)",
+       31
+      ],
+      [
+       "wait (idle / sync)",
+       27
+      ],
+      [
+       "other native libraries (IOKit)",
+       1
+      ]
+     ]
+    ],
+    [
+     "59 Thread_33013786",
+     59,
+     30,
+     [
+      [
+       "wait (idle / sync)",
+       29
+      ],
+      [
+       "native PE code (ARM64EC/aarch64 DLLs)",
+       19
+      ],
+      [
+       "emulated guest code (translated)",
+       9
+      ],
+      [
+       "emulator: runtime (dispatch, helpers, native DLLs)",
+       1
+      ]
+     ]
+    ],
+    [
+     "59 Thread_33014771: vmmate-fence",
+     59,
+     8,
+     [
+      [
+       "wait (idle / sync)",
+       51
+      ],
+      [
+       "other native libraries (IOKit)",
+       8
+      ]
+     ]
+    ],
+    [
+     "59 Thread_33013788",
+     59,
+     7,
+     [
+      [
+       "wait (idle / sync)",
+       52
+      ],
+      [
+       "other native libraries (libsystem_malloc)",
+       4
+      ],
+      [
+       "other syscalls",
+       3
+      ]
+     ]
+    ],
+    [
+     "59 Thread_33014753: com.apple.audio.IOThread.client",
+     59,
+     6,
+     [
+      [
+       "wait (idle / sync)",
+       53
+      ],
+      [
+       "other syscalls",
+       6
+      ]
+     ]
+    ],
+    [
+     "55 Thread_33014770",
+     55,
+     4,
+     [
+      [
+       "wait (idle / sync)",
+       51
+      ],
+      [
+       "other native libraries (libsystem_pthread)",
+       4
+      ]
+     ]
+    ]
+   ],
+   "verdict": "sync/latency"
+  }
+ },
+ "titles": {
+  "dgs-bundles": {
+   "api": "D3D12",
+   "arch": "x64",
+   "name": "DirectX-Graphics-Samples D3D12Bundles (occcity, draw-call bound)",
+   "scene": "the sample's rotating city (thousands of small draws per frame)",
+   "settings": "the sample's 1280x720 window, vsync off"
+  },
+  "dgs-dynamicindexing": {
+   "api": "D3D12",
+   "arch": "x64",
+   "name": "DirectX-Graphics-Samples D3D12DynamicIndexing (descriptor indexing)",
+   "scene": "the sample's rotating city with per-draw material indexing",
+   "settings": "the sample's 1280x720 window, vsync off"
+  },
+  "godot-gi": {
+   "api": "D3D12",
+   "arch": "x64",
+   "name": "Godot 4.7.2 Global Illumination (SDFGI/VoxelGI compute, D3D12)",
+   "scene": "the demo's start view (static camera, GI probes updating)",
+   "settings": "1920x1080 window, Forward+ on D3D12, the demo's default GI mode, vsync off"
+  },
+  "godot-occlusion": {
+   "api": "D3D12",
+   "arch": "x64",
+   "name": "Godot 4.7.2 Occlusion culling + mesh LOD (many draws, D3D12)",
+   "scene": "the demo's start view (a city block of instanced meshes)",
+   "settings": "1920x1080 window, Forward+ on D3D12, vsync off"
+  },
+  "godot-platformer": {
+   "api": "D3D12",
+   "arch": "x64",
+   "name": "Godot 4.7.2 Platformer 3D (Forward+, D3D12)",
+   "scene": "level start (idle player, animated enemies and coins)",
+   "settings": "1920x1080 window, Forward+ on D3D12, vsync off"
+  },
+  "godot-platformer-vkd3d": {
+   "api": "D3D12",
+   "arch": "x64",
+   "name": "Godot 4.7.2 Platformer 3D (D3D12 on Wine's vkd3d)",
+   "scene": "level start (idle player, animated enemies and coins)",
+   "settings": "1920x1080 window, Forward+ on D3D12, vsync off"
+  },
+  "godot-platformer-vulkan": {
+   "api": "Vulkan",
+   "arch": "x64",
+   "name": "Godot 4.7.2 Platformer 3D (Vulkan on MoltenVK: the title's other API)",
+   "scene": "level start (idle player, animated enemies and coins)",
+   "settings": "1920x1080 window, Forward+ on D3D12, vsync off"
+  },
+  "godot-volfog": {
+   "api": "D3D12",
+   "arch": "x64",
+   "name": "Godot 4.7.2 Volumetric Fog (froxel compute, D3D12)",
+   "scene": "the demo's start view (animated fog volumes, static camera)",
+   "settings": "1920x1080 window, Forward+ on D3D12, volumetric fog on, vsync off"
+  }
+ }
+}

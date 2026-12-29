@@ -1,0 +1,26 @@
+# agree msgq-gone-window aarch64 det wait 2026-11-12: a post for a window destroyed before the MWMO_WAITALL detach must not hand the server a changed bit (seed 4: oracle 'det wait=258' ours 'det wait=0')
+0 0028005a809cca5464
+# agree msgq-gone-window aarch64 msgwait 2026-11-12: posts left only for a destroyed window must not end a zero-timeout MsgWaitForMultipleObjects (seed 4: oracle 'msgwait = 258' ours 'msgwait = 0')
+1 d3d94f900081
+# open mismatch aarch64 qs N 2026-11-13: the server half's clear-on-empty (remove_queue_message, by DestroyWindow's queue_cleanup_window) drops a changed bit while the local half still holds a message; needs server glue, docs/designs/msgq-union-clear.md (seed 4, t67 regress 3: oracle 'qs 8 = 80008 80000' ours 'qs 8 = 80000 80000')
+2 00000053fec0d3ae71f8e536627b50a2ae2e993cdb440e99d6862717ecf80bb3dd080b8f
+# open mismatch aarch64 msgwait 2026-11-13: the server half's clear-on-empty in get_quit_message (PM_REMOVE of WM_QUIT) drops the quit's changed QS_ALLPOSTMESSAGE while a local WM_PAINT is queued; needs server glue (seed 4, t67 regress 4: oracle 'msgwait = 0' ours 'msgwait = 258')
+3 0076009a11de15fee4d3e9f2391bea738fd67c9f9ef07f765a569e11c70e0ad0494aad37c75ba3
+# known known:peek-dead-filter-lasterror aarch64 qs N 2026-11-13: a peek filtered on a gone window clears no changed bit; only the known last error may differ (seed 4, t67 regress 5: oracle 'qs 4bf = 80008 80000' ours 'qs 4bf = 80000 80000')
+4 5f2884d03c2fc82ad09e3b05af5ec9adb2cc3ac6930f8d3b28429c6ecdd47769b01bc9779cfad4372c7e10be47f5fe60e9f6cfc0b6427b983db7601f0d56a277a4812c386b78aeab6b2df63b7ac7e16883c8e4e82f58aea5ed5167fa06
+# known known:peek-dead-filter-lasterror aarch64 qs N 2026-11-13: a peek filtered on a gone window clears no changed bit; only the known last error may differ (seed 4, t67 regress 6: oracle 'qs 8 = 80008 80000' ours 'qs 8 = 80000 80000')
+5 00c3008a18c99d13a4b6f40318
+# open mismatch aarch64 qs N 2026-11-17: BP4c seed 74 case 1935 (minimised): WM_QUIT on the server, a post to a window then destroyed: oracle 'qs 8 = 80008 80000' ours 'qs 8 = 80000 80000' (fix in both halves: vmmate-nt's settle_empty waits for srv_posted == 0, and arm64ec 0065 counts a pending WM_QUIT in srv_posted; XPASS expected from the first engine with both, r60)
+6 b8d30245c5fce226ef6ad55a89a14dc2
+# open mismatch aarch64 msgwait 2026-11-17: BP4c seed 74 case 2592 (minimised): a local post queued, the server list empties at a destroy: oracle 'msgwait = 0' ours 'msgwait = 258' (fix in both halves: arm64ec 0065's vmm_msgq_clear_posted asks vmm_msgq_srv_local_posts and keeps the changed bits while the local half holds posts; XPASS expected from the first engine with both, r60)
+7 e08d405be5488536a34c3fffcd4eefc1bab4502b4808bb1b
+# open mismatch aarch64 qs N 2026-11-17: BP4c seed 74 case 1935 (original, unminimised; 2467, 2779, 9509 and 11341 answer the same on r59): a thread post on the server, a HOTKEY post to a window then destroyed, filtered peeks: oracle 'qs 108 = 1080108 1080000' ours 'qs 108 = 1080100 1080000' (QS_POSTMESSAGE's changed bit lost, QS_ALLPOSTMESSAGE's kept; entry 6 is minimised from it. Both halves are meant to fix it; only r60 can show it)
+8 66a240165dd1e342db593e7fbf14b8d30245c5fce226ef6ad55a893a8a8ed26d0b598932a14dc2250e95068371924bc67099af83847158
+# open mismatch aarch64 qs N 2026-11-17: BP4c seed 74 case 6799 (original, unminimised): oracle 'qs 100 = 1000100 1000000' ours 'qs 100 = 1000000 1000000', then oracle 'msgwait = 0' ours 'msgwait = 258' (QS_ALLPOSTMESSAGE's changed bit lost: both classes in one case; proof on r60)
+9 c78078b46a097a7539e2ca6ef545d1b101a6a0bb67d8a7e633fbb734911906608a0865c25c42ae9401c7cd363fdfdbdbada9963bf800b50706a43bcb5cd8213a4197e612114e6f61965419e6c5e63a71194bd19967963b56b4ae
+# agree parked-hang 2026-11-17: BP4c seed 74 case 13184 (minimised): ours' generation run ended "CRASH-hang" by the probe's wall-clock watchdog after a 2394 s queue-runner park; every fresh replay agrees (diff-fuzz.py _parked_hang now runs such a case again)
+10 c3650d0235992927b8b470cebcc3107396eb249a6d3e6b764c5877377964a37b599a8399fde2ac1fe30ee75820c763b3ef
+# known known:peek-dead-filter-lasterror aarch64 peek N-N N deadwin 2026-12-02: 
+11 189ad375117dbb9e7f0aa63c56abcfe593f1c6870b193485f344ddcd424873ffc02eaa52b009ca2a39ff75adcbd0117cfa96fabf7c35585403a5f65427189c7adb5ece9bc6585596ed478de934a0bca3377c91
+# fixed fixed:msgq-carry aarch64 msgwait 2026-12-02 (MSGQ-WAIT, was open mismatch; diff-fuzz msgq seed 91 cases 2846, 3857, 4315, 4490 on aarch64, arm64ec and i386): oracle 'msgwait = 258' ours 'msgwait = 0'
+12 57018ce82136cb2b63b82c4c2390f89ec2e290c2f9c3cde217a4fbe8ac0a

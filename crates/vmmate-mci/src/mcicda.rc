@@ -1,0 +1,8 @@
+/* vmmate_mcicda.dll: the strings winmm returns for MCI_RESOURCE_DRIVER values
+ * ("status cdaudio type track N"). IDs are MCI_CDA_TRACK_AUDIO / MCI_CDA_TRACK_OTHER. */
+LANGUAGE 0, 0
+STRINGTABLE
+{
+    1088 "audio"
+    1089 "other"
+}

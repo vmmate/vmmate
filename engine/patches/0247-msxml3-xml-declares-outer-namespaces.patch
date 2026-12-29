@@ -1,0 +1,205 @@
+vmmate patch (gap excel-2, docs/compat/excel-recipe.md section 5): an element's xml property
+declares the namespaces its subtree uses that are declared on an ancestor, as msxml does
+("<a:ext xmlns:a=...>"). Wine dumped the element alone, so the text had unbound prefixes. Office's
+installer localises its manifest that way: it reads a prefixed subtree's xml, replaces strings, loads the
+text into a new document, replaces the element with the result and selects the prefixed element again. Under
+Wine the new element had no namespace, the select found nothing, and a later DOM removeChild on the stale
+element failed with E_INVALIDARG (0x80070057). node_get_xml now dumps a detached copy (xmlDocCopyNode, which
+declares the outer namespaces on the copy's root) when an element below another element uses such a namespace;
+the document element and elements that need no outer declaration are written as before.
+Tests: msxml3/tests/domdoc.c test_get_xml_outer_namespaces (run on the lane engine as a standalone x64 and
+arm64 program for msxml6 and msxml3: 38 checks, 0 failures; the unpatched engine fails 16). Wine glue (msxml3
+is Wine's); LGPL-2.1-or-later, like the files it changes.
+--- a/dlls/msxml3/node.c
++++ b/dlls/msxml3/node.c
+@@ -930,6 +930,64 @@
+     return sNew;
+ }
+ 
++/* TRUE if 'ns' is declared on 'elem' or one of its ancestors up to and including 'top' */
++static BOOL ns_declared_within(xmlNodePtr elem, xmlNodePtr top, xmlNsPtr ns)
++{
++    for (; elem; elem = elem->parent)
++    {
++        xmlNsPtr def;
++
++        if (elem->type != XML_ELEMENT_NODE) return FALSE;
++        for (def = elem->nsDef; def; def = def->next)
++            if (def == ns || (xmlStrEqual(def->prefix, ns->prefix) && xmlStrEqual(def->href, ns->href)))
++                return TRUE;
++        if (elem == top) break;
++    }
++    return FALSE;
++}
++
++static BOOL ns_needs_decl(xmlNodePtr elem, xmlNodePtr top, xmlNsPtr ns)
++{
++    if (!ns || (ns->prefix && xmlStrEqual(ns->prefix, (const xmlChar *)"xml"))) return FALSE;
++    return !ns_declared_within(elem, top, ns);
++}
++
++/* msxml's xml property of an element carries the declarations of the namespaces its subtree uses
++   even when they are declared on an ancestor ("<a:b xmlns:a=...>"), so that the text loads back with
++   the same names; a plain xmlNodeDump of the element would leave such prefixes unbound. */
++static BOOL node_uses_outer_ns(xmlNodePtr top)
++{
++    xmlNodePtr cur = top;
++
++    if (top->type != XML_ELEMENT_NODE || !top->parent || top->parent->type != XML_ELEMENT_NODE)
++        return FALSE;
++
++    while (cur)
++    {
++        if (cur->type == XML_ELEMENT_NODE)
++        {
++            xmlAttrPtr attr;
++
++            if (ns_needs_decl(cur, top, cur->ns)) return TRUE;
++            for (attr = cur->properties; attr; attr = attr->next)
++                if (ns_needs_decl(cur, top, attr->ns)) return TRUE;
++            if (cur->children)
++            {
++                cur = cur->children;
++                continue;
++            }
++        }
++        if (cur == top) break;
++        while (!cur->next)
++        {
++            cur = cur->parent;
++            if (!cur || cur == top) return FALSE;
++        }
++        cur = cur->next;
++    }
++    return FALSE;
++}
++
+ /*
+  * We are trying to replicate the same behaviour as msxml by converting
+  * line endings to \r\n and using indents as \t. The problem is that msxml
+@@ -940,7 +998,7 @@
+ HRESULT node_get_xml(xmlnode *This, BOOL ensure_eol, BSTR *ret)
+ {
+     xmlBufferPtr xml_buf;
+-    xmlNodePtr xmldecl;
++    xmlNodePtr xmldecl, copy;
+     int size;
+ 
+     if(!ret)
+@@ -954,7 +1012,10 @@
+ 
+     xmldecl = xmldoc_unlink_xmldecl( This->node->doc );
+ 
+-    size = xmlNodeDump(xml_buf, This->node->doc, This->node, 0, 1);
++    /* a detached copy declares the outer namespaces it uses on its own root (xmlStaticCopyNode) */
++    copy = node_uses_outer_ns(This->node) ? xmlDocCopyNode(This->node, This->node->doc, 1) : NULL;
++    size = xmlNodeDump(xml_buf, This->node->doc, copy ? copy : This->node, 0, 1);
++    if (copy) xmlFreeNode(copy);
+     if(size > 0) {
+         const xmlChar *buf_content;
+         BSTR content;
+--- a/dlls/msxml3/tests/domdoc.c
++++ b/dlls/msxml3/tests/domdoc.c
+@@ -12555,6 +12555,94 @@
+     IXMLDOMDocument_Release(doc);
+ }
+ 
++static void test_get_xml_outer_namespaces(void)
++{
++    IXMLDOMDocument2 *doc, *doc2;
++    IXMLDOMElement *root, *root2;
++    IXMLDOMNode *ext, *node, *old;
++    VARIANT_BOOL b;
++    const WCHAR *p;
++    BSTR str, uri;
++    HRESULT hr;
++
++    doc = create_document(&IID_IXMLDOMDocument2);
++    doc2 = create_document(&IID_IXMLDOMDocument2);
++
++    hr = IXMLDOMDocument2_loadXML(doc, _bstr_("<a:root xmlns:a=\"urn:a\" xmlns=\"urn:d\" xmlns:b=\"urn:b\"><a:first/>"
++            "<a:ext b:attr=\"1\"><a:item/><plain/></a:ext><a:last/></a:root>"), &b);
++    ok(hr == S_OK && b == VARIANT_TRUE, "Unexpected hr %#lx.\n", hr);
++    hr = IXMLDOMDocument2_setProperty(doc, _bstr_("SelectionNamespaces"), _variantbstr_("xmlns:a='urn:a' xmlns:d='urn:d'"));
++    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
++    hr = IXMLDOMDocument2_setProperty(doc2, _bstr_("SelectionNamespaces"), _variantbstr_("xmlns:a='urn:a' xmlns:d='urn:d'"));
++    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
++
++    /* an element's xml declares the namespaces it uses that are declared on its ancestors */
++    hr = IXMLDOMDocument2_selectSingleNode(doc, _bstr_("//a:ext"), &ext);
++    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
++    hr = IXMLDOMNode_get_xml(ext, &str);
++    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
++    ok(!wcsncmp(str, L"<a:ext ", 7), "got %s\n", wine_dbgstr_w(str));
++    ok(wcsstr(str, L"xmlns:a=\"urn:a\"") != NULL, "got %s\n", wine_dbgstr_w(str));
++    ok(wcsstr(str, L"xmlns:b=\"urn:b\"") != NULL, "got %s\n", wine_dbgstr_w(str));
++    ok(wcsstr(str, L"xmlns=\"urn:d\"") != NULL, "got %s\n", wine_dbgstr_w(str));
++
++    /* ... so the text loads back with the same names, and can replace the element (Office
++       Click-to-Run localises its AppX manifest this way, then selects the element again) */
++    hr = IXMLDOMDocument2_loadXML(doc2, str, &b);
++    ok(hr == S_OK && b == VARIANT_TRUE, "Unexpected hr %#lx.\n", hr);
++    SysFreeString(str);
++    hr = IXMLDOMDocument2_get_documentElement(doc2, &root2);
++    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
++    hr = IXMLDOMElement_get_namespaceURI(root2, &uri);
++    ok(hr == S_OK && !lstrcmpW(uri, L"urn:a"), "got %s\n", wine_dbgstr_w(uri));
++    SysFreeString(uri);
++    hr = IXMLDOMElement_selectSingleNode(root2, _bstr_("d:plain"), &node);
++    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
++    if (node) IXMLDOMNode_Release(node);
++
++    hr = IXMLDOMDocument2_get_documentElement(doc, &root);
++    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
++    hr = IXMLDOMElement_replaceChild(root, (IXMLDOMNode *)root2, ext, &old);
++    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
++    IXMLDOMNode_Release(old);
++    IXMLDOMNode_Release(ext);
++    hr = IXMLDOMDocument2_selectSingleNode(doc, _bstr_("//a:ext"), &ext);
++    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
++    if (ext)
++    {
++        hr = IXMLDOMElement_removeChild(root, ext, &old);
++        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
++        IXMLDOMNode_Release(old);
++        IXMLDOMNode_Release(ext);
++    }
++    IXMLDOMElement_Release(root2);
++    IXMLDOMElement_Release(root);
++
++    /* the document element and elements without outer namespaces are written as they are */
++    hr = IXMLDOMDocument2_loadXML(doc, _bstr_("<r xmlns:a=\"urn:a\"><c x=\"1\"><d/></c><a:e/></r>"), &b);
++    ok(hr == S_OK && b == VARIANT_TRUE, "Unexpected hr %#lx.\n", hr);
++    hr = IXMLDOMDocument2_selectSingleNode(doc, _bstr_("/r/c"), &node);
++    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
++    hr = IXMLDOMNode_get_xml(node, &str);
++    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
++    ok(wcsstr(str, L"xmlns") == NULL, "got %s\n", wine_dbgstr_w(str));
++    SysFreeString(str);
++    IXMLDOMNode_Release(node);
++    hr = IXMLDOMDocument2_get_documentElement(doc, &root);
++    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
++    hr = IXMLDOMElement_get_xml(root, &str);
++    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
++    ok(!wcsncmp(str, L"<r xmlns:a=\"urn:a\">", 19), "got %s\n", wine_dbgstr_w(str));
++    p = wcsstr(str, L"xmlns");
++    ok(p && !wcsstr(p + 5, L"xmlns"), "got %s\n", wine_dbgstr_w(str));
++    SysFreeString(str);
++    IXMLDOMElement_Release(root);
++
++    IXMLDOMDocument2_Release(doc2);
++    IXMLDOMDocument2_Release(doc);
++    free_bstrs();
++}
++
+ static void test_xmlns_attribute(void)
+ {
+     BSTR str;
+@@ -14451,6 +14539,7 @@
+     test_putref_schemas();
+     test_namedmap_newenum();
+     test_xmlns_attribute();
++    test_get_xml_outer_namespaces();
+     test_url();
+     test_merging_text();
+     test_transformNodeToObject();

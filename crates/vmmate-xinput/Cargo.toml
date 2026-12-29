@@ -1,0 +1,32 @@
+[package]
+name = "vmmate-xinput"
+version = "0.1.0"
+edition.workspace = true
+# the keystroke state machine follows Wine's xinput1_3/main.c (LGPL)
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "vmmate's XInput modules: xinput1_1, 1_2, 1_3, 1_4 and 9_1_0 in Rust on all faces (aarch64, ARM64EC, i386), reading the pad table vmmate-pads keeps (GameController.framework) without a lock or a thread; opt-in with VMMATE_INPUT=1, every call declined to Wine's module (<m>_wine.dll) otherwise or when no pads service is running"
+publish = false
+
+[lib]
+name = "vmmate_xinput"
+# rlib for the host tests; the DLLs are built per face and per module by
+# scripts/build-module.py xinput1_4 --crate vmmate-xinput (VMMATE_BUILD_MODULE selects the module,
+# build.rs), installed as vmmate_<module>_{arm64,ec,x86}.dll behind the generated <module>.dll front.
+crate-type = ["rlib"]
+
+[dependencies]
+vmmate-modrt = { path = "../vmmate-modrt" }
+vmmate-padtable = { path = "../vmmate-padtable" }
+
+[package.metadata.vmmate-module]
+module = "xinput1_4"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "wine-port"
+wine-sources = ["dlls/xinput1_3/main.c (check_for_keystroke, check_joystick_keystroke, js_vk_offs, joystick_state, trigger_is_on)"]
+evidence = "Cargo.toml:5 'the keystroke state machine follows Wine's xinput1_3/main.c (LGPL)' since first commit c661d4ce0; src/xi.rs:295-420 (XInputGetKeystroke) reproduces Wine's 14-entry button table in Wine's order, trigger >30, stick +-20000 zones, the 8-direction offsets and the KEYUP-then-recentre step (compared side by side). Rest of xi.rs and lib.rs (pad table reader, MS-documented API) is own."

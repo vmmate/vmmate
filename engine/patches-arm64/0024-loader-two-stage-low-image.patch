@@ -1,0 +1,99 @@
+From: vmmate
+Subject: loader: the two-stage loader; VMMATE_NT_ON=low_image enters a stage-2 loader with an 8 GB __PAGEZERO
+
+64-bit Free Pascal / Lazarus programs link at 0x100000000 without relocations (PeaZip 11.4). The
+loader (a PIE linked at 0x100000000) sits at 4 GB + its ASLR slide, so they cannot load there
+(c0000018, exit 24). engine/build-arm64.sh also links the same objects 4 GB higher
+with an 8 GB __PAGEZERO (engine/arm64/pagezero.py) as wine-low, which xarch-dev-sign.sh bundles as
+wine-low.app beside wine.app. With VMMATE_NT_ON=low_image, the entitlement and a signed wine-low.app
+present, stage 1 replaces itself with stage 2 (POSIX_SPAWN_SETEXEC, before anything is mapped; the
+4 KiB-page attribute rides on the same exec). Otherwise, or on any error, nothing changes. The next
+patch lets the low layout take everything below stage 2. docs/designs/k7e-two-stage-loader.md.
+
+--- a/loader/main.c
++++ b/loader/main.c
+@@ -72,6 +72,76 @@
+         posix_spawn( NULL, path, NULL, &attr, argv, environ );  /* returns only on failure */
+     posix_spawnattr_destroy( &attr );
+ }
++
++/* VMMate (K7e, docs/designs/k7e-two-stage-loader.md): is `name` an entry of the comma-separated
++ * list `list` (spaces around entries ignored)? */
++static int vmmate_listed( const char *list, const char *name )
++{
++    size_t len = strlen( name );
++
++    while (*list)
++    {
++        const char *end;
++        while (*list == ' ' || *list == ',') list++;
++        end = list;
++        while (*end && *end != ',') end++;
++        if (end - list >= (ptrdiff_t)len && !strncmp( list, name, len ))
++        {
++            const char *rest = list + len;
++            while (rest < end && *rest == ' ') rest++;
++            if (rest == end) return 1;
++        }
++        list = end;
++    }
++    return 0;
++}
++
++/* VMMate (K7e): the two-stage loader. This loader (stage 1, wine.app) has a 4 GB __PAGEZERO and
++ * sits at 4 GB + its ASLR slide, where 64-bit programs linked at 0x100000000 without relocations
++ * (Free Pascal / Lazarus: PeaZip) must load. With VMMATE_NT_ON=low_image it replaces itself
++ * (POSIX_SPAWN_SETEXEC: same pid, descriptors, arguments and environment) with stage 2, the same
++ * loader linked 4 GB higher with an 8 GB __PAGEZERO (<dir>/wine-low.app beside <dir>/wine.app),
++ * before anything is mapped; ntdll's low layout then takes everything below it
++ * (vmmate-nt layout::vmm_nt_low_end). The 4 KiB-page attribute rides on the same exec. Stage 2
++ * needs the entitlement and a bundle that went through the signing step (its profile is there);
++ * otherwise, or on any error, stage 1 carries on as before. Stage 2's own path is not a
++ * wine.app, so it never re-execs. */
++static void vmmate_low_image( char *argv[] )
++{
++    extern char **environ;
++    static const char tail[] = "/wine.app/Contents/MacOS/wine";
++    static const char low[] = "/wine-low.app/Contents/MacOS/wine";
++    static const char prof[] = "/wine-low.app/Contents/embedded.provisionprofile";
++    const char *on = getenv( "VMMATE_NT_ON" ), *v4k;
++    char exe[PATH_MAX], real[PATH_MAX], next[PATH_MAX], check[PATH_MAX];
++    uint32_t size = sizeof(exe);
++    size_t n, t = sizeof(tail) - 1;
++    posix_spawnattr_t attr;
++
++    if (!on || !vmmate_listed( on, "low_image" )) return;
++    if (_NSGetExecutablePath( exe, &size ) || !realpath( exe, real )) return;
++    n = strlen( real );
++    if (n <= t || strcmp( real + n - t, tail )) return;  /* stage 2, or a loader outside a bundle */
++    if (n - t + sizeof(prof) > sizeof(check)) return;
++    memcpy( next, real, n - t );
++    strcpy( next + n - t, low );
++    memcpy( check, real, n - t );
++    strcpy( check + n - t, prof );
++    if (access( next, X_OK ) || access( check, R_OK )) return;
++    if (thread_set_x86_64_compat( 1 ) != KERN_SUCCESS)
++    {
++        fprintf( stderr, "wine: VMMATE_NT_ON=low_image: no cross-architecture entitlement, staying on the 4 GB layout\n" );
++        return;
++    }
++    thread_set_x86_64_compat( 0 );
++    if (posix_spawnattr_init( &attr )) return;
++    v4k = getenv( "VMMATE_PAGE_4K" );
++    if (v4k && !strcmp( v4k, "1" ) && getpagesize() != 0x1000)
++        posix_spawnattr_set_4k_page_size_np( &attr );  /* on failure stage 2 retries it */
++    if (!posix_spawnattr_setflags( &attr, POSIX_SPAWN_SETEXEC ))
++        posix_spawn( NULL, next, NULL, &attr, argv, environ );  /* returns only on failure */
++    posix_spawnattr_destroy( &attr );
++}
+ #endif
+ 
+ #ifdef __APPLE__ /* CrossOver Hack 13438 */
+@@ -359,6 +429,7 @@
+     int spare = getenv( "VMMATE_SPARE" ) != NULL;
+ #endif
+ #if defined(__APPLE__) && defined(__aarch64__)
++    vmmate_low_image( argv );
+     vmmate_page_4k( argv );
+ #endif
+ 

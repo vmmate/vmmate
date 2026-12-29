@@ -1,0 +1,36 @@
+[package]
+name = "vmmate-fontidx"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "vmmate's host font face cache (VMMFACE1) and font index (VMMFIDX1) for win32u, and the client of the font metrics helper (docs/specs/controller-font-index.md and font-metrics-helper.md)"
+publish = false
+
+[lib]
+name = "vmmate_fontidx"
+
+# A stand-in for the font metrics helper that speaks its protocol, for this crate's tests only
+# (font-metrics-helper.md section 8); never shipped.
+[[bin]]
+name = "vmmate-fake-fontmetrics"
+path = "src/bin/fake_fontmetrics.rs"
+test = false
+
+[features]
+# the synthetic fonts and readers of src/synth.rs, for tests only (this crate's and the controller's)
+test-support = []
+
+[dependencies]
+libc = "=0.2.177"
+
+[dev-dependencies]
+vmmate-fontidx = { path = ".", features = ["test-support"] }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "Implementation of docs/specs/controller-font-index.md sections 3-6.1 and the index side of docs/specs/font-metrics-helper.md (11 Nov 2026): written from those specifications and the public OpenType, Apple TrueType and Adobe CFF documents. The metrics rules stay in the separate GPL-3.0-or-later helper program (vmmate-fontmetrics), reached only through its file protocol."

@@ -1,0 +1,28 @@
+[package]
+name = "vmmate-dxil"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "DXIL (Shader Model 6.x) container and LLVM 3.7 bitcode reader, and the DXIL -> Metal Shading Language translator for vmmate's Direct3D 12"
+publish = false
+
+[dependencies]
+vmmate-dxbc = { path = "../vmmate-dxbc" }
+# root-signature packing (rootpack) for the root binding model (rootsig::from_pack); the
+# census example also mirrors vmmate-d3d's register maps (layout::stage_binds_heaps)
+vmmate-d3d12 = { path = "../vmmate-d3d12" }
+
+[lints]
+workspace = true
+
+# the census mode's selftests run under cargo test
+[[example]]
+name = "dxil-check"
+test = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "DirectXShaderCompiler (NCSA): src/ops.rs opcode numbers/names from include/dxc/DXIL/DxilConstants.h and argument counts from utils/hct/hctdb.py, src/meta.rs from docs/DXIL.rst; LLVM bitstream format (documented, no LLVM code); test corpora: Microsoft DirectX-Graphics-Samples (MIT) tests/corpus/dgs and mesh, Godot 4.7.2 + Mesa NIR-to-DXIL output (MIT) tests/corpus/godot47, DXC-built own HLSL (tests/probes, tests/corpus/feature)"
+evidence = "0 Wine mentions; src/bitstream.rs:1-13 written to the LLVM bitstream format; first commit 2871593ec 2026-10-27. Links vmmate-dxbc statically (normal dependency): own only once dxbc is cleaned; links vmmate-d3d12 (own) statically for rootsig::from_pack."

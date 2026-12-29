@@ -1,0 +1,65 @@
+oleaut32: VarCyFromR8 rounds like the x87 code on ARM64 and ARM64EC (board-fix5)
+
+x86 converts with fmull at 64-bit precision and fistpll (both round to nearest even); the ARM64/ARM64EC
+build multiplied in double, which rounds the product to 53 bits: VarCyFromDec and VarCyNeg near
++-922337203685477 came out up to 448 units off (oleaut32:x86_64 vartype, 8 checks). Do the x87 steps in
+128-bit integer arithmetic: exact product, round to a 64-bit significand, round to an integer, Invalid
+outside LONG64. Checked against an exact model of the x87 sequence on 200,000 values (0 differences).
+
+--- a/dlls/oleaut32/vartype.c
++++ b/dlls/oleaut32/vartype.c
+@@ -3494,6 +3494,17 @@
+  *           DISP_E_OVERFLOW, if the value will not fit in the destination
+  *           DISP_E_TYPEMISMATCH, if the type cannot be converted
+  */
++#if !(defined(__i386__) || (defined(__x86_64__) && !defined(__arm64ec__))) && defined(__SIZEOF_INT128__)
++/* m / 2^s rounded to nearest, ties to even (1 <= s <= 100) */
++static inline unsigned __int128 cy_round_shift(unsigned __int128 m, int s)
++{
++  unsigned __int128 half = (unsigned __int128)1 << (s - 1), q = m >> s, r = m & ((half << 1) - 1);
++
++  if (r > half || (r == half && (q & 1))) q++;
++  return q;
++}
++#endif
++
+ HRESULT WINAPI VarCyFromR8(DOUBLE dblIn, CY* pCyOut)
+ {
+ #if defined(__i386__) || (defined(__x86_64__) && !defined(__arm64ec__))
+@@ -3519,6 +3530,36 @@
+ 
+   if (result_fpstatus & 0x9) /* Overflow | Invalid */
+     return DISP_E_OVERFLOW;
++#elif defined(__SIZEOF_INT128__)
++  /* The x87 code above in integer arithmetic (ARM64, ARM64EC): fmull rounds the exact product to a 64-bit
++   * significand, fistpll rounds that to an integer, both to nearest even, and a result outside LONG64 is
++   * Invalid. Double arithmetic rounds the product to 53 bits instead, which is wrong in the last digits
++   * near the limits (VarCyFromDec, VarCyNeg of +-922337203685476). */
++  unsigned __int128 m;
++  unsigned __int64 hi;
++  int exp, bits;
++
++  if (!isfinite(dblIn))
++    return DISP_E_OVERFLOW;
++  if (dblIn == 0.0)
++  {
++    pCyOut->int64 = 0;
++    return S_OK;
++  }
++  m = (unsigned __int64)ldexp(frexp(fabs(dblIn), &exp), 53);
++  exp -= 53; /* |dblIn| = m * 2^exp, m < 2^53 */
++  if (exp > 0)
++    return DISP_E_OVERFLOW; /* |dblIn| >= 2^53 */
++  m *= CY_MULTIPLIER; /* exact, < 2^67 */
++  hi = m >> 64;
++  bits = hi ? 128 - __builtin_clzll(hi) : 64 - __builtin_clzll((unsigned __int64)m);
++  if (bits > 64)
++    m = cy_round_shift(m, bits - 64) << (bits - 64); /* the 64-bit significand */
++  if (exp < 0)
++    m = -exp > 100 ? 0 : cy_round_shift(m, -exp); /* the integer */
++  if (m > (dblIn < 0 ? (unsigned __int128)1 << 63 : ((unsigned __int128)1 << 63) - 1))
++    return DISP_E_OVERFLOW;
++  pCyOut->int64 = dblIn < 0 ? (LONG64)(0 - (unsigned __int64)m) : (LONG64)m;
+ #else
+   /* This version produces slightly different results for boundary cases */
+   if (dblIn < -922337203685477.5807 || dblIn >= 922337203685477.5807)

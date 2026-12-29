@@ -1,0 +1,836 @@
+vmmate engine patch 0153 (audio-resilience lane patch 0001 before the merge), on top of 0145 and 0149: winecoreaudio never hangs a
+Windows program on audio setup. While the Mac's screen was locked (2026-10-20), making the HAL output unit
+(AudioComponentInstanceNew, inside it AudioDeviceCreateIOProcID) did not return until it was unlocked, and every
+program that started audio froze in IsFormatSupported or Initialize (Steam's main loop, every audio unit test).
+Every call that makes, sets up, initializes, starts, stops or disposes of an AudioUnit now runs on a detached thread
+of its own (a job: probe for is_format_supported, open for create_stream, close for release_stream), and the calling
+Windows thread waits for it at most 2 s (CA_UNIT_TIMEOUT_MS). A late call fails with AUDCLNT_E_DEVICE_INVALIDATED
+(the program goes on without sound) and the job, with everything it holds (the unit, the converter, the stream its
+callbacks use), belongs to its thread from then on: the thread disposes of them when CoreAudio returns. While a late
+job is out, create_stream, is_format_supported and get_mix_format fail at once and a release hands its unit to its
+thread without waiting; the first call after the late job returns tries CoreAudio again. A release stops the stream
+and frees its NtAllocateVirtualMemory buffers before the unit goes (the callbacks read them only while playing), so a
+late close never needs an Nt call. The job's thread is not a Wine thread: it neither logs nor calls Nt functions (the
+caller logs the job's result), and it takes no asynchronous signal. Device and property queries (endpoint lists, mix
+format until a job is late, latency, volume) stay on the calling thread: they answered while the unit hung. Builds with
+-DVMMATE_AUDIO_TEST_HOOK (tests only, never a release) read VMMATE_AUDIO_TEST_STALL=<ms>[,<jobs>[,<kinds p|o|c>]] to
+hold jobs back (scripts/engine-probes.py audioinit). Capture is unchanged: the microphone grant check (0149) still
+comes before any input unit; the capture authorization request now comes before the unit is made rather than before
+it is initialized, still only with the grant. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/winecoreaudio.drv/coreaudio.c
++++ b/dlls/winecoreaudio.drv/coreaudio.c
+@@ -48,6 +48,9 @@
+ #include <AudioToolbox/AudioConverter.h>
+ #include <AudioUnit/AudioUnit.h>
+ #include <os/lock.h>
++#include <pthread.h>
++#include <signal.h>
++#include <time.h>
+ 
+ #undef LoadResource
+ #undef CompareString
+@@ -540,17 +543,65 @@
+     return noErr;
+ }
+ 
+-static AudioComponentInstance get_audiounit(EDataFlow dataflow, AudioDeviceID adevid)
++/* vmmate (engine patch 0153): bounded AudioUnit calls. While the Mac's screen is locked, making a
++ * HAL output unit (AudioComponentInstanceNew, which creates the device's IOProc) does not return
++ * until the screen is unlocked (measured 2026-10-20 on macOS 27), and every Windows program that
++ * started audio hung with it. Every call that makes, sets up, initializes, starts, stops or
++ * disposes of an AudioUnit therefore runs on a thread of its own (a job), and the Windows thread
++ * waits for it at most CA_UNIT_TIMEOUT_MS. When the job is late, the call fails with
++ * AUDCLNT_E_DEVICE_INVALIDATED (the program goes on without sound) and the job, with every object
++ * it holds (the unit, the converter, the stream its callbacks use), belongs to the job's thread,
++ * which disposes of them when CoreAudio finally returns. While a late job is outstanding, new
++ * units are refused at once instead of waiting again; the next call after it returns tries again.
++ *
++ * The job's thread is not a Wine thread: nothing on it may log (Wine's debug output reads the
++ * calling thread's TEB) or call Nt* functions. Callers log the job's result instead. */
++#define CA_UNIT_TIMEOUT_MS 2000
++
++enum ca_job_kind { CA_JOB_PROBE, CA_JOB_OPEN, CA_JOB_CLOSE };
++enum ca_job_state { CA_JOB_PENDING, CA_JOB_DONE, CA_JOB_ABANDONED };
++
++struct ca_job
+ {
++    pthread_mutex_t mutex;
++    pthread_cond_t cond;
++    enum ca_job_state state;        /* under mutex */
++    enum ca_job_kind kind;
++    EDataFlow flow;
++    AudioDeviceID dev_id;
++    AudioStreamBasicDescription desc;      /* the requested format (ca_get_audiodesc, by the caller) */
++    UInt32 channel_bitmap;                 /* render: the requested channel layout */
++    struct coreaudio_stream *stream;       /* OPEN, CLOSE: the stream; the job's thread owns it once late */
++    AudioStreamBasicDescription probe_desc; /* PROBE: the unit's format */
++    AudioStreamBasicDescription hw_desc;   /* capture: the device's format */
++    const char *failed;                    /* the step that failed (a literal), NULL on success */
++    OSStatus sc;                           /* its status */
++    OSStatus layout_sc;                    /* render: setting the channel layout (not fatal) */
++    HRESULT hr;
++#ifdef VMMATE_AUDIO_TEST_HOOK
++    unsigned int stall_ms;                 /* test builds only: the job's thread sleeps this long first */
++#endif
++};
++
++static pthread_mutex_t ca_late_mutex = PTHREAD_MUTEX_INITIALIZER;
++static unsigned int ca_late_jobs;          /* jobs that missed their deadline and have not returned */
++
++/* Runs on the job's thread. Returns NULL with job->failed set when no unit could be made. */
++static AudioComponentInstance get_audiounit(struct ca_job *job)
++{
+     AudioComponentInstance unit;
+     AudioComponent comp;
+     AudioComponentDescription desc;
++    EDataFlow dataflow = job->flow;
++    AudioDeviceID adevid = job->dev_id;
+     OSStatus sc;
+ 
+     /* vmmate: no input unit at all without the microphone grant (every capture path opens one
+      * here) */
+-    if(dataflow == eCapture && !capture_enabled())
++    if(dataflow == eCapture && !capture_enabled()){
++        job->failed = "capture (no microphone grant)";
+         return NULL;
++    }
+ 
+     memset(&desc, 0, sizeof(desc));
+     desc.componentType = kAudioUnitType_Output;
+@@ -558,13 +609,14 @@
+     desc.componentManufacturer = kAudioUnitManufacturer_Apple;
+ 
+     if(!(comp = AudioComponentFindNext(NULL, &desc))){
+-        WARN("AudioComponentFindNext failed\n");
++        job->failed = "AudioComponentFindNext";
+         return NULL;
+     }
+ 
+     sc = AudioComponentInstanceNew(comp, &unit);
+     if(sc != noErr){
+-        WARN("AudioComponentInstanceNew failed: %x\n", (int)sc);
++        job->failed = "AudioComponentInstanceNew";
++        job->sc = sc;
+         return NULL;
+     }
+ 
+@@ -575,7 +627,8 @@
+         sc = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_EnableIO,
+                 kAudioUnitScope_Input, 1, &enableio, sizeof(enableio));
+         if(sc != noErr){
+-            WARN("Couldn't enable I/O on input element: %x\n", (int)sc);
++            job->failed = "enabling I/O on the input element";
++            job->sc = sc;
+             AudioComponentInstanceDispose(unit);
+             return NULL;
+         }
+@@ -584,7 +637,8 @@
+         sc = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_EnableIO,
+                 kAudioUnitScope_Output, 0, &enableio, sizeof(enableio));
+         if(sc != noErr){
+-            WARN("Couldn't disable I/O on output element: %x\n", (int)sc);
++            job->failed = "disabling I/O on the output element";
++            job->sc = sc;
+             AudioComponentInstanceDispose(unit);
+             return NULL;
+         }
+@@ -593,7 +647,8 @@
+     sc = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice,
+             kAudioUnitScope_Global, 0, &adevid, sizeof(adevid));
+     if(sc != noErr){
+-        WARN("Couldn't set audio unit device\n");
++        job->failed = "setting the audio unit device";
++        job->sc = sc;
+         AudioComponentInstanceDispose(unit);
+         return NULL;
+     }
+@@ -651,92 +706,425 @@
+     return S_OK;
+ }
+ 
+-static HRESULT ca_setup_audiounit(EDataFlow dataflow, AudioComponentInstance unit,
+-                                  const WAVEFORMATEX *fmt, AudioStreamBasicDescription *dev_desc,
++/* Runs on the job's thread: sets up the unit for job->desc. On failure job->failed is set and
++ * the converter (if any) is disposed of. */
++static HRESULT ca_setup_audiounit(struct ca_job *job, AudioComponentInstance unit,
++                                  AudioStreamBasicDescription *dev_desc,
+                                   AudioConverterRef *converter)
+ {
+     OSStatus sc;
+-    HRESULT hr;
+ 
+-    if(dataflow == eCapture){
+-        AudioStreamBasicDescription desc;
++    *converter = NULL;
++
++    if(job->flow == eCapture){
+         UInt32 size;
+         Float64 rate;
+         fenv_t fenv;
+         BOOL fenv_stored = TRUE;
+ 
+-        hr = ca_get_audiodesc(&desc, fmt);
+-        if(FAILED(hr))
+-            return hr;
+-        dump_adesc("requested", &desc);
+-
+         /* input-only units can't perform sample rate conversion, so we have to
+          * set up our own AudioConverter to support arbitrary sample rates. */
+         size = sizeof(*dev_desc);
+         sc = AudioUnitGetProperty(unit, kAudioUnitProperty_StreamFormat,
+                                   kAudioUnitScope_Input, 1, dev_desc, &size);
+         if(sc != noErr){
+-            WARN("Couldn't get unit format: %x\n", (int)sc);
++            job->failed = "getting the unit format";
++            job->sc = sc;
+             return osstatus_to_hresult(sc);
+         }
+-        dump_adesc("hardware", dev_desc);
++        job->hw_desc = *dev_desc;
+ 
+         rate = dev_desc->mSampleRate;
+-        *dev_desc = desc;
++        *dev_desc = job->desc;
+         dev_desc->mSampleRate = rate;
+ 
+-        dump_adesc("final", dev_desc);
+         sc = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat,
+                                   kAudioUnitScope_Output, 1, dev_desc, sizeof(*dev_desc));
+         if(sc != noErr){
+-            WARN("Couldn't set unit format: %x\n", (int)sc);
++            job->failed = "setting the unit format";
++            job->sc = sc;
+             return osstatus_to_hresult(sc);
+         }
+ 
+         /* AudioConverterNew requires divide-by-zero SSE exceptions to be masked */
+-        if(feholdexcept(&fenv)){
+-            WARN("Failed to store fenv state\n");
++        if(feholdexcept(&fenv))
+             fenv_stored = FALSE;
+-        }
+ 
+-        sc = AudioConverterNew(dev_desc, &desc, converter);
++        sc = AudioConverterNew(dev_desc, &job->desc, converter);
+ 
+-        if(fenv_stored && fesetenv(&fenv))
+-            WARN("Failed to restore fenv state\n");
++        if(fenv_stored)
++            fesetenv(&fenv);
+ 
+         if(sc != noErr){
+-            WARN("Couldn't create audio converter: %x\n", (int)sc);
++            job->failed = "creating the audio converter";
++            job->sc = sc;
++            *converter = NULL;
+             return osstatus_to_hresult(sc);
+         }
+     }else{
+         AudioChannelLayout layout;
+ 
+-        hr = ca_get_audiodesc(dev_desc, fmt);
+-        if(FAILED(hr))
+-            return hr;
++        *dev_desc = job->desc;
+ 
+-        dump_adesc("final", dev_desc);
+         sc = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat,
+                                   kAudioUnitScope_Input, 0, dev_desc, sizeof(*dev_desc));
+         if(sc != noErr){
+-            WARN("Couldn't set format: %x\n", (int)sc);
++            job->failed = "setting the format";
++            job->sc = sc;
+             return osstatus_to_hresult(sc);
+         }
+ 
+         /* Set channel layout: AudioChannelBitmap and dwChannelMask conveniently have identical positions */
+         layout.mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelBitmap;
+-        layout.mChannelBitmap    = (fmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE) ? ((WAVEFORMATEXTENSIBLE *)fmt)->dwChannelMask : 0x3;
++        layout.mChannelBitmap    = job->channel_bitmap;
+         layout.mNumberChannelDescriptions = 0;
+ 
+-        sc = AudioUnitSetProperty(unit, kAudioUnitProperty_AudioChannelLayout,
+-                                  kAudioUnitScope_Input, 0, &layout, sizeof(layout));
+-        if (sc != noErr)
+-            WARN("Couldn't set channel layout: %d\n", (int)sc);
++        job->layout_sc = AudioUnitSetProperty(unit, kAudioUnitProperty_AudioChannelLayout,
++                                              kAudioUnitScope_Input, 0, &layout, sizeof(layout));
+     }
+ 
+     return S_OK;
++}
++
++/* Frees what a stream holds besides its unit and its NtAllocateVirtualMemory buffers; safe on
++ * the job's thread. */
++static void stream_free(struct coreaudio_stream *stream)
++{
++    if(stream->converter) AudioConverterDispose(stream->converter);
++    free(stream->resamp_buffer);
++    free(stream->wrap_buffer);
++    free(stream->cap_buffer);
++    free(stream->fmt);
++    free(stream);
++}
++
++/* Job bodies, on the job's thread. */
++static void ca_job_probe(struct ca_job *job)
++{
++    AudioComponentInstance unit;
++    AudioConverterRef converter;
++
++    if(!(unit = get_audiounit(job))){
++        job->hr = AUDCLNT_E_DEVICE_INVALIDATED;
++        return;
++    }
++    job->hr = ca_setup_audiounit(job, unit, &job->probe_desc, &converter);
++    AudioComponentInstanceDispose(unit);
++    if(converter) AudioConverterDispose(converter);
+ }
+ 
++static void ca_job_open(struct ca_job *job)
++{
++    struct coreaudio_stream *stream = job->stream;
++    AURenderCallbackStruct input;
++    OSStatus sc;
++
++    if(!(stream->unit = get_audiounit(job))){
++        job->hr = AUDCLNT_E_DEVICE_INVALIDATED;
++        return;
++    }
++
++    job->hr = ca_setup_audiounit(job, stream->unit, &stream->dev_desc, &stream->converter);
++    if(FAILED(job->hr)) goto fail;
++
++    input.inputProcRefCon = stream;
++    if(stream->flow == eCapture){
++        input.inputProc = ca_capture_cb;
++        sc = AudioUnitSetProperty(stream->unit, kAudioOutputUnitProperty_SetInputCallback,
++                                  kAudioUnitScope_Output, 1, &input, sizeof(input));
++    }else{
++        input.inputProc = ca_render_cb;
++        sc = AudioUnitSetProperty(stream->unit, kAudioUnitProperty_SetRenderCallback,
++                                  kAudioUnitScope_Input, 0, &input, sizeof(input));
++    }
++    if(sc != noErr){
++        job->failed = "setting the callback";
++        goto fail_sc;
++    }
++
++    sc = AudioUnitInitialize(stream->unit);
++    if(sc != noErr){
++        job->failed = "AudioUnitInitialize";
++        goto fail_sc;
++    }
++
++    /* we play audio continuously because AudioOutputUnitStart sometimes takes
++     * a while to return */
++    sc = AudioOutputUnitStart(stream->unit);
++    if(sc != noErr){
++        job->failed = "AudioOutputUnitStart";
++        goto fail_sc;
++    }
++
++    job->hr = S_OK;
++    return;
++
++fail_sc:
++    job->sc = sc;
++    job->hr = osstatus_to_hresult(sc);
++fail:
++    /* the unit never started: no callback runs after the dispose */
++    AudioComponentInstanceDispose(stream->unit);
++    stream->unit = NULL;
++    if(stream->converter) AudioConverterDispose(stream->converter);
++    stream->converter = NULL;
++}
++
++static void ca_job_close(struct ca_job *job)
++{
++    AudioOutputUnitStop(job->stream->unit);
++    AudioComponentInstanceDispose(job->stream->unit);
++    job->stream->unit = NULL;
++}
++
++static void ca_job_free(struct ca_job *job)
++{
++    pthread_cond_destroy(&job->cond);
++    pthread_mutex_destroy(&job->mutex);
++    free(job);
++}
++
++/* A late job's objects, after its call returned: the caller has given up on them. */
++static void ca_job_dispose_late(struct ca_job *job)
++{
++    struct coreaudio_stream *stream = job->stream;
++
++    switch(job->kind){
++    case CA_JOB_PROBE:
++        break; /* the probe's unit is already gone */
++    case CA_JOB_OPEN:
++        /* the caller never saw the stream: no Windows thread uses it */
++        if(stream->unit){
++            AudioOutputUnitStop(stream->unit);
++            AudioComponentInstanceDispose(stream->unit);
++        }
++        stream_free(stream);
++        break;
++    case CA_JOB_CLOSE:
++        /* the caller freed the stream's NtAllocateVirtualMemory buffers (the callbacks no longer
++         * touch them: it stopped the stream first) */
++        stream_free(stream);
++        break;
++    }
++}
++
++static void *ca_job_thread(void *arg)
++{
++    struct ca_job *job = arg;
++    BOOL late;
++
++#ifdef VMMATE_AUDIO_TEST_HOOK
++    if(job->stall_ms){
++        struct timespec ts = { job->stall_ms / 1000, (job->stall_ms % 1000) * 1000000 };
++        while(nanosleep(&ts, &ts) && errno == EINTR);
++    }
++#endif
++
++    switch(job->kind){
++    case CA_JOB_PROBE: ca_job_probe(job); break;
++    case CA_JOB_OPEN: ca_job_open(job); break;
++    case CA_JOB_CLOSE: ca_job_close(job); break;
++    }
++
++    pthread_mutex_lock(&job->mutex);
++    late = job->state == CA_JOB_ABANDONED;
++    if(!late){
++        /* the caller owns the job from here: nothing below may touch it */
++        job->state = CA_JOB_DONE;
++        pthread_cond_signal(&job->cond);
++    }
++    pthread_mutex_unlock(&job->mutex);
++
++    if(late){
++        ca_job_dispose_late(job);
++        ca_job_free(job);
++        pthread_mutex_lock(&ca_late_mutex);
++        ca_late_jobs--;
++        pthread_mutex_unlock(&ca_late_mutex);
++    }
++    return NULL;
++}
++
++static BOOL ca_units_late(void)
++{
++    BOOL ret;
++
++    pthread_mutex_lock(&ca_late_mutex);
++    ret = ca_late_jobs != 0;
++    pthread_mutex_unlock(&ca_late_mutex);
++    return ret;
++}
++
++static struct ca_job *ca_job_new(enum ca_job_kind kind, EDataFlow flow, AudioDeviceID dev_id)
++{
++    struct ca_job *job;
++
++    if(!(job = calloc(1, sizeof(*job)))) return NULL;
++    if(pthread_mutex_init(&job->mutex, NULL)){
++        free(job);
++        return NULL;
++    }
++    if(pthread_cond_init(&job->cond, NULL)){
++        pthread_mutex_destroy(&job->mutex);
++        free(job);
++        return NULL;
++    }
++    job->state = CA_JOB_PENDING;
++    job->kind = kind;
++    job->flow = flow;
++    job->dev_id = dev_id;
++#ifdef VMMATE_AUDIO_TEST_HOOK
++    {
++        /* VMMATE_AUDIO_TEST_STALL=<ms>[,<jobs>[,<kinds>]]: the first <jobs> jobs (all without it) of
++         * the kinds named (p probe, o open, c close; all without it) sleep <ms> before they start */
++        static unsigned int stalled;
++        const char *v = getenv("VMMATE_AUDIO_TEST_STALL"), *comma, *kinds = NULL;
++        unsigned int ms, jobs = ~0u;
++
++        if(v && (ms = strtoul(v, NULL, 10))){
++            if((comma = strchr(v, ','))){
++                jobs = strtoul(comma + 1, NULL, 10);
++                if((comma = strchr(comma + 1, ','))) kinds = comma + 1;
++            }
++            if(kinds && !strchr(kinds, "poc"[kind])) jobs = 0;
++            pthread_mutex_lock(&ca_late_mutex);
++            if(stalled < jobs){
++                stalled++;
++                job->stall_ms = ms;
++            }
++            pthread_mutex_unlock(&ca_late_mutex);
++        }
++    }
++#endif
++    return job;
++}
++
++/* Runs the job on a thread of its own and waits for it at most CA_UNIT_TIMEOUT_MS. TRUE: the job
++ * is done and the caller frees it (ca_job_free). FALSE: it is late, and the job and every object
++ * it holds now belong to its thread, which disposes of them when CoreAudio returns. */
++static BOOL ca_job_run(struct ca_job *job)
++{
++    static int reported;
++    pthread_attr_t attr;
++    pthread_t thread;
++    sigset_t block, old;
++    struct timespec start, now, rel;
++    long long left_ns, timeout_ns = CA_UNIT_TIMEOUT_MS * 1000000LL;
++    const enum ca_job_kind kind = job->kind;
++    BOOL done;
++    int ret;
++
++    /* A close while another job is late would only wait out its timeout too (mmdevapi releases
++     * streams under its sessions lock): it is given to its thread at once. */
++    if(kind == CA_JOB_CLOSE && ca_units_late()) timeout_ns = 0;
++
++    /* The thread takes no asynchronous signal (Wine's suspend and interrupt signals are for Wine
++     * threads); synchronous faults stay deliverable. */
++    sigfillset(&block);
++    sigdelset(&block, SIGSEGV);
++    sigdelset(&block, SIGBUS);
++    sigdelset(&block, SIGILL);
++    sigdelset(&block, SIGFPE);
++    sigdelset(&block, SIGTRAP);
++    sigdelset(&block, SIGABRT);
++    sigdelset(&block, SIGSYS);
++
++    pthread_attr_init(&attr);
++    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
++    pthread_attr_setstacksize(&attr, 1024 * 1024);
++    pthread_sigmask(SIG_BLOCK, &block, &old);
++    ret = pthread_create(&thread, &attr, ca_job_thread, job);
++    pthread_sigmask(SIG_SETMASK, &old, NULL);
++    pthread_attr_destroy(&attr);
++    if(ret){
++        WARN("pthread_create failed (%d): running the CoreAudio call unbounded\n", ret);
++        ca_job_thread(job);
++        return TRUE;
++    }
++
++    clock_gettime(CLOCK_MONOTONIC, &start);
++    pthread_mutex_lock(&job->mutex);
++    while(job->state == CA_JOB_PENDING){
++        clock_gettime(CLOCK_MONOTONIC, &now);
++        left_ns = timeout_ns
++                  - ((now.tv_sec - start.tv_sec) * 1000000000LL + (now.tv_nsec - start.tv_nsec));
++        if(left_ns <= 0){
++            job->state = CA_JOB_ABANDONED;
++            /* counted before the thread can see it late and uncount it */
++            pthread_mutex_lock(&ca_late_mutex);
++            ca_late_jobs++;
++            pthread_mutex_unlock(&ca_late_mutex);
++            break;
++        }
++        rel.tv_sec = left_ns / 1000000000LL;
++        rel.tv_nsec = left_ns % 1000000000LL;
++        pthread_cond_timedwait_relative_np(&job->cond, &job->mutex, &rel);
++    }
++    done = job->state == CA_JOB_DONE;
++    pthread_mutex_unlock(&job->mutex);
++    /* late: the job may already be freed by its thread; nothing below reads it */
++
++    if(!done){
++        if(!__atomic_exchange_n(&reported, 1, __ATOMIC_RELAXED))
++            ERR_(winediag)("CoreAudio did not answer in %u ms (is the Mac's screen locked?): no sound until it does.\n",
++                           CA_UNIT_TIMEOUT_MS);
++        WARN("CoreAudio job %d is late: given up after %u ms\n", kind, (unsigned int)(timeout_ns / 1000000));
++    }
++    return done;
++}
++
++static void ca_job_log(const struct ca_job *job)
++{
++    if(job->failed)
++        WARN("CoreAudio: %s failed: %x\n", job->failed, (int)job->sc);
++    if(job->layout_sc != noErr)
++        WARN("Couldn't set channel layout: %d\n", (int)job->layout_sc);
++    if(job->flow == eCapture && !job->failed)
++        dump_adesc("hardware", (AudioStreamBasicDescription *)&job->hw_desc);
++}
++
++/* Stops and disposes of a stream's unit (bounded), then frees the stream. */
++static void stream_destroy(struct coreaudio_stream *stream)
++{
++    struct ca_job *job;
++    SIZE_T size;
++
++    /* The callbacks read local_buffer only while playing, and never tmp_buffer: once the stream
++     * is stopped, its NtAllocateVirtualMemory buffers can go before the unit does (a late job's
++     * thread frees the rest, and it cannot call Nt functions). */
++    os_unfair_lock_lock(&stream->lock);
++    stream->playing = FALSE;
++    os_unfair_lock_unlock(&stream->lock);
++
++    if(stream->local_buffer){
++        size = 0;
++        NtFreeVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer,
++                            &size, MEM_RELEASE);
++        stream->local_buffer = NULL;
++    }
++    if(stream->tmp_buffer){
++        size = 0;
++        NtFreeVirtualMemory(GetCurrentProcess(), (void **)&stream->tmp_buffer,
++                            &size, MEM_RELEASE);
++        stream->tmp_buffer = NULL;
++    }
++
++    if(stream->unit){
++        if((job = ca_job_new(CA_JOB_CLOSE, stream->flow, stream->dev_id))){
++            job->stream = stream;
++            if(!ca_job_run(job))
++                return; /* late: the job's thread frees the stream; neither may be touched here */
++            ca_job_free(job);
++        }else{
++            AudioOutputUnitStop(stream->unit);
++            AudioComponentInstanceDispose(stream->unit);
++            stream->unit = NULL;
++        }
++    }
++
++    stream_free(stream);
++}
++
+ static AudioDeviceID dev_id_from_device(const char *device)
+ {
+     AudioDeviceID id;
+@@ -770,8 +1158,7 @@
+ {
+     struct create_stream_params *params = args;
+     struct coreaudio_stream *stream;
+-    AURenderCallbackStruct input;
+-    OSStatus sc;
++    struct ca_job *job = NULL;
+     SIZE_T size;
+ 
+     params->result = S_OK;
+@@ -781,6 +1168,13 @@
+         return STATUS_SUCCESS;
+     }
+ 
++    /* vmmate: a late unit is still out: fail now rather than wait again */
++    if (ca_units_late()) {
++        WARN("CoreAudio has a late unit: no new stream\n");
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
++
+     if (!(stream = calloc(1, sizeof(*stream)))) {
+         params->result = E_OUTOFMEMORY;
+         return STATUS_SUCCESS;
+@@ -803,34 +1197,22 @@
+     if(params->share == AUDCLNT_SHAREMODE_EXCLUSIVE)
+         stream->bufsize_frames -= stream->bufsize_frames % stream->period_frames;
+ 
+-    if(!(stream->unit = get_audiounit(stream->flow, stream->dev_id))){
+-        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++    if(!(job = ca_job_new(CA_JOB_OPEN, stream->flow, stream->dev_id))){
++        params->result = E_OUTOFMEMORY;
+         goto end;
+     }
+-
+-    params->result = ca_setup_audiounit(stream->flow, stream->unit, stream->fmt, &stream->dev_desc, &stream->converter);
++    params->result = ca_get_audiodesc(&job->desc, stream->fmt);
+     if(FAILED(params->result)) goto end;
++    dump_adesc("requested", &job->desc);
++    job->channel_bitmap = (stream->fmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE) ?
++            ((WAVEFORMATEXTENSIBLE *)stream->fmt)->dwChannelMask : 0x3;
+ 
+-    input.inputProcRefCon = stream;
+-    if(stream->flow == eCapture){
+-        input.inputProc = ca_capture_cb;
+-        sc = AudioUnitSetProperty(stream->unit, kAudioOutputUnitProperty_SetInputCallback,
+-                                  kAudioUnitScope_Output, 1, &input, sizeof(input));
+-    }else{
+-        input.inputProc = ca_render_cb;
+-        sc = AudioUnitSetProperty(stream->unit, kAudioUnitProperty_SetRenderCallback,
+-                                  kAudioUnitScope_Input, 0, &input, sizeof(input));
+-    }
+-    if(sc != noErr){
+-        WARN("Couldn't set callback: %x\n", (int)sc);
+-        params->result = osstatus_to_hresult(sc);
+-        goto end;
+-    }
+-
+     if (stream->flow == eCapture) {
+         /* On 10.14 and later:
+          * Check the audio capture/microphone authorization status, and explicitly
+          * request it if the user hasn't previously granted or denied permission.
++         * (vmmate: before the unit is made rather than before it is initialized; only with the
++         * microphone grant.)
+          */
+         int authstatus = CoreAudio_get_capture_authorization_status();
+         TRACE("Audio capture authorization status: %d\n", authstatus);
+@@ -843,19 +1225,22 @@
+                            "This can be enabled under Security & Privacy in System Preferences.\n");
+     }
+ 
+-    sc = AudioUnitInitialize(stream->unit);
+-    if(sc != noErr){
+-        WARN("Couldn't initialize: %x\n", (int)sc);
+-        params->result = osstatus_to_hresult(sc);
+-        goto end;
++    /* The job makes, sets up, initializes and starts the unit, with the stream as its callbacks'
++     * data. */
++    job->stream = stream;
++    if(!ca_job_run(job)){
++        /* late: the job's thread owns the stream now and disposes of it */
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
+     }
+-
+-    /* we play audio continuously because AudioOutputUnitStart sometimes takes
+-     * a while to return */
+-    sc = AudioOutputUnitStart(stream->unit);
+-    if(sc != noErr){
+-        WARN("Unit failed to start: %x\n", (int)sc);
+-        params->result = osstatus_to_hresult(sc);
++    ca_job_log(job);
++    if(SUCCEEDED(job->hr)) dump_adesc("final", &stream->dev_desc);
++    params->result = job->hr;
++    ca_job_free(job);
++    job = NULL;
++    if(FAILED(params->result)){
++        if(params->result == AUDCLNT_E_DEVICE_INVALIDATED)
++            WARN("No audio unit\n");
+         goto end;
+     }
+ 
+@@ -875,10 +1260,8 @@
+ 
+ end:
+     if(FAILED(params->result)){
+-        if(stream->converter) AudioConverterDispose(stream->converter);
+-        if(stream->unit) AudioComponentInstanceDispose(stream->unit);
+-        free(stream->fmt);
+-        free(stream);
++        if(job) ca_job_free(job);
++        stream_destroy(stream);
+     } else {
+         *params->channel_count = params->fmt->nChannels;
+         *params->stream = (stream_handle)(UINT_PTR)stream;
+@@ -891,7 +1274,6 @@
+ {
+     struct release_stream_params *params = args;
+     struct coreaudio_stream *stream = handle_get_stream(params->stream);
+-    SIZE_T size;
+ 
+     if(params->timer_thread){
+         stream->please_quit = TRUE;
+@@ -899,27 +1281,8 @@
+         NtClose(params->timer_thread);
+     }
+ 
+-    if(stream->unit){
+-        AudioOutputUnitStop(stream->unit);
+-        AudioComponentInstanceDispose(stream->unit);
+-    }
+-
+-    if(stream->converter) AudioConverterDispose(stream->converter);
+-    free(stream->resamp_buffer);
+-    free(stream->wrap_buffer);
+-    free(stream->cap_buffer);
+-    if(stream->local_buffer){
+-        size = 0;
+-        NtFreeVirtualMemory(GetCurrentProcess(), (void **)&stream->local_buffer,
+-                            &size, MEM_RELEASE);
+-    }
+-    if(stream->tmp_buffer){
+-        size = 0;
+-        NtFreeVirtualMemory(GetCurrentProcess(), (void **)&stream->tmp_buffer,
+-                            &size, MEM_RELEASE);
+-    }
+-    free(stream->fmt);
+-    free(stream);
++    /* vmmate: bounded; a late unit is disposed of (and the stream freed) by its job's thread */
++    stream_destroy(stream);
+     params->result = S_OK;
+     return STATUS_SUCCESS;
+ }
+@@ -1078,7 +1441,7 @@
+     UInt32 size;
+     OSStatus sc;
+     int i;
+-    const AudioDeviceID dev_id = dev_id_from_device(params->device);
++    AudioDeviceID dev_id;
+ 
+     if (params->flow == eCapture && !capture_enabled())
+     {
+@@ -1086,6 +1449,16 @@
+         return STATUS_SUCCESS;
+     }
+ 
++    /* vmmate: while a unit is late, CoreAudio's device may not answer property reads either (not
++     * measured): no format rather than a wait */
++    if (ca_units_late())
++    {
++        WARN("CoreAudio has a late unit: no mix format\n");
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
++    dev_id = dev_id_from_device(params->device);
++
+     params->fmt->Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+ 
+     addr.mScope = get_scope(params->flow);
+@@ -1180,10 +1553,8 @@
+ static NTSTATUS unix_is_format_supported(void *args)
+ {
+     struct is_format_supported_params *params = args;
+-    AudioStreamBasicDescription dev_desc;
+-    AudioConverterRef converter;
+-    AudioComponentInstance unit;
+-    const AudioDeviceID dev_id = dev_id_from_device(params->device);
++    AudioDeviceID dev_id;
++    struct ca_job *job;
+ 
+     if (params->flow == eCapture && !capture_enabled())
+     {
+@@ -1191,16 +1562,32 @@
+         return STATUS_SUCCESS;
+     }
+ 
+-    unit = get_audiounit(params->flow, dev_id);
+-    if(!unit){
++    /* vmmate: the probe unit is made on a job's thread, bounded (see CA_UNIT_TIMEOUT_MS) */
++    if(ca_units_late()){
++        WARN("CoreAudio has a late unit: no probe\n");
+         params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
++    dev_id = dev_id_from_device(params->device);
++    if(!(job = ca_job_new(CA_JOB_PROBE, params->flow, dev_id))){
++        params->result = E_OUTOFMEMORY;
++        return STATUS_SUCCESS;
++    }
++    params->result = ca_get_audiodesc(&job->desc, params->fmt_in);
++    if(FAILED(params->result)){
++        ca_job_free(job);
+         return STATUS_SUCCESS;
+     }
++    job->channel_bitmap = (params->fmt_in->wFormatTag == WAVE_FORMAT_EXTENSIBLE) ?
++            ((WAVEFORMATEXTENSIBLE *)params->fmt_in)->dwChannelMask : 0x3;
+ 
+-    converter = NULL;
+-    params->result = ca_setup_audiounit(params->flow, unit, params->fmt_in, &dev_desc, &converter);
+-    AudioComponentInstanceDispose(unit);
+-    if(converter) AudioConverterDispose(converter);
++    if(!ca_job_run(job)){
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
++    ca_job_log(job);
++    params->result = job->hr;
++    ca_job_free(job);
+ 
+     return STATUS_SUCCESS;
+ }

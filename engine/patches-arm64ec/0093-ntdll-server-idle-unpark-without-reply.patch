@@ -1,0 +1,229 @@
+Engine patch arm64ec/0093: the first wake after the idle tick parked makes no
+round trip. Applies after arm64ec/0092; needs patches 0115/0116 (the idle tick), K8b (VMM_REQ_NOREPLY) and arm64ec/0080.
+
+A thread that woke while the wineserver's KUSER clock was parked sent a synchronous get_process_info so the server
+wrote the time before the thread ran Windows code. Now, while parked, the woken thread writes KUSER's clocks itself
+from the host clock (the server's formula) through a writable view of the same page, under a writer token in
+vmmate-user-rw, and posts the unpark as a reply-less get_process_info (K8b's NOREPLY, now allowed for it). The
+server takes the token around its own parked writes and at unpark, writes the park-end time before it closes the
+token, stays parked while a client holds it (that client posts once done), and reaps the token of a holder whose
+thread is gone. Protocol, proof and boundaries: docs/designs/c1-idle-unpark.md; logic in crates/vmmate-server
+kusertick.rs and user_ffi.rs. VMMATE_IDLE_UNPARK=0 in the server's environment restores
+the synchronous request.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -412,6 +412,8 @@
+     env = vmm_getenv( "IDLE_TICK_DEBUG" );
+     vmm_tick_debug = env && !strcmp( env, "1" );
+     if (vmm_tick_on) vmm_userm_add_features( VMM_USER_FEAT_IDLE_TICK );
++    /* vmmate C1 (docs/designs/c1-idle-unpark.md): woken clients write the parked clock and post the unpark */
++    if (vmm_tick_on && vmm_kuser_unpark_on()) vmm_userm_add_features( VMM_USER_FEAT_KUSER_UNPARK );
+     vmm_tick_quiet_since = monotonic_time;
+ }
+ 
+@@ -419,11 +421,35 @@
+ {
+     vmm_tick_quiet_since = monotonic_time;
+     if (!vmm_tick_parked) return;
++    /* vmmate C1: take the clock back; a client writing it posts once done, the next iteration unparks */
++    if (!vmm_userm_kuser_begin( 1 )) return;
++    vmm_userm_kuser_end( 0 );  /* closed: the ticking writers, this loop and every woken thread */
+     vmm_tick_parked = 0;
++    set_current_time();  /* the time at the park end (skipped while a woken thread writes a later one) */
+     vmm_kuser_timer_enable( 1 );
+     vmm_userm_set_parked( 0 );  /* release: after set_current_time wrote the time */
+ }
+ 
++/* vmmate C1: a client holding the clock's token that died (100 ms after its thread is gone or TERMINATED: a
++ * TerminateThread'd holder has SIGQUIT blocked and may still be storing) or kept one take for 1 s (a reused
++ * thread id, a stopped holder): take it back and complete the time (crates/vmmate-server kusertick.rs Reaper) */
++static void vmm_tick_reap(void)
++{
++    unsigned int tid = vmm_userm_kuser_holder();
++    struct thread *thread;
++    int dead = 0, reaped;
++
++    if (tid)
++    {
++        thread = get_thread_from_id( tid );
++        dead = !thread || thread->state == TERMINATED;
++        if (thread) release_object( thread );
++    }
++    if (!(reaped = vmm_userm_kuser_reap_aged( dead, monotonic_time, vmm_tick_parked ))) return;
++    if (reaped == 2) fprintf( stderr, "idle-tick: took the KUSER clock token back from tid %04x after 1 s\n", tid );
++    set_current_time();
++}
++
+ /* each loop iteration, after set_current_time and before the events are handled */
+ static void vmm_tick_update(void)
+ {
+@@ -432,6 +458,7 @@
+      * thread); parked, every iteration scans: a woken thread's request must unpark at once */
+     if (!vmm_tick_parked && monotonic_time - vmm_tick_last_scan < user_shared_data_timeout) return;
+     vmm_tick_last_scan = monotonic_time;
++    vmm_tick_reap();
+     if (vmm_any_thread_running( 0 ))
+     {
+         vmm_tick_unpark();
+@@ -445,13 +472,16 @@
+     if (vmm_tick_parked || monotonic_time - vmm_tick_quiet_since < VMM_TICK_PARK_DELAY) return;
+     /* park: the time was written in this iteration; a thread that turns running after the
+      * re-scan sees the flag and sends a request */
++    if (!vmm_userm_kuser_open()) return;  /* vmmate C1: a woken thread writes the time: park at a later scan */
+     vmm_userm_set_parked( 1 );
+-    if (vmm_any_thread_running( 0 ))
++    if (vmm_any_thread_running( 0 ) && vmm_userm_kuser_begin( 1 ))
+     {
++        vmm_userm_kuser_end( 0 );
+         vmm_userm_set_parked( 0 );
+         vmm_tick_quiet_since = monotonic_time;
+         return;
+     }
++    /* parked, or a woken client holds the clock (it posts once done, the next iteration unparks) */
+     vmm_tick_parked = 1;
+     vmm_kuser_timer_enable( 0 );
+     if (vmm_tick_debug) fprintf( stderr, "idle-tick: parked\n" );
+@@ -521,10 +551,13 @@
+ {
+     static const timeout_t ticks_1601_to_1970 = (timeout_t)86400 * (369 * 365 + 89) * TICKS_PER_SEC;
+     struct timeval now;
++    /* vmmate C1: the clock's token first (a woken thread holding it writes a later time: skip) */
++    int write = vmm_userm_kuser_begin( vmm_tick_parked );
+     gettimeofday( &now, NULL );
+     current_time = (timeout_t)now.tv_sec * TICKS_PER_SEC + now.tv_usec * 10 + ticks_1601_to_1970;
+     monotonic_time = monotonic_counter();
+-    if (user_shared_data) set_user_shared_data_time();
++    if (user_shared_data && write) set_user_shared_data_time();
++    if (write) vmm_userm_kuser_end( vmm_tick_parked );
+ }
+ 
+ /* add a timeout user */
+--- a/server/request.c
++++ b/server/request.c
+@@ -406,10 +406,11 @@
+     {
+         req &= ~VMM_REQ_NOREPLY;
+         thread->req.request_header.req = req;
+-        vmm_noreply = (req == REQ_resume_thread);
++        /* vmmate C1: get_process_info too, the idle tick's unpark (docs/designs/c1-idle-unpark.md) */
++        vmm_noreply = (req == REQ_resume_thread || req == REQ_get_process_info);
+     }
+     else vmm_noreply = 0;
+-    vmm_req_posted = vmm_noreply;
++    vmm_req_posted = vmm_noreply && req == REQ_resume_thread;
+     if (req & VMM_REQ_IODONE)  /* VMMate: K4b, stripped first: the checks below compare request codes */
+     {
+         req &= ~VMM_REQ_IODONE;
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -1404,8 +1404,33 @@
+     if (ntdll_get_thread_data()->vmm_idle_depth++ == 0) vmm_userfast_wait_enter( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) );
+ }
+ 
++/* vmmate C1: while another thread writes the clock, yield with the caller's own signal mask */
++static void vmm_idle_pause_unpark( void *ctx )
++{
++    sigset_t blocked;
++
++    pthread_sigmask( SIG_SETMASK, ctx, &blocked );
++    sched_yield();
++    pthread_sigmask( SIG_SETMASK, &blocked, NULL );
++}
++
++/* vmmate C1: the unpark, posted without a reply (K8b); server signals are blocked */
++static void vmm_idle_post_unpark(void)
++{
++    SERVER_START_REQ( get_process_info )
++    {
++        req->handle = wine_server_obj_handle( GetCurrentProcess() );
++        req->__header.req |= VMM_REQ_NOREPLY;
++        vmm_server_post( req );
++    }
++    SERVER_END_REQ;
++}
++
+ void vmm_idle_leave(void)
+ {
++    sigset_t sigset, old_set;
++    int done;
++
+     if (!vmm_idle_active()) return;
+     if (ntdll_get_thread_data()->vmm_idle_depth > 1)
+     {
+@@ -1413,7 +1438,19 @@
+         return;
+     }
+     ntdll_get_thread_data()->vmm_idle_depth = 0;
+-    if (!vmm_userfast_wait_leave( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) )) return;
++    /* vmmate C1: ticking, the wake writes the time itself when the page lags it by more than 1 ms (no tick lands on
++     * a thread's own timeout), inside virtual.c's signal section; 0: the clock parked meanwhile, or no section (J1
++     * off): the masked path below */
++    if (!vmm_userfast_wait_leave( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) ) &&
++        vmm_userfast_kuser_fresh( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) )) return;
++    /* vmmate C1 (docs/designs/c1-idle-unpark.md): write the parked clock here and post the unpark */
++    sigset = server_block_set;
++    sigaddset( &sigset, SIGQUIT );
++    pthread_sigmask( SIG_BLOCK, &sigset, &old_set );
++    done = vmm_userfast_kuser_unpark( HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), vmm_idle_post_unpark,
++                                      vmm_idle_pause_unpark, &old_set );
++    pthread_sigmask( SIG_SETMASK, &old_set, NULL );
++    if (done) return;
+     /* parked: any request unparks it, with the time written first */
+     SERVER_START_REQ( get_process_info )
+     {
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -97,6 +97,7 @@
+  * (crates/vmmate-ntmem, the NT memory layer that replaces this file piece by piece). */
+ #include "vmmate_ntmem.h"
+ #include "vmmate_nt.h"
++#include "vmmate_server.h"  /* vmmate C1: vmm_userfast_set_kuser */
+ /* VMMate (patch 0055, docs/designs/rust-vm.md): the Rust virtual memory manager. Its
+  * address-space map mirrors the views below and answers NtQueryVirtualMemory; VMMATE_RUST_VM=0
+  * keeps Wine's code alone, =verify runs both and reports differences. */
+@@ -5511,6 +5512,24 @@
+ 
+ static const WCHAR shared_data_nameW[] = {'\\','K','e','r','n','e','l','O','b','j','e','c','t','s',
+                                           '\\','_','_','w','i','n','e','_','u','s','e','r','_','s','h','a','r','e','d','_','d','a','t','a',0};
++
++#ifdef __aarch64__
++/* vmmate C1 rule 8 (docs/designs/c1-idle-unpark.md): a ticking wake's hold of the KUSER writer token, with no system
++ * call: J1's depth defers SIGUSR1, SIGUSR2 and SIGINT, K8c's held count SIGQUIT (registered only with both on, else the masked path) */
++static uint32_t vmm_kuser_section_enter(void)
++{
++    vmm_vm_sig_enter();
++    if (!vmm_kill_on) return 0;
++    vmm_hold( __builtin_return_address( 0 ) );
++    return 1;
++}
++
++static void vmm_kuser_section_leave( uint32_t held )
++{
++    if (held) vmm_unhold_end();
++    vmm_vm_sig_leave();
++}
++#endif
+ 
+ /***********************************************************************
+  *           virtual_map_user_shared_data
+@@ -5542,7 +5561,18 @@
+         ERR( "failed to map the USD at %p\n", user_shared_data_low );
+         exit(1);
+     }
++#endif
++    /* vmmate C1 (docs/designs/c1-idle-unpark.md): a writable view, for a thread that wakes while the clock is parked */
++    {
++        void *rw = mmap( NULL, page_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 );
++#ifdef __aarch64__
++        if (rw != MAP_FAILED) vmm_userfast_set_kuser( rw, vmm_vm_sigdefer && vmm_kill_on ? vmm_kuser_section_enter : NULL,
++                                                      vmm_kuser_section_leave );
++#else
++        if (rw != MAP_FAILED) vmm_userfast_set_kuser( rw, NULL, NULL );
+ #endif
++        else WARN( "no writable view of the USD (%d): a wake after a parked clock asks the server\n", errno );
++    }
+     if (needs_close) close( fd );
+     NtClose( section );
+ }

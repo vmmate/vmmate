@@ -1,0 +1,43 @@
+From: vmmate
+Subject: ntdll: on macOS, a BRK's SIGTRAP carries si_code 0; still decode it as a breakpoint
+
+macOS delivers BRK as SIGTRAP with si_code 0, not TRAP_BRKPT (checked on macOS 27: brk #0xf000
+and brk #1 both arrive with si_code 0). trap_handler only decoded BRK immediates under TRAP_BRKPT,
+so process_breakpoint's `brk #0xf000` became EXCEPTION_ILLEGAL_INSTRUCTION without the PC skip.
+Under a debugger (DEBUG_PROCESS: the loader's initial breakpoint) every DBG_CONTINUE resumed at the
+same BRK, and the debuggee raised the exception forever (kernel32:process test_DebuggingFlag: 9.3 M
+events; ntdll:info's debuggee timed out; emulated x86_64 and i386 processes alike, since the BRK is
+in ARM64EC/aarch64 ntdll). Treat si_code 0 with a BRK at the (aligned) PC as TRAP_BRKPT.
+Probe: tests/engine/x86_debuggee.c.
+
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1250,7 +1250,19 @@
+ 
+     setup_exception( sigcontext, &rec );
+ }
++#endif
++
++
++/* VMMate: the SIGTRAP code; macOS reports BRK with si_code 0 instead of TRAP_BRKPT */
++static int trap_code( siginfo_t *siginfo, ucontext_t *context )
++{
++#ifdef __APPLE__
++    if (!siginfo->si_code && !(PSTATE_sig( context ) & 0x10) && !(PC_sig( context ) & 3) &&
++        (*(ULONG *)PC_sig( context ) & 0xffe0001f) == 0xd4200000)
++        return TRAP_BRKPT;
+ #endif
++    return siginfo->si_code;
++}
+ 
+ 
+ /**********************************************************************
+@@ -1270,7 +1282,7 @@
+     rec.ExceptionCode = 0;
+     save_context( &ctx, sigcontext );
+ 
+-    switch (siginfo->si_code)
++    switch (trap_code( siginfo, context ))
+     {
+     case TRAP_TRACE:
+         rec.ExceptionCode = EXCEPTION_SINGLE_STEP;

@@ -1,0 +1,5 @@
+{
+  "_doc": "Per-app Direct3D 12 overrides (vmmate controller, crates/vmmate/src/runtime.rs D3d12::default_for). The default for a launch or run that does not name d3d12 is vmmate's own D3D12 when d3d11 is vmmate; an app listed here gets its d3d12 value instead (none: no D3D12, the engine falls back to D3D11/Vulkan; wine: Wine's d3d12, vkd3d). exe is the program's file name, matched without case. Add an entry with the title, the version and what broke; remove it once vmmate's D3D12 runs the app.",
+  "version": 1,
+  "apps": []
+}

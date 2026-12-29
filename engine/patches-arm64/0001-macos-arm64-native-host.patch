@@ -1,0 +1,681 @@
+vmmate arm64 patch 0001: Wine as a native arm64 macOS process
+(docs/designs/arm64-wine.md). Applies to crossover-sources-26.3.0 (+ engine/patches/0001);
+independent of engine/patches/0002-0045 (the Rosetta engine's series).
+
+- TEB in TSD slot 6, not x18: XNU zeroes x18 on every return to user mode (measured: any syscall,
+  preemption or signal). include/winnt.h: NtCurrentTeb() for aarch64 PE code built with
+  -DWINE_ARM64_TEB_TSD reads tpidrro_el0 -> slot 6 (Apple's _PTHREAD_TSD_SLOT_RESERVED_WIN64, the slot
+  x86_64 Wine reads as %gs:0x30); unix_private.h set_thread_teb() writes it on every thread start;
+  the syscall/unix-call dispatchers, user-mode callbacks (unix/signal_arm64.c) and ntdll's PE-side
+  asm (signal_arm64.c) take the TEB from there instead of x18.
+- Windows ARM64 -> Apple arm64 argument layout for system calls (unix/signal_arm64.c
+  vmm_syscall_abi_fixup, loader.c and win32u/syscall.c tables in CounterTable): Apple packs stack
+  arguments at natural size and expects char/short extended by the caller. The per-call codes are
+  generated from the prototypes by engine/arm64/gen-syscall-abi.py (vmm_syscall_abi.h, not in this patch).
+- x18 = TEB for foreign Windows ARM64 code as well: XNU keeps x18 across kernel entries for
+  processes whose main binary is built for SDK <= 11.0, so the loader links with
+  -platform_version macos 11.0 11.0 (configure; a stopgap until a supported per-process API), and
+  user-mode callbacks load x18 again (tests/engine/arm64_x18.c).
+- W^X: write+execute pages are kept RW and flipped to RX on an execute fault and back on a write
+  fault (virtual.c mprotect_exec/virtual_handle_fault, the pc passed by segv_handler); SIGBUS goes
+  to segv_handler on macOS (XNU reports these permission faults as SIGBUS); an instruction that
+  writes its own 16K page is reported after 64 flips instead of spinning (needs 4K pages).
+- Nothing below 4 GB: XNU kills native arm64 binaries whose __PAGEZERO is under 4 GB, so the loader
+  links without -pagezero_size (configure), KUSER_SHARED_DATA moves to WINE_USER_SHARED_DATA_ADDR
+  (-D, default 0x7ffe0000; kernel32/kernelbase/ntdll/win32u), the address space starts at 4 GB and
+  ends at MACH_VM_MAX_ADDRESS, TEBs are not forced below 2 GB, and failed fixed mappings next to the
+  loader count as occupied (virtual.c).
+
+--- a/configure
++++ b/configure
+@@ -11789,6 +11789,9 @@
+ 
+ 
+     WINELOADER_LDFLAGS="-Wl,-segalign,0x1000,-pagezero_size,0x1000,-sectcreate,__TEXT,__info_plist,loader/wine_info.plist"
++    # VMMate: XNU kills native arm64 processes whose __PAGEZERO is smaller than 4 GB
++    # and keeps x18 (Windows ARM64: the TEB) across kernel entries only for binaries built for SDK <= 11
++    test "$HOST_ARCH" = aarch64 && WINELOADER_LDFLAGS="-Wl,-sectcreate,__TEXT,__info_plist,loader/wine_info.plist,-platform_version,macos,11.0,11.0"
+ 
+     case $HOST_ARCH in
+       i386) wine_use_preloader=yes ;;
+--- a/configure.ac
++++ b/configure.ac
+@@ -946,6 +946,9 @@
+     AC_LANG_POP([Objective C])
+ 
+     WINELOADER_LDFLAGS="-Wl,-segalign,0x1000,-pagezero_size,0x1000,-sectcreate,__TEXT,__info_plist,loader/wine_info.plist"
++    dnl vmmate: XNU kills native arm64 processes whose __PAGEZERO is smaller than 4 GB
++    dnl and keeps x18 (Windows ARM64: the TEB) across kernel entries only for binaries built for SDK <= 11
++    test "$HOST_ARCH" = aarch64 && WINELOADER_LDFLAGS="-Wl,-sectcreate,__TEXT,__info_plist,loader/wine_info.plist,-platform_version,macos,11.0,11.0"
+ 
+     case $HOST_ARCH in
+       i386) wine_use_preloader=yes ;;
+--- a/include/winnt.h
++++ b/include/winnt.h
+@@ -2474,6 +2474,13 @@
+ } NT_TIB, *PNT_TIB;
+ 
+ struct _TEB;
++
++/* VMMate: where KUSER_SHARED_DATA lives. Windows fixes it at 0x7ffe0000; native arm64 macOS
++ * processes cannot map anything below 4 GB (the kernel kills arm64 binaries whose __PAGEZERO
++ * is smaller), so that build moves it with -DWINE_USER_SHARED_DATA_ADDR=... */
++#ifndef WINE_USER_SHARED_DATA_ADDR
++#define WINE_USER_SHARED_DATA_ADDR 0x7ffe0000
++#endif
+ 
+ #ifdef WINE_UNIX_LIB
+ # ifdef __GNUC__
+@@ -2495,6 +2502,16 @@
+ {
+     return (struct _TEB *)__readfsdword( 0x18 );
+ }
++#elif defined(__aarch64__) && defined(WINE_ARM64_TEB_TSD)
++/* VMMate (native arm64 Wine on macOS): XNU zeroes x18 on every return to user mode, so the
++ * TEB lives in the thread's pthread TSD slot 6 (_PTHREAD_TSD_SLOT_RESERVED_WIN64, the slot
++ * x86_64 Wine reads as %gs:0x30), reachable through the read-only TPIDRRO_EL0. */
++static FORCEINLINE struct _TEB * WINAPI NtCurrentTeb(void)
++{
++    struct _TEB *teb;
++    __asm__( "mrs %0, tpidrro_el0\n\tand %0, %0, #~7\n\tldr %0, [%0, #0x30]" : "=r" (teb) );
++    return teb;
++}
+ #elif (defined(__aarch64__) || defined(__arm64ec__)) && defined(__GNUC__)
+ register struct _TEB *__wine_current_teb __asm__("x18");
+ static FORCEINLINE struct _TEB * WINAPI NtCurrentTeb(void)
+--- a/dlls/ntdll/signal_arm64.c
++++ b/dlls/ntdll/signal_arm64.c
+@@ -364,7 +364,13 @@
+                    ".seh_handler user_callback_handler, @except\n\t"
+                    "ldr x0, [sp]\n\t"             /* args */
+                    "ldp w1, w2, [sp, #0x08]\n\t"  /* len, id */
+-                   "ldr x3, [x18, 0x60]\n\t"      /* peb */
++                   
++#ifdef WINE_ARM64_TEB_TSD
++                   "mrs x3, tpidrro_el0\n\t" "and x3, x3, #~7\n\t" "ldr x3, [x3, #0x30]\n\t" "ldr x3, [x3, 0x60]\n\t"
++#else
++                   "ldr x3, [x18, 0x60]\n\t"
++#endif
++                         /* peb */
+                    "ldr x3, [x3, 0x58]\n\t"       /* peb->KernelCallbackTable */
+                    "ldr x15, [x3, x2, lsl #3]\n\t"
+                    "blr x15\n\t"
+@@ -764,7 +770,13 @@
+                    "ldr w2, [x1]\n\t"            /* context->ContextFlags */
+                    "orr w2, w2, #0x20000000\n\t" /* CONTEXT_UNWOUND_TO_CALL */
+                    "str w2, [x1]\n\t"
+-                   "ldr x3, [x18, #0x60]\n\t"    /* peb */
++                   
++#ifdef WINE_ARM64_TEB_TSD
++                   "mrs x3, tpidrro_el0\n\t" "and x3, x3, #~7\n\t" "ldr x3, [x3, #0x30]\n\t" "ldr x3, [x3, #0x60]\n\t"
++#else
++                   "ldr x3, [x18, #0x60]\n\t"
++#endif
++                       /* peb */
+                    "ldrb w2, [x3, #2]\n\t"       /* peb->BeingDebugged */
+                    "cbnz w2, 1f\n\t"
+                    "bl dispatch_exception\n"
+@@ -868,7 +880,13 @@
+                    ".seh_save_fplr_x 16\n\t"
+                    ".seh_endprologue\n\t"
+                    ".seh_handler DbgUiRemoteBreakin_handler, @except\n\t"
+-                   "ldr x0, [x18, #0x60]\n\t"       /* NtCurrentTeb()->Peb */
++                   
++#ifdef WINE_ARM64_TEB_TSD
++                   "mrs x0, tpidrro_el0\n\t" "and x0, x0, #~7\n\t" "ldr x0, [x0, #0x30]\n\t" "ldr x0, [x0, #0x60]\n\t"
++#else
++                   "ldr x0, [x18, #0x60]\n\t"
++#endif
++                          /* NtCurrentTeb()->Peb */
+                    "ldrb w0, [x0, 0x02]\n\t"        /* peb->BeingDebugged */
+                    "cbz w0, 1f\n\t"
+                    "bl DbgBreakPoint\n"
+--- a/dlls/ntdll/thread.c
++++ b/dlls/ntdll/thread.c
+@@ -36,7 +36,7 @@
+ WINE_DECLARE_DEBUG_CHANNEL(pid);
+ WINE_DECLARE_DEBUG_CHANNEL(timestamp);
+ 
+-struct _KUSER_SHARED_DATA *user_shared_data = (void *)0x7ffe0000;
++struct _KUSER_SHARED_DATA *user_shared_data = (void *)WINE_USER_SHARED_DATA_ADDR;
+ 
+ struct debug_info
+ {
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -165,10 +165,25 @@
+ C_ASSERT( offsetof( SYSTEM_SERVICE_TABLE, ServiceLimit ) == 2 * sizeof(void *) );
+ C_ASSERT( offsetof( SYSTEM_SERVICE_TABLE, ArgumentTable ) == 3 * sizeof(void *) );
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++/* VMMate: per system call, how its arguments differ between the Windows ARM64 caller and the
++ * Apple arm64 callee (engine/arm64/gen-syscall-abi.py); the dispatcher finds it in CounterTable. */
++#include "vmm_syscall_abi.h"
++static const UINT64 syscall_abi[] =
++{
++#define SYSCALL_ENTRY(id,name,args) VMM_ABI_##name,
++    ALL_SYSCALLS
++#undef SYSCALL_ENTRY
++};
++#define VMM_SYSCALL_ABI ((ULONG_PTR *)syscall_abi)
++#else
++#define VMM_SYSCALL_ABI NULL
++#endif
++
+ __attribute__((visibility("default")))  /* CW Hack 24067 */
+ SYSTEM_SERVICE_TABLE KeServiceDescriptorTable[4] =
+ {
+-    { (ULONG_PTR *)syscalls, NULL, ARRAY_SIZE(syscalls), syscall_args }
++    { (ULONG_PTR *)syscalls, VMM_SYSCALL_ABI, ARRAY_SIZE(syscalls), syscall_args }
+ };
+ 
+ static const char *ntsyscall_names[] =
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -123,6 +123,12 @@
+ }
+ 
+ #endif /* linux */
++
++/* VMMate: the TEB from TSD slot 6 (XNU zeroes x18 on every return to user mode, so asm here
++ * never reads x18: see NtCurrentTeb in winnt.h). */
++#ifdef __APPLE__
++#define LOAD_TEB(reg) "mrs " reg ", tpidrro_el0\n\tand " reg ", " reg ", #~7\n\tldr " reg ", [" reg ", #0x30]\n\t"
++#endif
+ 
+ /* stack layout when calling KiUserExceptionDispatcher */
+ struct exc_stack_layout
+@@ -849,24 +855,24 @@
+                    "stp d12, d13, [x29, #0x80]\n\t"
+                    "stp d14, d15, [x29, #0x90]\n\t"
+                    "stp x1, x2, [x29, #0xa0]\n\t" /* ret_ptr, ret_len */
+-                   "mov x18, x4\n\t"              /* teb */
++                   "mov x18, x4\n\t"              /* teb (kept in x18 for PE code when XNU preserves it) */
+                    "mrs x1, fpcr\n\t"
+                    "mrs x2, fpsr\n\t"
+                    "bfi x1, x2, #0, #32\n\t"
+-                   "ldr x2, [x18]\n\t"            /* teb->Tib.ExceptionList */
++                   "ldr x2, [x4]\n\t"             /* teb->Tib.ExceptionList */
+                    "stp x1, x2, [x29, #0xb0]\n\t"
+ 
+-                   "ldr x7, [x18, #0x378]\n\t"    /* thread_data->syscall_frame */
++                   "ldr x7, [x4, #0x378]\n\t"     /* thread_data->syscall_frame */
+                    "sub x1, sp, #0x330\n\t"       /* sizeof(struct syscall_frame) */
+-                   "str x1, [x18, #0x378]\n\t"    /* thread_data->syscall_frame */
++                   "str x1, [x4, #0x378]\n\t"     /* thread_data->syscall_frame */
+                    "add x8, x29, #0xd0\n\t"
+                    "stp x7, x8, [x1, #0x110]\n\t" /* frame->prev_frame,syscall_cfa */
+-                   "ldr w11, [x18, #0x380]\n\t"   /* thread_data->syscall_trace */
++                   "ldr w11, [x4, #0x380]\n\t"    /* thread_data->syscall_trace */
+                    "cbnz x11, 1f\n\t"
+                    /* switch to user stack */
+                    "mov sp, x0\n\t"               /* user_sp */
+                    "br x3\n"
+-                   "1:\tmov x19, x18\n\t"         /* teb */
++                   "1:\tmov x19, x4\n\t"          /* teb */
+                    "mov x20, x0\n\t"              /* user_sp */
+                    "mov x21, x3\n\t"              /* func */
+                    "mov sp, x1\n\t"
+@@ -1078,6 +1084,7 @@
+     else if (esr & 0x40) rec.ExceptionInformation[0] = EXCEPTION_WRITE_FAULT;
+     else rec.ExceptionInformation[0] = EXCEPTION_READ_FAULT;
+     rec.ExceptionInformation[1] = (ULONG_PTR)siginfo->si_addr;
++    rec.ExceptionAddress = (void *)PC_sig(context);  /* VMMate: virtual_handle_fault's W^X flips */
+     if (!virtual_handle_fault( &rec, (void *)SP_sig(context) )) return;
+     if (handle_syscall_fault( context, &rec )) return;
+     setup_exception( context, &rec );
+@@ -1117,12 +1124,14 @@
+  *
+  * Handler for SIGBUS.
+  */
++#ifndef __APPLE__
+ static void bus_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+ {
+     EXCEPTION_RECORD rec = { EXCEPTION_DATATYPE_MISALIGNMENT };
+ 
+     setup_exception( sigcontext, &rec );
+ }
++#endif
+ 
+ 
+ /**********************************************************************
+@@ -1419,7 +1428,13 @@
+     if (sigaction( SIGSEGV, &sig_act, NULL ) == -1) goto error;
+     sig_act.sa_sigaction = ill_handler;
+     if (sigaction( SIGILL, &sig_act, NULL ) == -1) goto error;
++#ifdef __APPLE__
++    /* VMMate: XNU reports permission faults on mapped pages (e.g. executing a page kept RW
++     * for W^X, see virtual_handle_fault) as SIGBUS, not SIGSEGV */
++    sig_act.sa_sigaction = segv_handler;
++#else
+     sig_act.sa_sigaction = bus_handler;
++#endif
+     if (sigaction( SIGBUS, &sig_act, NULL ) == -1) goto error;
+     return;
+ 
+@@ -1503,7 +1518,47 @@
+ }
+ 
+ 
++#ifdef __APPLE__
+ /***********************************************************************
++ *           vmm_syscall_abi_fixup
++ *
++ * VMMate: convert a system call's arguments from the Windows ARM64 layout (AAPCS64: stack
++ * arguments in 8-byte slots, narrow integers not extended) to Apple's arm64 layout (stack
++ * arguments packed at their natural size and alignment, char/short extended to 32 bits).
++ * args[0..7] are x0-x7, args[8..] the stack arguments; code has 3 bits per argument
++ * (engine/arm64/gen-syscall-abi.py). Called by the dispatcher only when code != 0.
++ */
++void vmm_syscall_abi_fixup( ULONG64 *args, UINT64 code, ULONG nbytes )
++{
++    ULONG64 stack[13];
++    BYTE *out = (BYTE *)(args + 8);
++    unsigned int i, nstack = nbytes / 8 > 8 ? nbytes / 8 - 8 : 0;
++    size_t pos = 0;
++
++    for (i = 0; i < 8; i++)
++    {
++        switch ((code >> (3 * i)) & 7)
++        {
++        case 2: args[i] = (UINT)(USHORT)args[i]; break;
++        case 3: args[i] = (UINT)(int)(SHORT)args[i]; break;
++        case 4: args[i] = (UINT)(BYTE)args[i]; break;
++        case 5: args[i] = (UINT)(int)(signed char)args[i]; break;
++        }
++    }
++    if (nstack > ARRAY_SIZE(stack)) nstack = ARRAY_SIZE(stack);  /* the generator allows 21 */
++    memcpy( stack, out, nstack * sizeof(stack[0]) );
++    for (i = 0; i < nstack; i++)
++    {
++        unsigned int c = (code >> (3 * (8 + i))) & 7;
++        unsigned int size = c == 0 ? 8 : c == 1 ? 4 : c <= 3 ? 2 : 1;
++        pos = (pos + size - 1) & ~(size_t)(size - 1);
++        memcpy( out + pos, &stack[i], size );
++        pos += size;
++    }
++}
++#endif
++
++/***********************************************************************
+  *           signal_start_thread
+  */
+ __ASM_GLOBAL_FUNC( signal_start_thread,
+@@ -1547,7 +1602,12 @@
+  */
+ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    "hint 34\n\t" /* bti c */
++#ifdef __APPLE__
++                   LOAD_TEB("x11")
++                   "ldr x10, [x11, #0x378]\n\t" /* thread_data->syscall_frame */
++#else
+                    "ldr x10, [x18, #0x378]\n\t" /* thread_data->syscall_frame */
++#endif
+                    "stp x18, x19, [x10, #0x90]\n\t"
+                    "stp x20, x21, [x10, #0xa0]\n\t"
+                    "stp x22, x23, [x10, #0xb0]\n\t"
+@@ -1580,6 +1640,9 @@
+                    "stp q28, q29, [x10, #0x2f0]\n\t"
+                    "stp q30, q31, [x10, #0x310]\n\t"
+                    "mov x22, x10\n\t"
++#ifdef __APPLE__
++                   "mov x24, x11\n\t"           /* teb (x24 saved above) */
++#endif
+                    /* switch to kernel stack */
+                    "mov sp, x10\n\t"
+                    /* we're now on the kernel stack, stitch unwind info with previous frame */
+@@ -1598,7 +1661,11 @@
+                    __ASM_CFI(".cfi_offset 28, -0x68\n\t")
+                    "and x20, x8, #0xfff\n\t"    /* syscall number */
+                    "ubfx x21, x8, #12, #2\n\t"  /* syscall table number */
++#ifdef __APPLE__
++                   "ldr x16, [x24, #0x370]\n\t" /* thread_data->syscall_table */
++#else
+                    "ldr x16, [x18, #0x370]\n\t" /* thread_data->syscall_table */
++#endif
+                    "add x21, x16, x21, lsl #5\n\t"
+                    "ldr x16, [x21, #16]\n\t"    /* table->ServiceLimit */
+                    "cmp x20, x16\n\t"
+@@ -1614,9 +1681,35 @@
+                    "ldr x10, [x19, x9]\n\t"
+                    "str x10, [sp, x9]\n\t"
+                    "cbnz x9, 1b\n"
+-                   "2:\tldr x16, [x21]\n\t"     /* table->ServiceTable */
++                   "2:\t"
++#ifdef __APPLE__
++                   /* VMMate: Windows ARM64 -> Apple arm64 argument layout, if this call needs it */
++                   "ldr x16, [x21, #8]\n\t"   /* table->CounterTable: VMMate ABI codes */
++                   "cbz x16, 3f\n\t"
++                   "ldr x17, [x16, x20, lsl #3]\n\t"
++                   "cbz x17, 3f\n\t"
++                   "stp x0, x1, [sp, #-0x40]!\n\t"
++                   "stp x2, x3, [sp, #0x10]\n\t"
++                   "stp x4, x5, [sp, #0x20]\n\t"
++                   "stp x6, x7, [sp, #0x30]\n\t"
++                   "mov x0, sp\n\t"
++                   "mov x1, x17\n\t"
++                   "ldr x16, [x21, #24]\n\t"  /* table->ArgumentTable */
++                   "ldrb w2, [x16, x20]\n\t"
++                   "bl " __ASM_NAME("vmm_syscall_abi_fixup") "\n\t"
++                   "ldp x2, x3, [sp, #0x10]\n\t"
++                   "ldp x4, x5, [sp, #0x20]\n\t"
++                   "ldp x6, x7, [sp, #0x30]\n\t"
++                   "ldp x0, x1, [sp], #0x40\n"
++                   "3:\t"
++#endif
++                   "ldr x16, [x21]\n\t"     /* table->ServiceTable */
+                    "ldr x23, [x16, x20, lsl 3]\n\t"
++#ifdef __APPLE__
++                   "ldr w11, [x24, #0x380]\n\t" /* thread_data->syscall_trace */
++#else
+                    "ldr w11, [x18, #0x380]\n\t" /* thread_data->syscall_trace */
++#endif
+                    "cbnz x11, " __ASM_LOCAL_LABEL("trace_syscall") "\n\t"
+                    "blr x23\n\t"
+                    "mov sp, x22\n"
+@@ -1705,7 +1798,12 @@
+                    "b " __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_return") )
+ 
+ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher_return,
++#ifdef __APPLE__
++                   LOAD_TEB("x11")
++                   "ldr w11, [x11, #0x380]\n\t" /* thread_data->syscall_trace */
++#else
+                    "ldr w11, [x18, #0x380]\n\t" /* thread_data->syscall_trace */
++#endif
+                    "cbnz x11, " __ASM_LOCAL_LABEL("trace_syscall_ret") "\n\t"
+                    "b " __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_return") )
+ 
+@@ -1715,7 +1813,12 @@
+  */
+ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+                    "hint 34\n\t" /* bti c */
++#ifdef __APPLE__
++                   LOAD_TEB("x10")
++                   "ldr x10, [x10, #0x378]\n\t" /* thread_data->syscall_frame */
++#else
+                    "ldr x10, [x18, #0x378]\n\t" /* thread_data->syscall_frame */
++#endif
+                    "stp x18, x19, [x10, #0x90]\n\t"
+                    "stp x20, x21, [x10, #0xa0]\n\t"
+                    "stp x22, x23, [x10, #0xb0]\n\t"
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -1138,7 +1138,7 @@
+     thread_data->syscall_table = KeServiceDescriptorTable;
+     thread_data->syscall_trace = TRACE_ON(syscall) | vmm_nt_hooks();  /* VMMate patch 0059 */
+     thread_data->pthread_id = pthread_self();
+-    pthread_setspecific( teb_key, teb );
++    set_thread_teb( teb );
+     server_init_thread( thread_data->start, &suspend );
+     signal_start_thread( thread_data->start, thread_data->param, suspend, teb );
+ }
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -201,6 +201,20 @@
+ extern const char **dll_paths;
+ extern const char **system_dll_paths;
+ extern pthread_key_t teb_key;
++
++/* VMMate (native arm64 macOS): PE code finds the TEB in TSD slot 6 (see NtCurrentTeb in
++ * winnt.h), since XNU zeroes x18 on every return to user mode. Set on each thread start. */
++static inline void set_thread_teb( TEB *teb )
++{
++    pthread_setspecific( teb_key, teb );
++#if defined(__aarch64__) && defined(__APPLE__)
++    {
++        ULONG_PTR tsd;
++        __asm__ volatile( "mrs %0, tpidrro_el0" : "=r" (tsd) );
++        ((void **)(tsd & ~(ULONG_PTR)7))[6] = teb;
++    }
++#endif
++}
+ extern PEB *peb;
+ extern USHORT *uctable;
+ extern USHORT *lctable;
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -213,13 +213,24 @@
+ /* Note: these are Windows limits, you cannot change them. */
+ #if defined(__i386__) || defined(__x86_64__)
+ static void *address_space_start = (void *)0x110000; /* keep DOS area clear */
++#elif defined(__APPLE__) && defined(__aarch64__)
++/* VMMate: the kernel keeps the low 4 GB of a native arm64 process unmapped (hard __PAGEZERO) */
++#define VMM_ADDRESS_SPACE_START ((void *)0x100000000)
++static void *address_space_start = VMM_ADDRESS_SPACE_START;
+ #else
+ static void *address_space_start = (void *)0x10000;
+ #endif
+ #ifdef _WIN64
++#if defined(__APPLE__) && defined(__aarch64__)
++/* VMMate: arm64 macOS user space ends at MACH_VM_MAX_ADDRESS (128 TiB - 32 MiB) */
++static void *address_space_limit = (void *)0x7ffffe000000;  /* top of the total available address space */
++static void *user_space_limit    = (void *)0x7ffffe000000;  /* top of the user address space */
++static void *working_set_limit   = (void *)0x7ffffe000000;  /* top of the current working set */
++#else
+ static void *address_space_limit = (void *)0x7fffffff0000;  /* top of the total available address space */
+ static void *user_space_limit    = (void *)0x7fffffff0000;  /* top of the user address space */
+ static void *working_set_limit   = (void *)0x7fffffff0000;  /* top of the current working set */
++#endif
+ #else
+ static void *address_space_limit = (void *)0xc0000000;
+ static void *user_space_limit    = (void *)0x7fff0000;
+@@ -231,7 +242,7 @@
+ static struct file_view *arm64ec_view;
+ 
+ ULONG_PTR user_space_wow_limit = 0;
+-struct _KUSER_SHARED_DATA *user_shared_data = (void *)0x7ffe0000;
++struct _KUSER_SHARED_DATA *user_shared_data = (void *)WINE_USER_SHARED_DATA_ADDR;
+ 
+ /* TEB allocation blocks */
+ static void *teb_block;
+@@ -635,7 +646,13 @@
+     }
+     else
+     {
++#ifdef __aarch64__
++        /* VMMate: the main binary and dyld sit just above the hard 4 GB __PAGEZERO and give
++         * KERN_INVALID_ADDRESS, not KERN_NO_SPACE: an occupied range, keep looking */
++        errno = (ret == KERN_RESOURCE_SHORTAGE ? ENOMEM : EEXIST);
++#else
+         errno = (ret == KERN_NO_SPACE ? EEXIST : ENOMEM);
++#endif
+         ptr = MAP_FAILED;
+     }
+ #else
+@@ -773,6 +790,11 @@
+ #else
+ 
+     if (preload_info) return;
++#if defined(__APPLE__) && defined(__aarch64__)
++    /* VMMate: nothing below 4 GB can be mapped (hard __PAGEZERO) and nothing above
++     * MACH_VM_MAX_ADDRESS exists: no low or top reservations on arm64 macOS */
++    return;
++#endif
+     /* if we don't have a preloader, try to reserve the space now */
+     reserve_area( (void *)0x000000010000, (void *)0x000068000000 );
+     reserve_area( (void *)0x00007f000000, (void *)0x00007fff0000 );
+@@ -1943,6 +1965,11 @@
+  */
+ static inline int mprotect_exec( void *base, size_t size, int unix_prot )
+ {
++#if defined(__APPLE__) && defined(__aarch64__)
++    /* VMMate: W^X, see virtual_handle_fault(): write+exec starts out writable */
++    if ((unix_prot & (PROT_WRITE | PROT_EXEC)) == (PROT_WRITE | PROT_EXEC))
++        return mprotect( base, size, unix_prot & ~PROT_EXEC );
++#endif
+     if (force_exec_prot && (unix_prot & PROT_READ) && !(unix_prot & PROT_EXEC))
+     {
+         TRACE( "forcing exec permission on %p-%p\n", base, (char *)base + size - 1 );
+@@ -4275,7 +4302,12 @@
+         exit(1);
+     }
+ 
++#if defined(__aarch64__) && defined(__APPLE__)
++    /* VMMate: nothing can be mapped below 4 GB in a native arm64 macOS process */
++    NtAllocateVirtualMemory( NtCurrentProcess(), &teb_block, 0, &total,
++#else
+     NtAllocateVirtualMemory( NtCurrentProcess(), &teb_block, is_win64 ? limit_2g - 1 : 0, &total,
++#endif
+                              MEM_RESERVE | MEM_TOP_DOWN, PAGE_READWRITE );
+     teb_block_pos = 30;
+     ptr = (char *)teb_block + 30 * block_size;
+@@ -4284,7 +4316,7 @@
+     peb = (PEB *)((char *)teb_block + 31 * block_size + (is_win64 ? 0 : page_size));
+     teb = init_teb( ptr, FALSE );
+     pthread_key_create( &teb_key, NULL );
+-    pthread_setspecific( teb_key, teb );
++    set_thread_teb( teb );
+     return teb;
+ }
+ 
+@@ -4765,7 +4797,31 @@
+     else NtCurrentTeb()->Tib.StackLimit = page;
+     return ret;
+ }
++
++
++#if defined(__APPLE__) && defined(__aarch64__)
++/* VMMate: an instruction that writes to its own 16K host page (a 4K-aligned PE image with
++ * code and data in one host page) can never run with the page RW or RX alone: after 64
++ * flips at the same pc stop flipping and let the fault be reported (docs/designs/arm64-wine.md,
++ * blocker "16K pages"). */
++static BOOL wx_flip_livelock( void *page, void *pc )
++{
++    static __thread void *last_page, *last_pc;
++    static __thread unsigned int count;
+ 
++    if (page != last_page || pc != last_pc)
++    {
++        last_page = page;
++        last_pc = pc;
++        count = 0;
++        return FALSE;
++    }
++    if (++count < 64) return FALSE;
++    ERR( "instruction at %p writes its own 16K page %p: needs 4K pages (W^X)\n", pc, page );
++    count = 0;
++    return TRUE;
++}
++#endif
+ 
+ /***********************************************************************
+  *           virtual_handle_fault
+@@ -4781,7 +4837,27 @@
+     mutex_lock( &virtual_mutex );  /* no need for signal masking inside signal handler */
+     vprot = get_host_page_vprot( page );
+ 
+-#ifdef __APPLE__
++#if defined(__APPLE__) && defined(__aarch64__)
++    /* VMMate: macOS refuses writable+executable pages (W^X; RWX needs MAP_JIT, which is
++     * per-thread). A page Windows has as PAGE_EXECUTE_READWRITE is kept RW by mprotect_exec()
++     * and flipped to RX on an execute fault, back to RW on a write fault (one 16K host page
++     * at a time). */
++    if ((vprot & VPROT_COMMITTED) && (vprot & VPROT_EXEC) && !(vprot & VPROT_GUARD) &&
++        !wx_flip_livelock( page, rec->ExceptionAddress ))
++    {
++        if (err == EXCEPTION_EXECUTE_FAULT && (vprot & (VPROT_WRITE | VPROT_WRITECOPY)))
++        {
++            if (!mprotect( page, host_page_size, PROT_READ | PROT_EXEC )) ret = STATUS_SUCCESS;
++            goto done;
++        }
++        if (err == EXCEPTION_WRITE_FAULT && (vprot & (VPROT_WRITE | VPROT_WRITECOPY)) && !(vprot & VPROT_WRITEWATCH))
++        {
++            if (!mprotect( page, host_page_size, PROT_READ | PROT_WRITE )) ret = STATUS_SUCCESS;
++            goto done;
++        }
++    }
++#endif
++#if defined(__APPLE__) && !defined(__aarch64__)
+     /* Rosetta on Apple Silicon misreports certain write faults as read faults. */
+     if (err == EXCEPTION_READ_FAULT && (get_unix_prot( vprot ) & PROT_READ))
+     {
+@@ -5396,7 +5472,11 @@
+     {
+         if (!is_wow64())
+         {
++#ifdef VMM_ADDRESS_SPACE_START
++            address_space_start = VMM_ADDRESS_SPACE_START;
++#else
+             address_space_start = (void *)0x10000;
++#endif
+ #ifndef __APPLE__  /* don't free the zerofill section on macOS */
+             if ((main_image_info.DllCharacteristics & IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA) &&
+                 (main_image_info.DllCharacteristics & IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE))
+--- a/dlls/kernel32/process.c
++++ b/dlls/kernel32/process.c
+@@ -40,7 +40,7 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(process);
+ 
+-static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)0x7ffe0000;
++static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)WINE_USER_SHARED_DATA_ADDR;
+ 
+ typedef struct
+ {
+--- a/dlls/kernel32/sync.c
++++ b/dlls/kernel32/sync.c
+@@ -43,7 +43,7 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(sync);
+ 
+-static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)0x7ffe0000;
++static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)WINE_USER_SHARED_DATA_ADDR;
+ 
+ 
+ static void get_create_object_attributes( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *nameW,
+--- a/dlls/kernelbase/sync.c
++++ b/dlls/kernelbase/sync.c
+@@ -40,7 +40,7 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(sync);
+ 
+-static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)0x7ffe0000;
++static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)WINE_USER_SHARED_DATA_ADDR;
+ 
+ /* check if current version is NT or Win95 */
+ static inline BOOL is_version_nt(void)
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -47,7 +47,7 @@
+ #define QS_HARDWARE     0x40000000
+ #define QS_INTERNAL     (QS_DRIVER | QS_HARDWARE)
+ 
+-static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)0x7ffe0000;
++static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)WINE_USER_SHARED_DATA_ADDR;
+ 
+ static LONG atomic_load_long( const volatile LONG *ptr )
+ {
+--- a/dlls/win32u/syscall.c
++++ b/dlls/win32u/syscall.c
+@@ -75,6 +75,21 @@
+ #undef SYSCALL_ENTRY
+ };
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++/* VMMate: per system call, how its arguments differ between the Windows ARM64 caller and the
++ * Apple arm64 callee (engine/arm64/gen-syscall-abi.py); the dispatcher finds it in CounterTable. */
++#include "vmm_syscall_abi.h"
++static const UINT64 syscall_abi[] =
++{
++#define SYSCALL_ENTRY(id,name,args) VMM_ABI_##name,
++    ALL_SYSCALLS
++#undef SYSCALL_ENTRY
++};
++#define VMM_SYSCALL_ABI ((ULONG_PTR *)syscall_abi)
++#else
++#define VMM_SYSCALL_ABI NULL
++#endif
++
+ static const char *syscall_names[] =
+ {
+ #define SYSCALL_ENTRY(id,name,args) #name,
+@@ -100,7 +115,7 @@
+         zero_bits = (ULONG_PTR)info.HighestUserAddress | 0x7fffffff;
+     }
+ #endif
+-    KeAddSystemServiceTable( syscalls, NULL, ARRAY_SIZE(syscalls), arguments, 1 );
++    KeAddSystemServiceTable( syscalls, VMM_SYSCALL_ABI, ARRAY_SIZE(syscalls), arguments, 1 );
+     ntdll_add_syscall_debug_info( 1, syscall_names, usercall_names );
+     return STATUS_SUCCESS;
+ }

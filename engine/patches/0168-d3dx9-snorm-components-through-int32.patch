@@ -1,0 +1,26 @@
+vmmate engine lane patch (board-fix4, 2026-10-21): d3dx9: snorm pixel components go through int32_t.
+
+format_from_d3dx_color() stored `clamp(val, -1, 1) * max + 0.5f` straight into a DWORD. For a negative snorm
+component that float-to-unsigned conversion is undefined in C: x86 compilers wrap it (two's complement, what
+Windows' d3dx9 and Wine's tests expect), ARM64's fcvtzu saturates it to 0. Every d3dx9/d3dx10/d3dx11 module of a
+native or ARM64X engine (x64 apps run the ARM64EC half) therefore wrote 0 for every negative component when loading
+or converting into a signed format (D3DFMT_Q8W8V8U8, V8U8, the bump-map formats): bump and normal maps came out
+wrong in x64 games, and d3dx9_35/36/42/43:x86_64 surface failed 17 checks each (i386, x86 code, was clean).
+Converting through int32_t truncates toward zero exactly as before on x86 and is defined on ARM64. d3dx9_36:x86_64
+surface: 17 failing checks -> 1 (surface.c:3514, a last-digit float difference from fused multiply-add on ARM64);
+i386 unchanged. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/d3dx9_36/d3dx_helpers.c
++++ b/dlls/d3dx9_36/d3dx_helpers.c
+@@ -2294,7 +2294,10 @@
+             if (src_range == RANGE_UNORM)
+                 val = (val * 2.0f) - 1.0f;
+ 
+-            v = d3dx_clamp(val, -1.0f, 1.0f) * max_value + 0.5f;
++            /* vmmate: through int32_t: a negative float converted straight to an
++             * unsigned integer is undefined; x86 wraps it, ARM64 (fcvtzu) saturates it to 0, so every
++             * negative snorm component came out 0 in ARM64 and ARM64EC builds */
++            v = (int32_t)(d3dx_clamp(val, -1.0f, 1.0f) * max_value + 0.5f);
+             break;
+         }
+ 

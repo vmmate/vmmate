@@ -1,0 +1,18 @@
+# win-oracle probe record (scripts/win-oracle-run.ps1)
+# probe caps8probe | source docs/specs/probes/ff/caps8probe.c | sha256 dd3e8ba16850fdceacdc10c9c67496bbc21341a05d429098bd56ed0947f32766 | commit cdcdaa7d66be2522790afd4382f758e33feaeded
+# answered-by WARP: Direct3D device answers; this hosted runner has no GPU, so the device is Microsoft's software driver WARP (Basic Render Driver, d3d10warp.dll), not a GPU driver
+# runner arm64 | arch i686 | windows Microsoft Windows 11 Enterprise build 26200.9725 (25H2) | display adapter Microsoft Hyper-V Video
+# SysWOW64\d3d9.dll 10.0.26100.9549 (WinBuild.160101.0800) | SysWOW64\ddraw.dll 10.0.26100.8115 (WinBuild.160101.0800) | SysWOW64\d3d10warp.dll 10.0.26100.9711 (WinBuild.160101.0800)
+# complete yes: the last line is '# caps8probe done', exit 0
+# end header
+# caps8probe; sizeof D3DCAPS8=212
+CAPS8 hal get=00000000
+CAPS8 hal   0: 00000001 00000000 00020000 20080000 000000a0 8000000f 00000000 001bbff0
+CAPS8 hal   8: 00000ff2 00732190 000000ff 00001fff 00001fff 000000ff 00084208 0001ecc5
+CAPS8 hal  16: 07030700 07030700 07030700 0000003f 0000003f 0000001f 00004000 00004000
+CAPS8 hal  24: 00004000 00002000 00002000 00000010 501502f9 ccbebc20 ccbebc20 4cbebc20
+CAPS8 hal  32: 4cbebc20 00000000 000000ff 00100008 03ffffff 00000008 00000008 0000007b
+CAPS8 hal  40: 00000008 00000008 00000004 00000000 46000000 007fffff 00ffffff 00000010
+CAPS8 hal  48: 000000ff fffe0101 00000100 ffff0104 7f7fffff
+# caps8probe done
+exit 0 0.2

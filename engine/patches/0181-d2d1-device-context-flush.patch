@@ -1,0 +1,147 @@
+vmmate lane patch (cine-arm lane): ID2D1DeviceContext::Flush returned E_NOTIMPL.
+Wine's d2d1 executes drawing at once, so Flush has nothing to batch; it presented the target and then
+reported failure. Cinebench 2026 (native ARM64) paints its window and splash through Direct2D and calls
+Flush on every paint: each call logged "Error 0x80004001: Not implemented. [win_com.h(43)]" (136 of 138
+lines in a 9-minute run). Flush now does what EndDraw does without ending the draw: it presents, records
+a present failure in the context's error state exactly as EndDraw does (the code is replaced, the tags of
+the first failure kept), and returns that state with its tags (S_OK and tags 0 when nothing failed); the
+state is still cleared only by BeginDraw. Command-list targets stay unimplemented, as in EndDraw.
+The d2d1 test `test_flush` covers: no error (S_OK, zero tags), drawing after a Flush before EndDraw (the
+second Clear's colour is read back), Flush after EndDraw (S_OK; D2DERR_WRONG_STATE accepted as broken(),
+Windows' answer there is not verified), a failed SetTarget (D2DERR_INVALID_TARGET with the tags in effect
+when it failed), and BeginDraw clearing the error. Glue only.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -1809,13 +1809,31 @@
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_Flush(ID2D1DeviceContext6 *iface, D2D1_TAG *tag1, D2D1_TAG *tag2)
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    HRESULT hr;
+ 
+-    FIXME("iface %p, tag1 %p, tag2 %p stub!\n", iface, tag1, tag2);
++    TRACE("iface %p, tag1 %p, tag2 %p.\n", iface, tag1, tag2);
+ 
+-    if (context->ops && context->ops->device_context_present)
+-        context->ops->device_context_present(context->outer_unknown);
++    /* VMMate: drawing is executed immediately, so Flush only presents and reports the
++     * context's error state, like EndDraw (it was E_NOTIMPL: Cinebench logged an error on
++     * every paint). */
++    if (context->target.type == D2D_TARGET_COMMAND_LIST)
++    {
++        FIXME("Unimplemented for command list target.\n");
++        return E_NOTIMPL;
++    }
++
++    if (tag1)
++        *tag1 = context->error.tag1;
++    if (tag2)
++        *tag2 = context->error.tag2;
+ 
+-    return E_NOTIMPL;
++    if (context->ops && context->ops->device_context_present)
++    {
++        if (FAILED(hr = context->ops->device_context_present(context->outer_unknown)))
++            context->error.code = hr;
++    }
++
++    return context->error.code;
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_SaveDrawingState(ID2D1DeviceContext6 *iface,
+--- a/dlls/d2d1/tests/d2d1.c
++++ b/dlls/d2d1/tests/d2d1.c
+@@ -10378,6 +10378,84 @@
+     release_test_context(&ctx);
+ }
+ 
++static void test_flush(BOOL d3d11)
++{
++    D2D1_BITMAP_PROPERTIES1 bitmap_desc;
++    struct d2d1_test_context ctx;
++    struct resource_readback rb;
++    ID2D1DeviceContext *context;
++    ID2D1Bitmap1 *bitmap;
++    ID2D1Image *target;
++    D2D1_COLOR_F colour;
++    D2D1_SIZE_U size;
++    D2D1_TAG t1, t2;
++    DWORD pixel;
++    HRESULT hr;
++
++    if (!init_test_context(&ctx, d3d11))
++        return;
++    context = ctx.context;
++
++    /* Nothing failed: S_OK and zero tags, also with tags set. */
++    ID2D1DeviceContext_BeginDraw(context);
++    ID2D1DeviceContext_SetTags(context, 1, 2);
++    t1 = t2 = 0xdead;
++    hr = ID2D1DeviceContext_Flush(context, &t1, &t2);
++    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
++    ok(!t1 && !t2, "Unexpected tags %s:%s.\n", wine_dbgstr_longlong(t1), wine_dbgstr_longlong(t2));
++    hr = ID2D1DeviceContext_Flush(context, NULL, NULL);
++    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
++
++    /* Drawing continues after a Flush, before EndDraw. */
++    set_color(&colour, 1.0f, 0.0f, 0.0f, 1.0f);
++    ID2D1DeviceContext_Clear(context, &colour);
++    hr = ID2D1DeviceContext_Flush(context, NULL, NULL);
++    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
++    set_color(&colour, 0.0f, 0.0f, 1.0f, 1.0f);
++    ID2D1DeviceContext_Clear(context, &colour);
++    hr = ID2D1DeviceContext_EndDraw(context, &t1, &t2);
++    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
++    ok(!t1 && !t2, "Unexpected tags %s:%s.\n", wine_dbgstr_longlong(t1), wine_dbgstr_longlong(t2));
++    get_surface_readback(&ctx, &rb);
++    pixel = get_readback_colour(&rb, 0, 0);
++    ok(compare_colour(pixel, 0xff0000ff, 1), "Got unexpected colour 0x%08lx.\n", pixel);
++    release_resource_readback(&rb);
++
++    /* After EndDraw, outside BeginDraw: no error to report. */
++    hr = ID2D1DeviceContext_Flush(context, NULL, NULL);
++    ok(hr == S_OK || broken(hr == D2DERR_WRONG_STATE), "Got unexpected hr %#lx.\n", hr);
++
++    /* A failed operation: Flush reports its error and the tags in effect when it failed, as EndDraw does. */
++    ID2D1DeviceContext_GetTarget(context, &target);
++    memset(&bitmap_desc, 0, sizeof(bitmap_desc));
++    bitmap_desc.pixelFormat = ID2D1DeviceContext_GetPixelFormat(context);
++    size.width = size.height = 4;
++    hr = ID2D1DeviceContext_CreateBitmap(context, size, NULL, 0, &bitmap_desc, &bitmap);
++    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
++    ID2D1DeviceContext_BeginDraw(context);
++    ID2D1DeviceContext_SetTags(context, 3, 4);
++    ID2D1DeviceContext_SetTarget(context, (ID2D1Image *)bitmap);
++    ID2D1DeviceContext_SetTags(context, 5, 6);
++    t1 = t2 = 0;
++    hr = ID2D1DeviceContext_Flush(context, &t1, &t2);
++    ok(hr == D2DERR_INVALID_TARGET, "Got unexpected hr %#lx.\n", hr);
++    ok(t1 == 3 && t2 == 4, "Unexpected tags %s:%s.\n", wine_dbgstr_longlong(t1), wine_dbgstr_longlong(t2));
++    ID2D1DeviceContext_SetTarget(context, target);
++    ID2D1DeviceContext_EndDraw(context, NULL, NULL);
++    ID2D1Bitmap1_Release(bitmap);
++
++    /* BeginDraw clears the error state. */
++    ID2D1DeviceContext_BeginDraw(context);
++    hr = ID2D1DeviceContext_Flush(context, &t1, &t2);
++    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
++    ok(!t1 && !t2, "Unexpected tags %s:%s.\n", wine_dbgstr_longlong(t1), wine_dbgstr_longlong(t2));
++    hr = ID2D1DeviceContext_EndDraw(context, NULL, NULL);
++    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
++    ID2D1Image_Release(target);
++
++    release_test_context(&ctx);
++}
++
+ static void test_invert_matrix(BOOL d3d11)
+ {
+     static const struct
+@@ -17622,6 +17700,7 @@
+     queue_test(test_create_device_context);
+     queue_test(test_bitmap_surface);
+     queue_test(test_device_context);
++    queue_test(test_flush);
+     queue_d3d10_test(test_invert_matrix);
+     queue_d3d10_test(test_skew_matrix);
+     queue_test(test_command_list);

@@ -1,0 +1,134 @@
+# cargo-fuzz targets for vmmate-wic (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). Images are hostile input and the DLL is
+# panic=abort: any panic, OOM or hang found here is a crash in the user's app.
+#   cd crates/vmmate-wic/fuzz && cargo +nightly fuzz run png -- -rss_limit_mb=2048 -timeout=10
+# Targets: png, jpeg, bmp, heif (decoders through codec::decode_capped; heif with a fake hook),
+# jpegscan (codec::jpegscan's entropy walk alone),
+# gif, ico, tiff (codec::tiff, every page under FUZZ_CAP), meta_ifd (meta IFD/Exif/GPS/App1
+# readers), meta_xmp (meta XMP reader), meta_jpeg (meta::jpeg_blocks and each block), inflate
+# (zune-inflate as the PNG decoder calls it), convert (decoded frames and synthetic rows through the
+# CopyPixels rectangle/stride checks and every converter target), enc (a random image through every
+# encoder, PNG/BMP/JPEG decoded back and the lossless ones compared), deflate (enc::deflate through
+# zune-inflate). Seeds: tests/engine/wic/gen-corpus.py and
+# jpeg-corpus.c output; crashing inputs become cases in ../tests/fuzz_regress.rs.
+[package]
+name = "vmmate-wic-fuzz"
+license = "LGPL-2.1-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-wic = { path = ".." }
+zune-inflate = { version = "=0.2.54", default-features = false, features = ["zlib"] }
+
+[workspace]
+
+[[bin]]
+name = "png"
+path = "fuzz_targets/png.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jpeg"
+path = "fuzz_targets/jpeg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jpegscan"
+path = "fuzz_targets/jpegscan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bmp"
+path = "fuzz_targets/bmp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "inflate"
+path = "fuzz_targets/inflate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "convert"
+path = "fuzz_targets/convert.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "heif"
+path = "fuzz_targets/heif.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tiff"
+path = "fuzz_targets/tiff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "meta_ifd"
+path = "fuzz_targets/meta_ifd.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "meta_xmp"
+path = "fuzz_targets/meta_xmp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gif"
+path = "fuzz_targets/gif.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ico"
+path = "fuzz_targets/ico.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "meta_jpeg"
+path = "fuzz_targets/meta_jpeg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "enc"
+path = "fuzz_targets/enc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "deflate"
+path = "fuzz_targets/deflate.rs"
+test = false
+doc = false
+bench = false

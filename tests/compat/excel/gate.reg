@@ -1,0 +1,25 @@
+REGEDIT4
+
+; Test-only settings for a gate clone (never a base, never the product): no crash dialog, macros and
+; the VBA object model allowed (the gate adds a module over COM), first-run screens off, Office's GPU
+; acceleration off (headless display, apps lock).
+[HKEY_CURRENT_USER\Software\Wine\WineDbg]
+"ShowCrashDialog"=dword:00000000
+
+[HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Excel\Security]
+"VBAWarnings"=dword:00000001
+"AccessVBOM"=dword:00000001
+
+[HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Excel\Options]
+"DisableBootToOfficeStart"=dword:00000001
+
+[HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Common\General]
+"ShownFirstRunOptin"=dword:00000001
+"FirstRun"=dword:00000000
+
+[HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Common\Graphics]
+"DisableHardwareAcceleration"=dword:00000001
+"DisableAnimations"=dword:00000001
+
+[HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Registration]
+"AcceptAllEulas"=dword:00000001

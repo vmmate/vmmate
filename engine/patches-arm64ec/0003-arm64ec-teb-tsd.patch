@@ -1,0 +1,83 @@
+From: vmmate lane A (arm64 Wine phase 3)
+Subject: ARM64EC code takes the TEB from TSD slot 6, not x18
+
+XNU zeroes x18 on every return to user mode (docs/designs/arm64-wine.md blocker 2), so the
+aarch64 PE side already reads the TEB from TSD slot 6 under WINE_ARM64_TEB_TSD
+(patches-arm64/0001). Extend that to ARM64EC: winnt.h's NtCurrentTeb, and the four PEB loads
+through x18 in signal_arm64ec.c's assembly (KiUserCallbackDispatcher, arm64x_check_call,
+KiUserExceptionDispatcher's debugger check, DbgUiRemoteBreakin). build-arm64.sh passes
+-DWINE_ARM64_TEB_TSD to arm64ec_CFLAGS.
+
+--- a/include/winnt.h
++++ b/include/winnt.h
+@@ -2502,7 +2502,7 @@
+ {
+     return (struct _TEB *)__readfsdword( 0x18 );
+ }
+-#elif defined(__aarch64__) && defined(WINE_ARM64_TEB_TSD)
++#elif (defined(__aarch64__) || defined(__arm64ec__)) && defined(WINE_ARM64_TEB_TSD)
+ /* VMMate (native arm64 Wine on macOS): XNU zeroes x18 on every return to user mode, so the
+  * TEB lives in the thread's pthread TSD slot 6 (_PTHREAD_TSD_SLOT_RESERVED_WIN64, the slot
+  * x86_64 Wine reads as %gs:0x30), reachable through the read-only TPIDRRO_EL0. */
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -1356,7 +1356,14 @@
+                    ".seh_handler user_callback_handler, @except\n\t"
+                    "ldr x0, [sp]\n\t"             /* args */
+                    "ldp w1, w2, [sp, #0x08]\n\t"  /* len, id */
++#ifdef WINE_ARM64_TEB_TSD
++         "mrs x3, tpidrro_el0\n\t"
++         "and x3, x3, #~7\n\t"
++         "ldr x3, [x3, #0x30]\n\t"     /* TSD slot 6: the TEB (patches-arm64/0001) */
++         "ldr x3, [x3, #0x60]\n\t"     /* peb */
++#else
+                    "ldr x3, [x18, 0x60]\n\t"      /* peb */
++#endif
+                    "ldr x3, [x3, 0x58]\n\t"       /* peb->KernelCallbackTable */
+                    "ldr x15, [x3, x2, lsl #3]\n\t"
+                    "blr x15\n\t"
+@@ -1879,7 +1886,14 @@
+     asm( ".seh_proc \"#arm64x_check_call\"\n\t"
+          ".seh_endprologue\n\t"
+          /* check for EC code */
++#ifdef WINE_ARM64_TEB_TSD
++         "mrs x16, tpidrro_el0\n\t"
++         "and x16, x16, #~7\n\t"
++         "ldr x16, [x16, #0x30]\n\t"     /* TSD slot 6: the TEB (patches-arm64/0001) */
++         "ldr x16, [x16, #0x60]\n\t"     /* peb */
++#else
+          "ldr x16, [x18, #0x60]\n\t"        /* peb */
++#endif
+          "lsr x17, x11, #18\n\t"            /* dest / page_size / 64 */
+          "ldr x16, [x16, #0x368]\n\t"       /* peb->EcCodeBitMap */
+          "lsr x9, x11, #12\n\t"             /* dest / page_size */
+@@ -2031,7 +2045,14 @@
+          "ldr w2, [x1, #0x30]\n\t"     /* context->ContextFlags */
+          "orr w2, w2, #0x20000000\n\t" /* CONTEXT_UNWOUND_TO_CALL */
+          "str w2, [x1, #0x30]\n\t"
++#ifdef WINE_ARM64_TEB_TSD
++         "mrs x3, tpidrro_el0\n\t"
++         "and x3, x3, #~7\n\t"
++         "ldr x3, [x3, #0x30]\n\t"     /* TSD slot 6: the TEB (patches-arm64/0001) */
++         "ldr x3, [x3, #0x60]\n\t"     /* peb */
++#else
+          "ldr x3, [x18, #0x60]\n\t"    /* peb */
++#endif
+          "ldrb w2, [x3, #2]\n\t"       /* peb->BeingDebugged */
+          "cbnz w2, 1f\n\t"
+          "bl \"#dispatch_exception\"\n"
+@@ -2135,7 +2156,14 @@
+          ".seh_save_fplr_x 16\n\t"
+          ".seh_endprologue\n\t"
+          ".seh_handler DbgUiRemoteBreakin_handler, @except\n\t"
++#ifdef WINE_ARM64_TEB_TSD
++         "mrs x0, tpidrro_el0\n\t"
++         "and x0, x0, #~7\n\t"
++         "ldr x0, [x0, #0x30]\n\t"     /* TSD slot 6: the TEB (patches-arm64/0001) */
++         "ldr x0, [x0, #0x60]\n\t"     /* NtCurrentTeb()->Peb */
++#else
+          "ldr x0, [x18, #0x60]\n\t"  /* NtCurrentTeb()->Peb */
++#endif
+          "ldrb w0, [x0, 0x02]\n\t"   /* peb->BeingDebugged */
+          "cbz w0, 1f\n\t"
+          "bl \"#DbgBreakPoint\"\n"

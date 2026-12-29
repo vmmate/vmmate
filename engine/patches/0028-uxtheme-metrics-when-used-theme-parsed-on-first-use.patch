@@ -1,0 +1,109 @@
+--- a/dlls/uxtheme/system.c
++++ b/dlls/uxtheme/system.c
+@@ -436,8 +436,6 @@
+         lstrcpynW(szCurrentColor, tf->pszSelectedColor, ARRAY_SIZE(szCurrentColor));
+         lstrcpynW(szCurrentSize, tf->pszSelectedSize, ARRAY_SIZE(szCurrentSize));
+ 
+-        ret = UXTHEME_GetSystemMetrics(&metrics);
+-
+         /* Check if theming is already active */
+         if (!RegOpenKeyW(HKEY_CURRENT_USER, szThemeManager, &hKey))
+         {
+@@ -451,6 +449,10 @@
+         if (loaded_before && same_theme)
+             return MSSTYLES_SetActiveTheme(tf, FALSE);
+ 
++        /* VMMate: read only when it is used (below); every GUI process loads the theme that
++         * was loaded before, and paid ~2 ms for metrics it then dropped.
++         * Rust destination: VMMate's theme/system-metrics provider. */
++        ret = UXTHEME_GetSystemMetrics(&metrics);
+         if (!loaded_before && ret)
+             UXTHEME_SaveUnthemedSystemMetrics(&metrics);
+     }
+--- a/dlls/uxtheme/msstyles.c
++++ b/dlls/uxtheme/msstyles.c
+@@ -52,6 +52,22 @@
+ #define THEME_CLASS_SIGNATURE 0x12bc6d83
+ 
+ static PTHEME_FILE tfActiveTheme;
++
++/* VMMate: the active theme's ini is parsed when a theme class or metric is first asked for,
++ * not when the theme is made active at load (~3 ms in every GUI process, also in those that
++ * never draw themed parts). Parsing without setMetrics has no side effects (the system
++ * metrics it reads are only applied with setMetrics), so the parsed classes and metrics are
++ * the same whenever it runs; a theme change (setMetrics) still parses at once.
++ * Rust destination: VMMate's theme/system-metrics provider. */
++static BOOL tfActivePending;
++static CRITICAL_SECTION parse_section;
++static CRITICAL_SECTION_DEBUG parse_section_debug =
++{
++    0, 0, &parse_section,
++    { &parse_section_debug.ProcessLocksList, &parse_section_debug.ProcessLocksList },
++      0, 0, { (DWORD_PTR)(__FILE__ ": parse_section") }
++};
++static CRITICAL_SECTION parse_section = { &parse_section_debug, -1, 0, 0, 0, 0 };
+ 
+ /***********************************************************************/
+ 
+@@ -232,16 +248,41 @@
+  */
+ HRESULT MSSTYLES_SetActiveTheme(PTHEME_FILE tf, BOOL setMetrics)
+ {
++    EnterCriticalSection(&parse_section);
+     if(tfActiveTheme)
+         MSSTYLES_CloseThemeFile(tfActiveTheme);
+     tfActiveTheme = tf;
++    tfActivePending = FALSE;
+     if (tfActiveTheme)
+     {
+         InterlockedIncrement(&tfActiveTheme->refcount);
+ 	if(!tfActiveTheme->classes)
+-	    MSSTYLES_ParseThemeIni(tfActiveTheme, setMetrics);
+-    }
++	{
++	    /* VMMATE_UXTHEME_EAGER (A/B, engine probe): parse here as Wine does */
++	    if (setMetrics || GetEnvironmentVariableW(L"VMMATE_UXTHEME_EAGER", NULL, 0))
++	        MSSTYLES_ParseThemeIni(tfActiveTheme, setMetrics);
++	    else tfActivePending = TRUE;
++	}
++    }
++    LeaveCriticalSection(&parse_section);
+     return S_OK;
++}
++
++/* the active theme, its ini parsed */
++static PTHEME_FILE MSSTYLES_ParsedActiveTheme(void)
++{
++    if (tfActivePending)
++    {
++        EnterCriticalSection(&parse_section);
++        if (tfActivePending)
++        {
++            TRACE("parsing the active theme on first use\n");
++            MSSTYLES_ParseThemeIni(tfActiveTheme, FALSE);
++            tfActivePending = FALSE;
++        }
++        LeaveCriticalSection(&parse_section);
++    }
++    return tfActiveTheme;
+ }
+ 
+ /***********************************************************************
+@@ -628,7 +669,7 @@
+  */
+ PTHEME_PROPERTY MSSTYLES_FindMetric(int iPropertyPrimitive, int iPropertyId)
+ {
+-    if(!tfActiveTheme) return NULL;
++    if(!MSSTYLES_ParsedActiveTheme()) return NULL;
+     return MSSTYLES_FFindMetric(tfActiveTheme, iPropertyPrimitive, iPropertyId);
+ }
+ 
+@@ -1059,7 +1100,7 @@
+     LPCWSTR end;
+     DWORD len;
+ 
+-    if(!tfActiveTheme) {
++    if(!MSSTYLES_ParsedActiveTheme()) {
+         TRACE("there is no active theme\n");
+         return NULL;
+     }

@@ -1,0 +1,224 @@
+--- a/server/registry.c
++++ b/server/registry.c
+@@ -141,6 +141,9 @@
+ {
+     struct key  *key;
+     const char  *filename;
++    int          loaded;    /* VMMate: read without error from its file at startup */
++    int          has_hash;  /* VMMate: the file holds what `hash` describes */
++    unsigned long long hash;
+ };
+ 
+ #define MAX_SAVE_BRANCH_INFO 3
+@@ -776,6 +779,24 @@
+     for (key = get_parent( key ); key; key = get_parent( key )) check_notify( key, change, 0 );
+ }
+ 
++/* VMMate: a volatile subkey is never saved, so creating or deleting one leaves the saved
++ * form of its parent unchanged: update the parent's time and notify as touch_key does, but
++ * do not mark the branch dirty. Every boot creates volatile keys under saved ones (hardware,
++ * computer name, volatile environment, service and device state, the host font list), which
++ * made wineserver rewrite the whole system.reg/user.reg on exit.
++ * Rust destination: VMMate's registry service (native track). */
++static void touch_key_child_volatile( struct key *key, struct key *child )
++{
++    if (!(child->flags & KEY_VOLATILE))
++    {
++        touch_key( key, REG_NOTIFY_CHANGE_NAME );
++        return;
++    }
++    key->modif = current_time;
++    check_notify( key, REG_NOTIFY_CHANGE_NAME, 1 );
++    for (key = get_parent( key ); key; key = get_parent( key )) check_notify( key, REG_NOTIFY_CHANGE_NAME, 0 );
++}
++
+ /* get the wow6432node key if any, grabbing it and releasing the original key */
+ static struct key *grab_wow6432node( struct key *key )
+ {
+@@ -870,7 +891,7 @@
+     }
+     else
+     {
+-        if (parent) touch_key( get_parent( key ), REG_NOTIFY_CHANGE_NAME );
++        if (parent) touch_key_child_volatile( get_parent( key ), key );
+         if (debug_level > 1) dump_operation( key, NULL, "Create" );
+     }
+     return key;
+@@ -1092,7 +1113,7 @@
+     if (debug_level > 1) dump_operation( key, NULL, "Delete" );
+     key->flags |= KEY_DELETED;
+     unlink_named_object( &key->obj );
+-    touch_key( parent, REG_NOTIFY_CHANGE_NAME );
++    touch_key_child_volatile( parent, key );
+     return 1;
+ }
+ 
+@@ -1810,13 +1831,73 @@
+     }
+ }
+ 
++/* VMMate: a 64-bit hash of what save_subkeys writes for a branch, without the keys'
++ * modification times. A session that changes nothing but times (keys deleted and created
++ * again with the same values, volatile keys created under saved ones) leaves the hash
++ * unchanged, and the branch is not written again. The hash of what a
++ * branch loaded is taken once at startup (~2 ms for a full system.reg under Rosetta, against
++ * ~50 ms to write it), so an edit of the file by anyone else is never mistaken for ours.
++ * Rust destination: VMMate's registry service (native track). */
++static unsigned long long hash_mix( unsigned long long h, unsigned long long v )
++{
++    h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
++    h *= 0xff51afd7ed558ccdull;
++    return h ^ (h >> 33);
++}
++
++static unsigned long long hash_data( unsigned long long h, const void *data, size_t len )
++{
++    const unsigned char *p = data;
++    unsigned long long w;
++
++    h = hash_mix( h, len );
++    for (; len >= 8; p += 8, len -= 8)
++    {
++        memcpy( &w, p, 8 );
++        h = hash_mix( h, w );
++    }
++    w = 0;
++    if (len) memcpy( &w, p, len );
++    return hash_mix( h, w );
++}
++
++static unsigned long long hash_subkeys( const struct key *key, const struct key *base, unsigned long long h )
++{
++    int i;
++
++    if (key->flags & KEY_VOLATILE) return h;
++    h = hash_mix( h, 0x6b6579 );  /* "key": the walk's structure is part of the content */
++    if (key != base) h = hash_data( h, key->obj.name->name, key->obj.name->len );
++    if ((key->last_value >= 0) || (key->last_subkey == -1) || key->class || (key->flags & KEY_SYMLINK))
++    {
++        h = hash_mix( h, (key->flags & KEY_SYMLINK) ? 2 : 1 );
++        if (key->class) h = hash_data( h, key->class, key->classlen );
++        for (i = 0; i <= key->last_value; i++)
++        {
++            const struct key_value *value = &key->values[i];
++            h = hash_data( h, value->name, value->namelen );
++            h = hash_mix( h, value->type );
++            h = hash_data( h, value->data, value->data ? value->len : 0 );
++        }
++    }
++    for (i = 0; i <= key->last_subkey; i++) h = hash_subkeys( key->subkeys[i], base, h );
++    return hash_mix( h, 0x656e64 );
++}
++
++static unsigned long long hash_branch( const struct key *key )
++{
++    return hash_subkeys( key, key, hash_mix( 0x6d76, prefix_type ) );
++}
++
+ /* load one of the initial registry files */
+ static int load_init_registry_from_file( const char *filename, struct key *key )
+ {
+     FILE *f;
++    int loaded = 0;
+ 
+     if ((f = fopen( filename, "r" )))
+     {
++        clear_error();
+         load_keys( key, filename, f, 0 );
+         fclose( f );
+         if (get_error() == STATUS_NOT_REGISTRY_FILE)
+@@ -1824,11 +1905,14 @@
+             fprintf( stderr, "%s is not a valid registry file\n", filename );
+             return 1;
+         }
++        loaded = !get_error();
+     }
+ 
+     assert( save_branch_count < MAX_SAVE_BRANCH_INFO );
+ 
+     save_branch_info[save_branch_count].filename = filename;
++    save_branch_info[save_branch_count].loaded = loaded;
++    save_branch_info[save_branch_count].has_hash = 0;
+     save_branch_info[save_branch_count++].key = (struct key *)grab_object( key );
+     make_object_permanent( &key->obj );
+     return (f != NULL);
+@@ -1996,6 +2080,20 @@
+     release_object( hklm );
+     release_object( hkcu );
+ 
++    /* VMMate: keys are created dirty, so every branch loaded here was saved again at the
++     * first save even when nothing changed (3.5 MB of system.reg on every session exit).
++     * A branch read without error from its file is what that file holds: start it clean;
++     * a change marks it dirty as before. Branches with no file, or a
++     * file that did not load cleanly, are saved as before.
++     * Rust destination: VMMate's registry service (native track). */
++    for (i = 0; i < save_branch_count; i++)
++    {
++        if (!save_branch_info[i].loaded) continue;
++        make_clean( save_branch_info[i].key );
++        save_branch_info[i].hash = hash_branch( save_branch_info[i].key );
++        save_branch_info[i].has_hash = 1;
++    }
++
+     /* start the periodic save timer */
+     set_periodic_save_timer();
+ 
+@@ -2065,8 +2163,11 @@
+ }
+ 
+ /* save a registry branch to a file */
+-static int save_branch( struct key *key, const char *filename )
++static int save_branch( struct save_branch_info *info )
+ {
++    struct key *key = info->key;
++    const char *filename = info->filename;
++    unsigned long long hash;
+     struct stat st;
+     char tmp[32];
+     int fd, count = 0, ret = 0;
+@@ -2077,6 +2178,13 @@
+         if (debug_level > 1) dump_operation( key, NULL, "Not saving clean" );
+         return 1;
+     }
++    hash = hash_branch( key );
++    if (info->has_hash && hash == info->hash)
++    {
++        if (debug_level > 1) dump_operation( key, NULL, "Not saving unchanged" );
++        make_clean( key );
++        return 1;
++    }
+     tmp[0] = 0;
+ 
+     /* test the file type */
+@@ -2130,7 +2238,12 @@
+     }
+ 
+ done:
+-    if (ret) make_clean( key );
++    if (ret)
++    {
++        make_clean( key );
++        info->hash = hash;
++        info->has_hash = 1;
++    }
+     return ret;
+ }
+ 
+@@ -2142,7 +2255,7 @@
+     if (fchdir( config_dir_fd ) == -1) return;
+     save_timeout_user = NULL;
+     for (i = 0; i < save_branch_count; i++)
+-        save_branch( save_branch_info[i].key, save_branch_info[i].filename );
++        save_branch( &save_branch_info[i] );
+     if (fchdir( server_dir_fd ) == -1) fatal_error( "chdir to server dir: %s\n", strerror( errno ));
+     set_periodic_save_timer();
+ }
+@@ -2162,7 +2275,7 @@
+     if (fchdir( config_dir_fd ) == -1) return;
+     for (i = 0; i < save_branch_count; i++)
+     {
+-        if (!save_branch( save_branch_info[i].key, save_branch_info[i].filename ))
++        if (!save_branch( &save_branch_info[i] ))
+         {
+             fprintf( stderr, "wineserver: could not save registry branch to %s",
+                      save_branch_info[i].filename );

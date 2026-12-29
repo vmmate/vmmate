@@ -1,0 +1,285 @@
+--- a/dlls/win32u/freetype.c
++++ b/dlls/win32u/freetype.c
+@@ -1041,18 +1041,30 @@
+     free( This->family_name );
+     free( This );
+ }
++
++static int add_created_unix_face( struct unix_face *unix_face, const char *unix_name, const WCHAR *file,
++                                  void *data_ptr, SIZE_T data_size, DWORD face_index, DWORD flags,
++                                  DWORD *num_faces );
+ 
+ static int add_unix_face( const char *unix_name, const WCHAR *file, void *data_ptr, SIZE_T data_size,
+                           DWORD face_index, DWORD flags, DWORD *num_faces )
+ {
+     struct unix_face *unix_face;
+-    int ret;
+ 
+     if (num_faces) *num_faces = 0;
+ 
+     if (!(unix_face = unix_face_create( unix_name, data_ptr, data_size, face_index, flags )))
+         return 0;
+ 
++    return add_created_unix_face( unix_face, unix_name, file, data_ptr, data_size, face_index, flags, num_faces );
++}
++
++static int add_created_unix_face( struct unix_face *unix_face, const char *unix_name, const WCHAR *file,
++                                  void *data_ptr, SIZE_T data_size, DWORD face_index, DWORD flags,
++                                  DWORD *num_faces )
++{
++    int ret;
++
+     if (unix_face->family_name[0] == '.') /* Ignore fonts with names beginning with a dot */
+     {
+         TRACE("Ignoring %s since its family name begins with a dot\n", debugstr_a(unix_name));
+@@ -1538,14 +1550,249 @@
+ 
+     CFSetApplyFunction(urls, load_mac_font_callback, list);
+     CFRelease(urls);
++}
++
++/* VMMate: the host's font faces, parsed once by the controller. Mapping
++ * and parsing the ~290 host font files cost ~15-20 ms in every GUI process under Rosetta,
++ * converting their paths to DOS names ~4 ms more. The controller (Rust: crates/vmmate/src/
++ * hostfaces.rs, the Rust destination of this glue: VMMate's font provider) reduces each face
++ * win32u's OpenType reader takes to a minimal sfnt holding the bytes that reader looks at, and
++ * hands the environment the cache read-only (VMMATE_FONT_FACES). Every face still goes
++ * through unix_face_create/add_gdi_face, so names, code pages and flags are Wine's; files the
++ * reader would not take are added from the file as before. The cache is checked as a whole
++ * before any of it is used; anything wrong and the host fonts are listed as before. */
++#define FACE_CACHE_MAX (32 << 20)
++#define FACE_CACHE_MAX_FACES 256
++
++static inline UINT32 face_cache_u32( const BYTE *p )
++{
++    UINT32 v;
++    memcpy( &v, p, sizeof(v) );
++    return v;
+ }
+ 
++static inline UINT32 face_blob_be32( const BYTE *p )
++{
++    return ((UINT32)p[0] << 24) | ((UINT32)p[1] << 16) | ((UINT32)p[2] << 8) | p[3];
++}
++
++static inline UINT16 face_blob_be16( const BYTE *p )
++{
++    return ((UINT16)p[0] << 8) | p[1];
++}
++
++/* everything win32u's OpenType reader reads of a face lies inside its blob */
++static BOOL face_blob_valid( const BYTE *blob, UINT32 len )
++{
++    const struct ttc_sfnt_v1 *sfnt;
++    const struct tt_name_v0 *name;
++    UINT32 i, tables, off = 0, size = 0, count, strings;
++    DWORD faces, ntm_flags, version;
++    UINT weight;
++    FONTSIGNATURE fs;
++
++    if (len < 12) return FALSE;
++    tables = face_blob_be16( blob + 4 );
++    if (tables > (len - 12) / 16) return FALSE;
++    for (i = 0; i < tables; i++)
++    {
++        const BYTE *rec = blob + 12 + i * 16;
++        if (memcmp( rec, "name", 4 )) continue;
++        off = face_blob_be32( rec + 8 );
++        size = face_blob_be32( rec + 12 );
++        break;
++    }
++    if (i == tables || off > len || size > len - off || size < 6) return FALSE;
++    count = face_blob_be16( blob + off + 2 );
++    strings = face_blob_be16( blob + off + 4 );
++    if (6 + count * 12 > size || strings > size) return FALSE;
++    for (i = 0; i < count; i++)
++    {
++        const BYTE *rec = blob + off + 6 + i * 12;
++        if (strings + face_blob_be16( rec + 10 ) + face_blob_be16( rec + 8 ) > size) return FALSE;
++    }
++    return opentype_get_ttc_sfnt_v1( blob, len, 0, &faces, &sfnt ) &&
++           opentype_get_tt_name_v0( blob, len, sfnt, &name ) &&
++           opentype_get_properties( blob, len, sfnt, &version, &fs, &ntm_flags, &weight );
++}
++
++static BOOL face_cache_valid( const BYTE *data, SIZE_T size )
++{
++    SIZE_T at = 16, end, face;
++    UINT32 files, i, j, len, kind, count, path_len, blob_len;
++
++    if (size < 16 || size > FACE_CACHE_MAX || memcmp( data, "VMMFACE1", 8 ) ||
++        face_cache_u32( data + 8 ) != size)
++        return FALSE;
++    files = face_cache_u32( data + 12 );
++    for (i = 0; i < files; i++)
++    {
++        if (size - at < 16) return FALSE;
++        len = face_cache_u32( data + at );
++        kind = face_cache_u32( data + at + 4 );
++        count = face_cache_u32( data + at + 8 );
++        path_len = face_cache_u32( data + at + 12 );
++        if (len % 4 || len > size - at || kind > 1 || (!kind && count) || count > FACE_CACHE_MAX_FACES)
++            return FALSE;
++        end = at + len;
++        if (path_len >= len - 16 || data[at + 16] != '/' || data[at + 16 + path_len] ||
++            memchr( data + at + 16, 0, path_len ))
++            return FALSE;
++        face = (at + 16 + path_len + 1 + 3) & ~(SIZE_T)3;
++        for (j = 0; j < count; j++)
++        {
++            if (face > end || end - face < 8) return FALSE;
++            blob_len = face_cache_u32( data + face );
++            if (blob_len > end - face - 8) return FALSE;
++            if (!face_blob_valid( data + face + 8, blob_len )) return FALSE;
++            face = (face + 8 + blob_len + 3) & ~(SIZE_T)3;
++        }
++        if (face != end) return FALSE;
++        at = end;
++    }
++    return at == size;
++}
++
++/* DOS names of a directory's files from the directory's DOS name: ntdll_get_dos_file_name
++ * stats every component of every path otherwise (same result: the file name is appended to
++ * what the directory maps to, as find_drive_nt_root does for the file) */
++struct dos_dir_memo
++{
++    char  *dir;
++    size_t dir_len;
++    WCHAR *dos;
++};
++
++static WCHAR *face_cache_dos_name( struct dos_dir_memo *memo, const char *path )
++{
++    const char *slash = strrchr( path, '/' );
++    WCHAR *ret = NULL;
++    size_t dir_len, name_len, len;
++
++    if (slash && slash != path && slash[1])
++    {
++        dir_len = slash - path;
++        if (!memo->dir || memo->dir_len != dir_len || memcmp( memo->dir, path, dir_len ))
++        {
++            free( memo->dir );
++            free( memo->dos );
++            memo->dos = NULL;
++            if ((memo->dir = malloc( dir_len + 1 )))
++            {
++                memcpy( memo->dir, path, dir_len );
++                memo->dir[dir_len] = 0;
++                memo->dir_len = dir_len;
++                if (ntdll_get_dos_file_name( memo->dir, &memo->dos, FILE_OPEN ))
++                {
++                    free( memo->dos );
++                    memo->dos = NULL;
++                }
++            }
++        }
++        if (memo->dos)
++        {
++            name_len = strlen( slash + 1 );
++            len = wcslen( memo->dos );
++            if ((ret = malloc( (len + 1 + name_len + 1) * sizeof(WCHAR) )))
++            {
++                memcpy( ret, memo->dos, len * sizeof(WCHAR) );
++                if (!len || ret[len - 1] != '\\') ret[len++] = '\\';
++                len += ntdll_umbstowcs( slash + 1, name_len, ret + len, name_len );
++                ret[len] = 0;
++                return ret;
++            }
++        }
++    }
++    if (ntdll_get_dos_file_name( path, &ret, FILE_OPEN ))
++    {
++        free( ret );
++        ret = NULL;
++    }
++    return ret;
++}
++
++static BOOL load_face_cache(void)
++{
++    const char *path = getenv( "VMMATE_FONT_FACES" );
++    struct dos_dir_memo memo = { 0 };
++    struct stat st;
++    const BYTE *data;
++    SIZE_T size, at = 16, face;
++    UINT32 files, i, j, count, path_len, blob_len;
++    DWORD num_faces;
++    int fd;
++
++    if (!path || path[0] != '/') return FALSE;
++    if ((fd = open( path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW )) == -1) return FALSE;
++    if (fstat( fd, &st ) || !S_ISREG( st.st_mode ) || st.st_size < 16 || st.st_size > FACE_CACHE_MAX)
++    {
++        close( fd );
++        return FALSE;
++    }
++    size = st.st_size;
++    data = mmap( NULL, size, PROT_READ, MAP_PRIVATE, fd, 0 );
++    close( fd );
++    if (data == MAP_FAILED) return FALSE;
++    if (!face_cache_valid( data, size ))
++    {
++        WARN( "ignoring invalid face cache %s\n", debugstr_a(path) );
++        munmap( (void *)data, size );
++        return FALSE;
++    }
++
++    files = face_cache_u32( data + 12 );
++    for (i = 0; i < files; i++)
++    {
++        const char *unix_name = (const char *)data + at + 16;
++        WCHAR *dos_name;
++
++        count = face_cache_u32( data + at + 8 );
++        path_len = face_cache_u32( data + at + 12 );
++        if (!face_cache_u32( data + at + 4 ))
++        {
++            TRACE( "font file %s (in-process)\n", unix_name );
++            AddFontToList( NULL, unix_name, NULL, 0, ADDFONT_EXTERNAL_FONT );
++        }
++        else
++        {
++            TRACE( "font file %s (%u cached faces)\n", unix_name, count );
++            dos_name = face_cache_dos_name( &memo, unix_name );
++            face = (at + 16 + path_len + 1 + 3) & ~(SIZE_T)3;
++            /* AddFontToList's loop: the next face while the file reports more */
++            for (j = 0; j < count; j++)
++            {
++                struct unix_face *unix_face;
++                DWORD flags = ADDFONT_EXTERNAL_FONT;
++
++                blob_len = face_cache_u32( data + face );
++                num_faces = 0;
++                if ((unix_face = unix_face_create( NULL, (void *)(data + face + 8), blob_len, 0, flags )))
++                {
++                    unix_face->num_faces = face_cache_u32( data + face + 4 );
++                    add_created_unix_face( unix_face, unix_name, dos_name, NULL, 0, j, flags, &num_faces );
++                }
++                if (num_faces <= j + 1) break;
++                face = (face + 8 + blob_len + 3) & ~(SIZE_T)3;
++            }
++            free( dos_name );
++        }
++        at += face_cache_u32( data + at );
++    }
++    free( memo.dir );
++    free( memo.dos );
++    munmap( (void *)data, size );
++    return TRUE;
++}
++
+ static void load_mac_fonts(void)
+ {
+     static const WCHAR filesW[] = {'F','i','l','e','s',0};
+     struct host_font_list list = { 0 };
+     DWORD disposition = 0;
+-    HKEY key = open_host_fonts_key( &disposition );
++    HKEY key;
++
++    if (load_face_cache()) return;
++    key = open_host_fonts_key( &disposition );
+ 
+     if (key && disposition != REG_CREATED_NEW_KEY && load_recorded_mac_fonts( key ))
+     {

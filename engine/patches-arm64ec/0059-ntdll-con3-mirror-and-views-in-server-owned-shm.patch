@@ -1,0 +1,100 @@
+CON3 lane patch (docs/designs/con3-srv-shm.md), on top of CON2's lane patch 0002: K2's handle mirror, its
+doorbell and K5.3b's view queues can live in objects the wineserver makes and hands out (crates/vmmate-nt
+shmobj.rs tags 3, 4 and 5: unresizable shared memory and an anonymous pipe) instead of files in the server
+directory that any process could ftruncate under every mapping. Glue only, ntdll only: CON2's receive loop becomes
+vmm_shared_fds_fetch(mask), which Rust calls at most once per process (vmm_shared_fds_hook) and which hands every
+descriptor to Rust (vmm_shared_fd_put); vmm_nt_obj_init and vmm_sec_views_open keep their signatures and take
+their object from Rust's stash when the server made one; vmm_shared_fds_close drops anything not taken. The ring's
+setup takes its two objects from the same stash (one request per process). The server side needs no change: its
+vmm_ht_init and vmm_views_init decide in Rust. ntdll also hands Rust the prefix (vmm_srvdir_prefix) and asks it
+about every name resolved through a dosdevices entry (vmm_srvdir_drive_refused): a drive whose root reaches the
+server directory is refused, and the prefix's dosdevices cannot be entered or changed through Wine's file APIs
+(hygiene; patch 0106 already refuses drive definitions through mountmgr). Switch: VMMATE_SRV_SHM=1, default off;
+kills VMMATE_NT_OFF=srv_shm_handles, srv_shm_views (server side), srvdir_drives. Without the switch nothing is
+asked and nothing is refused.
+Licence: LGPL-2.1-or-later (Wine code; the Rust modules are LGPL-2.1-or-later too).
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -4420,6 +4420,9 @@
+     /* VMMate: CON2, the unix device never reaches the server directory (crates/vmmate-nt file/srvguard.rs) */
+     if (is_unix && (status == STATUS_SUCCESS || status == STATUS_NO_SUCH_FILE) && vmm_srvdir_refused( unix_name ))
+         status = STATUS_ACCESS_DENIED;
++    /* VMMate: CON3, a drive letter (or other dosdevices entry, ending at pos) never reaches it either */
++    if (!is_unix && (status == STATUS_SUCCESS || status == STATUS_NO_SUCH_FILE) && vmm_srvdir_drive_refused( unix_name, pos ))
++        status = STATUS_ACCESS_DENIED;
+     if (status == STATUS_SUCCESS || status == STATUS_NO_SUCH_FILE)
+     {
+         *unix_name_ret = unix_name;
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -3598,33 +3598,43 @@
+     }
+ }
+ 
+-/* VMMate: CON2 (docs/designs/con2-shm.md), the console ring's two objects: the server sends their
+- * descriptors (crates/vmmate-nt shmobj.rs tags 1, the header, and 2, the slots) before its reply, received
+- * under fd_cache_mutex as every descriptor from the server; Rust maps them and closes both */
+-static void vmm_conring_setup(void)
++/* VMMate: CON2/CON3 (docs/designs/con2-shm.md, con3-srv-shm.md), the objects the server hands out:
++ * it sends their descriptors (crates/vmmate-nt shmobj.rs tags) before its reply, received under
++ * fd_cache_mutex as every descriptor from the server and handed to Rust, which maps or closes them.
++ * Called by Rust (vmm_shared_fds_hook) at most once per process. */
++static unsigned int vmm_shared_fds_fetch( unsigned int mask )
+ {
+-    int fd[2] = { -1, -1 };
+     obj_handle_t tag;
+     sigset_t sigset;
+     unsigned int i, sent = 0;
++    int fd;
+ 
+     server_enter_uninterrupted_section( &fd_cache_mutex, &sigset );
+     SERVER_START_REQ( vmm_shared_fds )
+     {
+-        req->mask = 3;
++        req->mask = mask;
+         if (!wine_server_call( req )) sent = reply->sent;
+     }
+     SERVER_END_REQ;
+-    for (i = 0; i < 2; i++)
++    for (i = 0; i < 32; i++)
+     {
+         if (!(sent & (1u << i))) continue;
+-        fd[i] = wine_server_receive_fd( &tag );
++        fd = wine_server_receive_fd( &tag );
+         /* exactly what sent names, in order: anything else means the fd socket lost its order */
+         if (tag != (VMM_SHARED_FD_TAG | (i + 1)))
+             server_protocol_error( "vmm_shared_fds: descriptor tag %x for object %u\n", tag, i + 1 );
++        vmm_shared_fd_put( i + 1, fd );
+     }
+     server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
+-    vmm_conring_map( fd[0], fd[1], server_start_time );
++    return sent;
++}
++
++/* VMMate: CON2, the console ring's two objects (tags 1, the header, and 2, the slots): asked for
++ * here unless this process already asked for every object (CON3) */
++static void vmm_conring_setup(void)
++{
++    vmm_shared_fds_ensure( 3 );
++    vmm_conring_map( vmm_shared_fd_take( 1 ), vmm_shared_fd_take( 2 ), server_start_time );
+ }
+ 
+ /* VMMate: patch 0065, decide the OBJ features once (server_init_process, single-threaded, before
+@@ -3635,6 +3645,7 @@
+     char *mirror = NULL, *bell = NULL;
+     struct stat st;
+ 
++    vmm_shared_fds_hook( vmm_shared_fds_fetch );  /* VMMate: CON3, the server's objects on request */
+     if (!dir && config_dir && !stat( config_dir, &st )) dir = init_server_dir( st.st_dev, st.st_ino );
+     if (dir && (asprintf( &mirror, "%s/vmmate-handles", dir ) == -1 ||
+                 asprintf( &bell, "%s/vmmate-handles-bell", dir ) == -1))
+@@ -3651,6 +3662,8 @@
+     /* VMMate: CON1, the console ring (off unless VMMATE_CON_RING=1); CON2: its objects come from the server */
+     if (vmm_obj && vmm_conring_wanted()) vmm_conring_setup();
+     vmm_srvdir_set( dir );  /* VMMate: CON2, Unix-namespace names never reach the server directory */
++    vmm_srvdir_prefix( config_dir );  /* VMMate: CON3, nor change a drive letter */
++    vmm_shared_fds_close();  /* VMMate: CON3, objects the server sent that nothing took */
+     if (dir != server_dir) free( (char *)dir );
+ }
+ 

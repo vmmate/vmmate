@@ -1,0 +1,77 @@
+{
+ "title": "brogue",
+ "note": "Brogue CE: N starts a new game from the title; arrow keys walk, i opens and Escape closes the inventory.",
+ "validated": false,
+ "steps": [
+  {
+   "at": 0,
+   "phase": "menu"
+  },
+  {
+   "at": 2,
+   "key": "n",
+   "probe": true
+  },
+  {
+   "at": 6,
+   "phase": "play"
+  },
+  {
+   "at": 7,
+   "key": "right"
+  },
+  {
+   "at": 9,
+   "key": "right",
+   "probe": true
+  },
+  {
+   "at": 11,
+   "key": "down"
+  },
+  {
+   "at": 13,
+   "key": "down"
+  },
+  {
+   "at": 15,
+   "key": "left"
+  },
+  {
+   "at": 17,
+   "key": "i"
+  },
+  {
+   "at": 19,
+   "key": "escape"
+  },
+  {
+   "at": 21,
+   "key": "up"
+  },
+  {
+   "at": 23,
+   "key": "up"
+  },
+  {
+   "at": 25,
+   "key": "right"
+  },
+  {
+   "at": 27,
+   "key": "right"
+  },
+  {
+   "at": 29,
+   "key": "down"
+  },
+  {
+   "at": 31,
+   "key": "left"
+  },
+  {
+   "at": 33,
+   "key": "left"
+  }
+ ]
+}

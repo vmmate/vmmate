@@ -1,0 +1,230 @@
+vmmate engine patches-arm64 0021 (dotnet-wx lane patch 0001 before the merge; needs patches-arm64
+0001 and 0019): guest (x86/x86-64) code views never get host PROT_EXEC (VPROT_VMM_GUEST: i386/AMD64 non-hybrid images,
+and non-image section views in emulated processes), so .NET's W^X double mapping works under the hardened runtime; and
+the emulator's mapping hook (__wine_set_emulator_map_hook) for write tracking of double-mapped code. Glue.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -154,6 +154,12 @@
+ #define VPROT_SYSTEM           0x0200  /* system view (underlying mmap not under our control) */
+ #define VPROT_PLACEHOLDER      0x0400
+ #define VPROT_FREE_PLACEHOLDER 0x0800
++/* vmmate: lane patch (dotnet-wx). The view holds x86/x86-64 code that only the x86 emulator runs: it
++ * translates it from readable pages, so the host pages never get PROT_EXEC (guest execute rights
++ * stay in the page protection bytes, which NtQueryVirtualMemory and the emulator's checks read).
++ * Set for i386/AMD64 (non-hybrid) images, and for views of non-image sections mapped into an
++ * emulated (x86-64 or WoW64) process. crates/vmmate-ntmem mirrors the rule (vmm_vm_host_prot). */
++#define VPROT_VMM_GUEST        0x1000
+ 
+ /* Conversion from VPROT_* to Win32 flags */
+ static const BYTE VIRTUAL_Win32Flags[16] =
+@@ -325,7 +331,17 @@
+ static inline BOOL is_vprot_exec_write( BYTE vprot )
+ {
+     return (vprot & VPROT_EXEC) && (vprot & (VPROT_WRITE | VPROT_WRITECOPY));
++}
++
++#if defined(__APPLE__) && defined(__aarch64__)
++/* vmmate: lane patch (dotnet-wx). Does this process run x86 code through the emulator (an
++ * x86-64 process on ARM64EC, or an i386 process through WoW64)? Its guest code never executes
++ * from host pages. Known once the main image is open (before any non-image section is mapped). */
++static inline BOOL vmm_emulated_process(void)
++{
++    return is_arm64ec() || is_wow64();
+ }
++#endif
+ 
+ /* mmap() anonymous memory at a fixed address */
+ void *anon_mmap_fixed( void *start, size_t size, int prot, int flags )
+@@ -2099,12 +2115,44 @@
+  *
+  * Call mprotect on a page range, applying the protections from the per-page byte.
+  */
++#if defined(__APPLE__) && defined(__aarch64__)
++/* vmmate: lane patch (dotnet-wx). A host protection for a page of a VPROT_VMM_GUEST view: the
++ * PROT_* bits without PROT_EXEC, tagged so that mprotect_range applies them as they are
++ * (no forced or W^X execute rights). */
++#define VMM_PROT_GUEST 0x100
++
++/* The protection the host page at `page` gets: its PROT_* bits, or for a page of a guest view
++ * those bits without PROT_EXEC and tagged VMM_PROT_GUEST. *view caches the view of the last
++ * page (the caller holds the virtual mutex). */
++static int vmm_host_prot( char *page, int unix_prot, struct file_view **view )
++{
++    if (!*view || page < (char *)(*view)->base || page >= (char *)(*view)->base + (*view)->size)
++        *view = find_view( page, 0 );
++    if (*view && ((*view)->protect & VPROT_VMM_GUEST)) return (unix_prot & ~PROT_EXEC) | VMM_PROT_GUEST;
++    return unix_prot;
++}
++
++static inline int vmm_mprotect_host( void *base, size_t size, int prot )
++{
++    if (prot & VMM_PROT_GUEST) return mprotect( base, size, prot & ~VMM_PROT_GUEST );
++    return mprotect_exec( base, size, prot );
++}
++#endif
++
+ static int mprotect_range( void *base, size_t size, BYTE set, BYTE clear )
+ {
+     size_t i, count;
+     char *addr = ROUND_ADDR( base, host_page_mask );
+     int prot, next;
+     BYTE vprot;
++#if defined(__APPLE__) && defined(__aarch64__)
++    struct file_view *view = NULL;
++#define VMM_HOST_PROT(page, p) vmm_host_prot( (page), (p), &view )
++#define VMM_MPROTECT(a, s, p) vmm_mprotect_host( (a), (s), (p) )
++#else
++#define VMM_HOST_PROT(page, p) (p)
++#define VMM_MPROTECT(a, s, p) mprotect_exec( (a), (s), (p) )
++#endif
+ 
+ #ifdef _WIN64
+     if (vmm_4k_rust() && !(clear & VPROT_WRITEWATCH)) vmm_vm_ww_settle( (size_t)base, size, host_page_size );
+@@ -2112,18 +2160,20 @@
+     size = ROUND_SIZE( base, size, host_page_mask );
+ 
+     vprot = get_host_page_vprot( addr );
+-    prot = get_unix_prot( (vprot & ~clear) | set );
++    prot = VMM_HOST_PROT( addr, get_unix_prot( (vprot & ~clear) | set ) );
+     for (count = i = 1; i < size / host_page_size; i++, count++)
+     {
+         vprot = get_host_page_vprot( addr + count * host_page_size );
+-        next = get_unix_prot( (vprot & ~clear) | set );
++        next = VMM_HOST_PROT( addr + count * host_page_size, get_unix_prot( (vprot & ~clear) | set ) );
+         if (next == prot) continue;
+-        if (mprotect_exec( addr, count * host_page_size, prot )) return -1;
++        if (VMM_MPROTECT( addr, count * host_page_size, prot )) return -1;
+         addr += count * host_page_size;
+         prot = next;
+         count = 0;
+     }
+-    return mprotect_exec( addr, count * host_page_size, prot );
++    return VMM_MPROTECT( addr, count * host_page_size, prot );
++#undef VMM_HOST_PROT
++#undef VMM_MPROTECT
+ }
+ 
+ 
+@@ -3939,6 +3989,15 @@
+     ULONG_PTR start, end;
+     BOOL top_down = (image_info->image_charact & IMAGE_FILE_DLL) &&
+                     (image_info->image_flags & IMAGE_FLAGS_ImageDynamicallyRelocated);
++
++#if defined(__APPLE__) && defined(__aarch64__)
++    /* vmmate: lane patch (dotnet-wx). x86 and x86-64 code never runs natively on an arm64 host
++     * (the emulator reads it), whatever the process; hybrid images (ARM64X, ARM64EC) carry native
++     * code and keep host execute rights (patches-arm64/0011 gives them anonymous pages). */
++    if ((image_info->machine == IMAGE_FILE_MACHINE_I386 || image_info->machine == IMAGE_FILE_MACHINE_AMD64) &&
++        !image_info->is_hybrid)
++        vprot |= VPROT_VMM_GUEST;
++#endif
+ 
+     limit_low = max( limit_low, (ULONG_PTR)address_space_start );  /* make sure the DOS area remains free */
+     if (!limit_high) limit_high = (ULONG_PTR)user_space_limit;
+@@ -4200,6 +4259,15 @@
+     get_vprot_flags( protect, &vprot, FALSE );
+     vprot |= sec_flags;
+     if (!(sec_flags & SEC_RESERVE)) vprot |= VPROT_COMMITTED;
++#if defined(__APPLE__) && defined(__aarch64__)
++    /* vmmate: lane patch (dotnet-wx). In an emulated process only guest code runs from section
++     * views: .NET's W^X double mapping commits a PAGE_EXECUTE_READ view of a pagefile section,
++     * and the hardened runtime refuses PROT_EXEC on any file mapping (EACCES: "Failed to create
++     * CoreCLR, Out Of Memory"). Native (ARM64EC) code of such a process that runs from a
++     * section view of its own (none known: a native JIT double-mapping through sections) would
++     * fault on execute, with no W^X flip. */
++    if (vmm_emulated_process()) vprot |= VPROT_VMM_GUEST;
++#endif
+ 
+     if ((res = server_get_unix_fd( handle, 0, &unix_handle, &needs_close, NULL, NULL ))) return res;
+ 
+@@ -5288,6 +5356,14 @@
+ 
+ 
+ #if defined(__APPLE__) && defined(__aarch64__)
++/* vmmate: lane patch (dotnet-wx). Is the host page at `page` part of a guest view? Its pages
++ * never become executable on the host, not even through the W^X flip (virtual mutex held). */
++static BOOL vmm_guest_page( void *page )
++{
++    struct file_view *view = find_view( page, 0 );
++    return view && (view->protect & VPROT_VMM_GUEST);
++}
++
+ /* VMMate: an instruction that writes to its own 16K host page (a 4K-aligned PE image with
+  * code and data in one host page) can never run with the page RW or RX alone: after 64
+  * flips at the same pc stop flipping and let the fault be reported (docs/designs/arm64-wine.md,
+@@ -5331,6 +5407,7 @@
+      * and flipped to RX on an execute fault, back to RW on a write fault (one 16K host page
+      * at a time). */
+     if ((vprot & VPROT_COMMITTED) && (vprot & VPROT_EXEC) && !(vprot & VPROT_GUARD) &&
++        !vmm_guest_page( page ) &&  /* vmmate: lane patch (dotnet-wx), never natively executable */
+         !wx_flip_livelock( page, rec->ExceptionAddress ))
+     {
+         if (err == EXCEPTION_EXECUTE_FAULT && (vprot & (VPROT_WRITE | VPROT_WRITECOPY)))
+@@ -6519,7 +6596,30 @@
+     if (!hook || (new_prot & VMM_PROT_RETRY)) return;
+     if ((new_prot & exec) && !(new_prot & write) && !(new_prot & PAGE_GUARD)) return;
+     hook( addr, size, old_prot, new_prot );
++}
++
++/* vmmate: lane patch (dotnet-wx). The x86 emulator's mapping hook: told about every view this
++ * process maps into itself (NtMapViewOfSection[Ex] on the current process, outside the virtual
++ * mutex, never from a signal handler), after the mapping succeeded. A view of a section whose
++ * other view holds code the emulator translated is an alias of that code (.NET's W^X double
++ * mapping writes code through a read-write view and runs it from an executable one): the
++ * emulator write-protects the alias pages so that a write through them drops the translations
++ * (crates/vmmate-x86 jit/smc.rs). Views mapped into this process by another one (the APC path)
++ * or by ntdll itself are not reported: the emulator's first scan of a section finds those. */
++typedef void (*wine_emulator_map_hook)( void *addr, SIZE_T size );
++static wine_emulator_map_hook emulator_map_hook;
++
++DECLSPEC_EXPORT wine_emulator_map_hook __wine_set_emulator_map_hook( wine_emulator_map_hook fn )
++{
++    return __atomic_exchange_n( &emulator_map_hook, fn, __ATOMIC_SEQ_CST );
+ }
++
++static void vmm_map_notify( unsigned int status, void *addr, SIZE_T size )
++{
++    wine_emulator_map_hook hook = __atomic_load_n( &emulator_map_hook, __ATOMIC_ACQUIRE );
++
++    if (hook && NT_SUCCESS(status) && addr && size) hook( addr, size );
++}
+ #endif
+ 
+ NTSTATUS WINAPI NtProtectVirtualMemory( HANDLE process, PVOID *addr_ptr, SIZE_T *size_ptr,
+@@ -7402,8 +7502,18 @@
+         return result.map_view.status;
+     }
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++    {
++        /* vmmate: lane patch (dotnet-wx), see vmm_map_notify */
++        unsigned int status = virtual_map_section( handle, addr_ptr, 0, get_zero_bits_limit( zero_bits ),
++                                                   commit_size, offset_ptr, size_ptr, alloc_type, protect, 0 );
++        vmm_map_notify( status, *addr_ptr, *size_ptr );
++        return status;
++    }
++#else
+     return virtual_map_section( handle, addr_ptr, 0, get_zero_bits_limit( zero_bits ), commit_size,
+                                 offset_ptr, size_ptr, alloc_type, protect, 0 );
++#endif
+ }
+ 
+ /***********************************************************************
+@@ -7478,8 +7588,16 @@
+         return result.map_view_ex.status;
+     }
+ 
++#if defined(__APPLE__) && defined(__aarch64__)
++    /* vmmate: lane patch (dotnet-wx), see vmm_map_notify */
++    status = virtual_map_section( handle, addr_ptr, limit_low, limit_high, 0,
++                                  offset_ptr, size_ptr, alloc_type, protect, machine );
++    vmm_map_notify( status, *addr_ptr, *size_ptr );
++    return status;
++#else
+     return virtual_map_section( handle, addr_ptr, limit_low, limit_high, 0,
+                                 offset_ptr, size_ptr, alloc_type, protect, machine );
++#endif
+ }
+ 
+ 

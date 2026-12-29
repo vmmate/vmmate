@@ -1,0 +1,13 @@
+{
+ "_comment": "compat-v1 smoke baseline: the lowest grade of the 2026-10-27 runs on wine-arm64x-wow-ref1 (headless); update with `scripts/compat-v1.py smoke --update-baseline` after an accepted change",
+ "keepassxc": "works",
+ "vlc": "works_with_gaps",
+ "firefox": "works_with_gaps",
+ "powershell": "works",
+ "vscodium": "works",
+ "python": "works",
+ "keepass": "works",
+ "7zip-920": "works",
+ "npp-795-x86": "works",
+ "notepad3": "works"
+}

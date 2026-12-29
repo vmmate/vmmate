@@ -1,0 +1,8 @@
+{
+  "id": "title:treesize-free",
+  "entry": "treesize",
+  "match": {"exe": ["treesizefree.exe"], "company": "JAM Software"},
+  "dll": [{"name": "uiribbon", "mode": "disabled"}],
+  "why": "TreeSize Free builds its main window on the Windows Ribbon Framework and has menus and toolbars for a Windows without it. Wine's uiribbon is a stub whose every method answers 'Not implemented', so the app raised that error at start (TUIRibbon.Load / SetApplicationModes) instead of taking its fallback; with uiribbon turned off the framework's class cannot be created and the main window opens with menus",
+  "evidence": "TreeSizeFree.exe 4.8.1.610 x64 on Linux Wine 9.0 with uiribbon=d opened its main window and scanned C:\\windows; with uiribbon loaded it raised EOleException 'Not implemented' in UIRibbon TUIRibbon.SetApplicationModes; the Mac run raised the same in TUIRibbon.Load"
+}

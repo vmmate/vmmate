@@ -1,0 +1,431 @@
+paintnet-composition lane patch (independent of 0001-0004; lead renumbers into engine/patches at merge;
+design: docs/designs/composition.md):
+IDXGIFactory2::CreateSwapChainForComposition for D3D11 (wined3d) devices. It was E_NOTIMPL, and Paint.NET 5
+creates every canvas swap chain with it (Windows.UI.Composition, served by vmmate's dcomp.dll,
+crates/vmmate-dcomp). The swap chain is a flip-model wined3d swap chain on a hidden per-process host window
+(owned by a thread of its own); QueryInterface gives IVmmCompositionSwapChain
+{6f1e3a4c-2b0d-4c71-9a55-7d1e0c3b9a01}: SetCompositionTarget(HWND target, const RECT *src, const RECT *dst),
+which the compositor calls at a commit (target NULL = detached; only a window of this process). Present then
+presents straight into the target (wined3d's destination-window override, src/dst clamped to the buffer
+and the client area); with no target (or a minimised one) Present is held (no buffer rotation) and the next
+attach shows it. Decision and present run under the swap chain's critical section (then wined3d's mutex).
+GetHwnd fails (DXGI_ERROR_INVALID_CALL) and ResizeBuffers(0, 0) keeps the size, as for composition swap
+chains on Windows. Renderers: the swap chain is a d3d11_swapchain with either wined3d renderer (a swap chain
+of any other vtable, i.e. not made by this dxgi, makes d3d11_swapchain_vmm_make_composition answer E_NOTIMPL),
+but only the GL renderer (the engine's default) shows it: the destination-window override moves GL and GDI
+presents to the target, while a Vulkan wined3d swap chain keeps the VkSurface of the hidden host window, so
+with the Vulkan renderer composition presents succeed but are not visible anywhere (a flip-model chain never
+takes wined3d's GDI partial-copy path). vmmate-d3d's DXGI implements IVmmCompositionSwapChain for its own
+devices (crates/vmmate-d3d/src/com/composition.rs). D3D12 queues still get E_NOTIMPL.
+Licence: LGPL-2.1-or-later (Wine's dxgi; the patch is Wine code).
+
+--- a/dlls/dxgi/dxgi_private.h
++++ b/dlls/dxgi/dxgi_private.h
+@@ -183,6 +183,11 @@
+     IDXGIOutput *target;
+     LONG present_count;
+     LONG in_set_fullscreen_state;
++
++    /* vmmate (engine patch): a swap chain made by CreateSwapChainForComposition (NULL otherwise) and its
++     * IVmmCompositionSwapChain, through which the compositor (vmmate's dcomp.dll) shows it in a window */
++    struct vmm_comp_swapchain *vmm_comp;
++    IUnknown vmm_comp_iface;
+ };
+ 
+ HRESULT d3d11_swapchain_init(struct d3d11_swapchain *swapchain, struct dxgi_device *device,
+@@ -193,6 +198,8 @@
+         IDXGISwapChain1 **swapchain);
+ 
+ BOOL dxgi_validate_swapchain_desc(const DXGI_SWAP_CHAIN_DESC1 *desc);
++HWND dxgi_vmm_comp_host_window(void);
++HRESULT d3d11_swapchain_vmm_make_composition(IDXGISwapChain1 *iface);
+ 
+ /* IDXGISurface/IDXGIResource */
+ struct dxgi_resource
+--- a/dlls/dxgi/factory.c
++++ b/dlls/dxgi/factory.c
+@@ -376,15 +376,115 @@
+ static void STDMETHODCALLTYPE dxgi_factory_UnregisterOcclusionStatus(IWineDXGIFactory *iface, DWORD cookie)
+ {
+     FIXME("iface %p, cookie %#lx stub!\n", iface, cookie);
++}
++
++/* vmmate (engine patch): the hidden window composition swap chains are created on (swapchain.c,
++ * vmm_comp_*). One per process, owned by a thread of its own so that it outlives the threads that create
++ * swap chains (a window dies with its thread). It is never shown: presents go to the compositor's target. */
++static HWND vmm_comp_host;
++
++static LRESULT CALLBACK vmm_comp_host_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
++{
++    return DefWindowProcW(hwnd, msg, wparam, lparam);
++}
++
++static DWORD WINAPI vmm_comp_host_thread(void *arg)
++{
++    HANDLE ready = arg;
++    WNDCLASSW wc = {0};
++    MSG msg;
++
++    wc.lpfnWndProc = vmm_comp_host_proc;
++    wc.hInstance = GetModuleHandleW(NULL);
++    wc.lpszClassName = L"VmmDxgiCompositionHost";
++    RegisterClassW(&wc);
++    vmm_comp_host = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP,
++            0, 0, 1, 1, NULL, NULL, wc.hInstance, NULL);
++    SetEvent(ready);
++    while (vmm_comp_host && GetMessageW(&msg, NULL, 0, 0) > 0)
++    {
++        TranslateMessage(&msg);
++        DispatchMessageW(&msg);
++    }
++    return 0;
++}
++
++static BOOL WINAPI vmm_comp_host_init(INIT_ONCE *once, void *param, void **context)
++{
++    HANDLE ready, thread;
++
++    if (!(ready = CreateEventW(NULL, TRUE, FALSE, NULL)))
++        return TRUE;
++    if ((thread = CreateThread(NULL, 0, vmm_comp_host_thread, ready, 0, NULL)))
++    {
++        WaitForSingleObject(ready, 10000);
++        CloseHandle(thread);
++    }
++    CloseHandle(ready);
++    return TRUE;
++}
++
++HWND dxgi_vmm_comp_host_window(void)
++{
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++
++    InitOnceExecuteOnce(&once, vmm_comp_host_init, NULL, NULL);
++    return vmm_comp_host;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForComposition(IWineDXGIFactory *iface,
+         IUnknown *device, const DXGI_SWAP_CHAIN_DESC1 *desc, IDXGIOutput *output, IDXGISwapChain1 **swapchain)
+ {
+-    FIXME("iface %p, device %p, desc %p, output %p, swapchain %p stub!\n",
++    IWineDXGISwapChainFactory *swapchain_factory;
++    IDXGISwapChain1 *object;
++    HWND host;
++    HRESULT hr;
++
++    TRACE("iface %p, device %p, desc %p, output %p, swapchain %p.\n",
+             iface, device, desc, output, swapchain);
+ 
+-    return E_NOTIMPL;
++    if (!device || !desc || !swapchain)
++    {
++        WARN("Invalid pointer.\n");
++        return DXGI_ERROR_INVALID_CALL;
++    }
++    *swapchain = NULL;
++    /* composition swap chains are flip-model and sized explicitly (no window to size from) */
++    if (desc->SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL && desc->SwapEffect != DXGI_SWAP_EFFECT_FLIP_DISCARD)
++        return DXGI_ERROR_INVALID_CALL;
++    if (!desc->Width || !desc->Height || desc->Width > 16384 || desc->Height > 16384)
++        return DXGI_ERROR_INVALID_CALL;
++    if (desc->Stereo)
++        return DXGI_ERROR_UNSUPPORTED;
++    if (!dxgi_validate_swapchain_desc(desc))
++        return DXGI_ERROR_INVALID_CALL;
++    if (output)
++        FIXME("Ignoring output %p.\n", output);
++
++    /* D3D11 devices (wined3d) only; a D3D12 queue gets the old answer */
++    if (FAILED(IUnknown_QueryInterface(device, &IID_IWineDXGISwapChainFactory, (void **)&swapchain_factory)))
++    {
++        FIXME("Composition swap chains on device %p (not a wined3d device) are not implemented.\n", device);
++        return E_NOTIMPL;
++    }
++    if (!(host = dxgi_vmm_comp_host_window()))
++    {
++        IWineDXGISwapChainFactory_Release(swapchain_factory);
++        return E_FAIL;
++    }
++    hr = IWineDXGISwapChainFactory_create_swapchain(swapchain_factory,
++            (IDXGIFactory *)iface, host, desc, NULL, NULL, &object);
++    IWineDXGISwapChainFactory_Release(swapchain_factory);
++    if (FAILED(hr))
++        return hr;
++    if (FAILED(hr = d3d11_swapchain_vmm_make_composition(object)))
++    {
++        IDXGISwapChain1_Release(object);
++        return hr;
++    }
++    TRACE("Created composition swapchain %p.\n", object);
++    *swapchain = object;
++    return S_OK;
+ }
+ 
+ static UINT STDMETHODCALLTYPE dxgi_factory_GetCreationFlags(IWineDXGIFactory *iface)
+--- a/dlls/dxgi/swapchain.c
++++ b/dlls/dxgi/swapchain.c
+@@ -19,6 +19,10 @@
+ 
+ #include "dxgi_private.h"
+ 
++/* vmmate (engine patch): see vmm_comp_* below */
++static const GUID IID_IVmmCompositionSwapChain =
++        {0x6f1e3a4c, 0x2b0d, 0x4c71, {0x9a, 0x55, 0x7d, 0x1e, 0x0c, 0x3b, 0x9a, 0x01}};
++
+ #define VKD3D_NO_VULKAN_H
+ #define VKD3D_NO_WIN32_TYPES
+ #include "wine/vulkan.h"
+@@ -205,6 +209,14 @@
+         return S_OK;
+     }
+ 
++    if (IsEqualGUID(riid, &IID_IVmmCompositionSwapChain)
++            && d3d11_swapchain_from_IDXGISwapChain4(iface)->vmm_comp)
++    {
++        IUnknown_AddRef(iface);
++        *object = &d3d11_swapchain_from_IDXGISwapChain4(iface)->vmm_comp_iface;
++        return S_OK;
++    }
++
+     WARN("%s not implemented, returning E_NOINTERFACE\n", debugstr_guid(riid));
+ 
+     *object = NULL;
+@@ -298,7 +310,196 @@
+ 
+     return IWineDXGIDevice_QueryInterface(swapchain->device, riid, device);
+ }
++
++static const struct IDXGISwapChain4Vtbl d3d11_swapchain_vtbl;
+ 
++/* vmmate (engine patch): composition swap chains (IDXGIFactory2::CreateSwapChainForComposition, which Wine
++ * left E_NOTIMPL). Such a swap chain is created on a hidden host window of this DLL and is shown by the
++ * compositor (vmmate's dcomp.dll, Windows.UI.Composition): through IVmmCompositionSwapChain it names the
++ * window and the rectangles a commit gives it (a sprite visual of a DesktopWindowTarget), and Present
++ * then presents straight into that window (wined3d's destination window override; no compositor copy).
++ * A Present before any target is attached is not done (wined3d would rotate the buffers and the frame
++ * would be lost); back buffer 0 keeps it and the attach presents it. The decision and the present run
++ * under the swap chain's own lock, so an app Present and an attach never present one frame twice.
++ * Lock order: vmm_comp->cs, then wined3d's mutex. */
++
++struct vmm_comp_swapchain
++{
++    CRITICAL_SECTION cs;
++    HWND target;
++    RECT src, dst;
++    BOOL pending;
++};
++
++typedef struct IVmmCompositionSwapChainVtbl
++{
++    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IUnknown *iface, REFIID riid, void **object);
++    ULONG (STDMETHODCALLTYPE *AddRef)(IUnknown *iface);
++    ULONG (STDMETHODCALLTYPE *Release)(IUnknown *iface);
++    HRESULT (STDMETHODCALLTYPE *SetCompositionTarget)(IUnknown *iface, HWND target, const RECT *src, const RECT *dst);
++} IVmmCompositionSwapChainVtbl;
++
++static inline struct d3d11_swapchain *d3d11_swapchain_from_vmm_comp(IUnknown *iface)
++{
++    return CONTAINING_RECORD(iface, struct d3d11_swapchain, vmm_comp_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_comp_QueryInterface(IUnknown *iface, REFIID riid, void **object)
++{
++    struct d3d11_swapchain *swapchain = d3d11_swapchain_from_vmm_comp(iface);
++
++    return IDXGISwapChain4_QueryInterface(&swapchain->IDXGISwapChain4_iface, riid, object);
++}
++
++static ULONG STDMETHODCALLTYPE vmm_comp_AddRef(IUnknown *iface)
++{
++    return IDXGISwapChain4_AddRef(&d3d11_swapchain_from_vmm_comp(iface)->IDXGISwapChain4_iface);
++}
++
++static ULONG STDMETHODCALLTYPE vmm_comp_Release(IUnknown *iface)
++{
++    return IDXGISwapChain4_Release(&d3d11_swapchain_from_vmm_comp(iface)->IDXGISwapChain4_iface);
++}
++
++/* The window is shown into (not minimised, still alive). */
++static BOOL vmm_comp_target_visible(HWND target)
++{
++    HWND root;
++
++    if (!target || !IsWindow(target))
++        return FALSE;
++    root = GetAncestor(target, GA_ROOT);
++    return !IsIconic(root ? root : target);
++}
++
++/* Clamps a rectangle to [0, w) x [0, h); empty -> FALSE. */
++static BOOL vmm_comp_clamp_rect(RECT *r, LONG w, LONG h)
++{
++    r->left = max(0, min(r->left, w));
++    r->right = max(0, min(r->right, w));
++    r->top = max(0, min(r->top, h));
++    r->bottom = max(0, min(r->bottom, h));
++    return r->left < r->right && r->top < r->bottom;
++}
++
++/* Presents into the target under comp->cs (the caller holds it); S_FALSE: nothing was presented (empty
++ * rectangles), so the frame stays pending. */
++static HRESULT vmm_comp_present_locked(struct d3d11_swapchain *swapchain, unsigned int sync_interval)
++{
++    struct vmm_comp_swapchain *comp = swapchain->vmm_comp;
++    struct wined3d_swapchain_desc desc;
++    RECT src = comp->src, dst = comp->dst, client;
++    HRESULT hr;
++
++    wined3d_mutex_lock();
++    wined3d_swapchain_get_desc(swapchain->wined3d_swapchain, &desc);
++    wined3d_mutex_unlock();
++    if (!GetClientRect(comp->target, &client)
++            || !vmm_comp_clamp_rect(&src, desc.backbuffer_width, desc.backbuffer_height)
++            || !vmm_comp_clamp_rect(&dst, client.right, client.bottom))
++        return S_FALSE;
++    if (SUCCEEDED(hr = wined3d_swapchain_present(swapchain->wined3d_swapchain, &src, &dst, comp->target,
++            sync_interval, 0)))
++        InterlockedIncrement(&swapchain->present_count);
++    return hr;
++}
++
++static HRESULT STDMETHODCALLTYPE vmm_comp_SetCompositionTarget(IUnknown *iface, HWND target,
++        const RECT *src, const RECT *dst)
++{
++    struct d3d11_swapchain *swapchain = d3d11_swapchain_from_vmm_comp(iface);
++    struct vmm_comp_swapchain *comp = swapchain->vmm_comp;
++    DWORD pid = 0;
++    HRESULT hr = S_OK;
++
++    TRACE("iface %p, target %p, src %s, dst %s.\n", iface, target, wine_dbgstr_rect(src), wine_dbgstr_rect(dst));
++
++    if (target && (!src || !dst))
++        return E_POINTER;
++    /* only a window of this process */
++    if (target && (!GetWindowThreadProcessId(target, &pid) || pid != GetCurrentProcessId()))
++        return E_INVALIDARG;
++
++    EnterCriticalSection(&comp->cs);
++    if (target)
++    {
++        comp->target = target;
++        comp->src = *src;
++        comp->dst = *dst;
++        /* show the frame Present kept for this moment (also after a restore from minimised) */
++        if (comp->pending && vmm_comp_target_visible(target))
++        {
++            hr = vmm_comp_present_locked(swapchain, 0);
++            comp->pending = hr != S_OK;
++            if (hr == S_FALSE)
++                hr = S_OK;
++        }
++    }
++    else
++    {
++        comp->target = NULL;
++    }
++    LeaveCriticalSection(&comp->cs);
++    return hr;
++}
++
++static const IVmmCompositionSwapChainVtbl vmm_comp_vtbl =
++{
++    vmm_comp_QueryInterface,
++    vmm_comp_AddRef,
++    vmm_comp_Release,
++    vmm_comp_SetCompositionTarget,
++};
++
++static HRESULT vmm_comp_present(struct d3d11_swapchain *swapchain, unsigned int sync_interval, unsigned int flags)
++{
++    struct vmm_comp_swapchain *comp = swapchain->vmm_comp;
++    HRESULT hr = S_OK;
++
++    if (flags & DXGI_PRESENT_TEST)
++        return S_OK;
++    EnterCriticalSection(&comp->cs);
++    if (vmm_comp_target_visible(comp->target))
++    {
++        hr = vmm_comp_present_locked(swapchain, sync_interval);
++        comp->pending = hr != S_OK;
++        if (hr == S_FALSE)
++            hr = S_OK;
++    }
++    else
++    {
++        comp->pending = TRUE;
++    }
++    LeaveCriticalSection(&comp->cs);
++    return hr;
++}
++
++HRESULT d3d11_swapchain_vmm_make_composition(IDXGISwapChain1 *iface)
++{
++    struct d3d11_swapchain *swapchain;
++    struct vmm_comp_swapchain *comp;
++
++    if (!iface || iface->lpVtbl != (const IDXGISwapChain1Vtbl *)&d3d11_swapchain_vtbl)
++        return E_NOTIMPL;
++    swapchain = d3d11_swapchain_from_IDXGISwapChain4((IDXGISwapChain4 *)iface);
++    if (!(comp = calloc(1, sizeof(*comp))))
++        return E_OUTOFMEMORY;
++    InitializeCriticalSectionEx(&comp->cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
++    comp->cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": vmm_comp_swapchain.cs");
++    swapchain->vmm_comp_iface.lpVtbl = (IUnknownVtbl *)&vmm_comp_vtbl;
++    swapchain->vmm_comp = comp;
++    return S_OK;
++}
++
++static void vmm_comp_free(struct vmm_comp_swapchain *comp)
++{
++    if (!comp)
++        return;
++    comp->cs.DebugInfo->Spare[0] = 0;
++    DeleteCriticalSection(&comp->cs);
++    free(comp);
++}
++
+ /* IDXGISwapChain1 methods */
+ 
+ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
+@@ -311,6 +512,9 @@
+         WARN("Invalid sync interval %u.\n", sync_interval);
+         return DXGI_ERROR_INVALID_CALL;
+     }
++
++    if (swapchain->vmm_comp)
++        return vmm_comp_present(swapchain, sync_interval, flags);
+ 
+     if (IsIconic(d3d11_swapchain_get_hwnd(swapchain)))
+         return DXGI_STATUS_OCCLUDED;
+@@ -544,6 +748,14 @@
+     }
+     if (format != DXGI_FORMAT_UNKNOWN)
+         wined3d_desc.backbuffer_format = wined3dformat_from_dxgi_format(format);
++    if (swapchain->vmm_comp)
++    {
++        /* composition: no window to size from */
++        if (!width)
++            width = wined3d_desc.backbuffer_width;
++        if (!height)
++            height = wined3d_desc.backbuffer_height;
++    }
+     hr = wined3d_swapchain_resize_buffers(swapchain->wined3d_swapchain, buffer_count, width, height,
+             wined3d_desc.backbuffer_format, wined3d_desc.multisample_type, wined3d_desc.multisample_quality);
+     /* wined3d_swapchain_resize_buffers() may recreate swapchain textures.
+@@ -685,6 +897,8 @@
+         return DXGI_ERROR_INVALID_CALL;
+     }
+ 
++    if (swapchain->vmm_comp)
++        return DXGI_ERROR_INVALID_CALL;
+     *hwnd = d3d11_swapchain_get_hwnd(swapchain);
+     return S_OK;
+ }
+@@ -921,6 +1135,7 @@
+     struct d3d11_swapchain *swapchain = parent;
+ 
+     wined3d_private_store_cleanup(&swapchain->private_store);
++    vmm_comp_free(swapchain->vmm_comp);
+     free(parent);
+ }
+ 

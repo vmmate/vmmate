@@ -1,0 +1,50 @@
+# win-oracle probe record (scripts/win-oracle-run.ps1)
+# probe zbprobe8 | source docs/specs/probes/ff/zbprobe8.c | sha256 052f21a6a2d5ef71c198ca0c5c7c8127394164ab1f8e15c51d6be67a58629876 | commit 63f9f1302c51f7a83dca364c97e137fefd182a6d
+# answered-by WARP: Direct3D device answers; this hosted runner has no GPU, so the device is Microsoft's software driver WARP (Basic Render Driver, d3d10warp.dll), not a GPU driver
+# runner x64 | arch i686 | windows Microsoft Windows Server 2025 Datacenter build 26100.33674 (24H2) | display adapter Microsoft Hyper-V Video
+# SysWOW64\d3d9.dll 10.0.26100.33296 (WinBuild.160101.0800) | SysWOW64\ddraw.dll 10.0.26100.7309 (WinBuild.160101.0800) | SysWOW64\d3d10warp.dll 10.0.26100.33648 (WinBuild.160101.0800)
+# complete yes: the last line is '# zbprobe8 done', exit 0
+# end header
+# zbprobe8 1, 32-bit
+ZB D24S8 match-hal=00000000 device=hal create=00000000
+ZB D24S8 control d=0 n=0 px=ff0000
+ZB D24S8 z0=0.25 n=1 pass-at-0=0 pass-at-0.01=0 offset=-1 get=1
+ZB D24S8 z0=0.25 n=2 pass-at-0=0 pass-at-0.01=0 offset=-1 get=2
+ZB D24S8 z0=0.25 n=4 pass-at-0=0 pass-at-0.01=0 offset=-1 get=4
+ZB D24S8 z0=0.25 n=8 pass-at-0=0 pass-at-0.01=0 offset=-1 get=8
+ZB D24S8 z0=0.25 n=16 pass-at-0=0 pass-at-0.01=0 offset=-1 get=16
+ZB D24S8 z0=0.50 n=1 pass-at-0=0 pass-at-0.01=0 offset=-1 get=1
+ZB D24S8 z0=0.50 n=2 pass-at-0=0 pass-at-0.01=0 offset=-1 get=2
+ZB D24S8 z0=0.50 n=4 pass-at-0=0 pass-at-0.01=0 offset=-1 get=4
+ZB D24S8 z0=0.50 n=8 pass-at-0=0 pass-at-0.01=0 offset=-1 get=8
+ZB D24S8 z0=0.50 n=16 pass-at-0=0 pass-at-0.01=0 offset=-1 get=16
+ZB D24S8 z0=0.75 n=1 pass-at-0=0 pass-at-0.01=0 offset=-1 get=1
+ZB D24S8 z0=0.75 n=2 pass-at-0=0 pass-at-0.01=0 offset=-1 get=2
+ZB D24S8 z0=0.75 n=4 pass-at-0=0 pass-at-0.01=0 offset=-1 get=4
+ZB D24S8 z0=0.75 n=8 pass-at-0=0 pass-at-0.01=0 offset=-1 get=8
+ZB D24S8 z0=0.75 n=16 pass-at-0=0 pass-at-0.01=0 offset=-1 get=16
+ZB D24S8 sign red-n=16 green-n=0 z0=0.50 pass-at-0=0 pass-at-0.01=1 smallest-passing=1.54972071e-08
+ZB D24S8 range set17=00000000 get=00000000,17
+ZB D24S8 range set-1=00000000 get=00000000,4294967295
+ZB D16 match-hal=00000000 device=hal create=00000000
+ZB D16 control d=0 n=0 px=ff0000
+ZB D16 z0=0.25 n=1 pass-at-0=0 pass-at-0.01=0 offset=-1 get=1
+ZB D16 z0=0.25 n=2 pass-at-0=0 pass-at-0.01=0 offset=-1 get=2
+ZB D16 z0=0.25 n=4 pass-at-0=0 pass-at-0.01=0 offset=-1 get=4
+ZB D16 z0=0.25 n=8 pass-at-0=0 pass-at-0.01=0 offset=-1 get=8
+ZB D16 z0=0.25 n=16 pass-at-0=0 pass-at-0.01=0 offset=-1 get=16
+ZB D16 z0=0.50 n=1 pass-at-0=0 pass-at-0.01=0 offset=-1 get=1
+ZB D16 z0=0.50 n=2 pass-at-0=0 pass-at-0.01=0 offset=-1 get=2
+ZB D16 z0=0.50 n=4 pass-at-0=0 pass-at-0.01=0 offset=-1 get=4
+ZB D16 z0=0.50 n=8 pass-at-0=0 pass-at-0.01=0 offset=-1 get=8
+ZB D16 z0=0.50 n=16 pass-at-0=0 pass-at-0.01=0 offset=-1 get=16
+ZB D16 z0=0.75 n=1 pass-at-0=0 pass-at-0.01=0 offset=-1 get=1
+ZB D16 z0=0.75 n=2 pass-at-0=0 pass-at-0.01=0 offset=-1 get=2
+ZB D16 z0=0.75 n=4 pass-at-0=0 pass-at-0.01=0 offset=-1 get=4
+ZB D16 z0=0.75 n=8 pass-at-0=0 pass-at-0.01=0 offset=-1 get=8
+ZB D16 z0=0.75 n=16 pass-at-0=0 pass-at-0.01=0 offset=-1 get=16
+ZB D16 sign red-n=16 green-n=0 z0=0.50 pass-at-0=0 pass-at-0.01=1 smallest-passing=1.54972071e-08
+ZB D16 range set17=00000000 get=00000000,17
+ZB D16 range set-1=00000000 get=00000000,4294967295
+# zbprobe8 done
+exit 0 0.9

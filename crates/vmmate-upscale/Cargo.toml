@@ -1,0 +1,21 @@
+[package]
+name = "vmmate-upscale"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "VMMate's upscaler front ends, platform-independent parts: the per-title profile, FFX API (FSR 3.1) and NGX (DLSS) inputs normalized to one MetalFX dispatch (host-testable; the DLL entry points live in vmmate-d3d)"
+publish = false
+
+[dependencies]
+vmmate-gpucmd = { path = "../vmmate-gpucmd" }
+vmmate-perfmode = { path = "../vmmate-perfmode" }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "AMD FidelityFX API 3.1 headers ffx_api.h/ffx_upscale.h/ffx_api_dx12.h (MIT): src/ffx.rs, src/quality.rs; NVIDIA NGX SDK public headers nvsdk_ngx_defs.h/helpers.h (names and values for interoperability): src/ngx.rs"
+evidence = "No Wine code or data (LIC3, 2026-11-11: the copy of win32u's default_sizes table, FIXED_MODE_SIZES, and mac_aspect_modes, which used it, were removed). MAC_ASPECT_PERCENTS (75/67/50) is our own rule, mirrored by engine patch 0255. Performance mode's switches and mode choice live in vmmate-perfmode (own-shared, re-exported by profile.rs) so that the LGPL vmmate-desktop does not link this crate; first commit a45f3f66c 2026-11-03."

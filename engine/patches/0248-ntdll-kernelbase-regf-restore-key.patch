@@ -1,0 +1,212 @@
+vmmate engine patch 0248 (LGPL-2.1-or-later, like the files it changes):
+RegRestoreKeyW and NtRestoreKey reach the native registry server (glue only; the logic is in
+crates/vmmate-server src/server/reg/hivefile.rs). Wine's RegRestoreKeyW returned success and loaded nothing and
+NtRestoreKey was a stub, so an app that stages its registry in a file and restores it, such as Office's installer,
+got an empty key.
+
+- kernelbase RegRestoreKeyW: opens the file (GENERIC_READ, share read) and calls NtRestoreKey.
+- ntdll NtRestoreKey: vmmsrv_restore_key() builds a save_registry-shaped request (hkey, file; the mark "REST" at
+  fixed offset 20, save_registry's padding, and the flags at 24) and hands it to vmmsrv_serve, so routing and
+  local-handle adoption are the save's; vmmsrv_serve turns it into VMM_OP_RESTORE_KEY with the file's status and
+  content as extra (vmmsrv_file_content, shared with VMM_OP_LOAD_REGISTRY, which it replaces; files over 2 GB
+  answer STATUS_NO_MEMORY). Not the native server's key (or the server off): Wine's stub as before; the request
+  never goes to the wineserver.
+- NtSaveKey and NtLoadKey are unchanged here: the native server now writes and reads regf for them.
+
+diff --git a/dlls/kernelbase/registry.c b/dlls/kernelbase/registry.c
+--- a/dlls/kernelbase/registry.c
++++ b/dlls/kernelbase/registry.c
+@@ -2526,16 +2526,31 @@
+ LSTATUS WINAPI RegRestoreKeyW( HKEY hkey, LPCWSTR lpFile, DWORD dwFlags )
+ {
+     TRACE("(%p,%s,%ld)\n",hkey,debugstr_w(lpFile),dwFlags);
++
++    UNICODE_STRING nameW;
++    OBJECT_ATTRIBUTES attr;
++    IO_STATUS_BLOCK io;
++    NTSTATUS status;
++    HANDLE file;
+ 
+     /* It seems to do this check before the hkey check */
+     if (!lpFile || !*lpFile)
+         return ERROR_INVALID_PARAMETER;
+ 
+-    FIXME("(%p,%s,%ld): stub\n",hkey,debugstr_w(lpFile),dwFlags);
+-
+-    /* Check for file existence */
+-
+-    return ERROR_SUCCESS;
++    /* vmmate regf-load: NtRestoreKey reads the hive (regf or Wine's text) on the native server */
++    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
++    if ((status = RtlDosPathNameToNtPathName_U_WithStatus( lpFile, &nameW, NULL, NULL )))
++        return RtlNtStatusToDosError( status );
++    InitializeObjectAttributes( &attr, &nameW, OBJ_CASE_INSENSITIVE, 0, NULL );
++    status = NtOpenFile( &file, GENERIC_READ | SYNCHRONIZE, &attr, &io, FILE_SHARE_READ,
++                         FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT );
++    RtlFreeUnicodeString( &nameW );
++    if (!status)
++    {
++        status = NtRestoreKey( hkey, file, dwFlags );
++        NtClose( file );
++    }
++    return RtlNtStatusToDosError( status );
+ }
+ 
+ 
+diff --git a/dlls/ntdll/unix/registry.c b/dlls/ntdll/unix/registry.c
+--- a/dlls/ntdll/unix/registry.c
++++ b/dlls/ntdll/unix/registry.c
+@@ -812,6 +812,11 @@
+  */
+ NTSTATUS WINAPI NtRestoreKey( HANDLE key, HANDLE file, ULONG flags )
+ {
++    unsigned int ret;
++
++    TRACE( "(%p,%p,0x%08x)\n", key, file, flags );
++    /* vmmate regf-load: the native registry server restores regf hives and Wine's text */
++    if (vmmsrv_restore_key( key, file, flags, &ret )) return ret;
+     FIXME( "(%p,%p,0x%08x) stub\n", key, file, flags );
+     return STATUS_SUCCESS;
+ }
+diff --git a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -1022,8 +1022,55 @@
+     for (i = 0; i < 2; i++)
+         if (vmm_is_local_key_handle( h[i] ) && (st = vmmsrv_adopt( h[i] ))) return st;
+     return 0;
++}
++
++/* vmmate regf-load: NtRestoreKey reaches vmmsrv_serve as a save_registry request carrying this
++ * mark at fixed offset 20 (save_registry's padding, 0 in every SERVER_START_REQ) and its flags at
++ * 24, so routing and local-handle adoption are the save's; only vmmsrv_restore_key builds one, and
++ * never sends it to the wineserver (which would save the key into the file). */
++#define VMMSRV_RESTORE_MARK 0x54534552  /* "REST" */
++
++static int vmmsrv_is_restore( const struct __server_request_info *req )
++{
++    unsigned int mark;
++    memcpy( &mark, (const char *)&req->u.req + 20, 4 );
++    return mark == VMMSRV_RESTORE_MARK;
+ }
+ 
++/* the extra of a request that ships a file (LOAD_REGISTRY, RESTORE_KEY): its status, then its
++ * content from the current position (malloc'ed; NULL with *len 0 when even the status could not be
++ * allocated) */
++static char *vmmsrv_file_content( obj_handle_t file, unsigned int *len )
++{
++    int fd, needs_close;
++    char *content = NULL;
++    unsigned int fst = server_get_unix_fd( wine_server_ptr_handle( file ), FILE_READ_DATA, &fd, &needs_close, NULL, NULL );
++
++    *len = 0;
++    if (!fst)
++    {
++        off_t pos = lseek( fd, 0, SEEK_CUR );
++        struct stat st;
++        if (pos >= 0 && !fstat( fd, &st ) && st.st_size >= pos && st.st_size - pos <= 0x7fffffff - 4 &&
++            (content = malloc( 4 + (st.st_size - pos) )))
++        {
++            ssize_t r = pread( fd, content + 4, st.st_size - pos, pos );
++            if (r < 0) fst = errno_to_status( errno );
++            else *len = 4 + r;
++        }
++        else fst = STATUS_NO_MEMORY;
++        if (needs_close) close( fd );
++    }
++    if (fst)
++    {
++        free( content );
++        content = malloc( 4 );
++        *len = content ? 4 : 0;
++    }
++    if (content) memcpy( content, &fst, 4 );
++    return content;
++}
++
+ /* serve the request on the native server; 0 when it is not one of its */
+ static int vmmsrv_serve( struct __server_request_info *req, unsigned int *ret )
+ {
+@@ -1065,38 +1112,20 @@
+         *ret = st;
+         return 1;
+     }
++    if (op == VMM_OP_SAVE_REGISTRY && vmmsrv_is_restore( req ))  /* vmmate regf-load */
++        op = VMM_OP_RESTORE_KEY;
+     switch (op)
+     {
+     case VMM_OP_LOAD_REGISTRY:  /* extra: file status, the file's content (from its current position) */
+-    {
+-        int fd, needs_close;
+-        unsigned int fst = server_get_unix_fd( wine_server_ptr_handle( req->u.req.load_registry_request.file ),
+-                                               FILE_READ_DATA, &fd, &needs_close, NULL, NULL );
+-        if (!fst)
+-        {
+-            off_t pos = lseek( fd, 0, SEEK_CUR );
+-            struct stat st;
+-            if (pos >= 0 && !fstat( fd, &st ) && st.st_size >= pos &&
+-                (content = malloc( 4 + (st.st_size - pos) )))
+-            {
+-                ssize_t r = pread( fd, content + 4, st.st_size - pos, pos );
+-                if (r < 0) fst = errno_to_status( errno );
+-                else content_len = 4 + r;
+-            }
+-            else fst = STATUS_NO_MEMORY;
+-            if (needs_close) close( fd );
+-        }
+-        if (fst)
+-        {
+-            free( content );
+-            content = malloc( 4 );
+-            content_len = content ? 4 : 0;
+-        }
+-        if (content) memcpy( content, &fst, 4 );
++        content = vmmsrv_file_content( req->u.req.load_registry_request.file, &content_len );
+         *ret = vmmsrv_call( req, op, content, content_len, NULL, NULL );
+         free( content );
+         return 1;
+-    }
++    case VMM_OP_RESTORE_KEY:  /* vmmate regf-load: NtRestoreKey; extra as LOAD_REGISTRY's */
++        content = vmmsrv_file_content( req->u.req.save_registry_request.file, &content_len );
++        *ret = vmmsrv_call( req, op, content, content_len, NULL, NULL );
++        free( content );
++        return 1;
+     case VMM_OP_SAVE_REGISTRY:  /* the server's text, written here like Wine's fdopen + fwrite */
+     {
+         obj_handle_t file = req->u.req.save_registry_request.file;
+@@ -1210,6 +1239,24 @@
+         *ret = vmmsrv_call( req, op, NULL, 0, NULL, NULL );
+         return 1;
+     }
++}
++
++/* vmmate regf-load: NtRestoreKey on the native server (crates/vmmate-server reg/hivefile.rs: regf
++ * or Wine text, the subtree replaced). 0 when it does not serve `key` (not one of its handles, or
++ * the server is off): the caller keeps Wine's stub. */
++int vmmsrv_restore_key( HANDLE key, HANDLE file, ULONG flags, unsigned int *ret )
++{
++    struct __server_request_info req;
++    unsigned int mark = VMMSRV_RESTORE_MARK;
++
++    if (vmmsrv_state < 0) return 0;
++    memset( &req, 0, sizeof(req) );
++    req.u.req.request_header.req = REQ_save_registry;
++    req.u.req.save_registry_request.hkey = wine_server_obj_handle( key );
++    req.u.req.save_registry_request.file = wine_server_obj_handle( file );
++    memcpy( (char *)&req.u.req + 20, &mark, 4 );
++    memcpy( (char *)&req.u.req + 24, &flags, 4 );
++    return vmmsrv_serve( &req, ret );
+ }
+ 
+ /* a process was created: its inheritable key handles too (copy_handle_table for this family) */
+diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -438,6 +438,7 @@
+ 
+ extern NTSTATUS unixcall_wine_dbg_write( void *args );
+ extern NTSTATUS unixcall_wine_server_call( void *args );
++extern int vmmsrv_restore_key( HANDLE key, HANDLE file, ULONG flags, unsigned int *ret );  /* vmmate regf-load */
+ extern NTSTATUS unixcall_wine_server_fd_to_handle( void *args );
+ extern NTSTATUS unixcall_wine_server_handle_to_fd( void *args );
+ extern NTSTATUS unixcall_wine_spawnvp( void *args );

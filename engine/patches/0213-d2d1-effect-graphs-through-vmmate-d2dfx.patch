@@ -1,0 +1,645 @@
+d2d-v2 lane patch 0009 (merged as 0213 at integ-1030a, regenerated on top of 0207/0210-0212; docs/designs/d2d-effects.md): Direct2D effect graphs
+drawn by vmmate-d2dfx (crates/vmmate-d2dfx, exported by vmmate_d3d.dll as vmmate_d2dfx_*), on top of patches 0203, 0207 and 0210-0212.
+Everything below is inert unless VMMate's Direct3D 11 is loaded and VMMATE_D2D=fx (vmmate_d2dfx_enabled):
+- ID2D1DeviceContext::DrawImage of an effect: the effect graph is flattened into struct vmm_fx_graph (bitmaps as
+  their shader-resource views, built-in effects as CLSID + the ID2D1Effect, custom effects after
+  PrepareForRender as their transform graph: draw transforms with the loaded ID3D11PixelShader and constant
+  buffer, offset and bounds-adjustment nodes as numbers) and handed to vmmate_d2dfx_render, which plans and
+  draws it with Direct3D 11 and returns a B8G8R8A8 texture; that is wrapped as a D2D bitmap and drawn with
+  d2d_device_context_draw_bitmap at the target offset. Anything unsupported returns E_NOTIMPL and DrawImage
+  keeps Wine's "Unhandled image" path. The render runs under the factory's multithread lock (context->cs),
+  since it swaps device-context state on the shared immediate context.
+- ID2D1EffectContext::LoadPixelShader passes the new ID3D11PixelShader and its bytecode to
+  vmmate_d2dfx_shader_loaded, which keeps the input layout as private data on that shader.
+- ID2D1DrawInfo: the renderer reads the pixel shader constants 0207/0211 store (ps_constants); it samples inputs
+  linearly and draws f16 intermediates whatever SetInputDescription/SetOutputBuffer asked.
+- Draw info is created at draw time for draw transforms added after Initialize (SetGraph/PrepareForRender).
+- A D2D device's release tells vmmate-d2dfx to drop its per-device objects.
+The struct vmm_fx_* layout must match crates/vmmate-d2dfx/src/abi.rs (VMM_FX_ABI_VERSION 2); the state flag is read with
+ReadAcquire (the export pointers are stored before it is set).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -857,6 +857,58 @@
+ 
+ HRESULT d2d_effect_create(struct d2d_device_context *context, const CLSID *effect_id,
+         ID2D1Effect **effect);
++
++/* vmmate: Direct2D effect graphs drawn by vmmate-d2dfx (crates/vmmate-d2dfx in VMMate,
++ * exported by vmmate_d3d.dll); off unless VMMATE_D2D=fx. Keep in step with
++ * crates/vmmate-d2dfx/src/abi.rs (ABI version 2). */
++#define VMM_FX_ABI_VERSION 2
++#define VMM_FX_NO_INPUT (~0u)
++enum vmm_fx_kind
++{
++    VMM_FX_BITMAP = 1,
++    VMM_FX_BUILTIN = 2,
++    VMM_FX_DRAW = 3,
++    VMM_FX_OFFSET = 4,
++    VMM_FX_BOUNDS = 5,
++};
++
++struct vmm_fx_node
++{
++    UINT32 kind;
++    UINT32 input_count;
++    const UINT32 *inputs;
++    void *object;
++    GUID id;
++    void *ps;
++    const BYTE *cb;
++    UINT32 cb_size;
++    void *srv;
++    UINT32 width;
++    UINT32 height;
++    INT32 params[4];
++};
++
++struct vmm_fx_graph
++{
++    UINT32 version;
++    UINT32 node_count;
++    const struct vmm_fx_node *nodes;
++    UINT32 output;
++};
++
++struct vmm_fx_target
++{
++    float xform[6];
++    UINT32 width;
++    UINT32 height;
++    float image_rect[4];
++    UINT32 has_image_rect;
++};
++
++BOOL d2d_vmm_fx_on(void);
++HRESULT d2d_effect_vmm_render(struct d2d_device_context *context, ID2D1Image *image,
++        const struct vmm_fx_target *target, ID3D11Texture2D **texture, D2D1_RECT_L *rect);
++void d2d_vmm_fx_device_released(IDXGIDevice *dxgi_device);
+ void d2d_effect_init_properties(struct d2d_effect *effect, struct d2d_effect_properties *properties);
+ HRESULT d2d_effect_properties_add(struct d2d_effect_properties *props, const WCHAR *name,
+         UINT32 index, D2D1_PROPERTY_TYPE type, const WCHAR *value);
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -3092,6 +3092,94 @@
+             iface, debug_d2d_point_2f(&baseline_origin), glyph_run, glyph_run_desc, brush, measuring_mode);
+ 
+     d2d_device_context_draw_glyph_run(context, baseline_origin, glyph_run, glyph_run_desc, brush, measuring_mode);
++}
++
++/* vmmate: an effect image drawn by vmmate-d2dfx (effect.c), then composited as a bitmap.
++ * Image space is taken as DIPs at the context's DPI (exact at 96 DPI). */
++static BOOL d2d_device_context_draw_effect_vmm(struct d2d_device_context *context, ID2D1Image *image,
++        const D2D1_POINT_2F *target_offset, const D2D1_RECT_F *image_rect, D2D1_INTERPOLATION_MODE interpolation_mode)
++{
++    const D2D1_MATRIX_3X2_F *m = &context->drawing_state.transform;
++    float sx = context->desc.dpiX / 96.0f, sy = context->desc.dpiY / 96.0f;
++    D2D1_POINT_2F origin = {0.0f, 0.0f}, offset = {0.0f, 0.0f}, at;
++    D2D1_BITMAP_PROPERTIES1 desc = {{0}};
++    struct vmm_fx_target target;
++    ID3D11Texture2D *texture;
++    struct d2d_bitmap *bitmap;
++    IDXGISurface *surface;
++    D2D1_RECT_L rect;
++    float tx, ty;
++    HRESULT hr;
++
++    if (!d2d_vmm_fx_on())
++        return FALSE;
++    if (target_offset)
++        offset = *target_offset;
++    if (image_rect)
++    {
++        origin.x = image_rect->left;
++        origin.y = image_rect->top;
++    }
++    tx = offset.x - origin.x;
++    ty = offset.y - origin.y;
++    target.xform[0] = m->_11 * sx;
++    target.xform[1] = m->_12 * sy;
++    target.xform[2] = m->_21 * sx;
++    target.xform[3] = m->_22 * sy;
++    target.xform[4] = (tx * m->_11 + ty * m->_21 + m->_31) * sx;
++    target.xform[5] = (tx * m->_12 + ty * m->_22 + m->_32) * sy;
++    target.width = context->pixel_size.width;
++    target.height = context->pixel_size.height;
++    target.has_image_rect = !!image_rect;
++    if (image_rect)
++    {
++        target.image_rect[0] = image_rect->left;
++        target.image_rect[1] = image_rect->top;
++        target.image_rect[2] = image_rect->right;
++        target.image_rect[3] = image_rect->bottom;
++    }
++    else
++    {
++        memset(target.image_rect, 0, sizeof(target.image_rect));
++    }
++
++    /* d2d_effect_vmm_render swaps state on the shared immediate context: hold the factory's
++     * multithread lock like d2d_device_context_draw does (draw_bitmap below takes it itself). */
++    if (context->cs)
++        EnterCriticalSection(context->cs);
++    hr = d2d_effect_vmm_render(context, image, &target, &texture, &rect);
++    if (context->cs)
++        LeaveCriticalSection(context->cs);
++    if (FAILED(hr))
++    {
++        WARN("vmmate-d2dfx did not draw image %p, hr %#lx.\n", image, hr);
++        return FALSE;
++    }
++    if (!texture)
++        return TRUE;
++
++    hr = ID3D11Texture2D_QueryInterface(texture, &IID_IDXGISurface, (void **)&surface);
++    ID3D11Texture2D_Release(texture);
++    if (FAILED(hr))
++        return FALSE;
++    desc.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
++    desc.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
++    desc.dpiX = context->desc.dpiX;
++    desc.dpiY = context->desc.dpiY;
++    desc.bitmapOptions = D2D1_BITMAP_OPTIONS_NONE;
++    hr = d2d_bitmap_create_shared(context, &IID_IDXGISurface, surface, &desc, &bitmap);
++    IDXGISurface_Release(surface);
++    if (FAILED(hr))
++    {
++        WARN("Failed to wrap the effect output, hr %#lx.\n", hr);
++        return FALSE;
++    }
++    at.x = offset.x + rect.left - origin.x;
++    at.y = offset.y + rect.top - origin.y;
++    d2d_device_context_draw_bitmap(context, (ID2D1Bitmap *)&bitmap->ID2D1Bitmap1_iface, NULL, 1.0f,
++            interpolation_mode, NULL, &at, NULL);
++    ID2D1Bitmap1_Release(&bitmap->ID2D1Bitmap1_iface);
++    return TRUE;
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_DrawImage(ID2D1DeviceContext6 *iface, ID2D1Image *image,
+@@ -3131,6 +3219,9 @@
+         ID2D1Bitmap_Release(bitmap);
+         return;
+     }
++
++    if (d2d_device_context_draw_effect_vmm(context, image, target_offset, image_rect, interpolation_mode))
++        return;
+ 
+     FIXME("Unhandled image %p.\n", image);
+ }
+@@ -4944,6 +5035,7 @@
+ 
+     if (!refcount)
+     {
++        d2d_vmm_fx_device_released(device->dxgi_device);
+         IDXGIDevice_Release(device->dxgi_device);
+         ID2D1Factory1_Release(device->factory);
+         d2d_device_indexed_objects_clear(&device->shaders);
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -20,6 +20,8 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(d2d);
+ 
++static void d2d_vmm_fx_shader_loaded(const GUID *id, ID3D11PixelShader *shader, const BYTE *code, UINT32 size);
++
+ static inline struct d2d_transform *impl_from_ID2D1OffsetTransform(ID2D1OffsetTransform *iface)
+ {
+     return CONTAINING_RECORD(iface, struct d2d_transform, ID2D1TransformNode_iface);
+@@ -3258,6 +3260,8 @@
+     }
+ 
+     hr = d2d_device_add_indexed_object(&device->shaders, shader_id, (IUnknown *)shader);
++    if (SUCCEEDED(hr))
++        d2d_vmm_fx_shader_loaded(shader_id, shader, buffer, buffer_size);
+     ID3D11PixelShader_Release(shader);
+ 
+     return hr;
+@@ -4699,6 +4703,427 @@
+     *effect = &object->ID2D1Effect_iface;
+ 
+     TRACE("Created effect %p.\n", *effect);
++
++    return S_OK;
++}
++
++/* vmmate: Direct2D effect graphs drawn by vmmate-d2dfx (see d2d1_private.h). The graph is
++ * flattened into an array of nodes, inputs before the nodes that read them; vmmate-d2dfx
++ * plans and renders it through Direct3D 11 and hands back a texture drawn like a bitmap. */
++
++static struct
++{
++    LONG state; /* 0 not looked up yet, 1 on, 2 off for good */
++    UINT32 (WINAPI *enabled)(void);
++    UINT32 (WINAPI *version)(void);
++    HRESULT (WINAPI *shader_loaded)(const GUID *id, ID3D11PixelShader *shader, const BYTE *code, UINT32 size);
++    HRESULT (WINAPI *render)(const struct vmm_fx_graph *graph, ID3D11Device1 *device,
++            const struct vmm_fx_target *target, ID3D11Texture2D **texture, INT32 *rect);
++    void (WINAPI *device_released)(ID3D11Device1 *device);
++} vmm_fx;
++
++BOOL d2d_vmm_fx_on(void)
++{
++    static const WCHAR *names[] = {L"vmmate_d3d_arm64.dll", L"vmmate_d3d.dll"};
++    HMODULE module = NULL;
++    unsigned int i;
++    LONG state;
++
++    /* acquire: the function pointers are stored before state becomes 1 (InterlockedExchange) */
++    if ((state = ReadAcquire(&vmm_fx.state)))
++        return state == 1;
++    /* VMMate's Direct3D 11 loads with the first device; until then, look again next time */
++    for (i = 0; i < ARRAY_SIZE(names) && !module; ++i)
++        module = GetModuleHandleW(names[i]);
++    if (!module)
++        return FALSE;
++    vmm_fx.enabled = (void *)GetProcAddress(module, "vmmate_d2dfx_enabled");
++    vmm_fx.version = (void *)GetProcAddress(module, "vmmate_d2dfx_version");
++    vmm_fx.shader_loaded = (void *)GetProcAddress(module, "vmmate_d2dfx_shader_loaded");
++    vmm_fx.render = (void *)GetProcAddress(module, "vmmate_d2dfx_render");
++    vmm_fx.device_released = (void *)GetProcAddress(module, "vmmate_d2dfx_device_released");
++    if (vmm_fx.enabled && vmm_fx.version && vmm_fx.shader_loaded && vmm_fx.render && vmm_fx.device_released
++            && vmm_fx.version() == VMM_FX_ABI_VERSION && vmm_fx.enabled())
++    {
++        TRACE("vmmate-d2dfx renders effects.\n");
++        InterlockedExchange(&vmm_fx.state, 1);
++        return TRUE;
++    }
++    TRACE("vmmate-d2dfx off (module %p, exports %p %p %p %p %p, version %u, enabled %u).\n", module,
++            vmm_fx.enabled, vmm_fx.version, vmm_fx.shader_loaded, vmm_fx.render, vmm_fx.device_released,
++            vmm_fx.version ? vmm_fx.version() : 0, vmm_fx.enabled ? vmm_fx.enabled() : 0);
++    InterlockedExchange(&vmm_fx.state, 2);
++    return FALSE;
++}
++
++static void d2d_vmm_fx_shader_loaded(const GUID *id, ID3D11PixelShader *shader, const BYTE *code, UINT32 size)
++{
++    HRESULT hr;
++
++    if (!d2d_vmm_fx_on())
++        return;
++    if (FAILED(hr = vmm_fx.shader_loaded(id, shader, code, size)))
++        WARN("vmmate-d2dfx cannot use pixel shader %s, hr %#lx.\n", debugstr_guid(id), hr);
++}
++
++void d2d_vmm_fx_device_released(IDXGIDevice *dxgi_device)
++{
++    ID3D11Device1 *device;
++
++    if (ReadAcquire(&vmm_fx.state) != 1 || !dxgi_device)
++        return;
++    if (SUCCEEDED(IDXGIDevice_QueryInterface(dxgi_device, &IID_ID3D11Device1, (void **)&device)))
++    {
++        vmm_fx.device_released(device);
++        ID3D11Device1_Release(device);
++    }
++}
++
++struct vmm_fx_builder
++{
++    struct d2d_device_context *context;
++    struct vmm_fx_node *nodes; /* each node's inputs array is malloc'd and freed afterwards */
++    size_t count, size;
++    struct
++    {
++        const void *key;
++        UINT32 index;
++    } *seen;
++    size_t seen_count, seen_size;
++    IUnknown **refs; /* references held for the call */
++    size_t ref_count, ref_size;
++    unsigned int depth;
++};
++
++static BOOL vmm_fx_seen(const struct vmm_fx_builder *b, const void *key, UINT32 *index)
++{
++    size_t i;
++
++    for (i = 0; i < b->seen_count; ++i)
++    {
++        if (b->seen[i].key == key)
++        {
++            *index = b->seen[i].index;
++            return TRUE;
++        }
++    }
++    return FALSE;
++}
+ 
++static HRESULT vmm_fx_remember(struct vmm_fx_builder *b, const void *key, UINT32 index)
++{
++    if (!d2d_array_reserve((void **)&b->seen, &b->seen_size, b->seen_count + 1, sizeof(*b->seen)))
++        return E_OUTOFMEMORY;
++    b->seen[b->seen_count].key = key;
++    b->seen[b->seen_count++].index = index;
+     return S_OK;
+ }
++
++/* takes over the reference */
++static HRESULT vmm_fx_keep(struct vmm_fx_builder *b, IUnknown *object)
++{
++    if (!d2d_array_reserve((void **)&b->refs, &b->ref_size, b->ref_count + 1, sizeof(*b->refs)))
++    {
++        IUnknown_Release(object);
++        return E_OUTOFMEMORY;
++    }
++    b->refs[b->ref_count++] = object;
++    return S_OK;
++}
++
++/* takes over `inputs` (malloc'd, node->input_count entries, or NULL) */
++static HRESULT vmm_fx_push(struct vmm_fx_builder *b, struct vmm_fx_node *node, UINT32 *inputs, UINT32 *index)
++{
++    if (b->count >= 4096 || !d2d_array_reserve((void **)&b->nodes, &b->size, b->count + 1, sizeof(*b->nodes)))
++    {
++        free(inputs);
++        return E_OUTOFMEMORY;
++    }
++    node->inputs = inputs;
++    b->nodes[b->count] = *node;
++    *index = b->count++;
++    return S_OK;
++}
++
++static HRESULT vmm_fx_add_image(struct vmm_fx_builder *b, ID2D1Image *image, UINT32 *index);
++
++static HRESULT vmm_fx_init_nodes(struct d2d_transform_graph *graph)
++{
++    ID2D1DrawTransform *draw_transform;
++    struct d2d_transform_node *node;
++    HRESULT hr;
++
++    LIST_FOR_EACH_ENTRY(node, &graph->nodes, struct d2d_transform_node, entry)
++    {
++        if (node->render_info)
++            continue;
++        if (FAILED(ID2D1TransformNode_QueryInterface(node->object, &IID_ID2D1DrawTransform, (void **)&draw_transform)))
++            continue;
++        if (SUCCEEDED(hr = d2d_effect_render_info_create(&node->render_info)))
++            hr = ID2D1DrawTransform_SetDrawInfo(draw_transform, &node->render_info->ID2D1DrawInfo_iface);
++        ID2D1DrawTransform_Release(draw_transform);
++        if (FAILED(hr))
++            return hr;
++    }
++    return S_OK;
++}
++
++static HRESULT vmm_fx_add_tnode(struct vmm_fx_builder *b, struct d2d_transform_graph *graph,
++        const UINT32 *effect_inputs, UINT32 effect_input_count, struct d2d_transform_node *tnode, UINT32 *index)
++{
++    struct d2d_device *device = b->context->device;
++    ID2D1BoundsAdjustmentTransform *bounds;
++    ID2D1DrawTransform *draw_transform;
++    ID2D1OffsetTransform *offset;
++    struct vmm_fx_node node = {0};
++    unsigned int i, k;
++    UINT32 *inputs;
++    IUnknown *shader;
++    HRESULT hr;
++
++    if (vmm_fx_seen(b, tnode, index))
++        return S_OK;
++    if (b->depth >= 256)
++        return E_NOTIMPL;
++    if (!(inputs = calloc(max(tnode->input_count, 1), sizeof(*inputs))))
++        return E_OUTOFMEMORY;
++    ++b->depth;
++    for (i = 0; i < tnode->input_count; ++i)
++    {
++        inputs[i] = VMM_FX_NO_INPUT;
++        if (tnode->inputs[i])
++        {
++            if (FAILED(hr = vmm_fx_add_tnode(b, graph, effect_inputs, effect_input_count, tnode->inputs[i], &inputs[i])))
++                goto fail;
++            continue;
++        }
++        for (k = 0; k < graph->input_count; ++k)
++        {
++            if (graph->inputs[k].node == tnode && graph->inputs[k].index == i)
++                inputs[i] = k < effect_input_count ? effect_inputs[k] : VMM_FX_NO_INPUT;
++        }
++    }
++    node.input_count = tnode->input_count;
++
++    if (SUCCEEDED(ID2D1TransformNode_QueryInterface(tnode->object, &IID_ID2D1DrawTransform, (void **)&draw_transform)))
++    {
++        struct d2d_render_info *info = tnode->render_info;
++
++        if (FAILED(hr = vmm_fx_keep(b, (IUnknown *)draw_transform)))
++            goto fail;
++        if (!info || !(info->mask & D2D_RENDER_INFO_PIXEL_SHADER)
++                || !d2d_device_get_indexed_object(&device->shaders, &info->pixel_shader, &shader))
++        {
++            WARN("Draw transform %p without a loaded pixel shader.\n", draw_transform);
++            hr = E_NOTIMPL;
++            goto fail;
++        }
++        if (FAILED(hr = vmm_fx_keep(b, shader)))
++            goto fail;
++        node.kind = VMM_FX_DRAW;
++        node.object = draw_transform;
++        node.id = info->pixel_shader;
++        node.ps = shader;
++        node.cb = info->ps_constants;
++        node.cb_size = info->ps_constants_size;
++    }
++    else if (tnode->object->lpVtbl == (const void *)&d2d_offset_transform_vtbl
++            && SUCCEEDED(ID2D1TransformNode_QueryInterface(tnode->object, &IID_ID2D1OffsetTransform, (void **)&offset)))
++    {
++        struct d2d_transform *t = impl_from_ID2D1OffsetTransform(offset);
++
++        node.kind = VMM_FX_OFFSET;
++        node.params[0] = t->offset.x;
++        node.params[1] = t->offset.y;
++        ID2D1OffsetTransform_Release(offset);
++    }
++    else if (tnode->object->lpVtbl == (const void *)&d2d_bounds_adjustment_transform_vtbl
++            && SUCCEEDED(ID2D1TransformNode_QueryInterface(tnode->object, &IID_ID2D1BoundsAdjustmentTransform,
++            (void **)&bounds)))
++    {
++        struct d2d_transform *t = impl_from_ID2D1BoundsAdjustmentTransform(bounds);
++
++        node.kind = VMM_FX_BOUNDS;
++        node.params[0] = t->bounds.left;
++        node.params[1] = t->bounds.top;
++        node.params[2] = t->bounds.right;
++        node.params[3] = t->bounds.bottom;
++        ID2D1BoundsAdjustmentTransform_Release(bounds);
++    }
++    else
++    {
++        FIXME("vmmate-d2dfx: unsupported transform node %p.\n", tnode->object);
++        hr = E_NOTIMPL;
++        goto fail;
++    }
++
++    --b->depth;
++    if (FAILED(hr = vmm_fx_push(b, &node, inputs, index)))
++        return hr;
++    return vmm_fx_remember(b, tnode, *index);
++
++fail:
++    --b->depth;
++    free(inputs);
++    return hr;
++}
++
++static HRESULT vmm_fx_add_effect(struct vmm_fx_builder *b, struct d2d_effect *effect, UINT32 *index)
++{
++    const struct d2d_effect_registration *reg;
++    struct vmm_fx_node node = {0};
++    struct d2d_transform_graph *graph;
++    UINT32 *inputs;
++    unsigned int i;
++    CLSID clsid;
++    HRESULT hr;
++
++    if (!(inputs = calloc(max(effect->input_count, 1), sizeof(*inputs))))
++        return E_OUTOFMEMORY;
++    for (i = 0; i < effect->input_count; ++i)
++    {
++        if (FAILED(hr = vmm_fx_add_image(b, effect->inputs[i], &inputs[i])))
++            goto fail;
++    }
++    if (FAILED(hr = d2d_effect_get_value(effect, D2D1_PROPERTY_CLSID, D2D1_PROPERTY_TYPE_CLSID,
++            (BYTE *)&clsid, sizeof(clsid))))
++        goto fail;
++    if (!(reg = d2d_factory_get_registered_effect(effect->effect_context->device_context->factory, &clsid)))
++    {
++        hr = E_NOTIMPL;
++        goto fail;
++    }
++
++    if (reg->builtin)
++    {
++        node.kind = VMM_FX_BUILTIN;
++        node.input_count = effect->input_count;
++        node.object = &effect->ID2D1Effect_iface;
++        node.id = clsid;
++        return vmm_fx_push(b, &node, inputs, index);
++    }
++
++    if (FAILED(hr = ID2D1EffectImpl_PrepareForRender(effect->impl, D2D1_CHANGE_TYPE_PROPERTIES)))
++    {
++        WARN("PrepareForRender failed, hr %#lx.\n", hr);
++        goto fail;
++    }
++    if (!(graph = effect->graph))
++    {
++        hr = E_NOTIMPL;
++        goto fail;
++    }
++    if (FAILED(hr = vmm_fx_init_nodes(graph)))
++        goto fail;
++    if (graph->passthrough)
++    {
++        *index = graph->passthrough_input < effect->input_count ? inputs[graph->passthrough_input] : VMM_FX_NO_INPUT;
++        free(inputs);
++        return *index == VMM_FX_NO_INPUT ? E_NOTIMPL : S_OK;
++    }
++    if (!graph->output)
++    {
++        hr = E_NOTIMPL;
++        goto fail;
++    }
++    hr = vmm_fx_add_tnode(b, graph, inputs, effect->input_count, graph->output, index);
++fail:
++    free(inputs);
++    return hr;
++}
++
++static HRESULT vmm_fx_add_image(struct vmm_fx_builder *b, ID2D1Image *image, UINT32 *index)
++{
++    struct vmm_fx_node node = {0};
++    ID2D1Effect *effect;
++    ID2D1Bitmap *bitmap;
++    HRESULT hr;
++
++    if (!image)
++    {
++        *index = VMM_FX_NO_INPUT;
++        return S_OK;
++    }
++    if (vmm_fx_seen(b, image, index))
++        return S_OK;
++    if (b->depth >= 256)
++        return E_NOTIMPL;
++    ++b->depth;
++
++    if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1Bitmap, (void **)&bitmap)))
++    {
++        struct d2d_bitmap *impl = unsafe_impl_from_ID2D1Bitmap(bitmap);
++
++        if (FAILED(hr = vmm_fx_keep(b, (IUnknown *)bitmap)))
++            goto done;
++        if (!impl || !impl->srv)
++        {
++            hr = E_NOTIMPL;
++            goto done;
++        }
++        node.kind = VMM_FX_BITMAP;
++        node.srv = impl->srv;
++        node.width = impl->pixel_size.width;
++        node.height = impl->pixel_size.height;
++        hr = vmm_fx_push(b, &node, NULL, index);
++    }
++    else if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1Effect, (void **)&effect)))
++    {
++        if (FAILED(hr = vmm_fx_keep(b, (IUnknown *)effect)))
++            goto done;
++        if (effect->lpVtbl != &d2d_effect_vtbl)
++            hr = E_NOTIMPL;
++        else
++            hr = vmm_fx_add_effect(b, impl_from_ID2D1Effect(effect), index);
++    }
++    else
++    {
++        FIXME("vmmate-d2dfx: unsupported image %p.\n", image);
++        hr = E_NOTIMPL;
++    }
++    if (SUCCEEDED(hr))
++        hr = vmm_fx_remember(b, image, *index);
++done:
++    --b->depth;
++    return hr;
++}
++
++HRESULT d2d_effect_vmm_render(struct d2d_device_context *context, ID2D1Image *image,
++        const struct vmm_fx_target *target, ID3D11Texture2D **texture, D2D1_RECT_L *rect)
++{
++    struct vmm_fx_builder b = {0};
++    struct vmm_fx_graph graph;
++    INT32 out[4] = {0};
++    UINT32 output;
++    size_t i;
++    HRESULT hr;
++
++    *texture = NULL;
++    if (!d2d_vmm_fx_on())
++        return E_NOTIMPL;
++    b.context = context;
++    if (SUCCEEDED(hr = vmm_fx_add_image(&b, image, &output)) && output != VMM_FX_NO_INPUT)
++    {
++        graph.version = VMM_FX_ABI_VERSION;
++        graph.node_count = b.count;
++        graph.nodes = b.nodes;
++        graph.output = output;
++        hr = vmm_fx.render(&graph, context->d3d_device, target, texture, out);
++        TRACE("vmmate-d2dfx: %Iu nodes, hr %#lx, rect {%d, %d, %d, %d}.\n", b.count, hr, out[0], out[1], out[2], out[3]);
++    }
++    else if (SUCCEEDED(hr))
++        hr = E_NOTIMPL;
++    rect->left = out[0];
++    rect->top = out[1];
++    rect->right = out[2];
++    rect->bottom = out[3];
++
++    for (i = 0; i < b.count; ++i)
++        free((void *)b.nodes[i].inputs);
++    for (i = 0; i < b.ref_count; ++i)
++        IUnknown_Release(b.refs[i]);
++    free(b.nodes);
++    free(b.seen);
++    free(b.refs);
++    return hr;
++}

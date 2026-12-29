@@ -1,0 +1,3 @@
+# gettext 1.0: licence files shipped in Homebrew's arm64 bottle of the formula (the dylibs pinned in engine/deps-arm64.sha256). Columns: name, file, sha256, source.
+gettext-1.0	COPYING	e79e9c8a0c85d735ff98185918ec94ed7d175efc377012787aebcf3b80f0d90b	Homebrew bottle gettext 1.0 (opt/gettext/COPYING)
+gettext-1.0	COPYING.LIB	20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95	LGPL-2.1 text (the licence of libintl, the only gettext library bundled; the bottle ships only gettext's GPL-3 COPYING), identical to libtasn1-4.21.0/COPYING.LESSERv2

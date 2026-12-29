@@ -1,0 +1,54 @@
+vmmate engine patch 0141 (vnet lane patch 0005 before the merge): Windows apps see nothing of the Mac unless
+granted (decision 2026-10-18). ws2_32's unix gethostname returned the Mac's host name (usually its owner's,
+"Annas-MacBook-Air"). With VMMATE_HOSTNAME set (the controller sets it for every confined process: the
+environment's generated VMMATE-XXXXXX, crates/vmmate/src/hostid.rs, which also rewrites the ComputerName/Tcpip keys
+of a new environment) it returns that name instead; a buffer too small for it gives WSAEFAULT, as Windows does. programs/wineboot
+(create_computer_name_keys, run by Wine's own wineboot on a prefix update) takes the same name instead of
+gethostname/getaddrinfo, so an update never writes the Mac's name or .local domain back.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/ws2_32/unixlib.c
++++ b/dlls/ws2_32/unixlib.c
+@@ -1222,7 +1222,15 @@
+ static NTSTATUS unix_gethostname( void *args )
+ {
+     struct gethostname_params *params = args;
++    const char *own = getenv( "VMMATE_HOSTNAME" );
+ 
++    /* vmmate (patch 0141): the environment's own machine name, never the Mac's */
++    if (own && *own)
++    {
++        if (strlen( own ) + 1 > params->size) return WSAEFAULT;
++        strcpy( params->name, own );
++        return 0;
++    }
+     if (!gethostname( params->name, params->size ))
+         return 0;
+     return errno_from_unix( errno );
+--- a/programs/wineboot/wineboot.c
++++ b/programs/wineboot/wineboot.c
+@@ -830,14 +830,24 @@
+ {
+     struct addrinfo hints = {0}, *res;
+     char *dot, buffer[256], *name = buffer;
++    const char *own = getenv( "VMMATE_HOSTNAME" );
+     HKEY key, subkey;
+ 
++    /* vmmate (patch 0141): the environment's own machine name, never the Mac's */
++    if (own && *own)
++    {
++        lstrcpynA( buffer, own, sizeof(buffer) );
++        res = NULL;
++    }
++    else
++    {
+     if (gethostname( buffer, sizeof(buffer) )) return;
+     hints.ai_flags = AI_CANONNAME;
+     if (getaddrinfo( buffer, NULL, &hints, &res ) != 0)
+         res = NULL;
+     else if (res->ai_canonname && strcasecmp( res->ai_canonname, "localhost" ) != 0)
+         name = res->ai_canonname;
++    }
+     dot = strchr( name, '.' );
+     if (dot) *dot++ = 0;
+     else dot = name + strlen(name);

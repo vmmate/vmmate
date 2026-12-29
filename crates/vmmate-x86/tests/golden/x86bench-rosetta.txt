@@ -1,0 +1,6 @@
+# Rosetta 2 on this Mac: kernel, result, best ns of AOT-translated code and of runtime code (5 reps); recorded by x86bench
+mvk_intloop result=f75dfb6dc5aa8092 aot_ns=29991375 rt_ns=29982459
+mvk_copy result=100000 aot_ns=42334 rt_ns=42250
+mvk_sse result=40000 aot_ns=9917 rt_ns=10583
+mvk_fib result=2ff42 aot_ns=711333 rt_ns=799459
+mvk_sieve result=132a2 aot_ns=2086708 rt_ns=2112875

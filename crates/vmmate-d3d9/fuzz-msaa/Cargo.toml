@@ -1,0 +1,27 @@
+# cargo-fuzz target for vmmate-d3d9's multisampling and depth-texture rules (block M9; outside the
+# workspace: cargo fuzz needs nightly and libfuzzer-sys). The inputs are an app's Create* and Check*
+# arguments. The body is tests/msaa_fuzz/body.rs, shared with the i686 driver (tests/msaa_fuzz32.rs).
+#   cd crates/vmmate-d3d9/fuzz-msaa && cargo +nightly fuzz run --fuzz-dir . -a msaa_rules -- -max_total_time=600
+# (-a: debug assertions, so integer overflow panics instead of wrapping)
+[package]
+name = "vmmate-d3d9-fuzz-msaa"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-d3d9 = { path = ".." }
+
+[workspace]
+
+[[bin]]
+name = "msaa_rules"
+path = "fuzz_targets/msaa_rules.rs"
+test = false
+doc = false
+bench = false

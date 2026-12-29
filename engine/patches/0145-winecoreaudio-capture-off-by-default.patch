@@ -1,0 +1,85 @@
+vmmate engine patch 0145 (steam lane patch 0002 before the merge; docs/designs/steam.md "No
+microphone"): winecoreaudio has
+no microphone. Opening an input device makes macOS show its Microphone privacy (TCC) prompt for the app that runs
+vmmate, and nothing an environment runs may raise one (Steam's voice-chat probe raised it on
+2026-10-19). get_endpoint_ids returns no capture endpoints (S_OK, zero devices); create_stream, get_mix_format and
+is_format_supported refuse capture with AUDCLNT_E_DEVICE_INVALIDATED before any input AudioUnit is made or
+CoreAudio_request_capture_authorization is reached (the wow64 thunks call the same functions). Apps see a machine
+without a microphone; playback is untouched. There is deliberately no environment-variable switch: a guest can
+put variables into its processes' Unix environment (WINEDEBUG, CodeWeavers' __CX_UNIX_*), so a switch would let it
+raise the prompt again; a per-environment microphone grant would bring its own controller-owned switch.
+That switch is patch 0149, which applies on top of this one: it turns capture_enabled() into the
+microphone grant check and keeps these checks; with 0149 applied, capture is off unless the environment has the grant.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/winecoreaudio.drv/coreaudio.c
++++ b/dlls/winecoreaudio.drv/coreaudio.c
+@@ -223,6 +223,17 @@
+     return STATUS_SUCCESS;
+ }
+ 
++/* vmmate (patch 0145): audio capture (microphones) is off. Opening an input device makes macOS show its
++ * Microphone privacy prompt for the app running vmmate, and nothing an environment runs may raise
++ * one. There are no capture endpoints and every capture entry point is refused, so
++ * apps see a machine without a microphone; playback is untouched. Not switchable from the process
++ * environment: a guest can put variables into it (WINEDEBUG, __CX_UNIX_*). A per-environment
++ * microphone grant would come with its own controller-owned switch. */
++static BOOL capture_enabled(void)
++{
++    return FALSE;
++}
++
+ static NTSTATUS unix_get_endpoint_ids(void *args)
+ {
+     struct get_endpoint_ids_params *params = args;
+@@ -242,6 +253,12 @@
+ 
+     params->num = 0;
+     params->default_idx = 0;
++
++    if (params->flow == eCapture && !capture_enabled())
++    {
++        params->result = S_OK;
++        return STATUS_SUCCESS;
++    }
+ 
+     addr.mScope = kAudioObjectPropertyScopeGlobal;
+     addr.mElement = kAudioObjectPropertyElementMain;
+@@ -730,6 +747,11 @@
+     SIZE_T size;
+ 
+     params->result = S_OK;
++
++    if (params->flow == eCapture && !capture_enabled()) {
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
+ 
+     if (!(stream = calloc(1, sizeof(*stream)))) {
+         params->result = E_OUTOFMEMORY;
+@@ -1030,6 +1052,12 @@
+     int i;
+     const AudioDeviceID dev_id = dev_id_from_device(params->device);
+ 
++    if (params->flow == eCapture && !capture_enabled())
++    {
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
++
+     params->fmt->Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+ 
+     addr.mScope = get_scope(params->flow);
+@@ -1128,6 +1156,12 @@
+     AudioConverterRef converter;
+     AudioComponentInstance unit;
+     const AudioDeviceID dev_id = dev_id_from_device(params->device);
++
++    if (params->flow == eCapture && !capture_enabled())
++    {
++        params->result = AUDCLNT_E_DEVICE_INVALIDATED;
++        return STATUS_SUCCESS;
++    }
+ 
+     unit = get_audiounit(params->flow, dev_id);
+ 

@@ -1,0 +1,96 @@
+vmmate engine patch 0090 (own runtime K3; docs/designs/k3-sync.md section 14): a background send
+outlives the thread that queued it. A non-blocking send that does not fit queues its remainder as a system async
+(dlls/ntdll/unix/socket.c sock_send; Windows keeps sending after the thread is gone), whose completion runs as an
+APC_ASYNC_IO in the thread that queued it. When that thread exited (ws2_32:sock test_send_buffering: fill, CancelIo,
+shutdown, closesocket, return) the APC was lost: queued while the thread was on its way out, send_thread_signal()
+failed and queue_apc() gave up, or it sat in the dead thread's queue and clear_apc_queue() dropped it. A dropped
+APC_ASYNC_IO completes its async with STATUS_ALERTED, so the remainder was thrown away and the deferred shutdown
+went out early: the peer got 421,232 of 52,428,800 bytes and EOF (data loss, about one transfer in five), or the
+async was left waiting and the peer polled WSAEWOULDBLOCK for good (the 95 % CPU spin of one ws2_32:sock run).
+server/thread.c: an I/O completion APC for a thread no signal reaches, or still queued when its thread dies, goes to
+another thread of the process, as an APC queued after the thread's death already did; the dying thread itself is
+never a candidate (it is still on the process's thread list while it is cleaned up, and a signal may still reach
+it), and its APCs are taken off its queue before any is requeued. The bug is in upstream Wine too. Engine probe sendbuf (tests/engine/sendbuf.c): 400 native, 120 emulated-x64 transfers, none short.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -101,6 +101,7 @@
+ static struct object *thread_apc_get_sync( struct object *obj );
+ static void thread_apc_destroy( struct object *obj );
+ static void clear_apc_queue( struct list *queue );
++static void vmm_requeue_async_apcs( struct thread *thread );
+ 
+ static const struct object_ops thread_apc_ops =
+ {
+@@ -621,6 +622,7 @@
+         release_object( thread->context );
+         thread->context = NULL;
+     }
++    vmm_requeue_async_apcs( thread );  /* VMMate: patch 0090 */
+     clear_apc_queue( &thread->system_apc );
+     clear_apc_queue( &thread->user_apc );
+     free( thread->req_data );
+@@ -1451,6 +1453,7 @@
+             /* then use the first one that accepts a signal */
+             LIST_FOR_EACH_ENTRY( candidate, &process->thread_list, struct thread, proc_entry )
+             {
++                if (candidate->state == TERMINATED) continue;  /* VMMate: patch 0090, a dying thread */
+                 if (send_thread_signal( candidate, SIGUSR1 ))
+                 {
+                     thread = candidate;
+@@ -1468,7 +1471,15 @@
+         /* send signal for system APCs if needed */
+         if (queue == &thread->system_apc && list_empty( queue ) && !is_in_apc_wait( thread ))
+         {
+-            if (!send_thread_signal( thread, SIGUSR1 )) return 0;
++            if (!send_thread_signal( thread, SIGUSR1 ))
++            {
++                /* VMMate: patch 0090, the thread is on its way out (no signal reaches it): an I/O
++                 * completion goes to another thread of the process, as for a dead thread, instead of
++                 * failing, which would complete the async with STATUS_ALERTED (see
++                 * vmm_requeue_async_apcs) */
++                if (process && apc->call.type == APC_ASYNC_IO) return queue_apc( process, NULL, apc );
++                return 0;
++            }
+         }
+         /* cancel a possible previous APC with the same owner */
+         if (apc->owner) thread_cancel_apc( thread, apc->owner, apc->call.type );
+@@ -1487,6 +1498,37 @@
+     }
+ 
+     return 1;
++}
++
++/* VMMate: patch 0090. A thread that dies with an I/O completion APC still queued (APC_ASYNC_IO:
++ * its async was woken, the client has not run it yet) would drop it, and a dropped APC completes
++ * the async with STATUS_ALERTED: a background send (a non-blocking socket's queued remainder, which
++ * Windows keeps sending after the thread is gone) lost its data, and the deferred shutdown went out
++ * early. Such APCs go to another thread of the process instead, as an APC queued after the thread's
++ * death already does (queue_apc). */
++static void vmm_requeue_async_apcs( struct thread *thread )
++{
++    struct thread_apc *apc, *next;
++    struct list moving = LIST_INIT( moving );
++
++    if (!thread->process) return;
++    /* take them off the dying thread's queue first: requeueing walks no list it changes */
++    LIST_FOR_EACH_ENTRY_SAFE( apc, next, &thread->system_apc, struct thread_apc, entry )
++    {
++        if (apc->call.type != APC_ASYNC_IO || !apc->owner) continue;
++        list_remove( &apc->entry );
++        list_add_tail( &moving, &apc->entry );
++    }
++    LIST_FOR_EACH_ENTRY_SAFE( apc, next, &moving, struct thread_apc, entry )
++    {
++        list_remove( &apc->entry );
++        if (!queue_apc( thread->process, NULL, apc ))
++        {
++            apc->executed = 1;  /* nobody left to run it: dropped as before */
++            signal_sync( apc->sync );
++        }
++        release_object( apc );  /* the queue's reference (queue_apc took its own) */
++    }
+ }
+ 
+ /* queue an async procedure call */

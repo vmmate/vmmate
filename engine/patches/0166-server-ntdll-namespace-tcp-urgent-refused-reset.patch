@@ -1,0 +1,503 @@
+vmmate engine lane patch (board-fix4, 2026-10-21): server, ntdll: TCP behaviour on loopback-namespace streams: urgent
+data, refused connects, resets.
+
+With VMMATE_NETNS=1 (the product default) a TCP socket is an AF_UNIX stream (engine patch 0034). Three TCP
+behaviours had no AF_UNIX counterpart; both ends of a namespace connection are sockets of the same wineserver, so
+the server now provides them.
+
+Urgent (out-of-band) data. Darwin's AF_UNIX has none: send(MSG_OOB) failed with EOPNOTSUPP (WSAEOPNOTSUPP),
+recv(MSG_OOB) never got a byte and nothing reported AFD_POLL_OOB / FD_OOB. Patch 0113's urgent-data support
+(vmmate-nt net/oob.rs) reads the kernel's urgent mark, which an AF_UNIX socket never has, so it cannot cover
+these sockets. Apps sending urgent data over loopback got errors (Oracle SQL*Net's break, telnet/FTP-style
+aborts), and ws2_32:afd's poll test waited for an AFD_POLL_OOB that never came, leaving a pending poll whose
+IO_STATUS_BLOCK was on the stack: the i386 unit crashed after afd.c:455.
+- ntdll try_send: send(MSG_OOB) on a namespace stream puts all but the last byte in the stream and gives the
+  last byte to the server (IOCTL_AFD_WINE_VMM_SEND_OOB), as BSD TCP marks the last byte urgent.
+- server: the peer is the namespace stream whose own name is this socket's peer name and whose peer name is
+  this socket's own name (a connecting socket is bound to a name of its own first; an accepted one carries the
+  listener's name), found among the server's sockets when it is needed (no links to keep). The peer keeps up to
+  16 urgent bytes, oldest first, as Windows keeps each urgent send's byte until it is read (when full the
+  oldest is dropped); its poll and recv(MSG_OOB) readiness report them (POLLPRI -> AFD_POLL_OOB). A peer with
+  SO_OOBINLINE, or none (closed), gets the byte in the stream.
+- ntdll try_recv: recv(MSG_OOB) (with MSG_PEEK: peek) on a namespace stream takes the oldest byte from the
+  server (IOCTL_AFD_WINE_VMM_RECV_OOB), WSAEWOULDBLOCK when none waits; SIOCATMARK asks whether one waits.
+
+Refused connects. A connect to a namespace port nobody listens on failed at once (ECONNREFUSED), where TCP's
+fails later as an event: an overlapped ConnectEx returned the error instead of ERROR_IO_PENDING, and a
+non-blocking connect or WSAEventSelect's FD_CONNECT never reported it. The server now treats it as a connect
+in progress and delivers ECONNREFUSED as the socket's error (POLLERR) on the next turn of its main loop.
+
+Resets. Closing a socket with SO_LINGER {1, 0} sends RST on TCP: the peer's pending and later operations fail
+with WSAECONNRESET and FD_CLOSE carries WSAECONNABORTED. An AF_UNIX peer only read the end of the stream. When a
+namespace stream with that linger setting is destroyed, the server now gives its peer ECONNRESET the same way.
+
+Sockets outside the namespace and datagram sockets are unchanged. ws2_32:afd now runs to its end on both arches
+(1,335 tests, 8 failures each; ref1: i386 crash, x86_64 15 failing checks -> 4); ws2_32:sock x86_64 198 failing
+checks -> 129 (with lane patch 0001; the remaining namespace-only ones are socket options, control messages and
+bind rules). LGPL-2.1-or-later, like the files it changes.
+
+--- a/include/wine/afd.h
++++ b/include/wine/afd.h
+@@ -291,6 +291,9 @@
+ #define IOCTL_AFD_WINE_SET_TCP_KEEPCNT                  WINE_AFD_IOC(302)
+ #define IOCTL_AFD_WINE_GET_TCP_KEEPINTVL                WINE_AFD_IOC(303)
+ #define IOCTL_AFD_WINE_SET_TCP_KEEPINTVL                WINE_AFD_IOC(304)
++/* vmmate: urgent data on loopback-namespace streams, kept by the wineserver */
++#define IOCTL_AFD_WINE_VMM_SEND_OOB                     WINE_AFD_IOC(390)
++#define IOCTL_AFD_WINE_VMM_RECV_OOB                     WINE_AFD_IOC(391)
+ 
+ struct afd_iovec
+ {
+--- a/dlls/ntdll/unix/socket.c
++++ b/dlls/ntdll/unix/socket.c
+@@ -806,6 +806,37 @@
+     memcpy( buf, &ip_h, min( sizeof(ip_h), buf_len ));
+ 
+     return recv_len;
++}
++
++/* vmmate: a loopback-namespace stream (an AF_UNIX stream; Darwin's has no urgent data),
++ * whose urgent byte the wineserver keeps (server/sock.c vmm_lo_streams) */
++static BOOL vmm_lo_stream( int fd )
++{
++    int type;
++    socklen_t len = sizeof(type);
++
++    return vmm_netns_enabled() && vmm_netns_is_ns_fd( fd )
++           && !getsockopt( fd, SOL_SOCKET, SO_TYPE, &type, &len ) && type == SOCK_STREAM;
++}
++
++/* vmmate: recv(MSG_OOB) on a namespace stream: the urgent byte the server holds */
++static NTSTATUS vmm_lo_recv_oob( struct async_recv_ioctl *async, ULONG_PTR *size )
++{
++    unsigned int mode = (async->unix_flags & MSG_PEEK) ? 1 : 0, i;
++    unsigned char byte;
++    NTSTATUS status;
++
++    for (i = 0; i < async->count && !async->iov[i].iov_len; i++) ;
++    if (i == async->count)
++    {
++        *size = 0;
++        return STATUS_SUCCESS;
++    }
++    status = sync_ioctl( async->io.handle, IOCTL_AFD_WINE_VMM_RECV_OOB, &mode, sizeof(mode), &byte, sizeof(byte) );
++    if (status) return status;
++    *(unsigned char *)async->iov[i].iov_base = byte;
++    *size = 1;
++    return STATUS_SUCCESS;
+ }
+ 
+ static NTSTATUS try_recv( int fd, struct async_recv_ioctl *async, ULONG_PTR *size )
+@@ -815,6 +846,9 @@
+     struct msghdr hdr;
+     NTSTATUS status;
+     ssize_t ret;
++
++    if ((async->unix_flags & MSG_OOB) && vmm_lo_stream( fd ))  /* vmmate */
++        return vmm_lo_recv_oob( async, size );
+ 
+     memset( &hdr, 0, sizeof(hdr) );
+     if (async->addr || async->icmp_over_dgram)
+@@ -1068,6 +1102,64 @@
+     while (async->iov_cursor < async->count)
+         async->sent_len += async->iov[async->iov_cursor++].iov_len;
+     return STATUS_SUCCESS;
++}
++
++/* vmmate: advance a send's buffers past `ret` sent bytes; STATUS_DEVICE_NOT_READY while some remain */
++static NTSTATUS vmm_send_advance( struct async_send_ioctl *async, size_t ret )
++{
++    async->sent_len += ret;
++    while (async->iov_cursor < async->count && ret >= async->iov[async->iov_cursor].iov_len)
++        ret -= async->iov[async->iov_cursor++].iov_len;
++    if (async->iov_cursor < async->count)
++    {
++        async->iov[async->iov_cursor].iov_base = (char *)async->iov[async->iov_cursor].iov_base + ret;
++        async->iov[async->iov_cursor].iov_len -= ret;
++        return STATUS_DEVICE_NOT_READY;
++    }
++    return STATUS_SUCCESS;
++}
++
++/* vmmate: send(MSG_OOB) on a namespace stream. As on BSD TCP, the last byte is the urgent
++ * one: the bytes before it go into the stream, the last goes to the wineserver, which holds it for the peer
++ * (server/sock.c vmm_lo_streams). */
++static NTSTATUS vmm_lo_send_oob( int fd, struct async_send_ioctl *async )
++{
++    unsigned int i, last = async->count;
++    size_t left = 0;
++    unsigned char byte;
++    NTSTATUS status;
++
++    for (i = async->iov_cursor; i < async->count; i++)
++    {
++        left += async->iov[i].iov_len;
++        if (async->iov[i].iov_len) last = i;
++    }
++    if (!left) return vmm_send_advance( async, 0 );
++    if (left > 1)
++    {
++        struct msghdr hdr;
++        ssize_t ret;
++
++        memset( &hdr, 0, sizeof(hdr) );
++        hdr.msg_iov = async->iov + async->iov_cursor;
++        hdr.msg_iovlen = last + 1 - async->iov_cursor;
++        async->iov[last].iov_len--;  /* all but the urgent byte */
++        while ((ret = sendmsg( fd, &hdr, 0 )) == -1 && errno == EINTR) ;
++        async->iov[last].iov_len++;
++        if (ret < 0) return sock_errno_to_status( errno );
++        if ((size_t)ret < left - 1)
++        {
++            vmm_send_advance( async, ret );
++            return STATUS_DEVICE_NOT_READY;
++        }
++        vmm_send_advance( async, ret );
++    }
++    while (async->iov_cursor < async->count && !async->iov[async->iov_cursor].iov_len) async->iov_cursor++;
++    if (async->iov_cursor == async->count) return STATUS_SUCCESS;
++    byte = *(const unsigned char *)async->iov[async->iov_cursor].iov_base;
++    status = sync_ioctl( async->io.handle, IOCTL_AFD_WINE_VMM_SEND_OOB, &byte, sizeof(byte), NULL, 0 );
++    if (status) return status;
++    return vmm_send_advance( async, 1 );
+ }
+ 
+ static NTSTATUS try_send( int fd, struct async_send_ioctl *async )
+@@ -1081,6 +1173,9 @@
+ 
+     getsockopt(fd, SOL_SOCKET, SO_TYPE, &sock_type, &len);
+ 
++    if ((async->unix_flags & MSG_OOB) && sock_type == SOCK_STREAM && vmm_netns_enabled() && vmm_netns_is_ns_fd( fd ))
++        return vmm_lo_send_oob( fd, async );  /* vmmate */
++
+     memset( &hdr, 0, sizeof(hdr) );
+     if (async->addr && sock_type == SOCK_DGRAM && vmm_netns_enabled() && vmm_netns_is_ns_fd( fd ))
+     {
+@@ -1983,6 +2078,15 @@
+             if (value)
+             {
+                 *(int *)out_buffer = TRUE;
++            }
++            else if (vmm_lo_stream( fd ))  /* vmmate: the server holds the urgent byte */
++            {
++                unsigned int mode = 2;
++                int at_mark;
++
++                status = sync_ioctl( handle, IOCTL_AFD_WINE_VMM_RECV_OOB, &mode, sizeof(mode), &at_mark, sizeof(at_mark) );
++                if (status) break;
++                *(int *)out_buffer = at_mark;
+             }
+             else
+             {
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -322,8 +322,25 @@
+     union unix_sockaddr vmm_bind_addr;      /* VMMate: the Unix address of a deferred bind */
+     socklen_t           vmm_bind_len;
+     unsigned int        exclusiveaddruse : 1; /* winsock SO_EXCLUSIVEADDRUSE option value */
++    struct list         vmm_lo_entry;  /* Every socket is in vmm_lo_streams (vmm_lo_peer picks
++                                          * the namespace streams) */
++    unsigned int        vmm_oob_pending;  /* Urgent bytes waiting in vmm_oob, oldest first */
++    unsigned char       vmm_oob[16];      /* Those bytes (VMM_OOB_MAX) */
++    int                 vmm_error;        /* A TCP error the kernel cannot give (sock_error) */
++    struct timeout_user *vmm_error_timeout; /* Delivers vmm_error (vmm_lo_post_error) */
+ };
+ 
++/* Urgent (out-of-band) data on loopback-namespace TCP. A namespace stream is an AF_UNIX
++ * stream, and Darwin's AF_UNIX has no urgent data (send(MSG_OOB) fails with EOPNOTSUPP), so the server
++ * keeps it: a send with MSG_OOB on a namespace stream gives its last byte to the server
++ * (IOCTL_AFD_WINE_VMM_SEND_OOB), which holds it for the peer socket and reports AFD_POLL_OOB / POLLPRI
++ * there; recv(MSG_OOB) and SIOCATMARK on the peer ask for it (IOCTL_AFD_WINE_VMM_RECV_OOB). A peer with
++ * SO_OOBINLINE gets the byte in the stream instead. Up to VMM_OOB_MAX urgent bytes wait, oldest first, as
++ * Windows keeps each urgent send's byte until it is read (ws2_32:sock test_ioctl's SIOCATMARK after two urgent
++ * sends); when they are full the oldest is dropped. Both ends of a namespace connection live in this server. */
++#define VMM_OOB_MAX ARRAY_SIZE(((struct sock *)0)->vmm_oob)
++static struct list vmm_lo_streams = LIST_INIT( vmm_lo_streams );
++
+ static int is_tcp_socket( struct sock *sock )
+ {
+     return sock->type == WS_SOCK_STREAM && (sock->family == WS_AF_INET || sock->family == WS_AF_INET6);
+@@ -1166,6 +1183,11 @@
+     socklen_t len = sizeof(error);
+ 
+     getsockopt( get_unix_fd(sock->fd), SOL_SOCKET, SO_ERROR, (void *)&error, &len);
++    if (!error && sock->vmm_error)  /* See vmm_lo_post_error */
++    {
++        error = sock->vmm_error;
++        sock->vmm_error = 0;
++    }
+ 
+     switch (sock->state)
+     {
+@@ -1401,8 +1423,101 @@
+     int oobinline;
+     socklen_t len = sizeof(oobinline);
+     return !getsockopt( get_unix_fd( sock->fd ), SOL_SOCKET, SO_OOBINLINE, (char *)&oobinline, &len ) && oobinline;
++}
++
++/* A namespace stream with a usable descriptor, or -1 */
++static int vmm_lo_stream_fd( struct sock *sock )
++{
++    unsigned int status = get_error();
++    int fd;
++
++    if (!sock->vmm_lo || sock->type != WS_SOCK_STREAM || !sock->fd) return -1;
++    fd = get_unix_fd( sock->fd );
++    set_error( status );
++    return fd;
++}
++
++/* Two AF_UNIX names are the same */
++static int vmm_lo_same_name( const struct sockaddr_un *a, socklen_t alen, const struct sockaddr_un *b, socklen_t blen )
++{
++    size_t off = offsetof( struct sockaddr_un, sun_path ), la, lb;
++
++    if (alen <= off || blen <= off || a->sun_family != AF_UNIX || b->sun_family != AF_UNIX) return 0;
++    la = strnlen( a->sun_path, min( alen - off, sizeof(a->sun_path) ));
++    lb = strnlen( b->sun_path, min( blen - off, sizeof(b->sun_path) ));
++    return la && la == lb && !memcmp( a->sun_path, b->sun_path, la );
++}
++
++/* The other end of a connected namespace stream: the namespace socket whose own name is this
++ * one's peer name and whose peer name is this one's own name (a connecting socket is bound to a name of its
++ * own before it connects, an accepted one carries the listener's name), or NULL */
++static struct sock *vmm_lo_peer( struct sock *sock )
++{
++    struct sockaddr_un me, peer, pme, ppeer;
++    socklen_t me_len = sizeof(me), peer_len = sizeof(peer), l1, l2;
++    struct sock *p;
++    int fd = vmm_lo_stream_fd( sock ), pfd;
++
++    if (fd == -1) return NULL;
++    if (getsockname( fd, (struct sockaddr *)&me, &me_len ) || getpeername( fd, (struct sockaddr *)&peer, &peer_len ))
++        return NULL;
++    LIST_FOR_EACH_ENTRY( p, &vmm_lo_streams, struct sock, vmm_lo_entry )
++    {
++        if (p == sock || (pfd = vmm_lo_stream_fd( p )) == -1) continue;
++        l1 = sizeof(pme);
++        l2 = sizeof(ppeer);
++        if (getsockname( pfd, (struct sockaddr *)&pme, &l1 ) || getpeername( pfd, (struct sockaddr *)&ppeer, &l2 ))
++            continue;
++        if (vmm_lo_same_name( &pme, l1, &peer, peer_len ) && vmm_lo_same_name( &ppeer, l2, &me, me_len ))
++            return p;
++    }
++    return NULL;
+ }
+ 
++/* `revents` of a poll() on a namespace stream with POLLPRI added when it was asked for and an
++ * urgent byte waits (Darwin's AF_UNIX never reports POLLPRI itself) */
++static int vmm_lo_pollpri( struct sock *sock, int events, int revents )
++{
++    if (sock->vmm_lo && sock->vmm_oob_pending && (events & POLLPRI)) revents |= POLLPRI;
++    return revents;
++}
++
++/* TCP errors an AF_UNIX stream never reports. A connect to a namespace port nobody listens on
++ * fails at once with ECONNREFUSED where TCP's fails later (an overlapped ConnectEx, a non-blocking connect and
++ * WSAEventSelect's FD_CONNECT all expect the failure as an event), and closing a socket with SO_LINGER {1, 0}
++ * resets a TCP connection (the peer's next operations fail with WSAECONNRESET, FD_CLOSE carries
++ * WSAECONNABORTED) where an AF_UNIX peer just reads the end of the stream. The error is kept in vmm_error,
++ * which sock_error() reports as the kernel's SO_ERROR, and delivered as POLLERR on the next turn of the main
++ * loop, the way the kernel's event would arrive. */
++static void vmm_lo_error_timeout( void *private )
++{
++    struct sock *sock = private;
++
++    sock->vmm_error_timeout = NULL;
++    if (sock->vmm_error && sock->fd) sock_poll_event( sock->fd, POLLERR );
++}
++
++static void vmm_lo_post_error( struct sock *sock, int error )
++{
++    sock->vmm_error = error;
++    if (!sock->vmm_error_timeout)
++        sock->vmm_error_timeout = add_timeout_user( 0, vmm_lo_error_timeout, sock );
++}
++
++/* A namespace stream closed with SO_LINGER {1, 0} resets its peer, as TCP sends RST */
++static void vmm_lo_reset_peer( struct sock *sock )
++{
++    struct linger linger;
++    socklen_t len = sizeof(linger);
++    struct sock *peer;
++    int fd = vmm_lo_stream_fd( sock );
++
++    if (fd == -1 || sock->state != SOCK_CONNECTED) return;
++    if (getsockopt( fd, SOL_SOCKET, SO_LINGER, &linger, &len ) || !linger.l_onoff || linger.l_linger) return;
++    if ((peer = vmm_lo_peer( sock )) && peer->state == SOCK_CONNECTED && !peer->reset)
++        vmm_lo_post_error( peer, ECONNRESET );
++}
++
+ static int get_poll_flags( struct sock *sock, int event )
+ {
+     int flags = 0;
+@@ -2048,7 +2163,10 @@
+     if ( sock->deferred )
+         release_object( sock->deferred );
+ 
++    vmm_lo_reset_peer( sock );
+     vmm_lo_unbind( sock );  /* VMMate 0034 */
++    list_remove( &sock->vmm_lo_entry );
++    if (sock->vmm_error_timeout) remove_timeout_user( sock->vmm_error_timeout );
+ 
+     async_wake_up( &sock->ifchange_q, STATUS_CANCELLED );
+     sock_release_ifchange( sock );
+@@ -2070,6 +2188,10 @@
+     sock->fd      = NULL;
+     sock->vmm_lo  = 0;
+     sock->vmm_lo_bound = 0;
++    sock->vmm_oob_pending = 0;
++    sock->vmm_error = 0;
++    sock->vmm_error_timeout = NULL;
++    list_add_tail( &vmm_lo_streams, &sock->vmm_lo_entry );
+     sock->state   = SOCK_UNCONNECTED;
+     sock->mask    = 0;
+     sock->pending_events = 0;
+@@ -2535,6 +2657,8 @@
+     fd_copy_completion( acceptsock->fd, newfd );
+     vmm_lo_unbind( acceptsock );  /* VMMate 0034 */
+     acceptsock->vmm_lo = sock->vmm_lo;
++    acceptsock->vmm_oob_pending = 0;  /* A new connection starts clean */
++    acceptsock->vmm_error = 0;
+     release_object( acceptsock->fd );
+     acceptsock->fd = newfd;
+ 
+@@ -3048,7 +3172,7 @@
+         union unix_sockaddr unix_addr, peer_addr;
+         struct connect_req *req;
+         socklen_t unix_len;
+-        int send_len, ret, vmm_connected_at_once = 0;
++        int send_len, ret, vmm_connected_at_once = 0, vmm_refused = 0;
+ 
+         if (get_req_data_size() < sizeof(*params) ||
+             get_req_data_size() - sizeof(*params) < params->addr_len)
+@@ -3198,6 +3322,8 @@
+             }
+             if (ret < 0 && errno == ENOENT) errno = ECONNREFUSED;  /* nobody listens on that port */
+             if (!ret) vmm_connected_at_once = 1;
++            /* TCP's refusal comes later, as an event (vmm_lo_post_error) */
++            if (ret < 0 && errno == ECONNREFUSED && sock->type == WS_SOCK_STREAM) vmm_refused = 1;
+             }
+         }
+         else
+@@ -3252,6 +3378,11 @@
+             }
+         }
+ 
++        if (vmm_refused)
++        {
++            vmm_lo_post_error( sock, ECONNREFUSED );
++            errno = EINPROGRESS;
++        }
+         if (ret < 0 && errno != EINPROGRESS)
+         {
+             set_error( sock_get_ntstatus( errno ) );
+@@ -3948,6 +4079,90 @@
+         }
+ 
+         set_reply_data( &sndbuf, sizeof(sndbuf) );
++        return;
++    }
++
++    case IOCTL_AFD_WINE_VMM_SEND_OOB:  /* See vmm_lo_streams */
++    {
++        struct sock *peer;
++        unsigned char byte;
++
++        if (get_req_data_size() != 1)
++        {
++            set_error( STATUS_INVALID_PARAMETER );
++            return;
++        }
++        if (vmm_lo_stream_fd( sock ) == -1 || sock->state != SOCK_CONNECTED)
++        {
++            set_error( STATUS_INVALID_CONNECTION );
++            return;
++        }
++        if (sock->wr_shutdown)
++        {
++            set_error( STATUS_PIPE_DISCONNECTED );
++            return;
++        }
++        byte = *(const unsigned char *)get_req_data();
++        if (!(peer = vmm_lo_peer( sock )) || is_oobinline( peer ))
++        {
++            /* in the stream: the peer reads urgent data inline, or it is gone (the send then fails or is
++             * lost as a normal byte to a closed peer would be) */
++            if (send( unix_fd, &byte, 1, MSG_DONTWAIT ) != 1)
++                set_error( sock_get_ntstatus( errno ));
++            return;
++        }
++        if (peer->vmm_oob_pending == VMM_OOB_MAX)
++        {
++            memmove( peer->vmm_oob, peer->vmm_oob + 1, VMM_OOB_MAX - 1 );
++            peer->vmm_oob_pending--;
++        }
++        peer->vmm_oob[peer->vmm_oob_pending++] = byte;
++        sock_poll_event( peer->fd, POLLPRI );
++        return;
++    }
++
++    case IOCTL_AFD_WINE_VMM_RECV_OOB:  /* 0 take the urgent byte, 1 peek at it, 2 at the mark */
++    {
++        unsigned int mode;
++
++        if (get_req_data_size() != sizeof(mode))
++        {
++            set_error( STATUS_INVALID_PARAMETER );
++            return;
++        }
++        mode = *(const unsigned int *)get_req_data();
++        if (mode > 2 || vmm_lo_stream_fd( sock ) == -1)
++        {
++            set_error( STATUS_INVALID_PARAMETER );
++            return;
++        }
++        if (mode == 2)
++        {
++            int at_mark = !sock->vmm_oob_pending;  /* Windows: TRUE when no urgent data waits */
++
++            if (get_reply_max_size() < sizeof(at_mark))
++            {
++                set_error( STATUS_BUFFER_TOO_SMALL );
++                return;
++            }
++            set_reply_data( &at_mark, sizeof(at_mark) );
++            return;
++        }
++        if (!sock->vmm_oob_pending)
++        {
++            set_error( STATUS_DEVICE_NOT_READY );
++            return;
++        }
++        if (!get_reply_max_size())
++        {
++            set_error( STATUS_BUFFER_TOO_SMALL );
++            return;
++        }
++        set_reply_data( sock->vmm_oob, 1 );
++        if (!mode)
++        {
++            memmove( sock->vmm_oob, sock->vmm_oob + 1, --sock->vmm_oob_pending );
++        }
+         return;
+     }
+ 
+@@ -4201,7 +4416,8 @@
+         pollfd.events = poll_flags_from_afd( sock, mask );
+         pollfd.revents = 0;
+         if (pollfd.events >= 0 && poll( &pollfd, 1, 0 ) >= 0)
+-            sock_poll_event( sock->fd, vmm_sock_pollpri( pollfd.fd, pollfd.events, pollfd.revents ) );  /* vmmate: K3 "winsock" */
++            sock_poll_event( sock->fd, vmm_lo_pollpri( sock, pollfd.events,
++                             vmm_sock_pollpri( pollfd.fd, pollfd.events, pollfd.revents ) ) );  /* vmmate: K3 "winsock" */
+ 
+         /* FIXME: do other error conditions deserve a similar treatment? */
+         if (sock->state != SOCK_CONNECTING && sock->errors[AFD_POLL_BIT_CONNECT_ERR] && (mask & AFD_POLL_CONNECT_ERR))
+@@ -4606,6 +4822,7 @@
+          * available, the current request won't be immediately satiable.
+          */
+         if ((!req->force_async && sock->nonblocking) || vmm_never_connected( sock ) ||
++            (req->oob && sock->vmm_oob_pending) ||
+             check_fd_events( sock->fd, req->oob && !is_oobinline( sock ) ? POLLPRI : POLLIN ))
+         {
+             /* Give the client opportunity to complete synchronously.

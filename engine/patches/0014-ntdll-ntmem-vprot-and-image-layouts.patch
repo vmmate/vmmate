@@ -1,0 +1,338 @@
+vmmate patch 0014: ntdll's page-protection table and the mapping of PE images with
+unaligned sections go through VMMate's Rust NT memory layer (crates/vmmate-ntmem; header
+engine/ntmem/vmmate_ntmem.h and the x86_64 staticlib are copied in by engine/build-v2.sh).
+The table is sparse (reserved address space costs nothing) and unaligned image sections are
+mapped from a shared page-aligned layout instead of read into every process.
+Thin glue: its Rust destination is the NT memory layer that replaces virtual.c.
+
+--- a/dlls/ntdll/Makefile.in
++++ b/dlls/ntdll/Makefile.in
+@@ -5,7 +5,7 @@
+ IMPORTS   = $(TOMCRYPT_PE_LIBS) $(MUSL_PE_LIBS)
+ EXTRAINCL = $(TOMCRYPT_PE_CFLAGS)
+ UNIX_CFLAGS  = $(UNWIND_CFLAGS) $(HWLOC_CFLAGS)
+-UNIX_LIBS    = $(IOKIT_LIBS) $(COREFOUNDATION_LIBS) $(CORESERVICES_LIBS) $(RT_LIBS) $(PTHREAD_LIBS) $(UNWIND_LIBS) $(I386_LIBS) $(PROCSTAT_LIBS) $(HWLOC_LIBS)
++UNIX_LIBS    = dlls/ntdll/libvmmate_ntmem.a $(IOKIT_LIBS) $(COREFOUNDATION_LIBS) $(CORESERVICES_LIBS) $(RT_LIBS) $(PTHREAD_LIBS) $(UNWIND_LIBS) $(I386_LIBS) $(PROCSTAT_LIBS) $(HWLOC_LIBS)
+ 
+ EXTRADLLFLAGS = -nodefaultlibs
+ i386_EXTRADLLFLAGS = -Wl,--image-base,0x7bc00000
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -91,6 +91,11 @@
+ #include "wine/rbtree.h"
+ #include "unix_private.h"
+ #include "wine/debug.h"
++#ifdef _WIN64
++/* VMMate: the page protection table and shared image layouts live in Rust
++ * (crates/vmmate-ntmem, the NT memory layer that replaces this file piece by piece). */
++#include "vmmate_ntmem.h"
++#endif
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(virtual);
+ WINE_DECLARE_DEBUG_CHANNEL(module);
+@@ -221,11 +226,7 @@
+ #define MAP_NORESERVE 0
+ #endif
+ 
+-#ifdef _WIN64  /* on 64-bit the page protection bytes use a 2-level table */
+-static const size_t pages_vprot_shift = 20;
+-static const size_t pages_vprot_mask = (1 << 20) - 1;
+-static size_t pages_vprot_size;
+-static BYTE **pages_vprot;
++#ifdef _WIN64  /* on 64-bit the page protection bytes are vmmate-ntmem's sparse table */
+ #else  /* on 32-bit we use a simple array with one byte per page */
+ static BYTE *pages_vprot;
+ #endif
+@@ -1082,9 +1083,7 @@
+     size_t idx = (size_t)addr >> page_shift;
+ 
+ #ifdef _WIN64
+-    if ((idx >> pages_vprot_shift) >= pages_vprot_size) return 0;
+-    if (!pages_vprot[idx >> pages_vprot_shift]) return 0;
+-    return pages_vprot[idx >> pages_vprot_shift][idx & pages_vprot_mask];
++    return vmm_vprot_get( idx );
+ #else
+     return pages_vprot[idx];
+ #endif
+@@ -1098,20 +1097,17 @@
+  */
+ static BYTE get_host_page_vprot( const void *addr )
+ {
+-    size_t i, idx = (size_t)ROUND_ADDR( addr, host_page_mask ) >> page_shift;
+-    const BYTE *vprot_ptr;
++    size_t idx = (size_t)ROUND_ADDR( addr, host_page_mask ) >> page_shift;
++#ifdef _WIN64
++    return vmm_vprot_get_union( idx, host_page_size / page_size );
++#else
++    size_t i;
++    const BYTE *vprot_ptr = pages_vprot + idx;
+     BYTE vprot = 0;
+ 
+-#ifdef _WIN64
+-    if ((idx >> pages_vprot_shift) >= pages_vprot_size) return 0;
+-    if (!pages_vprot[idx >> pages_vprot_shift]) return 0;
+-    assert( host_page_mask >> page_shift <= pages_vprot_mask );
+-    vprot_ptr = pages_vprot[idx >> pages_vprot_shift] + (idx & pages_vprot_mask);
+-#else
+-    vprot_ptr = pages_vprot + idx;
+-#endif
+     for (i = 0; i < host_page_size / page_size; i++) vprot |= vprot_ptr[i];
+     return vprot;
++#endif
+ }
+ 
+ 
+@@ -1125,6 +1121,9 @@
+  * vprot bytes are allocated for the range. */
+ static SIZE_T get_vprot_range_size( char *base, SIZE_T size, BYTE mask, BYTE *vprot )
+ {
++#ifdef _WIN64
++    return vmm_vprot_range( (size_t)base >> page_shift, size >> page_shift, mask, vprot ) << page_shift;
++#else
+     static const UINT_PTR word_from_byte = (UINT_PTR)0x101010101010101;
+     static const UINT_PTR index_align_mask = sizeof(UINT_PTR) - 1;
+     SIZE_T curr_idx, start_idx, end_idx, aligned_start_idx;
+@@ -1139,11 +1138,7 @@
+     aligned_start_idx = ROUND_SIZE( 0, start_idx, index_align_mask );
+     if (aligned_start_idx > end_idx) aligned_start_idx = end_idx;
+ 
+-#ifdef _WIN64
+-    vprot_ptr = pages_vprot[curr_idx >> pages_vprot_shift] + (curr_idx & pages_vprot_mask);
+-#else
+     vprot_ptr = pages_vprot + curr_idx;
+-#endif
+     *vprot = *vprot_ptr;
+ 
+     /* Page count page table is at least the multiples of sizeof(UINT_PTR)
+@@ -1156,9 +1151,6 @@
+     mask_word = word_from_byte * mask;
+     for (; curr_idx < end_idx; curr_idx += sizeof(UINT_PTR), vprot_ptr += sizeof(UINT_PTR))
+     {
+-#ifdef _WIN64
+-        if (!(curr_idx & pages_vprot_mask)) vprot_ptr = pages_vprot[curr_idx >> pages_vprot_shift];
+-#endif
+         if ((vprot_word ^ *(UINT_PTR *)vprot_ptr) & mask_word)
+         {
+             for (; curr_idx < end_idx; ++curr_idx, ++vprot_ptr)
+@@ -1167,6 +1159,7 @@
+         }
+     }
+     return size;
++#endif
+ }
+ 
+ /***********************************************************************
+@@ -1180,13 +1173,7 @@
+     size_t end = ((size_t)addr + size + page_mask) >> page_shift;
+ 
+ #ifdef _WIN64
+-    while (idx >> pages_vprot_shift != end >> pages_vprot_shift)
+-    {
+-        size_t dir_size = pages_vprot_mask + 1 - (idx & pages_vprot_mask);
+-        memset( pages_vprot[idx >> pages_vprot_shift] + (idx & pages_vprot_mask), vprot, dir_size );
+-        idx += dir_size;
+-    }
+-    memset( pages_vprot[idx >> pages_vprot_shift] + (idx & pages_vprot_mask), vprot, end - idx );
++    vmm_vprot_set( idx, end, vprot );
+ #else
+     memset( pages_vprot + idx, vprot, end - idx );
+ #endif
+@@ -1204,11 +1191,7 @@
+     size_t end = ((size_t)addr + size + page_mask) >> page_shift;
+ 
+ #ifdef _WIN64
+-    for ( ; idx < end; idx++)
+-    {
+-        BYTE *ptr = pages_vprot[idx >> pages_vprot_shift] + (idx & pages_vprot_mask);
+-        *ptr = (*ptr & ~clear) | set;
+-    }
++    vmm_vprot_set_bits( idx, end, set, clear );
+ #else
+     for ( ; idx < end; idx++) pages_vprot[idx] = (pages_vprot[idx] & ~clear) | set;
+ #endif
+@@ -1227,13 +1210,9 @@
+     size_t idx = (size_t)addr >> page_shift;
+     size_t end = ((size_t)addr + size + page_mask) >> page_shift;
+ 
+-    for ( ; idx < end; idx++)
+-    {
+-        BYTE *ptr = pages_vprot[idx >> pages_vprot_shift] + (idx & pages_vprot_mask);
+-        if (!is_vprot_exec_write( *ptr )) continue;
+-        *ptr |= VPROT_WRITEWATCH;
+-        ret = TRUE;
+-    }
++    /* same test as is_vprot_exec_write() */
++    ret = vmm_vprot_exec_write_protect( idx, end, VPROT_EXEC, VPROT_WRITE | VPROT_WRITECOPY,
++                                        VPROT_WRITEWATCH );
+ #endif
+     return ret;
+ }
+@@ -1246,24 +1225,7 @@
+  */
+ static BOOL alloc_pages_vprot( const void *addr, size_t size )
+ {
+-#ifdef _WIN64
+-    size_t idx = (size_t)addr >> page_shift;
+-    size_t end = ((size_t)addr + size + page_mask) >> page_shift;
+-    size_t i;
+-    void *ptr;
+-
+-    assert( end <= pages_vprot_size << pages_vprot_shift );
+-    for (i = idx >> pages_vprot_shift; i < (end + pages_vprot_mask) >> pages_vprot_shift; i++)
+-    {
+-        if (pages_vprot[i]) continue;
+-        if ((ptr = anon_mmap_alloc( pages_vprot_mask + 1, PROT_READ | PROT_WRITE )) == MAP_FAILED)
+-        {
+-            ERR( "anon mmap error %s for vprot table, size %08lx\n", strerror(errno), pages_vprot_mask + 1 );
+-            return FALSE;
+-        }
+-        pages_vprot[i] = ptr;
+-    }
+-#endif
++    /* 64-bit: the sparse table allocates on write */
+     return TRUE;
+ }
+ 
+@@ -3017,6 +2979,64 @@
+ }
+ 
+ 
++/* file range of a section as map_image_into_view maps it */
++static SIZE_T get_section_file_range( const IMAGE_SECTION_HEADER *sec, SIZE_T align_mask,
++                                      SIZE_T *file_start, SIZE_T *file_size )
++{
++    static const SIZE_T sector_align = 0x1ff;
++    SIZE_T map_size;
++
++    if (!sec->Misc.VirtualSize)
++        map_size = ROUND_SIZE( 0, sec->SizeOfRawData, align_mask );
++    else
++        map_size = ROUND_SIZE( 0, sec->Misc.VirtualSize, align_mask );
++
++    /* file positions are rounded to sector boundaries regardless of OptionalHeader.FileAlignment */
++    *file_start = sec->PointerToRawData & ~sector_align;
++    *file_size = ROUND_SIZE( sec->PointerToRawData, sec->SizeOfRawData, sector_align );
++    if (*file_size > map_size) *file_size = map_size;
++    return map_size;
++}
++
++#ifdef _WIN64
++/* VMMate: a private section whose file offset is not page aligned is read() into private
++ * memory by every process that maps the image; such sections are mapped from a shared,
++ * page-aligned layout instead (crates/vmmate-ntmem image.rs, the Rust destination of the
++ * image mapper). */
++static BOOL is_layout_section( const IMAGE_SECTION_HEADER *sec, SIZE_T file_start, SIZE_T file_size,
++                               const struct stat *st )
++{
++    if ((sec->Characteristics & IMAGE_SCN_MEM_SHARED) && (sec->Characteristics & IMAGE_SCN_MEM_WRITE))
++        return FALSE;
++    return sec->PointerToRawData && file_size && (file_start & page_mask) &&
++           !(sec->VirtualAddress & page_mask) && file_start + file_size <= st->st_size;
++}
++
++static int open_image_layout( int fd, const IMAGE_SECTION_HEADER *sec, unsigned int count,
++                              SIZE_T align_mask, const struct stat *st )
++{
++    static char *cache_dir;
++    uint64_t ranges[3 * 128];
++    unsigned int i, n = 0;
++    SIZE_T file_start, file_size;
++
++    if (!cache_dir && config_dir && asprintf( &cache_dir, "%s/.vmmate-images", config_dir ) < 0)
++        cache_dir = NULL;
++    if (!cache_dir || count > 128) return -1;
++    for (i = 0; i < count; i++)
++    {
++        get_section_file_range( &sec[i], align_mask, &file_start, &file_size );
++        if (!is_layout_section( &sec[i], file_start, file_size, st )) continue;
++        ranges[3 * n] = sec[i].VirtualAddress;
++        ranges[3 * n + 1] = file_start;
++        ranges[3 * n + 2] = file_size;
++        n++;
++    }
++    if (!n) return -1;
++    return vmm_image_layout_open( fd, cache_dir, ranges, n );
++}
++#endif
++
+ /***********************************************************************
+  *           map_image_into_view
+  *
+@@ -3040,6 +3060,7 @@
+     SIZE_T header_size, header_map_size, total_size = view->size;
+     SIZE_T align_mask = max( image_info->alignment - 1, page_mask );
+     INT_PTR delta;
++    int layout_fd = -1;
+ 
+     TRACE_(module)( "mapping PE file %s at %p-%p\n", debugstr_us(nt_name), ptr, ptr + total_size );
+ 
+@@ -3099,21 +3120,17 @@
+ 
+     /* map all the sections */
+ 
++#ifdef _WIN64
++    if (!removable) layout_fd = open_image_layout( fd, sec, nt->FileHeader.NumberOfSections, align_mask, &st );
++#endif
++
+     for (i = pos = 0; i < nt->FileHeader.NumberOfSections; i++)
+     {
+         static const SIZE_T sector_align = 0x1ff;
+         SIZE_T map_size, file_start, file_size, end;
+ 
+-        if (!sec[i].Misc.VirtualSize)
+-            map_size = ROUND_SIZE( 0, sec[i].SizeOfRawData, align_mask );
+-        else
+-            map_size = ROUND_SIZE( 0, sec[i].Misc.VirtualSize, align_mask );
++        map_size = get_section_file_range( &sec[i], align_mask, &file_start, &file_size );
+ 
+-        /* file positions are rounded to sector boundaries regardless of OptionalHeader.FileAlignment */
+-        file_start = sec[i].PointerToRawData & ~sector_align;
+-        file_size = ROUND_SIZE( sec[i].PointerToRawData, sec[i].SizeOfRawData, sector_align );
+-        if (file_size > map_size) file_size = map_size;
+-
+         /* a few sanity checks */
+         end = sec[i].VirtualAddress + ROUND_SIZE( sec[i].VirtualAddress, map_size, align_mask );
+         if (sec[i].VirtualAddress > total_size || end > total_size || end < sec[i].VirtualAddress)
+@@ -3164,6 +3181,13 @@
+          *       fall back to read(), so we don't need to check anything here.
+          */
+         end = file_start + file_size;
++#ifdef _WIN64
++        if (layout_fd != -1 && is_layout_section( &sec[i], file_start, file_size, &st ) &&
++            map_file_into_view( view, layout_fd, sec[i].VirtualAddress, file_size, sec[i].VirtualAddress,
++                                VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY, FALSE ) == STATUS_SUCCESS)
++            TRACE_(module)( "%s section %.8s mapped from its shared layout\n", debugstr_us(nt_name), sec[i].Name );
++        else
++#endif
+         if (sec[i].PointerToRawData >= st.st_size ||
+             end > ((st.st_size + sector_align) & ~sector_align) ||
+             end < file_start ||
+@@ -3259,6 +3283,7 @@
+     status = STATUS_SUCCESS;
+ 
+ done:
++    if (layout_fd != -1) close( layout_fd );
+     free( sections );
+     return status;
+ }
+@@ -3695,8 +3720,8 @@
+ 
+     /* try to find space in a reserved area for the views and pages protection table */
+ #ifdef _WIN64
+-    pages_vprot_size = ((size_t)host_addr_space_limit >> page_shift >> pages_vprot_shift) + 1;
+-    size = 2 * view_block_size + pages_vprot_size * sizeof(*pages_vprot);
++    vmm_vprot_init( (size_t)host_addr_space_limit >> page_shift );
++    size = 2 * view_block_size;
+ #else
+     size = 2 * view_block_size + (1U << (32 - page_shift));
+ #endif
+@@ -3704,7 +3729,9 @@
+     assert( view_block_start != MAP_FAILED );
+     view_block_end = view_block_start + view_block_size / sizeof(*view_block_start);
+     free_ranges = (void *)((char *)view_block_start + view_block_size);
++#ifndef _WIN64
+     pages_vprot = (void *)((char *)view_block_start + 2 * view_block_size);
++#endif
+     wine_rb_init( &views_tree, compare_view );
+ 
+     free_ranges[0].base = (void *)0;

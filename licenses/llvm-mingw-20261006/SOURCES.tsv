@@ -1,0 +1,5 @@
+# llvm-mingw 20261006 (engine/install-llvm-mingw.sh): LLVM runtime (compiler-rt, libunwind, libc++) and winstorecompat.
+# Its other mingw32 licence files (COPYING, COPYING.MinGW-w64.txt, COPYING.MinGW-w64-runtime.txt, COPYING.winpthreads.txt)
+# are byte-identical to licenses/mingw-w64-14.0.0/. Columns: name, file, sha256, source.
+llvm-mingw-20261006	LICENSE.TXT	8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee	https://github.com/mstorsjo/llvm-mingw/releases/download/20261006/llvm-mingw-20261006-ucrt-macos-universal.tar.xz (LICENSE.TXT: LLVM compiler-rt, libunwind, libc++)
+llvm-mingw-20261006	COPYING.winstorecompat.txt	fa7368d1f93d890c173177475d8ec7aff265a7d08f1f364d66f74d138978ce36	https://github.com/mstorsjo/llvm-mingw/releases/download/20261006/llvm-mingw-20261006-ucrt-macos-universal.tar.xz (aarch64-w64-mingw32/share/mingw32/COPYING.winstorecompat.txt)

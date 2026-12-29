@@ -1,0 +1,88 @@
+vmmate engine patch 0259 (lane 0001 before the merge at integ-train41): the wineserver
+never walks or links through a window that is not in its parent's Z order yet.
+
+CreateWindowEx sends WM_NCCREATE before it links the window (win32u create_window), so until then the window is on its
+parent's unlinked list (is_linked 0). Three requests treated such a window as a Z-order sibling:
+- get_window_list's siblings walk (NtUserBuildHwndList with a window and no children flag, user32's WIN_ListChildren)
+  and get_class_windows' start-after child (FindWindowEx) followed get_next_window from it: list_next(&parent->children,
+  &win->entry) walks the unlinked list, whose head is not a window and never equals &parent->children, so the
+  single-threaded wineserver looped forever and every client of the prefix hung (d3d-under-Wine hang,
+  2026-11-04: req_get_window_list -> get_window_list, window.c:1321);
+- set_window_pos with it as the window to insert after linked the moved window after its entry, i.e. into the parent's
+  unlinked list with is_linked 1: the moved window left the children list, and later walks from it ran into the
+  unlinked list's head.
+get_window_tree already guarded its next/prev siblings with is_linked; these did not (upstream has the same code).
+
+Now an unlinked window's siblings list is the window alone, FindWindowEx after one finds nothing, SetWindowPos after one
+inserts at the top (HWND_TOP), and the siblings walks of get_window_list and get_class_windows are bounded by
+MAX_USER_HANDLES (the handle table's size, so no real list is cut short). Engine probe winlist (tests/engine/winlist.c):
+ref1 r33 times out on all three PE sides with the wineserver spinning; with only the first two guards the SetWindowPos
+case loses a child from the parent's list (3/3 sides); with this patch all three sides pass. Server glue only.
+--- a/server/window.c
++++ b/server/window.c
+@@ -1318,7 +1318,16 @@
+     }
+     else if (!is_desktop_window( win ))  /* siblings starting from specified window */
+     {
+-        for (child = win; child; child = get_next_window( child ))
++        unsigned int n = 0;
++
++        /* VMMate: an unlinked window (created, not placed in the Z order yet) has no siblings:
++         * get_next_window would walk the parent's unlinked list, whose head is no window, forever */
++        if (!win->is_linked)
++        {
++            append_window_to_list( win, thread, 0, handles, count, max_count );
++            return;
++        }
++        for (child = win; child && n++ < MAX_USER_HANDLES; child = get_next_window( child ))
+             append_window_to_list( child, thread, 0, handles, count, max_count );
+     }
+     else  /* desktop window siblings */
+@@ -2947,6 +2956,7 @@
+     atom_t atom = req->atom;
+     user_handle_t *data;
+     unsigned int count = 0, max_count = get_reply_max_size() / sizeof(*data);
++    unsigned int n = 0;  /* VMMate: windows walked, bounded as in get_window_list */
+ 
+     if (!atom && cls_name.len && !(atom = find_atom( table, &cls_name ))) return;
+     if (req->parent && !(parent = get_window( req->parent ))) return;
+@@ -2955,7 +2965,7 @@
+     {
+         if (!parent) parent = get_desktop_window( current );
+         if (!(win = get_window( req->child ))) return;
+-        if (win->parent != parent) return;
++        if (win->parent != parent || !win->is_linked) return;  /* VMMate: see get_window_list */
+         if (!(win = get_next_window( win ))) return;
+     }
+     else if (parent && !(win = get_first_child( parent ))) return;
+@@ -2968,15 +2978,17 @@
+         if (desktop) /* top-level and message windows of current desktop */
+         {
+             if (desktop->top_window)
+-                for (win = get_first_child( desktop->top_window ); win; win = get_next_window( win ))
++                for (win = get_first_child( desktop->top_window ); win && n++ < MAX_USER_HANDLES;
++                     win = get_next_window( win ))
+                     append_window_to_list( win, NULL, atom, data, &count, max_count );
+             if (desktop->msg_window)
+-                for (win = get_first_child( desktop->msg_window ); win; win = get_next_window( win ))
++                for (win = get_first_child( desktop->msg_window ); win && n++ < MAX_USER_HANDLES;
++                     win = get_next_window( win ))
+                     append_window_to_list( win, NULL, atom, data, &count, max_count );
+         }
+         else
+         {
+-            for ( ; win; win = get_next_window( win ))
++            for ( ; win && n++ < MAX_USER_HANDLES; win = get_next_window( win ))
+                 append_window_to_list( win, NULL, atom, data, &count, max_count );
+         }
+         if (count > max_count)
+@@ -3087,6 +3099,9 @@
+                 set_error( STATUS_INVALID_PARAMETER );
+                 return;
+             }
++            /* VMMate: a sibling not in the Z order yet (in WM_NCCREATE) has no place to insert
++             * after: linking after it would put win on the parent's unlinked list, marked linked */
++            if (!previous->is_linked) previous = WINPTR_TOP;
+             break;
+         }
+         if (previous == win) flags |= SWP_NOZORDER;  /* nothing to do */

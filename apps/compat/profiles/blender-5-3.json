@@ -1,0 +1,8 @@
+{
+  "id": "title:blender-5-3",
+  "match": {"exe": ["blender.exe"], "version": ">=5.3, <5.4"},
+  "args": {"append": ["--gpu-backend", "vulkan"]},
+  "switches": ["vk_features:geometry"],
+  "why": "Blender 5.3 needs only geometryShader from the device (it skips XOR logic ops and the last provoking vertex itself), which MoltenVK lacks; the vmmate-vkdrv interposer reports it and refuses any pipeline with a geometry stage or an adjacency topology with a logged and counted line",
+  "evidence": "docs/designs/gl43-plan.md §5.1a; Blender blender-v5.3-release vk_backend.cc:161-196; blender.exe 5.3.0 FILEVERSION 5.3.0.0, FileVersion \"5.3\""
+}

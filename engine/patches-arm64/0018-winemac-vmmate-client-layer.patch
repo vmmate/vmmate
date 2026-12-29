@@ -1,0 +1,47 @@
+From: vmmate
+Subject: winemac: export a client-area CAMetalLayer for VMMate's Metal executor
+
+VMMate's Direct3D executor (winemagic.so, Metal) presents a desktop (winemac) window's frames
+into a CAMetalLayer instead of reading every frame back and drawing it with StretchDIBits.
+vmmate_client_layer_create(hwnd, &layer) makes a client surface with a Metal view for the
+window, the way winemac's Vulkan surfaces do (shown over the window's GDI content, moved and
+resized with it), and returns the surface plus its layer; vmmate_client_layer_release frees
+it. winemagic.so finds both with dlsym on the loaded winemac.so; engines without this patch
+keep the readback path.
+
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -1237,6 +1237,33 @@
+     return surface;
+ }
+ 
++/* VMMate (engine/patches-arm64/0018): a CAMetalLayer for a window's client area, for VMMate's
++ * Metal executor in winemagic.so (Direct3D presents without a readback). Like a Vulkan surface:
++ * a client surface with a Metal view, shown over the window's GDI content. Returns the client
++ * surface (release it with vmmate_client_layer_release) and the layer, or NULL. Call on a
++ * Wine thread. */
++DECLSPEC_EXPORT void *vmmate_client_layer_create(HWND hwnd, void **layer)
++{
++    struct macdrv_client_surface *surface;
++
++    *layer = NULL;
++    if (!(surface = macdrv_client_surface_create(hwnd))) return NULL;
++    if (!(surface->metal_device = macdrv_create_metal_device()) ||
++        !(surface->metal_view = macdrv_view_create_metal_view(surface->cocoa_view, surface->metal_device)) ||
++        !(*layer = macdrv_view_get_metal_layer(surface->metal_view)))
++    {
++        client_surface_release(&surface->client);
++        *layer = NULL;
++        return NULL;
++    }
++    return &surface->client;
++}
++
++DECLSPEC_EXPORT void vmmate_client_layer_release(void *client)
++{
++    if (client) client_surface_release(client);
++}
++
+ /**********************************************************************
+  *              SetDesktopWindow   (MACDRV.@)
+  */

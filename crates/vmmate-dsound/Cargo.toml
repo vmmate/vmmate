@@ -1,0 +1,37 @@
+[package]
+name = "vmmate-dsound"
+version = "0.1.0"
+edition.workspace = true
+license = "LGPL-2.1-or-later"
+rust-version.workspace = true
+description = "vmmate's dsound.dll: DirectSound playback in Rust on every face (aarch64, ARM64EC, i386) — IDirectSound8, primary and secondary buffers, notifications, 3D buffers and listener, effects (DMO), and the mixer (vmmate-dsmix; on i386 run natively by VMMate's emulator) over mmdevapi's IAudioClient. Capture, full duplex, enumeration and the private property set stay Wine's (dsound_wine.dll). Opt-in: VMMATE_AUDIO=1"
+publish = false
+
+# Behaviour follows Wine's dsound (LGPL-2.1-or-later; Wine's dlls/dsound tests are the oracle):
+# src/logic.rs and src/com.rs port its volume/pan, 3D, speaker and buffer semantics and carry
+# SPDX LGPL-2.1-or-later headers and Wine's copyright lines;
+# the crate is LGPL-2.1-or-later (LICENSE). The mixing kernel is vmmate-dsmix (own
+# code, LGPL as well).
+
+[lib]
+name = "vmmate_dsound"
+# rlib for the host tests; the DLL is built per face by scripts/build-module.py dsound
+# (cargo rustc --crate-type cdylib), installed as vmmate_dsound_{arm64,ec,x86}.dll behind the
+# generated dsound.dll front.
+crate-type = ["rlib"]
+
+[dependencies]
+vmmate-modrt = { path = "../vmmate-modrt" }
+vmmate-dsmix = { path = "../vmmate-dsmix" }
+
+[package.metadata.vmmate-module]
+module = "dsound"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "engine"
+basis = "wine-port"
+wine-sources = ["dlls/dsound/dsound.c", "dlls/dsound/buffer.c", "dlls/dsound/primary.c", "dlls/dsound/mixer.c", "dlls/dsound/sound3d.c", "dlls/dsound/dsound_convert.c", "dlls/dsound/dsound_main.c"]
+evidence = "LICENSE lists the ported Wine files and their copyrights; first commit b6c76b034; 'Port of Wine's semantics'."

@@ -1,0 +1,196 @@
+vmmate: window regions computed in the client (window manager phase 4a).
+
+The user mirror's window records (patch 0049) also carry the window, client and surface
+rectangles, the paint flags clients compute regions from (PAINT_CLIENT_FLAGS |
+PAINT_PIXEL_FORMAT_CHILD) and the process of the window's thread; ntdll answers
+get_visible_region and the surface region of get_window_region in process with a port of
+server/window.c's get_visible_region / clip_children / get_surface_region /
+clip_pixel_format_children / get_top_clipping_window over those records, using a port of
+server/region.c (crates/vmmate-server/src/region.rs, rectangle-for-rectangle identical to the
+C code: docs/perf/tools/regiondiff). Served only when every record the computation read is
+present and unchanged at its end, and every region fits 256 rectangles; otherwise the server
+answers and publishes the records the computation needs (the window, its ancestors, their
+children lists and children; for the surface region the pixel-format children below it).
+update_pixel_format_flags drops the records of the parents it marks. The records' layout
+changes (mirror version 2; struct vmm_userm_win 104 -> 160 bytes, struct vmm_user_call 184 ->
+208), so ntdll.so and the wineserver must come from the same build. Switches are the user
+mirror's: VMMATE_USERFAST=0 / VMMATE_USERMIRROR=0 off, VMMATE_USERFAST_VERIFY=1 asks the
+server too and reports differences; the stats line counts surface and visible regions (11 ops).
+Bridge; Rust destination: the window manager in vmmate-server (phase 4).
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -324,15 +324,15 @@
+  * (by request number: include/wine/server_protocol.h enum request), one line */
+ static int userfast_dump_line( char *line, int size )
+ {
+-    unsigned long long st[18] = { 0 };
++    unsigned long long st[22] = { 0 };  /* patch 0053: + surface and visible regions */
+     int i, n = 0;
+ 
+     if (size < 400) return 0;
+-    vmm_userfast_stats( st, 18 );
+-    n += snprintf( line + n, size - n, "userfast-stats pid=%04x hits=", (unsigned int)GetCurrentProcessId() );
+-    for (i = 0; i < 9; i++) n += snprintf( line + n, size - n, i ? ",%llu" : "%llu", st[i] );
++    vmm_userfast_stats( st, 22 );
++    n += snprintf( line + n, size - n, "userfast-stats pid=%04x hits=", (unsigned int)GetCurrentProcessId() );
++    for (i = 0; i < 11; i++) n += snprintf( line + n, size - n, i ? ",%llu" : "%llu", st[i] );
+     n += snprintf( line + n, size - n, " misses=" );
+-    for (i = 9; i < 18; i++) n += snprintf( line + n, size - n, i > 9 ? ",%llu" : "%llu", st[i] );
++    for (i = 11; i < 22; i++) n += snprintf( line + n, size - n, i > 11 ? ",%llu" : "%llu", st[i] );
+     n += snprintf( line + n, size - n, " verify_bad=%u batch=%u,%u,%u events=%u,%u,%u reqs", userfast_bad,
+                    vmm_batch_counts[0], vmm_batch_counts[1], vmm_batch_counts[2],
+                    vmm_ev_stats[0], vmm_ev_stats[1], vmm_ev_stats[2] );  /* patch 0051: recycled, kept, created */
+@@ -1003,7 +1003,7 @@
+  * (and traces, +userfast) any difference. Bridge; Rust destination: vmmate-server's client
+  * transport. */
+ static int userfast_state;  /* 0 not tried, 1 on, -1 off */
+-C_ASSERT( sizeof(struct vmm_user_call) == 184 );  /* user_reader.rs UserCall */
++C_ASSERT( sizeof(struct vmm_user_call) == 208 );  /* user_reader.rs UserCall (patch 0053: + 24) */
+ static int userfast_verify;
+ #define VMM_HOOK_LOCAL_FINISH 0x40000000
+ 
+@@ -1105,6 +1105,19 @@
+         req->u.reply.get_window_region_reply.visible_rect.right  = c->r_rect[2];
+         req->u.reply.get_window_region_reply.visible_rect.bottom = c->r_rect[3];
+         req->u.reply.get_window_region_reply.total_size          = c->r_size;
++        break;
++    case REQ_get_visible_region:
++        req->u.reply.get_visible_region_reply.top_win         = c->r_handle;
++        req->u.reply.get_visible_region_reply.top_rect.left   = c->r_rect[0];
++        req->u.reply.get_visible_region_reply.top_rect.top    = c->r_rect[1];
++        req->u.reply.get_visible_region_reply.top_rect.right  = c->r_rect[2];
++        req->u.reply.get_visible_region_reply.top_rect.bottom = c->r_rect[3];
++        req->u.reply.get_visible_region_reply.win_rect.left   = c->r_rect2[0];
++        req->u.reply.get_visible_region_reply.win_rect.top    = c->r_rect2[1];
++        req->u.reply.get_visible_region_reply.win_rect.right  = c->r_rect2[2];
++        req->u.reply.get_visible_region_reply.win_rect.bottom = c->r_rect2[3];
++        req->u.reply.get_visible_region_reply.paint_flags     = c->r_flags;
++        req->u.reply.get_visible_region_reply.total_size      = c->r_size;
+         break;
+     }
+ }
+@@ -1220,6 +1233,7 @@
+     case REQ_get_window_tree:
+     case REQ_get_window_list:
+     case REQ_get_window_region:
++    case REQ_get_visible_region:  /* patch 0053 */
+         break;
+     default:
+         return 0;
+@@ -1229,7 +1243,7 @@
+     /* patch 0050: a window record read after a kept window change (init_window_info) goes to the
+      * server and carries it (paints, timers and text are not in the records) */
+     if ((code == REQ_get_window_info || code == REQ_get_window_tree || code == REQ_get_window_list ||
+-         code == REQ_get_window_region) && vmm_batch_win_dirty())
++         code == REQ_get_window_region || code == REQ_get_visible_region) && vmm_batch_win_dirty())
+         return 0;
+ 
+     memset( &c, 0, sizeof(c) );
+@@ -1296,6 +1310,12 @@
+         c.handle = req->u.req.get_window_region_request.window;
+         c.flags = req->u.req.get_window_region_request.surface;
+         break;
++    case REQ_get_visible_region:  /* patch 0053: computed from the window records */
++        if (req->data_count) return 0;
++        c.op = VMM_USER_VIS_REGION;
++        c.handle = req->u.req.get_visible_region_request.window;
++        c.flags = req->u.req.get_visible_region_request.flags;
++        break;
+     }
+     if (userfast_verify)
+     {
+--- a/server/window.c
++++ b/server/window.c
+@@ -266,7 +266,10 @@
+ static inline void update_pixel_format_flags( struct window *win )
+ {
+     for (win = win->parent; win && win->parent; win = win->parent)
++    {
++        if (!(win->paint_flags & PAINT_PIXEL_FORMAT_CHILD)) vmm_win_changed( win );  /* VMMate: patch 0053 */
+         win->paint_flags |= PAINT_PIXEL_FORMAT_CHILD;
++    }
+ }
+ 
+ static struct rectangle monitors_get_union_rect( struct winstation *winstation, int is_raw )
+@@ -619,7 +622,7 @@
+ C_ASSERT( sizeof(struct vmm_userm_prop) == 16 );  /* user_writer.rs PropIn */
+ C_ASSERT( sizeof(struct vmm_userm_atom) == 16 );  /* AtomIn */
+ C_ASSERT( sizeof(struct vmm_userm_hook) == 56 );  /* HookIn */
+-C_ASSERT( sizeof(struct vmm_userm_win) == 104 );  /* WinIn */
++C_ASSERT( sizeof(struct vmm_userm_win) == 160 );  /* WinIn (patch 0053: + geometry) */
+ 
+ static void vmm_publish_props( struct window *win )
+ {
+@@ -675,6 +678,12 @@
+     w.visible[1]  = win->visible_rect.top;
+     w.visible[2]  = win->visible_rect.right;
+     w.visible[3]  = win->visible_rect.bottom;
++    /* patch 0053: what clients compute visible and surface regions from */
++    memcpy( w.window, &win->window_rect, sizeof(w.window) );
++    memcpy( w.client, &win->client_rect, sizeof(w.client) );
++    memcpy( w.surface, &win->surface_rect, sizeof(w.surface) );
++    w.paint       = win->paint_flags & (PAINT_CLIENT_FLAGS | PAINT_PIXEL_FORMAT_CHILD);
++    w.pid         = win->thread ? win->thread->process->id : 0;
+     vmm_userm_publish_win( &w );
+ done:
+     free( rects );
+@@ -698,8 +707,43 @@
+     }
+     vmm_userm_publish_children( parent->handle, pairs, n );
+     free( pairs );
++}
++
++/* VMMate: patch 0053, the records a client reads to compute this window's visible region
++ * (the window, its ancestors, their children lists and children: clip_children) and, for the
++ * surface region, the children with a custom pixel format below it, recursively */
++static void vmm_publish_pf( struct window *win, int depth, int *budget )
++{
++    struct window *child;
++
++    if (depth > 32) return;
++    vmm_publish_children( win );
++    LIST_FOR_EACH_ENTRY( child, &win->children, struct window, entry )
++    {
++        if (--*budget < 0) return;
++        vmm_publish_win( child );
++        if (child->paint_flags & (PAINT_HAS_PIXEL_FORMAT | PAINT_PIXEL_FORMAT_CHILD))
++            vmm_publish_pf( child, depth + 1, budget );
++    }
+ }
+ 
++static void vmm_publish_geom( struct window *win, int surface )
++{
++    struct window *w, *child;
++    int budget = 512;
++
++    if (!vmm_userm_active()) return;
++    for (w = win; w; w = w->parent)
++    {
++        vmm_publish_win( w );
++        if (!w->parent) break;  /* a desktop: its children (the top-level windows) are not read */
++        vmm_publish_children( w );
++        LIST_FOR_EACH_ENTRY( child, &w->children, struct window, entry )
++            if (--budget >= 0) vmm_publish_win( child );
++    }
++    if (surface) vmm_publish_pf( win, 0, &budget );
++}
++
+ /* publish the children lists of a window and of all its descendants (get_window_list with children) */
+ static void vmm_publish_tree( struct window *win, int depth )
+ {
+@@ -3065,6 +3109,7 @@
+ 
+     if (!win) return;
+ 
++    vmm_publish_geom( win, 0 );  /* VMMate: patch 0053 */
+     top = get_top_clipping_window( win );
+     if ((region = get_visible_region( win, req->flags )))
+     {
+@@ -3104,6 +3149,7 @@
+ 
+     reply->visible_rect = win->visible_rect;
+     if (!req->surface) vmm_publish_win( win );  /* VMMate: patch 0049 */
++    else vmm_publish_geom( win, 1 );  /* VMMate: patch 0053 */
+     if (req->surface)
+     {
+         if (!is_visible( win )) return;

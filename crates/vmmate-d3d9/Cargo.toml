@@ -1,0 +1,32 @@
+[package]
+name = "vmmate-d3d9"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "VMMate's Direct3D 9 core: SM1-3 shader bytecode -> DXBC translation, fixed-function shader generation, render state / format / vertex declaration mapping (pure Rust, both sides)"
+publish = false
+
+[dependencies]
+vmmate-dxbc = { path = "../vmmate-dxbc" }
+vmmate-gpucmd = { path = "../vmmate-gpucmd" }
+
+# Pixel tests: the translated / generated shaders drawn by VMMate's Metal executor.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+vmmate-gpulock = { path = "../vmmate-gpulock" }
+vmmate-gpu = { path = "../vmmate-gpu" }
+# the recorder's boundary counters (vmmate-d3d/src/bstats.rs, compiled into tests/device.rs)
+vmmate-bstats = { path = "../vmmate-bstats" }
+# the recorder's switches (vmmate-d3d/src/recorder.rs reads them through vmmate_brand::var)
+vmmate-brand = { path = "../vmmate-brand" }
+# single runtime switch registry (vmmate-d3d/src/recorder/ts.rs, compiled into tests/device.rs)
+vmmate-switches = { path = "../vmmate-switches" }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "DXVK (zlib): historical only; the D3D8 z-bias scale in src/d3d8.rs was replaced by specification ZB-2 (2^-15, 2d6e14fb25)."
+evidence = "Rewritten from our specifications: ff/mod.rs texture_matrix from docs/specs/d3d9-tables.md section C, src/d3d8.rs register_usage from section D, src/msaa.rs from section E. Also rewritten: fixed-function stage_op, vertex blending and related sites in ff/ps.rs and ff/vs.rs from section K (1ac7429fdb, fe5b43640d, 9b51432dd8, 132487f3cd), and src/d3d8.rs present_params (F8-6) and default states (F8-8) (8689dce9e8, 4e85aafee3). Independent F8-7 candidate list and F8-10 odd shader tokens (SDK d3d8types.h and archived Microsoft documentation); the integration adds a high-bit tag to avoid low odd vertex formats. The SDK layout screen is test-only. See docs/specs."

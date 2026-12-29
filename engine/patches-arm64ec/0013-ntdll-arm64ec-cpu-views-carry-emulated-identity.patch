@@ -1,0 +1,62 @@
+From: vmmate x86 emulator lane
+Subject: ntdll (ARM64EC): the native and the emulation views of the CPU carry the emulated CPU's level and revision
+
+Wine's ARM64EC ntdll applied the emulator's UpdateProcessorInformation to NtQuerySystemInformation
+(SystemCpuInformation) only. RtlGetNativeSystemInformation and SystemEmulationProcessorInformation
+returned the host's level and revision (0, 0), which differ from the emulated CPU's
+(ntdll:info test_query_cpu compares them). Both views now take the emulated level and revision and
+keep the host's architectures (ARM64 native, ARM emulation), as an x64 process on Windows on ARM64
+sees them: ntdll:wow64 test_process_machines takes the native machine from
+RtlGetNativeSystemInformation, and test_query_cpu expects ARM for the emulation view.
+
+Backlog 2026-10-18 C7. Checks: ntdll:info x86_64 info.c:366/368/392/394. Still failing by design:
+info.c:355 and kernel32:process 2393/2396 (the native architecture is ARM64; GetNativeSystemInfo
+reporting AMD64 to emulated x64 processes belongs in kernelbase).
+
+---
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -780,12 +780,30 @@
+     leave_syscall_callback();
+     return status;
+ }
++
++/* VMMate: the CPU an x64 process sees is the emulator's (SystemCpuInformation). The native
++ * view and the emulation view (SystemEmulationProcessorInformation) keep the host's
++ * architectures (ARM64 and ARM, as an x64 process on Windows on ARM64 sees them: ntdll:wow64
++ * test_process_machines, ntdll:info test_query_cpu) with the emulated level and revision
++ * (test_query_cpu compares them) */
++static void update_cpu_information( SYSTEM_INFORMATION_CLASS class, void *info, BOOL native )
++{
++    SYSTEM_CPU_INFORMATION *cpu = info, emu;
+ 
++    if (!pUpdateProcessorInformation) return;
++    if (class != SystemCpuInformation && class != SystemEmulationProcessorInformation) return;
++    emu = *cpu;
++    pUpdateProcessorInformation( &emu );
++    if (native || class == SystemEmulationProcessorInformation)
++        emu.ProcessorArchitecture = cpu->ProcessorArchitecture;
++    *cpu = emu;
++}
++
+ NTSTATUS SYSCALL_API NtQuerySystemInformation( SYSTEM_INFORMATION_CLASS class, void *info, ULONG size, ULONG *ret_size )
+ {
+     NTSTATUS status = syscall_NtQuerySystemInformation( class, info, size, ret_size );
+ 
+-    if (!status && class == SystemCpuInformation && pUpdateProcessorInformation) pUpdateProcessorInformation( info );
++    if (!status) update_cpu_information( class, info, FALSE );
+     return status;
+ }
+ 
+@@ -1769,7 +1787,10 @@
+ NTSTATUS WINAPI RtlGetNativeSystemInformation( SYSTEM_INFORMATION_CLASS class,
+                                                void *info, ULONG size, ULONG *ret_size )
+ {
+-    return syscall_NtQuerySystemInformation( class, info, size, ret_size );
++    NTSTATUS status = syscall_NtQuerySystemInformation( class, info, size, ret_size );
++
++    if (!status) update_cpu_information( class, info, TRUE );
++    return status;
+ }
+ 
+ 

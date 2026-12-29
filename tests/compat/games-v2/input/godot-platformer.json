@@ -1,0 +1,73 @@
+{
+ "title": "godot-platformer",
+ "note": "Godot 3D platformer demo: WASD move (physical keys), space jump, left click shoot, R reset position (project.godot input map). No pause menu in the demo; Escape (mouse capture) is not used. No click steps (gplay2): a click has a position, which CrossOver cannot place without warping the Mac pointer, so a script with clicks gets no play-vs-play ratio; shooting is left out to keep this title comparable.",
+ "validated": true,
+ "validated_by": "playtest 2026-10-30 14:17, vmmate headless: input_reaches_game true (probe w 27.8 vs control 0.09); gplay1 2026-11-02 functional play runs: input_reaches_game true on vmmate (controller) and CrossOver (vmmate-playinput)",
+ "steps": [
+  {
+   "at": 0,
+   "phase": "idle"
+  },
+  {
+   "at": 1,
+   "motion": true
+  },
+  {
+   "at": 5,
+   "phase": "play"
+  },
+  {
+   "at": 6,
+   "key": "w",
+   "hold_ms": 1500,
+   "probe": true
+  },
+  {
+   "at": 10,
+   "key": "space"
+  },
+  {
+   "at": 11,
+   "key": "d",
+   "hold_ms": 1200
+  },
+  {
+   "at": 17,
+   "key": "a",
+   "hold_ms": 1500,
+   "probe": true
+  },
+  {
+   "at": 21,
+   "key": "space"
+  },
+  {
+   "at": 22,
+   "key": "s",
+   "hold_ms": 1500
+  },
+  {
+   "at": 25,
+   "key": "w",
+   "hold_ms": 2000
+  },
+  {
+   "at": 31,
+   "key": "d",
+   "hold_ms": 2000
+  },
+  {
+   "at": 35,
+   "key": "space"
+  },
+  {
+   "at": 37,
+   "key": "w",
+   "hold_ms": 2500
+  },
+  {
+   "at": 41,
+   "key": "r"
+  }
+ ]
+}

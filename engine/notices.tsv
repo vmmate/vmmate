@@ -1,0 +1,112 @@
+# Licence table for every Mach-O file in a VMMate engine.
+# scripts/engine-notices.sh <Wine.app> matches each Mach-O's path (relative to
+# Contents/Resources/wine) against the globs below, first match wins, and writes NOTICES; it
+# fails if any Mach-O, or any dylib named in engine/deps.sha256, matches no row.
+#
+# Columns (tab-separated): glob | library | version | licence (SPDX) | source URL
+#
+# Third-party dylibs come from Gcenx's Wine Devel 11.18 build (MacPorts-built x86_64 libraries;
+# pinned by sha256 in engine/deps.sha256). Versions: from the version string inside the binary
+# where it has one (GnuTLS, libidn2, libtasn1, xz, libpng, GMP, zstd, ICU, SDL2, libxml2's
+# LIBXML_VERSION 21305, MoltenVK as measured), otherwise from the file name or the
+# Mach-O current_version (libtool current+1.revision: FreeType 27.2 = 26:2 = 2.13.3, libiconv
+# 9.1 = 8:1 = 1.17, libxslt revision 42 = 1.1.42, nettle 8.9/hogweed 6.9 = 3.10, libunistring
+# 8.0 = 7:0:2 = 1.3); "x" marks a series where the exact patch release is not recorded in the
+# binary. Licences are those of the library code in the dylib (for dual-licensed GNU libraries
+# both options are named).
+lib/libbrotlicommon*.dylib	Brotli (libbrotlicommon)	1.1.0	MIT	https://github.com/google/brotli
+lib/libbrotlidec*.dylib	Brotli (libbrotlidec)	1.1.0	MIT	https://github.com/google/brotli
+lib/libbrotlienc*.dylib	Brotli (libbrotlienc)	1.1.0	MIT	https://github.com/google/brotli
+lib/libbz2*.dylib	bzip2 (libbz2)	1.0.8	bzip2-1.0.6	https://sourceware.org/bzip2/
+lib/libcharset*.dylib	GNU libiconv (libcharset)	1.17	LGPL-2.1-or-later	https://ftp.gnu.org/gnu/libiconv/
+lib/libiconv*.dylib	GNU libiconv	1.17	LGPL-2.1-or-later	https://ftp.gnu.org/gnu/libiconv/
+lib/libexslt*.dylib	libxslt (libexslt)	1.1.42	MIT	https://gitlab.gnome.org/GNOME/libxslt
+lib/libxslt*.dylib	libxslt	1.1.42	MIT	https://gitlab.gnome.org/GNOME/libxslt
+lib/libxml2*.dylib	libxml2	2.13.5	MIT	https://gitlab.gnome.org/GNOME/libxml2
+lib/libffi*.dylib	libffi	3.4.x	MIT	https://github.com/libffi/libffi
+lib/libfreetype*.dylib	FreeType	2.13.3	FTL OR GPL-2.0-or-later	https://download.savannah.gnu.org/releases/freetype/
+lib/libgmpxx*.dylib	GNU MP (libgmpxx)	6.3.0	LGPL-3.0-or-later OR GPL-2.0-or-later	https://gmplib.org/
+lib/libgmp*.dylib	GNU MP (libgmp)	6.3.0	LGPL-3.0-or-later OR GPL-2.0-or-later	https://gmplib.org/
+lib/libgnutlsxx*.dylib	GnuTLS (libgnutlsxx)	3.8.7	LGPL-2.1-or-later	https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/
+lib/libgnutls*.dylib	GnuTLS	3.8.7	LGPL-2.1-or-later	https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/
+lib/libhogweed*.dylib	Nettle (libhogweed)	3.10	LGPL-3.0-or-later OR GPL-2.0-or-later	https://ftp.gnu.org/gnu/nettle/
+lib/libnettle*.dylib	Nettle (libnettle)	3.10	LGPL-3.0-or-later OR GPL-2.0-or-later	https://ftp.gnu.org/gnu/nettle/
+lib/libicu*.dylib	ICU (International Components for Unicode)	76.1	Unicode-3.0	https://github.com/unicode-org/icu
+lib/libidn2*.dylib	GNU Libidn2	2.3.7	LGPL-3.0-or-later OR GPL-2.0-or-later	https://ftp.gnu.org/gnu/libidn/
+lib/libinotify*.dylib	libinotify-kqueue	current_version 1.0.0	MIT	https://github.com/libinotify-kqueue/libinotify-kqueue
+lib/libintl*.dylib	GNU gettext (libintl)	0.22.x	LGPL-2.1-or-later	https://ftp.gnu.org/gnu/gettext/
+lib/liblz4*.dylib	LZ4 (liblz4)	1.10.0	BSD-2-Clause	https://github.com/lz4/lz4
+lib/liblzma*.dylib	XZ Utils (liblzma)	5.6.4	0BSD	https://github.com/tukaani-project/xz
+lib/libMacportsLegacy*.dylib	MacPorts legacy-support	1.4.x	MIT AND BSD-3-Clause AND APSL-2.0	https://github.com/macports/macports-legacy-support
+lib/libMoltenVK.dylib	MoltenVK	1.4.0	Apache-2.0 AND MIT AND BSD-3-Clause	https://github.com/KhronosGroup/MoltenVK
+lib/libp11-kit*.dylib	p11-kit	0.25.x	BSD-3-Clause	https://github.com/p11-glue/p11-kit
+lib/p11-kit-proxy.dylib	p11-kit (proxy module)	0.25.x	BSD-3-Clause	https://github.com/p11-glue/p11-kit
+lib/libpcap*.dylib	libpcap	1.10.5	BSD-3-Clause	https://www.tcpdump.org/
+lib/libpng*.dylib	libpng	1.6.45	libpng-2.0	http://www.libpng.org/pub/png/libpng.html
+lib/libSDL2*.dylib	SDL2	2.32.8	Zlib	https://github.com/libsdl-org/SDL
+lib/libtasn1*.dylib	GNU Libtasn1	4.20.0	LGPL-2.1-or-later	https://ftp.gnu.org/gnu/libtasn1/
+lib/libunistring*.dylib	GNU libunistring	1.3	LGPL-3.0-or-later OR GPL-2.0-or-later	https://ftp.gnu.org/gnu/libunistring/
+lib/libvulkan*.dylib	Vulkan-Loader	1.4.350	Apache-2.0	https://github.com/KhronosGroup/Vulkan-Loader
+lib/libz.*dylib	zlib	1.3.1	Zlib	https://zlib.net/
+lib/libzstd*.dylib	Zstandard (libzstd)	1.5.6	BSD-3-Clause OR GPL-2.0-only	https://github.com/facebook/zstd
+# VMMate's own modules built into the engine.
+lib/wine/x86_64-unix/ntdll.so	Wine ntdll (CodeWeavers crossover-sources-26.3.0 + vmmate patches) with vmmate-ntmem 0.1.0 and vmmate-nt 0.1.0 statically linked (Rust core + libc crate 0.2.177, MIT OR Apache-2.0)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz (vmmate patches, vmmate-ntmem and vmmate-nt: the engine source drop)
+lib/wine/x86_64-unix/winemagic.so	vmmate winemagic display driver, unix side: C glue for Wine's driver ABI (engine/winemagic glue.c, gl.c; built against Wine headers) that loads libvmmate_display.dylib at run time	vmmate	LGPL-2.1-or-later	(the engine source drop: engine/winemagic, engine/pe-shims/build.sh)
+lib/wine/x86_64-unix/libvmmate_display.dylib	vmmate display core, loaded by winemagic.so (vmmate-display/-gpu/-metal/-gpucmd/-dxbc; Rust std + libc crate 0.2.177, MIT OR Apache-2.0)	vmmate	GPL-3.0-or-later	source: whole-app source archive (scripts/app-source.py)
+lib/wine/x86_64-unix/vmmate-gpu-host	vmmate GPU process (native arm64 D3D executor host, VMMATE_GPU_PROCESS=1; vmmate-display/-gpu/-metal/-gpucmd/-dxbc; Rust std + libc crate 0.2.177, MIT OR Apache-2.0)	vmmate	GPL-3.0-or-later	source: whole-app source archive (scripts/app-source.py)
+# The native arm64 WoW64 engine (wine-arm64x-wow*; packaged by scripts/package.sh).
+lib/wine/aarch64-unix/libfreetype*.dylib	FreeType (upstream arm64 build from pinned tarball by engine/arm64/deps.py, pinned in engine/deps-arm64-extra.sha256, bundled by engine/build-arm64.sh deps; licenses/freetype-2.15.0)	2.15.0	FTL OR GPL-2.0-or-later	https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz
+lib/wine/aarch64-unix/libpng*.dylib	libpng (Homebrew arm64 bottle, pinned in engine/deps-arm64-extra.sha256, bundled by engine/build-arm64.sh deps; licenses/libpng-1.6.59)	1.6.59	libpng-2.0	http://www.libpng.org/pub/png/libpng.html
+lib/wine/aarch64-unix/libgnutls.30.dylib	GnuTLS (Homebrew arm64 bottle, pinned in engine/deps-arm64.sha256, bundled by engine/build-arm64.sh deps; licence texts: licenses/gnutls-3.8.14)	3.8.14	LGPL-2.1-or-later	https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.14.tar.xz
+lib/wine/aarch64-unix/libnettle.9.dylib	Nettle (Homebrew arm64 bottle, engine/deps-arm64.sha256; licenses/nettle-4.0)	4.0	LGPL-3.0-or-later OR GPL-2.0-or-later	https://ftp.gnu.org/gnu/nettle/nettle-4.0.tar.gz
+lib/wine/aarch64-unix/libhogweed.7.dylib	Nettle's hogweed (Homebrew arm64 bottle, engine/deps-arm64.sha256; licenses/nettle-4.0)	4.0	LGPL-3.0-or-later OR GPL-2.0-or-later	https://ftp.gnu.org/gnu/nettle/nettle-4.0.tar.gz
+lib/wine/aarch64-unix/libgmp.10.dylib	GMP (Homebrew arm64 bottle, engine/deps-arm64.sha256; licenses/gmp-6.3.0)	6.3.0	LGPL-3.0-or-later OR GPL-2.0-or-later	https://gmplib.org/download/gmp/gmp-6.3.0.tar.xz
+lib/wine/aarch64-unix/libp11-kit.0.dylib	p11-kit (Homebrew arm64 bottle, engine/deps-arm64.sha256; licenses/p11-kit-0.26.6)	0.26.6	BSD-3-Clause	https://github.com/p11-glue/p11-kit/releases/download/0.26.6/p11-kit-0.26.6.tar.xz
+lib/wine/aarch64-unix/libidn2.0.dylib	libidn2 (Homebrew arm64 bottle, engine/deps-arm64.sha256; licenses/libidn2-2.3.8)	2.3.8	LGPL-3.0-or-later OR GPL-2.0-or-later	https://ftp.gnu.org/gnu/libidn/libidn2-2.3.8.tar.gz
+lib/wine/aarch64-unix/libunistring.5.dylib	libunistring (Homebrew arm64 bottle, engine/deps-arm64.sha256; licenses/libunistring-1.5)	1.5	LGPL-3.0-or-later OR GPL-2.0-or-later	https://ftp.gnu.org/gnu/libunistring/libunistring-1.5.tar.gz
+lib/wine/aarch64-unix/libtasn1.6.dylib	libtasn1 (Homebrew arm64 bottle, engine/deps-arm64.sha256; licenses/libtasn1-4.21.0)	4.21.0	LGPL-2.1-or-later	https://ftp.gnu.org/gnu/libtasn1/libtasn1-4.21.0.tar.gz
+lib/wine/aarch64-unix/libintl.8.dylib	gettext's libintl (Homebrew arm64 bottle, engine/deps-arm64.sha256; licenses/gettext-1.0)	1.0	LGPL-2.1-or-later	https://ftp.gnu.org/gnu/gettext/gettext-1.0.tar.gz
+lib/wine/aarch64-unix/libMoltenVK.dylib	MoltenVK (arm64 slice of the pinned Gcenx build, engine/deps.sha256)	1.4.0	Apache-2.0 AND MIT AND BSD-3-Clause	https://github.com/KhronosGroup/MoltenVK
+lib/wine/aarch64-unix/ntdll.so	Wine ntdll (CodeWeavers crossover-sources-26.3.0 + vmmate patches + patches-arm64/-arm64ec) with vmmate-ntmem 0.1.0 and vmmate-nt 0.1.0 statically linked (Rust core + libc crate 0.2.177, MIT OR Apache-2.0)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz (vmmate patches, vmmate-ntmem and vmmate-nt: the engine source drop)
+lib/wine/aarch64-windows/ntdll.dll	Wine ntdll PE side (CodeWeavers crossover-sources-26.3.0 + vmmate patches + patches-arm64/-arm64ec, ARM64X) with vmmate-rtlsync 0.1.0 statically linked by patch 0274 (Rust core)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz (vmmate patches and vmmate-rtlsync: the engine source drop)
+lib/wine/i386-windows/ntdll.dll	Wine ntdll PE side (CodeWeavers crossover-sources-26.3.0 + vmmate patches + WoW64 i386) with vmmate-rtlsync 0.1.0 statically linked by patch 0274 (Rust core)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz (vmmate patches and vmmate-rtlsync: the engine source drop)
+lib/wine/aarch64-unix/winemagic.so	vmmate winemagic display driver, unix side: C glue for Wine's driver ABI (engine/winemagic glue.c, gl.c; built against Wine headers) that loads libvmmate_display.dylib at run time	vmmate	LGPL-2.1-or-later	(the engine source drop: engine/winemagic, engine/pe-shims/build.sh)
+lib/wine/aarch64-unix/libvmmate_display.dylib	vmmate display core, loaded by winemagic.so (vmmate-display/-gpu/-metal/-gpucmd/-dxbc; Rust std + libc crate 0.2.177, MIT OR Apache-2.0)	vmmate	GPL-3.0-or-later	source: whole-app source archive (scripts/app-source.py)
+lib/wine/aarch64-unix/vmmate-gpu-host	vmmate GPU process (native arm64 D3D executor host, VMMATE_GPU_PROCESS=1; vmmate-display/-gpu/-metal/-gpucmd/-dxbc; Rust std + libc crate 0.2.177, MIT OR Apache-2.0)	vmmate	GPL-3.0-or-later	source: whole-app source archive (scripts/app-source.py)
+lib/wine/aarch64-unix/libvmmate_media.dylib	vmmate media library (crates/vmmate-media: H.264/AAC codecs on VideoToolbox/AudioToolbox, MP4 demultiplexer, frame conversion; Rust std, no third-party crates), loaded at run time by vmmmedia.so and winedmo.so, never linked into them	vmmate	GPL-3.0-or-later	source: whole-app source archive (scripts/app-source.py)
+lib/wine/aarch64-unix/vmmmedia.so	vmmate media call gate, unix side (engine/media/unixlib.c, vmmate_media.h; LGPL glue, built against Wine headers)	vmmate	LGPL-2.1-or-later	source: engine source drop (engine/media)
+lib/wine/aarch64-unix/winedmo.so	Wine's demuxer interface for vmmate engines (engine/media/winedmo.c, vmmate_media.h; LGPL glue, built against Wine headers); Wine's own build is kept beside it as winedmo.so.wine	vmmate	LGPL-2.1-or-later	source: engine source drop (engine/media)
+lib/wine/aarch64-unix/winedmo.so.wine	Wine winedmo (FFmpeg-less build, kept beside vmmate's winedmo.so; CodeWeavers crossover-sources-26.3.0 + vmmate patches)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+lib/wine/aarch64-unix/vmmate-ffmpeg/libavcodec*.dylib	FFmpeg libavcodec (LGPL subset: wmv1/2, mpeg4, h263, wmav1/2, wmapro, wmalossless decoders; built by engine/media/ffmpeg/build.sh from the pinned, signature-checked release tarball; licenses/ffmpeg-7.1.6)	7.1.6	LGPL-2.1-or-later	https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz
+lib/wine/aarch64-unix/vmmate-ffmpeg/libavformat*.dylib	FFmpeg libavformat (LGPL subset: asf demuxer; engine/media/ffmpeg/build.sh; licenses/ffmpeg-7.1.6)	7.1.6	LGPL-2.1-or-later	https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz
+lib/wine/aarch64-unix/vmmate-ffmpeg/libavutil*.dylib	FFmpeg libavutil (engine/media/ffmpeg/build.sh; licenses/ffmpeg-7.1.6)	7.1.6	LGPL-2.1-or-later	https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz
+lib/wine/aarch64-unix/vmmate-ffmpeg/libswresample*.dylib	FFmpeg libswresample (engine/media/ffmpeg/build.sh; licenses/ffmpeg-7.1.6)	7.1.6	LGPL-2.1-or-later	https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz
+lib/wine/aarch64-unix/vmmate-ffmpeg/winedmo_ffmpeg.so	vmmate's Windows Media backend: Wine's winedmo demuxer (dlls/winedmo, unchanged) and the WMV1/2/WMA/MPEG-4 decoder glue (engine/media/ffdec.c, ffmpeg_abi.c), linked against the FFmpeg subset beside it (engine/media/build-ffmpeg-glue.sh)	vmmate	LGPL-2.1-or-later	source: engine source drop (engine/media) + https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+lib/wine/aarch64-unix/xtajit.so	vmmate i386 emulator, unix side (the WoW64 x86 CPU's xtajit.dll host half; crates/vmmate-xtajit + vmmate-x86 + vmmate-pe; Rust std + libc crate 0.2.177, MIT OR Apache-2.0)	vmmate	GPL-3.0-or-later	source: whole-app source archive (scripts/app-source.py)
+lib/wine/aarch64-unix/vmmate_ndll_wine.so	vmmate-ndll-wine: native fast paths for i386 system-DLL exports sharing Wine's lock protocol, loaded at run time by the emulator (crates/vmmate-ndll-wine; Rust std)	0.1.0	LGPL-2.1-or-later	source: engine source drop (crates/vmmate-ndll-wine)
+lib/wine/aarch64-unix/libvmmate_d3d_ndll.dylib	vmmate D3D11/DXGI native front for 32-bit (WoW64) processes: NDLL provider slot 1, loaded at run time by the emulator only with VMMATE_D3D_WOW64_NATIVE on, never linked (crates/vmmate-d3d-ndll, vmmate-d3d host modules, -gpucmd, -dxbc; Rust std)	vmmate	GPL-3.0-or-later	source: whole-app source archive (scripts/app-source.py)
+lib/wine/aarch64-unix/vmmate_x*.so	vmmate x86-64/i386 emulator, unix side (crates/vmmate-xtajit + vmmate-x86 + vmmate-pe; Rust std + libc crate 0.2.177, MIT OR Apache-2.0)	vmmate	GPL-3.0-or-later	source: whole-app source archive (scripts/app-source.py)
+lib/wine/aarch64-unix/dnsapi.so	vmmate DNS driver (crates/vmmate-dnsapi, based on Wine dlls/dnsapi/libresolv.c; Rust std + libc crate 0.2.177, MIT OR Apache-2.0; VMMATE_DNSAPI=0 selects Wine's dnsapi_wine.so)	vmmate	LGPL-2.1-or-later	(the engine source drop)
+lib/wine/aarch64-unix/*.so	Wine (CodeWeavers crossover-sources-26.3.0 + VMMate patches + patches-arm64/-arm64ec)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+lib/wine/aarch64-unix/wine-low.app/Contents/MacOS/wine	Wine loader, stage 2 (arm64, 8 GB page zero, K7e two-stage loader: engine/build-arm64.sh links it from the loader's main.o; scripts/package.sh bundles it like wine.app)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+lib/wine/aarch64-unix/wine-low	Wine loader, stage 2 (arm64, as engine/build-arm64.sh installs it; scripts/package.sh moves it into wine-low.app)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+lib/wine/aarch64-unix/libvmmate_gdi.dylib	vmmate GDI engine (crates/vmmate-gdi: DIB engine, DC and object tables in Rust), dlopen()ed by win32u.so (engine/patches 0216/0217); Rust std only	vmmate	LGPL-2.1-or-later	(the engine source drop: crates/vmmate-gdi)
+lib/wine/aarch64-unix/libvmmate_vkdrv.dylib	vmmate Vulkan driver interposer (crates/vmmate-vkdrv), opened by win32u.so in place of libMoltenVK.dylib when the controller sets CX_LIBVULKAN (every native launch by default; VMMATE_VK_LAYER=0 off); it loads libMoltenVK.dylib at run time (Rust std + libc crate 0.2.177, MIT OR Apache-2.0)	vmmate	GPL-3.0-or-later	source: whole-app source archive (scripts/app-source.py)
+lib/wine/aarch64-unix/wine-game.app/Contents/MacOS/wine	Wine loader in Game Mode's bundle (arm64, the games category; engine/arm64/xarch-dev-sign.sh VMM_LOADER_GAME=1, scripts/package.sh VMM_PKG_GAME_LOADER=1)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+lib/wine/aarch64-unix/wine-low-game.app/Contents/MacOS/wine	Wine loader, stage 2, in Game Mode's bundle (arm64, 8 GB page zero, the games category; engine/arm64/xarch-dev-sign.sh VMM_LOADER_GAME=1, scripts/package.sh VMM_PKG_GAME_LOADER=1)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine	Wine loader (arm64, in an app bundle for the cross-architecture entitlement)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+lib/wine/aarch64-unix/wine	Wine loader (arm64, as engine/build-arm64.sh installs it; scripts/package.sh moves it into wine.app)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+bin/vmmate-ntlm-auth	vmmate NTLM helper for Wine's msv1_0 (the vmmate-ntlm crate; Rust std, MIT OR Apache-2.0)	vmmate	GPL-3.0-or-later	source: whole-app source archive (scripts/app-source.py)
+lib/wine/aarch64-carriers/*.vmmcar	Shared-code carriers of the engine's native PE modules (OPT-LAUNCH, docs/designs/opt-launch-shared-image.md): each <name>.vmmcar is a Mach-O bundle holding the executable sections of lib/wine/aarch64-windows/<name> byte for byte (Wine, CodeWeavers crossover-sources-26.3.0 + VMMate patches + patches-arm64/-arm64ec, and vmmate's LGPL PE modules), a derived copy of that LGPL object code that the loader maps in place of copying it; written by vmmate-carrier (crates/vmmate-carrier, LGPL-2.1-or-later, in the engine source drop) from the PE file, and regenerable from it	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz (the PE modules' sources and crates/vmmate-carrier: the engine source drop)
+# Wine itself: loaders, wineserver, build tools, unix-side modules.
+lib/wine/x86_64-unix/*.so	Wine (CodeWeavers crossover-sources-26.3.0 + VMMate patches)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+lib/wine/x86_64-unix/wine	Wine loader	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+bin/wine	Wine loader	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+bin/wineserver	Wine server (wineserver)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+bin/vmmate-server	vmmate native per-environment server (registry; crates/vmmate-server, Rust, no third-party crates)	0.1.0	LGPL-2.1-or-later	source: engine source drop (crates/vmmate-server)
+bin/widl	Wine build tool (widl)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+bin/winebuild	Wine build tool (winebuild)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+bin/winedump	Wine tool (winedump)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+bin/winegcc	Wine build tool (winegcc)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+bin/wmc	Wine build tool (wmc)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz
+bin/wrc	Wine build tool (wrc)	11.0 (CrossOver 26.3.0)	LGPL-2.1-or-later	https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz

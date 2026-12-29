@@ -1,0 +1,56 @@
+# cargo-fuzz targets for vmmate-d3d's pacer clock (outside the workspace: `cargo fuzz` needs
+# nightly and libfuzzer-sys, which the product build never uses).
+#   cd crates/vmmate-d3d/fuzz && cargo +nightly fuzz run -a vblank -- -max_total_time=300
+#   cd crates/vmmate-d3d/fuzz && cargo +nightly fuzz run -a gamma -- -max_total_time=300
+# Targets: vblank (VS1: the executor's vblank cell is untrusted shared memory; any sequence of
+# snapshots fed to vblank::PhaseLock, with presents, statistics and latency changes on a
+# FramePacer that follows its clock: no panic or overflow, counts never go backwards, every
+# vblank instant maps back to its count). x86_64 host; the i686 side is the seeded property
+# test in vblank.rs, which the Linux pregate runs under wine32.
+# w64face: the i686 faces' decoders of guest input (stack frames from an entry esp, face
+# classification, tail records, the PE import scan for the sharing DLLs) on arbitrary bytes; the i686
+# side is the seeded sweep in src/wow64face/tests.rs (VMMATE_W64_FUZZ_ROUNDS), run under wine32.
+# gamma (GR1): arbitrary records through the ring decoder (Ext::GammaRamp), float gamma curves
+# through Wine's conversion, ownership and fullscreen sequences on the output rules; the i686 side
+# is the seeded property test in gamma.rs.
+[package]
+name = "vmmate-d3d-fuzz"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+# vmmate-d3d is a cdylib: the target compiles its src/vblank.rs in (#[path])
+vmmate-gpucmd = { path = "../../vmmate-gpucmd" }
+# src/wow64face/mod.rs (the i686 faces' guest-input decoders) reads the W0 method table
+vmmate-d3d-w64abi = { path = "../../vmmate-d3d-w64abi" }
+# src/gamma.rs reads GAMMA from the switch registry
+vmmate-switches = { path = "../../vmmate-switches" }
+
+[workspace]
+
+[[bin]]
+name = "vblank"
+path = "fuzz_targets/vblank.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gamma"
+path = "fuzz_targets/gamma.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "w64face"
+path = "fuzz_targets/w64face.rs"
+test = false
+doc = false
+bench = false

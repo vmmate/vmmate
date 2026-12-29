@@ -1,0 +1,23 @@
+[package]
+name = "vmmate-helper"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "In-bottle Win32 helper for vmmate: window listing, capture and input"
+
+[[bin]]
+name = "vmmate-helper"
+path = "src/main.rs"
+
+[dependencies]
+# the input pump's boundary counters (CEN1; LGPL-2.1-or-later shared crate, no_std, no platform code on Windows)
+vmmate-bstats = { path = "../vmmate-bstats" }
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "Win32 helper exe (aarch64/x86_64/i686 PE), no Wine code; comments describe wineserver behaviour (src/hold.rs:3-5 close_desktop_timeout) and it calls the Wine-private NtSetInformationProcess class ProcessWineMakeProcessSystem=1000 at run time (src/main.rs:1921-1940)."

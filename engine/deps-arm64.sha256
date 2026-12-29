@@ -1,0 +1,22 @@
+# sha256 of the third-party arm64 dylibs engine/build-arm64.sh's deps step bundles into
+# lib/wine/aarch64-unix: GnuTLS and its closure, prepared from verified isolated
+# Homebrew arm64 bottle originals by engine/arm64/deps.py
+# (${VMM_ARM64_DEPS:-$HOME/.vmmate/cache/engine-deps-v2}; populated manually via
+# `python3 -I engine/arm64/deps.py fetch <cache>`), never live /opt/homebrew, hashed before the
+# step renames them to @rpath/@loader_path and re-signs them. The step refuses to bundle a file
+# whose hash differs or a closure that differs from this list. Versions (Homebrew formula =
+# upstream release; arm64_sequoia for gnutls, nettle, p11-kit, libunistring; arm64_sonoma for
+# gmp, libidn2, libtasn1, gettext): gnutls 3.8.14, nettle 4.0 (libnettle.9, libhogweed.7),
+# gmp 6.3.0, p11-kit 0.26.6, libidn2 2.3.8, libunistring 1.5, libtasn1 4.21.0, gettext 1.0
+# (libintl). Licences: engine/notices.tsv.
+# Standalone diagnostic for planning a deliberate update: `engine/build-arm64.sh <work> gnutls-pins`
+# prints these lines for what live Homebrew currently has installed.
+08af71a7c369b9033ea0d1ab75285765a7e6a5babb9e76a174f8ff849335bdcc  libgnutls.30.dylib
+6ca8278ccca353a10b5e4d2beb0ad3df32c0d3323d4c42063786b4a755c06071  libintl.8.dylib
+2a1f2980e03a586dfe64586e65168e2552126329d2c1d1a49c9c857e7ba38520  libp11-kit.0.dylib
+843f2e1134d37c758108f66c9b24711904bb0e33ca925a50794ac9250e4747f7  libidn2.0.dylib
+1f1f454c25dd4672292ee51790d3145db60ff1a11e043727019a1a48d686fb30  libunistring.5.dylib
+89fa53222c6a0c2b885dddad2e5ed85125d4b0a6694b71d3b96174579d24ec8a  libtasn1.6.dylib
+c7408b712af313305198ff980a8a901a3c035d8f1ed73d0e550c99656b7d82cb  libhogweed.7.dylib
+2067bd3be99b821fb6dbc556952d14ca015985bcba24537425b511baf6d74300  libnettle.9.dylib
+1bb9184824b82f40bd50279634290d6cbdf9c1a371c045c7b10815e7955cd696  libgmp.10.dylib

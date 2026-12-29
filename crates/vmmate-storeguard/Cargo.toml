@@ -1,0 +1,24 @@
+[package]
+name = "vmmate-storeguard"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Store guard (LS3, docs/designs/store-guard.md): which store client a launch starts, its version fingerprint, the health judge after a self-update (the launchers.py frame classifier), the guard's decisions, the client-scoped rollback that keeps games and saves, and the Steam pin through Valve's own steam.cfg. Behind VMMATE_STORE_GUARD (default off). Host-portable: every test runs on Linux."
+publish = false
+
+[dependencies]
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.145"
+# O_NOFOLLOW reads of the guest-written client folders; the workspace's pinned version.
+libc = "=0.2.177"
+# content hashes of the client's key binaries (its version without file times)
+sha2 = "=0.10.9"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+evidence = "Store guard decisions; no ancestry."

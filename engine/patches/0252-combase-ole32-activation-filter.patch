@@ -1,0 +1,170 @@
+vmmate engine patch 0252 (LGPL-2.1-or-later, like the files it changes):
+combase/ole32: CoRegisterActivationFilter (Windows 8+). Office delay-loads ole32!CoRegisterActivationFilter
+at start; Wine's ole32 did not export it (combase had a stub), so the delay-load helper raised
+ERROR_PROC_NOT_FOUND before its first window.
+
+- combase: CoRegisterActivationFilter stores one process-wide IActivationFilter (AddRef; a second registration is
+  refused with E_ACCESSDENIED, no unregister call exists). CoCreateInstanceEx and CoGetClassObject ask it once per
+  activation (HandleActivation, ACTIVATIONTYPE_UNCATEGORIZED) before TreatAs: a failure fails the activation, a
+  different CLSID replaces the requested one (not filtered again); GUID_NULL (what Office's filter answers) keeps it.
+- ole32.spec forwards CoRegisterActivationFilter to combase (as Windows' ole32 does).
+
+diff -ru a/dlls/combase/combase.c b/dlls/combase/combase.c
+--- a/dlls/combase/combase.c
++++ b/dlls/combase/combase.c
+@@ -30,6 +30,7 @@
+ #include "combase_private.h"
+ 
+ #include "wine/debug.h"
++#include "wine/exception.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(ole);
+ 
+@@ -1915,6 +1916,89 @@
+         ERR("no class object %s could be created for context %#lx\n", debugstr_guid(rclsid), clscontext);
+ 
+     return hr;
++}
++
++/* VMMate (patch 0252): the process-wide activation filter of CoRegisterActivationFilter
++ * (Windows 8+; Office registers one at start through ole32's forward: without it, delay-loading
++ * ole32!CoRegisterActivationFilter raised ERROR_PROC_NOT_FOUND). One filter per process: a
++ * second registration is refused (E_ACCESSDENIED); the first stays for the life of the process
++ * (there is no unregister call). It is asked about each CoCreateInstanceEx / CoGetClassObject
++ * activation (ACTIVATIONTYPE_UNCATEGORIZED): a failure fails the activation, another CLSID
++ * replaces the requested one (asked once: the replacement is not filtered again); GUID_NULL
++ * (what Office's filter answers) or the same CLSID keeps the requested one.
++ * IActivationFilter {00000017-0000-0000-C000-000000000046} is not in Wine's headers. */
++typedef struct activation_filter activation_filter;
++struct activation_filter_vtbl
++{
++    HRESULT (WINAPI *QueryInterface)(activation_filter *, REFIID, void **);
++    ULONG (WINAPI *AddRef)(activation_filter *);
++    ULONG (WINAPI *Release)(activation_filter *);
++    HRESULT (WINAPI *HandleActivation)(activation_filter *, DWORD, REFCLSID, CLSID *);
++};
++struct activation_filter { const struct activation_filter_vtbl *lpVtbl; };
++static activation_filter *process_activation_filter;
++
++/***********************************************************************
++ *           CoRegisterActivationFilter    (combase.@)
++ */
++HRESULT WINAPI CoRegisterActivationFilter(activation_filter *filter)
++{
++    TRACE("%p\n", filter);
++
++    if (!filter)
++        return E_INVALIDARG;
++    filter->lpVtbl->AddRef(filter);
++    if (InterlockedCompareExchangePointer((void **)&process_activation_filter, filter, NULL))
++    {
++        filter->lpVtbl->Release(filter);
++        return E_ACCESSDENIED;
++    }
++    return S_OK;
++}
++
++/* tlsdata flag: this thread is inside the filter's HandleActivation */
++#define VMMATE_OLETLS_IN_ACTIVATION_FILTER 0x40000000
++
++/* the CLSID to activate after the filter (S_OK), or the filter's failure */
++/* clears the re-entry flag also when HandleActivation raises an SEH exception */
++static void WINAPI filter_activation_finally(BOOL normal, void *ctx)
++{
++    struct tlsdata *tlsdata = ctx;
++    tlsdata->flags &= ~VMMATE_OLETLS_IN_ACTIVATION_FILTER;
++}
++
++static HRESULT filter_activation(REFCLSID rclsid, CLSID *clsid)
++{
++    activation_filter *filter = ReadPointerAcquire((void **)&process_activation_filter);
++    struct tlsdata *tlsdata;
++    HRESULT hr = E_FAIL;
++
++    *clsid = *rclsid;
++    if (!filter)
++        return S_OK;
++    /* An activation the filter itself makes (HandleActivation creating a COM object) is not
++     * filtered again: without this, a filter that activates COM recursed until the stack ran out. */
++    if (FAILED(com_get_tlsdata(&tlsdata)))
++        return S_OK;
++    if (tlsdata->flags & VMMATE_OLETLS_IN_ACTIVATION_FILTER)
++        return S_OK;
++    tlsdata->flags |= VMMATE_OLETLS_IN_ACTIVATION_FILTER;
++    __TRY
++    {
++        hr = filter->lpVtbl->HandleActivation(filter, 0 /* ACTIVATIONTYPE_UNCATEGORIZED */, rclsid, clsid);
++    }
++    __FINALLY_CTX(filter_activation_finally, tlsdata)
++    if (FAILED(hr))
++    {
++        TRACE("activation filter refused %s: %#lx\n", debugstr_guid(rclsid), hr);
++        return hr;
++    }
++    /* (Office's filter answers S_OK with GUID_NULL for "no replacement") */
++    if (IsEqualCLSID(clsid, &GUID_NULL))
++        *clsid = *rclsid;
++    else if (!IsEqualCLSID(clsid, rclsid))
++        TRACE("activation filter: %s -> %s\n", debugstr_guid(rclsid), debugstr_guid(clsid));
++    return S_OK;
+ }
+ 
+ /***********************************************************************
+@@ -1938,9 +2022,13 @@
+ 
+     init_multi_qi(count, results, E_NOINTERFACE);
+ 
+-    clsid = *rclsid;
++    if (FAILED(hr = filter_activation(rclsid, &clsid)))
++        return hr;
+     if (!(cls_context & CLSCTX_APPCONTAINER))
+-        CoGetTreatAsClass(rclsid, &clsid);
++    {
++        CLSID requested = clsid;
++        CoGetTreatAsClass(&requested, &clsid);
++    }
+ 
+     if (FAILED(hr = com_get_class_object(&clsid, cls_context, NULL, &IID_IClassFactory, (void **)&factory)))
+         return hr;
+@@ -1966,9 +2054,17 @@
+ HRESULT WINAPI DECLSPEC_HOTPATCH CoGetClassObject(REFCLSID rclsid, DWORD clscontext,
+         COSERVERINFO *server_info, REFIID riid, void **obj)
+ {
++    CLSID clsid;
++    HRESULT hr;
++
+     TRACE("%s, %#lx, %s\n", debugstr_guid(rclsid), clscontext, debugstr_guid(riid));
+ 
+-    return com_get_class_object(rclsid, clscontext, server_info, riid, obj);
++    if (FAILED(hr = filter_activation(rclsid, &clsid)))
++    {
++        if (obj) *obj = NULL;
++        return hr;
++    }
++    return com_get_class_object(&clsid, clscontext, server_info, riid, obj);
+ }
+ 
+ /***********************************************************************
+diff -ru a/dlls/combase/combase.spec b/dlls/combase/combase.spec
+--- a/dlls/combase/combase.spec
++++ b/dlls/combase/combase.spec
+@@ -139,7 +139,7 @@
+ @ stdcall CoQueryClientBlanket(ptr ptr ptr ptr ptr ptr ptr)
+ @ stdcall CoQueryProxyBlanket(ptr ptr ptr ptr ptr ptr ptr ptr)
+ @ stub CoReactivateObject
+-@ stub CoRegisterActivationFilter
++@ stdcall CoRegisterActivationFilter(ptr)
+ @ stdcall CoRegisterChannelHook(ptr ptr)
+ @ stdcall CoRegisterClassObject(ptr ptr long long ptr)
+ @ stdcall CoRegisterInitializeSpy(ptr ptr)
+diff -ru a/dlls/ole32/ole32.spec b/dlls/ole32/ole32.spec
+--- a/dlls/ole32/ole32.spec
++++ b/dlls/ole32/ole32.spec
+@@ -66,6 +66,7 @@
+ @ stdcall CoQueryProxyBlanket(ptr ptr ptr ptr ptr ptr ptr ptr) combase.CoQueryProxyBlanket
+ @ stub CoQueryReleaseObject
+ @ stdcall CoRegisterChannelHook(ptr ptr) combase.CoRegisterChannelHook
++@ stdcall CoRegisterActivationFilter(ptr) combase.CoRegisterActivationFilter
+ @ stdcall CoRegisterClassObject(ptr ptr long long ptr) combase.CoRegisterClassObject
+ @ stdcall CoRegisterInitializeSpy(ptr ptr) combase.CoRegisterInitializeSpy
+ @ stdcall CoRegisterMallocSpy(ptr) combase.CoRegisterMallocSpy

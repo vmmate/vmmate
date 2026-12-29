@@ -1,0 +1,32 @@
+engine/patches/0220 (crates/vmmate-gdi src/objstate.rs; applies on top of
+engine/patches/0219): GDI_dec_ref_count's locked retry runs the delayed DeleteObject on the full handle
+(after the unlock a short handle could name an object that took over the index; the lock-free paths of
+vmmate-gdi now refuse short handles for dec/pin/unpin, so their RunDelete is always for a full handle),
+and with VMMATE_GDI_DC=1 a header decrement at 0 is skipped with a WARN instead of asserting or wrapping
+the WORD to 0xffff (an object doomed by the delete decision is counted in its header until
+free_gdi_handle, at 0). Without VMMATE_GDI_DC=1 nothing changes. LGPL-2.1-or-later.
+
+--- a/dlls/win32u/gdiobj.c
++++ b/dlls/win32u/gdiobj.c
+@@ -544,11 +544,20 @@
+     if ((entry = handle_entry( handle )) && vmm_objtab.ref_dec &&
+         (r = vmm_objtab.ref_dec( HandleToULong( entry_to_handle( entry ) ) )))
+     {
++        /* the delayed delete runs on the full handle: after the unlock, a short one could name
++         * an object that took over the index */
++        handle = entry_to_handle( entry );
+         pthread_mutex_unlock( &gdi_lock );
+         goto vmm_done;
+     }
+-    if (entry)
++    if (entry && vmm_objtab.ref_dec && !entry_obj( entry )->selcount)
+     {
++        /* VMMate: the count is vmmate-gdi's (an object being deleted keeps 0 here) or the
++         * release is unbalanced: never wrap the WORD to 0xffff */
++        WARN( "%p: reference count already 0\n", handle );
++    }
++    else if (entry)
++    {
+         assert( entry_obj( entry )->selcount );
+         if (!--entry_obj( entry )->selcount && entry_obj( entry )->deleted)
+         {

@@ -1,0 +1,129 @@
+{
+ "title": "openttd",
+ "note": "x64 OpenGL: the scrolling title game, then clicks on the map (each opens a tile query / viewport redraw).",
+ "warmup_s": 20,
+ "phases": [
+  {
+   "name": "title",
+   "secs": 25
+  },
+  {
+   "name": "clicks",
+   "secs": 30,
+   "steps": [
+    {
+     "at": 1,
+     "click": [
+      200,
+      200
+     ],
+     "button": "left"
+    },
+    {
+     "at": 3,
+     "click": [
+      240,
+      260
+     ],
+     "button": "left"
+    },
+    {
+     "at": 5,
+     "click": [
+      280,
+      320
+     ],
+     "button": "left"
+    },
+    {
+     "at": 7,
+     "click": [
+      320,
+      380
+     ],
+     "button": "left"
+    },
+    {
+     "at": 9,
+     "click": [
+      360,
+      200
+     ],
+     "button": "left"
+    },
+    {
+     "at": 11,
+     "click": [
+      400,
+      260
+     ],
+     "button": "left"
+    },
+    {
+     "at": 13,
+     "click": [
+      440,
+      320
+     ],
+     "button": "left"
+    },
+    {
+     "at": 15,
+     "click": [
+      480,
+      380
+     ],
+     "button": "left"
+    },
+    {
+     "at": 17,
+     "click": [
+      520,
+      200
+     ],
+     "button": "left"
+    },
+    {
+     "at": 19,
+     "click": [
+      560,
+      260
+     ],
+     "button": "left"
+    },
+    {
+     "at": 21,
+     "click": [
+      600,
+      320
+     ],
+     "button": "left"
+    },
+    {
+     "at": 23,
+     "click": [
+      640,
+      380
+     ],
+     "button": "left"
+    },
+    {
+     "at": 25,
+     "click": [
+      680,
+      200
+     ],
+     "button": "left"
+    },
+    {
+     "at": 27,
+     "click": [
+      720,
+      260
+     ],
+     "button": "left"
+    }
+   ]
+  }
+ ]
+}

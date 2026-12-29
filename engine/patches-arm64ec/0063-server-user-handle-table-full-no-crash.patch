@@ -1,0 +1,74 @@
+From: vmmate
+Subject: server: a full USER handle table fails the allocation, never the wineserver
+engine/patches-arm64ec 0063 (16 Nov).
+
+Crash fix, glue only (CLAUDE.md: crash fixes on main a Rust module cannot cover in time). Patch 0270 bounded
+alloc_user_entry() at MAX_USER_HANDLES (32,744) with STATUS_NO_MEMORY, but the wineserver still died right after
+the bound (ImageGlass 10 with VMMATE_INPUTPANE unset: about 10,880 failed CoCreateInstance(FrameworkInputPane)
+rounds in 9 s leak USER handles; the log's last lines are "menu:get_sys_menu failed", then "wineserver crashed"
+and every process of the prefix exits 71). The first failure after the bound is a window:
+create_window()'s failed: path ran window_destroy() on a half-made window, which
+- unlinked win->entry, never initialised (alloc_object is a malloc; the entry joins parent->unlinked only after
+  alloc_user_handle succeeds): list_remove() through garbage pointers;
+- released win->class, and create_window then released the same grab_class() reference again: release_class()'s
+  assert(count > 0) aborts the wineserver for a class with no other window (and drifts the count otherwise).
+The same path runs when attach_thread_input() or init_thread_queue() fails; when alloc_shared_object() or the extra
+bytes fail, it also freed an uninitialised win->handle. Upstream Wine has the same code.
+
+Now win->entry and win->handle are initialised right after the allocation and the failed path drops win->class
+before release_object(), so CreateWindowEx fails with STATUS_NO_MEMORY (ERROR_NOT_ENOUGH_MEMORY) and the server and every
+other process of the prefix keep running. The bound logs one stderr line per 10 s at most (the count of failed
+allocations since the last line and the process that hit it), so a leaking app no longer fills the log.
+Engine probe uhfull (tests/engine/uhfull.c): fills the table with menus, then CreateWindowEx of a child and of a
+window of a class with no windows must fail with ERROR_NOT_ENOUGH_MEMORY, the server must answer, and after the
+menus are freed a window and a child process must work.
+Rust successor: the USER handle table and window objects move into vmmate-server (with the user mirror of patch
+0049), bounds-checked and with a per-process quota as Windows' USERProcessHandleQuota (backlog.txt, 16 Nov).
+Licence: LGPL-2.1-or-later (Wine's server; the patch is Wine code).
+
+--- a/server/user.c
++++ b/server/user.c
+@@ -93,6 +93,20 @@
+          * the server died with SIGBUS in vmm_update_flush). Windows fails the creation at its quota. */
+         if (nb_handles >= MAX_USER_HANDLES)
+         {
++            /* vmmate (engine patch, crash fix): one line per 10 s at most, an app that leaks USER handles
++             * retries in a loop (ImageGlass 10: about 1, 200 failed creations a second) */
++            static timeout_t full_logged;
++            static unsigned int full_failed;
++
++            full_failed++;
++            if (!full_logged || current_time - full_logged >= 10 * (timeout_t)TICKS_PER_SEC)
++            {
++                fprintf( stderr, "wineserver: USER handle table full (%u handles): %u allocation(s) failed with "
++                         "STATUS_NO_MEMORY, last by process %04x\n", MAX_USER_HANDLES, full_failed,
++                         get_process_id( current->process ) );
++                full_logged = current_time;
++                full_failed = 0;
++            }
+             set_error( STATUS_NO_MEMORY );
+             return NULL;
+         }
+--- a/server/window.c
++++ b/server/window.c
+@@ -995,6 +995,10 @@
+     }
+ 
+     if (!(win = alloc_object( &window_ops ))) goto failed;
++    /* vmmate (engine patch, crash fix): the failed: path below frees win->handle and window_destroy unlinks
++     * win->entry, so a creation that fails before either is set must not leave them uninitialised */
++    list_init( &win->entry );
++    win->handle         = 0;
+     win->parent         = parent ? (struct window *)grab_object( parent ) : NULL;
+     win->owner          = owner ? owner->handle : 0;
+     win->thread         = current;
+@@ -1084,6 +1088,9 @@
+             free_user_handle( win->handle );
+             win->handle = 0;
+         }
++        /* vmmate (engine patch, crash fix): window_destroy releases win->class, and the release_class()
++         * below releases the same reference again: the second one failed its count assert (abort) */
++        win->class = NULL;
+         release_object( win );
+     }
+     release_object( desktop );

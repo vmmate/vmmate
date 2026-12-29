@@ -1,0 +1,90 @@
+ntdll: a promoted local mutex keeps its owner thread and abandoned state (app-perf2)
+
+vmmate-nt promotes a local object to a server object in the same state when Wine's server must see it (patch
+0064: a duplicate into another process, an inheritable handle, a mixed wait-all). Wine's create_mutex can make
+only the calling thread the owner, so a mutex that another thread held could not be promoted (STATUS_NOT_SUPPORTED:
+the duplicate failed, k3-sync.md 5), and a free mutex lost its abandoned state.
+
+With msync the server keeps a mutex's owner only in its shared record ({tid, count}): NtReleaseMutant checks it,
+NtQueryMutant reads it, and a thread's exit abandons the records that name it (msync_abandon_mutexes). Given an
+owner b for kind 4 (a thread id, or ~0 for abandoned), vmm_host_create makes the mutex free, then writes the
+record's count and then its owner before it returns the handle: nobody else can see the handle or wait on the
+record yet. Without msync, or when the record cannot be found, it fails with STATUS_NOT_SUPPORTED as before.
+
+Wine tells the server about a thread's exit before vmmate-nt's own thread-exit hook runs, and the server abandons a
+dead thread's mutexes once, by the tids already in their records. So after writing the record it asks the server
+whether the owner is still a running thread of this process (NtOpenThread, ThreadBasicInformation: STATUS_PENDING).
+The server is single-threaded, so an owner it reports running will find the record when it is killed. Otherwise the
+record is abandoned here (tid ~0, count 0), as msync_abandon_mutexes would have done.
+
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -1077,14 +1077,67 @@
+         SERVER_END_REQ;
+         break;
+     case 4:
++        /* VMMate: a mutex another thread owns (b = its thread id, a = its recursion count) or an
++         * abandoned free one (b = ~0, msync's mark) is made free, then its msync record is given
++         * that state before anyone else can see the handle (the server keeps a mutex's owner only
++         * in the record: releases check it, a thread's exit abandons by it) */
+         SERVER_START_REQ( create_mutex )
+         {
+             req->access = access;
+-            req->owned  = (a > 0);
++            req->owned  = (a > 0 && !b);
+             ret = wine_server_call( req );
+             handle = wine_server_ptr_handle( reply->handle );
+         }
+         SERVER_END_REQ;
++        if (!ret && b)
++        {
++            struct inproc_sync stack, *sync;
++            int *rec = NULL;
++
++            if (do_msync() && inproc_device_fd >= 0 && (b == -1 ? !a : a > 0) &&
++                !get_inproc_sync( handle, INPROC_SYNC_MUTEX, 0, &stack, &sync ))
++            {
++                if ((rec = vmm_msync_shm( sync->fd )))
++                {
++                    __atomic_store_n( &rec[1], a, __ATOMIC_SEQ_CST );  /* count */
++                    __atomic_store_n( &rec[0], b, __ATOMIC_SEQ_CST );  /* owner tid */
++                }
++                release_inproc_sync( sync );
++                /* The owner may have exited before the record named it: the server abandons a dead
++                 * thread's mutexes by the tid in their records (msync_abandon_mutexes), once, at its
++                 * kill. The server is single-threaded, so an owner it still reports running now will
++                 * find this record at its kill; one it does not (gone, terminated, or not a thread of
++                 * this process) is abandoned here as the server would have done. */
++                if (rec && b != -1)
++                {
++                    OBJECT_ATTRIBUTES attr;
++                    CLIENT_ID cid;
++                    THREAD_BASIC_INFORMATION tbi;
++                    HANDLE th;
++                    int alive = 0, t = b;
++
++                    InitializeObjectAttributes( &attr, NULL, 0, NULL, NULL );
++                    cid.UniqueProcess = 0;
++                    cid.UniqueThread = ULongToHandle( (ULONG)b );
++                    if (!NtOpenThread( &th, THREAD_QUERY_LIMITED_INFORMATION, &attr, &cid ))
++                    {
++                        alive = !NtQueryInformationThread( th, ThreadBasicInformation, &tbi, sizeof(tbi), NULL ) &&
++                                tbi.ExitStatus == STATUS_PENDING &&
++                                HandleToULong( tbi.ClientId.UniqueProcess ) == GetCurrentProcessId();
++                        NtClose( th );
++                    }
++                    if (!alive && __atomic_compare_exchange_n( &rec[0], &t, ~0, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST ))
++                        __atomic_store_n( &rec[1], 0, __ATOMIC_SEQ_CST );
++                }
++            }
++            if (!rec)
++            {
++                NtClose( handle );
++                handle = 0;
++                ret = STATUS_NOT_SUPPORTED;
++            }
++            break;
++        }
+         for (i = 1; !ret && i < a; i++) NtWaitForSingleObject( handle, FALSE, NULL );
+         break;
+     case 5: case 6:

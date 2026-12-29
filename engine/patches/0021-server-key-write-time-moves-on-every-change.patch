@@ -1,0 +1,33 @@
+--- a/server/registry.c
++++ b/server/registry.c
+@@ -768,10 +768,20 @@
+     }
+ }
+ 
++/* VMMate: a change always moves the key's last write time forward, also when it happens in
++ * the same main-loop iteration as the previous one (current_time only advances per poll), so
++ * that the time read with a key's counts identifies its content: win32u's registry font
++ * snapshot (patch 0020) relies on it. Off by at most a few 100 ns from Wine's time.
++ * Rust destination: VMMate's registry service (native track). */
++static void set_key_modif( struct key *key )
++{
++    key->modif = current_time > key->modif ? current_time : key->modif + 1;
++}
++
+ /* update key modification time */
+ static void touch_key( struct key *key, unsigned int change )
+ {
+-    key->modif = current_time;
++    set_key_modif( key );
+     make_dirty( key );
+ 
+     /* do notifications */
+@@ -792,7 +802,7 @@
+         touch_key( key, REG_NOTIFY_CHANGE_NAME );
+         return;
+     }
+-    key->modif = current_time;
++    set_key_modif( key );
+     check_notify( key, REG_NOTIFY_CHANGE_NAME, 1 );
+     for (key = get_parent( key ); key; key = get_parent( key )) check_notify( key, REG_NOTIFY_CHANGE_NAME, 0 );
+ }

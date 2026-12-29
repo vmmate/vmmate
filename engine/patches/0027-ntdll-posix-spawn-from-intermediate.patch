@@ -1,0 +1,123 @@
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -865,17 +865,30 @@
+ 
+     if (!(pid = fork()))  /* child */
+     {
+-        if (!(pid = fork()))  /* grandchild */
++        /* VMMate: on macOS the child prepares what the grandchild did and starts the loader
++         * with posix_spawn (setsid() becomes POSIX_SPAWN_SETSID), so it never forks a copy of
++         * itself. */
++#ifdef __APPLE__
++        BOOL spawn = !getenv( "VMMATE_SPAWN_FORK" );
++#else
++        BOOL spawn = FALSE;
++#endif
++        if (spawn || !(pid = fork()))  /* grandchild */
+         {
+             if ((peb->ProcessParameters && params->ProcessGroupId != peb->ProcessParameters->ProcessGroupId) ||
+                 params->ConsoleHandle == CONSOLE_HANDLE_ALLOC ||
+                 params->ConsoleHandle == CONSOLE_HANDLE_ALLOC_NO_WINDOW ||
+                 params->ConsoleHandle == NULL)
+             {
+-                setsid();
++                if (spawn) spawn_wineloader_mode( TRUE );
++                else setsid();
+                 set_stdio_fd( -1, -1 );  /* close stdin and stdout */
+             }
+-            else set_stdio_fd( stdin_fd, stdout_fd );
++            else
++            {
++                if (spawn) spawn_wineloader_mode( FALSE );
++                set_stdio_fd( stdin_fd, stdout_fd );
++            }
+ 
+             if (stdin_fd != -1 && stdin_fd != 0) close( stdin_fd );
+             if (stdout_fd != -1 && stdout_fd != 1) close( stdout_fd );
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -651,6 +651,47 @@
+ #endif
+ 
+ 
++/* VMMate: spawn_process's intermediate child creates the new process with posix_spawn
++ * instead of forking a copy of itself (a copy of the whole parent: ~5 ms under Rosetta) that
++ * then replaces its image. Same loader candidates and order, same arguments, environment,
++ * descriptors, signal mask/dispositions (exec semantics) and sandbox (inherited by spawned
++ * processes like by forked ones); POSIX_SPAWN_SETSID where the grandchild called setsid().
++ * The intermediate exits once one candidate started.
++ * Rust destination: VMMate's process creation (a spawn service / pre-initialised loader). */
++static BOOL spawn_from_intermediate;
++static short spawn_extra_flags;
++
++void spawn_wineloader_mode( BOOL new_session )
++{
++    spawn_from_intermediate = TRUE;
++    spawn_extra_flags = new_session ? POSIX_SPAWN_SETSID : 0;
++}
++
++/* exec `path` (in place), or in spawn mode start it as a new process and _exit on success */
++static void exec_or_spawn( const char *path, char **argv, short flags )
++{
++#ifdef __APPLE__
++    posix_spawnattr_t attr;
++    pid_t pid;
++
++    if (!spawn_from_intermediate)
++    {
++        if (!flags) { execv( path, argv ); return; }
++        posix_spawnattr_init( &attr );
++        posix_spawnattr_setflags( &attr, POSIX_SPAWN_SETEXEC | flags );
++        posix_spawn( NULL, path, NULL, &attr, argv, *_NSGetEnviron() );
++        posix_spawnattr_destroy( &attr );
++        return;
++    }
++    posix_spawnattr_init( &attr );
++    posix_spawnattr_setflags( &attr, flags | spawn_extra_flags );
++    if (!posix_spawn( &pid, path, NULL, &attr, argv, *_NSGetEnviron() )) _exit( 0 );
++    posix_spawnattr_destroy( &attr );
++#else
++    execv( path, argv );
++#endif
++}
++
+ static void preloader_exec( char **argv, const char *image_path )
+ {
+ #ifdef HAVE_WINE_PRELOADER
+@@ -663,13 +704,10 @@
+          * which will show up as the icon name in the Dock. */
+         replace_wineloader_path_with_link( &(argv[0]), image_path );
+ 
+-        posix_spawnattr_init( &attr );
+-        posix_spawnattr_setflags( &attr, POSIX_SPAWN_SETEXEC | _POSIX_SPAWN_DISABLE_ASLR );
+-        posix_spawn( NULL, argv[0], NULL, &attr, argv, *_NSGetEnviron() );
+-        posix_spawnattr_destroy( &attr );
+-    }
+-#endif
+-    execv( argv[0], argv );
++        exec_or_spawn( argv[0], argv, _POSIX_SPAWN_DISABLE_ASLR );
++    }
++#endif
++    exec_or_spawn( argv[0], argv, 0 );
+     free( argv[0] );
+ #endif
+ 
+@@ -683,7 +721,7 @@
+         replace_wineloader_path_with_link( &(argv[1]), image_path );
+ #endif
+ 
+-    execv( argv[1], argv + 1 );
++    exec_or_spawn( argv[1], argv + 1, 0 );
+ }
+ 
+ /* exec the appropriate wine loader for the specified machine */
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -215,6 +215,7 @@
+                                   const struct pe_image_info *pe_info, DWORD *info_size );
+ extern char *get_alternate_wineloader( WORD machine );
+ extern NTSTATUS exec_wineloader( char **argv, int socketfd, const struct pe_image_info *pe_info, const char *image_path );
++extern void spawn_wineloader_mode( BOOL new_session );
+ extern NTSTATUS load_builtin( const struct pe_image_info *image_info, UNICODE_STRING *nt_name,
+                               ANSI_STRING *exp_name, USHORT machine, SECTION_IMAGE_INFORMATION *info,
+                               void **module, SIZE_T *size, ULONG_PTR limit_low, ULONG_PTR limit_high, off_t offset );

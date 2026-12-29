@@ -1,0 +1,7 @@
+target
+corpus
+artifacts
+coverage
+Cargo.lock
+artifacts32
+artifacts-rel

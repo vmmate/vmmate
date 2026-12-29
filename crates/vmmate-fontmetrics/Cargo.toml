@@ -1,0 +1,25 @@
+[package]
+name = "vmmate-fontmetrics"
+version = "0.1.0"
+edition.workspace = true
+license = "GPL-3.0-or-later"
+rust-version.workspace = true
+description = "vmmate's font metrics helper: per-face GDI enumeration metrics and FreeType-branch fields of a font file, a separate GPL program the controller starts (docs/specs/font-metrics-helper.md)"
+publish = false
+
+[[bin]]
+name = "vmmate-fontmetrics"
+path = "src/main.rs"
+
+[dependencies]
+libc = "=0.2.177"
+
+[lints]
+workspace = true
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own-ported"
+wine-sources = ["dlls/win32u/freetype.c", "dlls/win32u/font.c", "dlls/win32u/opentype.c", "dlls/win32u/mapping.c", "dlls/win32u/ntgdi_private.h"]
+other-ancestry = "FreeType (FTL OR GPL-2.0-or-later, used under the FTL): src/fontindex.rs reproduces FT_MulDiv, FT_MulFix and FT_DivFix (src/base/ftcalc.c) and the sfnt, cmap validation and Windows FNT drivers' loading rules"
+evidence = "src/fontindex.rs and src/hostfaces.rs are crates/vmmate/src/fontindex.rs and hostfaces.rs of 04ce0999c moved unchanged (licence audit: November 2026; the controller's labelled them own-pending): get_face_enum_data, get_text_metrics and AddFontToList reproduced bit for bit. LICENSE names win32u's authors and FreeType. A separate program the controller starts (docs/specs/font-metrics-helper.md), linked into nothing. Licence GPL-3.0-or-later since 2026-12-23; the Wine parts came under LGPL-2.1-or-later, which section 3 of the LGPL lets us pass on under the GPL."

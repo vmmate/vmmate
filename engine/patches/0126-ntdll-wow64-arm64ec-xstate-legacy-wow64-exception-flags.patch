@@ -1,0 +1,105 @@
+vmmate engine patch 0126 (wow-apc32 lane patch 0001 before the merge; arm64x-identity6): ntdll:exception on the native arm64 engine.
+1. dlls/ntdll/exception.c RtlGetEnabledExtendedFeatures: in an ARM64EC process the legacy x87/SSE XSTATE features are
+   reported (the x64 code runs on the emulator's x64 CPU, which every x64 system reports as having them). With 0,
+   CONTEXT_XSTATE was refused and InitializeContext laid out a CONTEXT_EX whose XSTATE area was not 64-byte
+   aligned (XState.Offset 25), so test_copy_context's aligned SSE store faulted (x86_64).
+2. dlls/ntdll/unix/thread.c context_from_server: the exception reporting state of a WoW64 thread lives in its
+   native context; an ARM64 -> I386 conversion now reports it, as the AMD64 -> I386 case does (i386 exception.c:1340,
+   164 checks: CONTEXT_EXCEPTION_REPORTING missing).
+3. dlls/wow64/syscall.c Wow64RaiseException and dlls/ntdll/unix/thread.c NtRaiseException: a fault of the emulated
+   i386 CPU is reported to a debugger as a hardware exception (CONTEXT_EXCEPTION_ACTIVE) instead of a system
+   service: the raiser sets 64-bit TEB TLS slot 18 (WOW64_TLS_VMMATE_HWEXCEPTION), NtRaiseException reads and
+   clears it. VMMate's own emulator raises through NtRaiseException directly and sets the same slot
+   (crates/vmmate-xtajit/pe/wowcpu.c).
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/exception.c
++++ b/dlls/ntdll/exception.c
+@@ -574,7 +574,15 @@
+  */
+ ULONG64 WINAPI RtlGetEnabledExtendedFeatures(ULONG64 feature_mask)
+ {
++#ifdef __arm64ec__
++    /* vmmate: patch 0126 (ntdll/wow64 exception flags): the host (ARM64) has no XSTATE features, but the x64 code of this
++     * process runs on an x64 CPU (the emulator) with at least the legacy x87 and SSE state, which
++     * every x64 system reports; without them CONTEXT_XSTATE is refused and InitializeContext lays
++     * out a CONTEXT_EX with no aligned XSTATE area (ntdll:exception test_copy_context) */
++    return (user_shared_data->XState.EnabledFeatures | XSTATE_MASK_LEGACY) & feature_mask;
++#else
+     return user_shared_data->XState.EnabledFeatures & feature_mask;
++#endif
+ }
+ 
+ struct context_copy_range
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -1045,6 +1045,14 @@
+     }
+ 
+     case MAKELONG( IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386 ):
++    {
++        /* vmmate: patch 0126 (ntdll/wow64 exception flags): the exception reporting state of a WoW64 thread is kept in its
++         * native context (get_native_context_flags); report it in the i386 context, as the
++         * AMD64 -> I386 case does (ntdll:exception i386, CONTEXT_EXCEPTION_REPORTING) */
++        I386_CONTEXT *to = dst;
++        exception_request_flags_from_server( &to->ContextFlags, from );
++        return STATUS_SUCCESS;
++    }
+     case MAKELONG( IMAGE_FILE_MACHINE_I386, IMAGE_FILE_MACHINE_ARM64 ):
+         return STATUS_SUCCESS;
+ 
+@@ -1668,13 +1676,28 @@
+     return ret;
+ }
+ 
++
++/* vmmate: patch 0126 (ntdll/wow64 exception flags): 64-bit TEB TLS slot set by wow64's Wow64RaiseException and read by
++ * ntdll's NtRaiseException (both sides define it) */
++#define WOW64_TLS_VMMATE_HWEXCEPTION 18
++C_ASSERT( WOW64_TLS_VMMATE_HWEXCEPTION < WOW64_TLS_MAX_NUMBER );  /* a reserved WoW64 slot; Wine uses 1-10 */
+ 
+ /*******************************************************************
+  *		NtRaiseException (NTDLL.@)
+  */
+ NTSTATUS WINAPI NtRaiseException( EXCEPTION_RECORD *rec, CONTEXT *context, BOOL first_chance )
+ {
+-    NTSTATUS status = send_debug_event( rec, context, first_chance, !(is_win64 || is_wow64() || is_old_wow64()) );
++    BOOL exception = !(is_win64 || is_wow64() || is_old_wow64());
++    NTSTATUS status;
++
++    /* vmmate: patch 0126 (ntdll/wow64 exception flags): a fault of the emulated i386 CPU (Wow64RaiseException) is a
++     * hardware exception for a debugger, as the signal path reports it on x86 hosts */
++    if (is_wow64() && NtCurrentTeb()->TlsSlots[WOW64_TLS_VMMATE_HWEXCEPTION])
++    {
++        NtCurrentTeb()->TlsSlots[WOW64_TLS_VMMATE_HWEXCEPTION] = NULL;
++        exception = TRUE;
++    }
++    status = send_debug_event( rec, context, first_chance, exception );
+ 
+     if (status == DBG_CONTINUE || status == DBG_EXCEPTION_HANDLED)
+         return NtContinue( context, FALSE );
+--- a/dlls/wow64/syscall.c
++++ b/dlls/wow64/syscall.c
+@@ -1461,7 +1461,12 @@
+         entry = next ? CROSS_PROCESS_LIST_ENTRY( &list->work_list, next ) : NULL;
+     }
+ }
++
+ 
++/* vmmate: patch 0126 (ntdll/wow64 exception flags): 64-bit TEB TLS slot set by wow64's Wow64RaiseException and read by
++ * ntdll's NtRaiseException (both sides define it) */
++#define WOW64_TLS_VMMATE_HWEXCEPTION 18
++C_ASSERT( WOW64_TLS_VMMATE_HWEXCEPTION < WOW64_TLS_MAX_NUMBER );  /* a reserved WoW64 slot; Wine uses 1-10 */
+ 
+ /**********************************************************************
+  *           Wow64RaiseException  (wow64.@)
+@@ -1552,6 +1557,9 @@
+     }
+ 
+     exception_record_64to32( &rec32, rec );
++    /* vmmate: patch 0126 (ntdll/wow64 exception flags): this is a fault of the emulated CPU; NtRaiseException reports it to
++     * a debugger as a hardware exception (CONTEXT_EXCEPTION_ACTIVE), not a system service */
++    NtCurrentTeb()->TlsSlots[WOW64_TLS_VMMATE_HWEXCEPTION] = (void *)1;
+     raise_exception( &rec32, &ctx32, first_chance, rec );
+ 
+     return STATUS_SUCCESS;

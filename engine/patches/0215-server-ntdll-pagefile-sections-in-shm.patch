@@ -1,0 +1,247 @@
+Engine patch 0215 (host-hygiene lane patch 0001 before the merge): pagefile-backed (anonymous) sections are
+unlinked POSIX shm objects (/mvg<pid>.s<n>.<rand>, allowed by the sandbox IPC prefix) instead of tmpmap-* files in the
+server dir, whose dirtied pages the pager wrote back to the SSD. Session mapping: shm sized 4 GiB at once (address space
+only; grow_file is a no-op within it, past it STATUS_NO_MEMORY as a full disk; a session shm that cannot be made falls
+back to the file); user shared data stays a file (published by path). ntdll maps a write-copy view (MAP_PRIVATE is
+EINVAL on shm) as a lazy copy-on-write copy of a temporary shared mapping (mach_vm_remap copy=TRUE) and reads an
+unaligned one through a temporary shared mapping (read() is ESPIPE on shm); patch 0120's write-copy on a read-only view
+treats SM_TRUESHARED (shm) pages like file pages, so it never writes through to the section. VMMATE_ANON_SHM=0: files.
+Applies on ref10 (r21). LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -2223,7 +2223,9 @@
+         return FALSE;
+     }
+     *to = min( end, (char *)(region + region_size) );
+-    return info.external_pager != 0;
++    /* VMMate (host-hygiene): a pagefile section in POSIX shm has no external pager; its shared
++     * mappings are SM_TRUESHARED (a private copy is SM_PRIVATE or SM_COW) */
++    return info.external_pager != 0 || info.share_mode == SM_TRUESHARED;
+ }
+ 
+ /* vmmate: patch 0120. Replace the file-backed host pages of [start, start+len) (host-page aligned)
+@@ -2718,7 +2720,59 @@
+     if (status != STATUS_SUCCESS) unmap_area( ptr, size );
+     return status;
+ }
++
++
++/* VMMate (host-hygiene): pagefile-backed sections are POSIX shm objects, which refuse read()
++ * (ESPIPE) and MAP_PRIVATE (EINVAL): a view that is read into private memory instead of mapped
++ * (write-copy, an offset off the host page) is copied through a temporary shared mapping */
++static ssize_t vmm_pread_section( int fd, void *addr, size_t size, off_t offset )
++{
++    ssize_t ret = pread( fd, addr, size, offset );
++    struct stat st;
++    off_t start;
++    size_t len;
++    void *p;
++
++    if (ret != -1 || errno != ESPIPE || fstat( fd, &st ) == -1) return ret;
++    if (offset >= st.st_size) return 0;
++    if (size > st.st_size - offset) size = st.st_size - offset;
++    start = offset & ~(off_t)host_page_mask;
++    len = (offset - start) + size;
++    if ((p = mmap( NULL, len, PROT_READ, MAP_SHARED, fd, start )) == MAP_FAILED) return -1;
++    memcpy( addr, (char *)p + (offset - start), size );
++    munmap( p, len );
++    return size;
++}
++
++#if defined(__APPLE__) && defined(__aarch64__)
++/* VMMate (host-hygiene): a write-copy view of a shm section (MAP_PRIVATE is EINVAL there) on host
++ * page boundaries: a lazy copy-on-write copy of a temporary shared mapping, moved over the view
++ * (mach_vm_remap copy=TRUE). Like a MAP_PRIVATE file mapping on macOS it does not follow later
++ * writes to the section; untouched pages cost nothing (the read() fallback copied the whole view) */
++static BOOL vmm_map_private_shm( void *addr, size_t size, int prot, int fd, off_t offset )
++{
++    mach_vm_address_t dst = (mach_vm_address_t)addr;
++    vm_prot_t cur, max;
++    kern_return_t kr;
++    struct stat st;
++    void *p;
+ 
++    if ((offset & host_page_mask) || ((size_t)addr & host_page_mask) || (size & host_page_mask)) return FALSE;
++    if (fstat( fd, &st ) == -1 || (st.st_mode & S_IFMT)) return FALSE;  /* shm only: no file type */
++    if ((p = mmap( NULL, size, PROT_READ, MAP_SHARED, fd, offset )) == MAP_FAILED) return FALSE;
++    kr = mach_vm_remap( mach_task_self(), &dst, size, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
++                        mach_task_self(), (mach_vm_address_t)p, TRUE, &cur, &max, VM_INHERIT_COPY );
++    munmap( p, size );
++    if (kr != KERN_SUCCESS) return FALSE;
++    if (mprotect( addr, size, prot ))
++    {
++        /* the view's range must stay reserved: back to no access, the read() fallback follows */
++        mmap( addr, size, PROT_NONE, MAP_FIXED | MAP_PRIVATE | MAP_ANON, -1, 0 );
++        return FALSE;
++    }
++    return TRUE;
++}
++#endif
+ 
+ /***********************************************************************
+  *           map_file_into_view
+@@ -2768,6 +2822,10 @@
+         switch (errno)
+         {
+         case EINVAL:  /* file offset is not page-aligned, fall back to read() */
++#if defined(__APPLE__) && defined(__aarch64__)
++            if ((flags & MAP_PRIVATE) && vmm_map_private_shm( host_addr, host_size, prot, fd, offset ))
++                return STATUS_SUCCESS;
++#endif
+             break;
+         case ENOEXEC:
+         case ENODEV:  /* filesystem doesn't support mmap(), fall back to read() */
+@@ -2795,7 +2853,7 @@
+     }
+ 
+     mprotect( map_addr, map_size, PROT_READ | PROT_WRITE );
+-    pread( fd, map_addr, size, offset );
++    vmm_pread_section( fd, map_addr, size, offset );
+     return STATUS_SUCCESS;
+ }
+ 
+--- a/server/mapping.c
++++ b/server/mapping.c
+@@ -21,6 +21,9 @@
+ #include "config.h"
+ 
+ #include <assert.h>
++#include <errno.h>
++#include <string.h>
++#include <strings.h>
+ #include <fcntl.h>
+ #include <stdarg.h>
+ #include <stdio.h>
+@@ -333,17 +336,83 @@
+     list_remove( &shared->entry );
+ }
+ 
++/* VMMate (engine patch 0215): pagefile-backed sections live in
++ * POSIX shared memory, not in a temporary file. Every page a process dirtied in a section's file
++ * (Chromium's IPC and compositor buffers, the session's window and queue state) was laundered to
++ * the SSD by the pager: about 30 MB/s from a Steam client, most of the ~0.8 TB a day the "disk
++ * writes" reports gave wine. An unlinked shm object is anonymous memory (swap only) and passes
++ * between processes like the file did. macOS sizes a shm object once (ftruncate, never again),
++ * refuses read(), write() and MAP_PRIVATE on it and gives it no path: `capacity` covers what the
++ * section may grow to (the session mapping), grow_file accepts any size within it, and ntdll maps
++ * a write-copy view as a copy-on-write copy of a shared mapping (read through one when unaligned).
++ * Names are unlinked at once (a crash leaves nothing behind; only a crash between shm_open and
++ * shm_unlink, a few microseconds, could leave one /mvg name until reboot). The descriptors are
++ * close-on-exec in the server like the temporary files were; clients receive them as before. The user shared data stays a file
++ * (published by path to the in-process opener, a single page). VMMATE_ANON_SHM=0: files again. */
++static int vmm_anon_shm_off = -1;
++static int vmm_anon_keep_file;      /* set by create_user_data_mapping around its create_mapping */
++static file_pos_t vmm_anon_capacity; /* set by create_session_mapping around its create_mapping */
++
++static int vmm_is_shm_fd( int unix_fd, struct stat *st )
++{
++    return !fstat( unix_fd, st ) && !(st->st_mode & S_IFMT);
++}
++
++static int vmm_anon_shm_create( file_pos_t size )
++{
++    static unsigned int counter;
++    file_pos_t want = vmm_anon_capacity > size ? vmm_anon_capacity : size;
++    off_t len = want;
++    char name[32];
++    int fd, tries;
++
++    if (vmm_anon_shm_off == -1)
++    {
++        const char *v = getenv( "VMMATE_ANON_SHM" );
++        vmm_anon_shm_off = v && (!strcmp( v, "0" ) || !strcasecmp( v, "off" ));
++    }
++    if (vmm_anon_shm_off || vmm_anon_keep_file || !size || (file_pos_t)len != want) return -1;
++    for (tries = 0; tries < 8; tries++)
++    {
++        /* vmmate's sandbox allows shm names starting with /mvg (crates/vmmate/src/policy.rs IPC_PREFIX) */
++        snprintf( name, sizeof(name), "/mvg%u.s%u.%x", (unsigned int)getpid(), counter++, arc4random() );
++        fd = shm_open( name, O_RDWR | O_CREAT | O_EXCL, 0600 );
++        if (fd == -1)
++        {
++            if (errno == EEXIST) continue;
++            return -1;
++        }
++        shm_unlink( name );
++        fcntl( fd, F_SETFD, FD_CLOEXEC );
++        if (ftruncate( fd, len ) == -1)
++        {
++            close( fd );
++            return -1;
++        }
++        return fd;
++    }
++    return -1;
++}
++
+ /* extend a file beyond the current end of file */
+ int grow_file( int unix_fd, file_pos_t new_size )
+ {
+     static const char zero;
+     off_t size = new_size;
++    struct stat st;
+ 
+     if (sizeof(new_size) > sizeof(size) && size != new_size)
+     {
+         set_error( STATUS_INVALID_PARAMETER );
+         return 0;
+     }
++    /* VMMate (host-hygiene): a shm object never changes size; it was made as long as it may grow */
++    if (vmm_is_shm_fd( unix_fd, &st ))
++    {
++        if (st.st_size >= size) return 1;
++        set_error( STATUS_NO_MEMORY );
++        return 0;
++    }
+     /* extend the file one byte beyond the requested size and then truncate it */
+     /* this should work around ftruncate implementations that can't extend files */
+     if (pwrite( unix_fd, &zero, 1, size ) != -1)
+@@ -1201,7 +1270,10 @@
+         mapping->size = round_size( mapping->size, page_mask );
+         /* VMMate K5.1: a SEC_RESERVE section's file carries its committed bitmap after the data */
+         file_size = mapping->committed ? vmm_sec_commit_file_size( mapping->size ) : 0;
+-        if ((unix_fd = create_temp_file( file_size ? file_size : mapping->size, mapping->tmp_name )) == -1) goto error;
++        /* VMMate (host-hygiene): POSIX shared memory first, a temporary file when that fails */
++        if ((unix_fd = vmm_anon_shm_create( file_size ? file_size : mapping->size )) != -1)
++            mapping->tmp_name[0] = 0;
++        else if ((unix_fd = create_temp_file( file_size ? file_size : mapping->size, mapping->tmp_name )) == -1) goto error;
+         if (file_size && (mapping->committed->vmm_bits = vmm_sec_commit_server_map( unix_fd, mapping->size )))
+             mapping->committed->vmm_size = mapping->size;
+         if (!(mapping->fd = create_anonymous_fd( &mapping_fd_ops, unix_fd, &mapping->obj,
+@@ -1446,8 +1518,19 @@
+     static const unsigned int access = FILE_READ_DATA | FILE_WRITE_DATA;
+     size_t size = max( sizeof(*shared_session) + sizeof(object_shm_t) * 512, 0x10000 );
+ 
++    struct mapping *mapping;
++
+     size = round_size( size, host_page_mask );
+-    return create_mapping( root, name, attr, size, SEC_COMMIT, 0, access, sd );
++    /* VMMate (host-hygiene): the session grows (grow_session_mapping), a shm object cannot: it is
++     * made 4 GiB long at once (address space only: untouched pages cost nothing, the server and
++     * the clients map only the blocks in use). Windows caps a session's USER handles at 64 Ki,
++     * far below 4 GiB of object_shm_t; past it a growth fails with
++     * STATUS_NO_MEMORY, as a full disk failed the file. A session shm object that cannot be made
++     * falls back to the file (create_mapping). */
++    vmm_anon_capacity = (file_pos_t)4 << 30;
++    mapping = create_mapping( root, name, attr, size, SEC_COMMIT, 0, access, sd );
++    vmm_anon_capacity = 0;
++    return mapping;
+ }
+ 
+ void set_session_mapping( struct mapping *mapping )
+@@ -1599,8 +1682,12 @@
+     void *ptr;
+     struct mapping *mapping;
+ 
+-    if (!(mapping = create_mapping( root, name, attr, sizeof(KUSER_SHARED_DATA),
+-                                    SEC_COMMIT, 0, FILE_READ_DATA | FILE_WRITE_DATA, sd ))) return NULL;
++    /* VMMate (host-hygiene): kept a file, published by path (vmm_kobj_publish_mapping) */
++    vmm_anon_keep_file = 1;
++    mapping = create_mapping( root, name, attr, sizeof(KUSER_SHARED_DATA),
++                              SEC_COMMIT, 0, FILE_READ_DATA | FILE_WRITE_DATA, sd );
++    vmm_anon_keep_file = 0;
++    if (!mapping) return NULL;
+     ptr = mmap( NULL, mapping->size, PROT_WRITE, MAP_SHARED, get_unix_fd( mapping->fd ), 0 );
+     if (ptr != MAP_FAILED) user_shared_data = ptr;
+     return &mapping->obj;

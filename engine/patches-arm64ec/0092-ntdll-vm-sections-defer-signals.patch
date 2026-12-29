@@ -1,0 +1,130 @@
+Engine patch arm64ec/0092: virtual_mutex holds defer signals instead of
+blocking them. Applies after main/0275 (its wrappers) and arm64ec/0091.
+
+Every server_enter_uninterrupted_section of virtual_mutex cost two pthread_sigmask system calls (~360 ns of a VM call).
+Now 0275's wrappers count a per-thread depth before every lock of virtual_mutex
+(sections and plain locks) and after every unlock (crates/vmmate-nt fault/vmsig.rs), and the sections no longer touch
+the mask. While the depth is above 0, the handlers of the server_block_set signals ntdll handles defer: SIGUSR1
+(suspend: never inside the mutex), SIGUSR2 (set-context: never out of the syscall with the mutex held) and SIGINT
+(Ctrl-C: NtCreateThreadEx takes the mutex). The outermost unlock raises them again on the thread, where Wine's mask
+restore delivered them. SIGALRM, SIGIO, SIGHUP and SIGCHLD have no handler (default actions); SIGQUIT is K8c's (not in
+server_block_set, deferred at every ntdll lock). A fault that leaves holds puts the depth back, as K8d does for its
+count: to the depth ntdll_set_exception_jmp_buf saw, or to 0 on the way back to user mode. The audit is in
+docs/designs/j1-vm-sigmask.md. VMMATE_RUST_VM_SIGDEFER=0 restores the mask (read once in virtual_init). aarch64 only.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -101,7 +101,16 @@
+  * address-space map mirrors the views below and answers NtQueryVirtualMemory; VMMATE_RUST_VM=0
+  * keeps Wine's code alone, =verify runs both and reports differences. */
+ static int vmm_vm_mode;
++#ifdef __aarch64__
++/* VMMate J1 (engine patch arm64ec/0092, crates/vmmate-nt fault/vmsig.rs, docs/designs/j1-vm-sigmask.md): 1 = holds of
++ * virtual_mutex count a per-thread depth instead of blocking server_block_set; the SIGUSR1, SIGUSR2 and SIGINT handlers
++ * defer while it is above 0 and the outermost unlock raises them again. Set once in virtual_init, before the first
++ * hold; VMMATE_RUST_VM_SIGDEFER=0 keeps Wine's mask */
++static int vmm_vm_sigdefer;
++#else
++#define vmm_vm_sigdefer 0
+ #endif
++#endif
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(virtual);
+ WINE_DECLARE_DEBUG_CHANNEL(module);
+@@ -197,6 +206,7 @@
+  * sends the readers back to the mutex; the sections are counted whenever the Rust VM is on. */
+ static inline __attribute__((always_inline)) void vmm_vm_mutex_lock( pthread_mutex_t *mutex )
+ {
++    if (mutex == &virtual_mutex && vmm_vm_sigdefer) vmm_vm_sig_enter();  /* J1: before the lock */
+     mutex_lock( mutex );
+     if (mutex == &virtual_mutex && vmm_vm_mode == VMM_VM_ON) vmm_vm_seq_enter();
+ }
+@@ -205,18 +215,30 @@
+ {
+     if (mutex == &virtual_mutex && vmm_vm_mode == VMM_VM_ON) vmm_vm_seq_leave();
+     mutex_unlock( mutex );
++    if (mutex == &virtual_mutex && vmm_vm_sigdefer) vmm_vm_sig_leave();  /* J1: after the unlock */
+ }
+ 
++/* J1: with vmm_vm_sigdefer a section of virtual_mutex is the counted lock alone (sigset is left untouched) */
+ static inline __attribute__((always_inline)) void vmm_vm_enter_section( pthread_mutex_t *mutex, sigset_t *sigset )
+ {
+-    server_enter_uninterrupted_section( mutex, sigset );
++    if (mutex == &virtual_mutex && vmm_vm_sigdefer)
++    {
++        vmm_vm_sig_enter();
++        mutex_lock( mutex );
++    }
++    else server_enter_uninterrupted_section( mutex, sigset );
+     if (mutex == &virtual_mutex && vmm_vm_mode == VMM_VM_ON) vmm_vm_seq_enter();
+ }
+ 
+ static inline __attribute__((always_inline)) void vmm_vm_leave_section( pthread_mutex_t *mutex, sigset_t *sigset )
+ {
+     if (mutex == &virtual_mutex && vmm_vm_mode == VMM_VM_ON) vmm_vm_seq_leave();
+-    server_leave_uninterrupted_section( mutex, sigset );
++    if (mutex == &virtual_mutex && vmm_vm_sigdefer)
++    {
++        mutex_unlock( mutex );
++        vmm_vm_sig_leave();
++    }
++    else server_leave_uninterrupted_section( mutex, sigset );
+ }
+ 
+ #define mutex_lock( mutex ) vmm_vm_mutex_lock( mutex )
+@@ -4697,7 +4719,10 @@
+ #ifdef _WIN64
+     vmm_vm_mode = vmm_vm_init();
+     if (vmm_vm_mode == VMM_VM_VERIFY) atexit( vmm_vm_report );
++#ifdef __aarch64__
++    vmm_vm_sigdefer = vmm_vm_sig_init();  /* J1: before the first hold of virtual_mutex */
+ #endif
++#endif
+ 
+ #ifdef __aarch64__
+     host_page_size = sysconf( _SC_PAGESIZE );
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1296,6 +1296,7 @@
+     vmm_idle_fault_reset();  /* vmmate: idle tick, the wait's leave is skipped */
+     /* VMMate K8d: the locked regions the fault leaves are released (else every later kill was deferred) */
+     if (vmm_kill_on) vmm_held_fault( !ntdll_get_thread_data()->jmp_buf );  /* K8e: with the switch only */
++    vmm_vm_sig_fault( !ntdll_get_thread_data()->jmp_buf );  /* VMMate J1: the virtual_mutex depth it leaves */
+     if (ntdll_get_thread_data()->jmp_buf)
+     {
+         TRACE( "returning to handler\n" );
+@@ -1683,6 +1684,7 @@
+ {
+     HANDLE handle;
+ 
++    if (vmm_vm_sig_defer( signal )) return;  /* VMMate J1: inside virtual_mutex (NtCreateThreadEx takes it) */
+     if (!p__wine_ctrl_routine) return;
+     if (!NtCreateThreadEx( &handle, THREAD_ALL_ACCESS, NULL, NtCurrentProcess(),
+                            p__wine_ctrl_routine, 0 /* CTRL_C_EVENT */, 0, 0, 0, 0, NULL ))
+@@ -1920,6 +1922,7 @@
+  */
+ static void usr1_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+ {
++    if (vmm_vm_sig_defer( signal )) return;  /* VMMate J1: never suspended inside virtual_mutex */
+     susp_run( signal, siginfo, sigcontext );  /* vmmate K6 slice 4: the emulator hook, 0064, wait_suspend */
+ }
+ 
+@@ -1935,6 +1938,7 @@
+     ucontext_t *context = sigcontext;
+     DWORD i;
+ 
++    if (vmm_vm_sig_defer( signal )) return;  /* VMMate J1: never out of the syscall inside virtual_mutex */
+     if (!is_inside_syscall( SP_sig(context) )) return;
+ 
+     FP_sig(context)     = frame->fp;
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -3041,6 +3041,7 @@
+ {
+     assert( !jmp || !ntdll_get_thread_data()->jmp_buf );
+     if (jmp && vmm_kill_on) ntdll_get_thread_data()->vmm_held_jmp = ntdll_get_thread_data()->vmm_held_n;  /* VMMate K8d */
++    if (jmp) vmm_vm_sig_mark();  /* VMMate J1: the virtual_mutex depth a fault caught here goes back to */
+     ntdll_get_thread_data()->jmp_buf = jmp;
+ }
+ 

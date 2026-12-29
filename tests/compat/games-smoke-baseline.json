@@ -1,0 +1,87 @@
+{
+ "_doc": "games-v1 smoke baseline (scripts/games-v1.py smoke --baseline): per title the median FPS of 3 runs and their spread; `smoke` fails below fps * (1 - 2 * noise).",
+ "made": "2026-10-27 16:34:49",
+ "engine": "wine-arm64x-wow-ref1",
+ "engine_build": "a9d9509fd2ef/1900e2bf456b/aba546eb50c9",
+ "controller": "13e7d3270d4d",
+ "display": "headless",
+ "wall_s": [
+  285.9,
+  292.3,
+  289.5
+ ],
+ "titles": {
+  "supertux": {
+   "works": true,
+   "fps": 66.7,
+   "runs_fps": [
+    66.7,
+    66.7,
+    66.7
+   ],
+   "noise": 0.05,
+   "api": "D3D9 (SDL2 renderer)",
+   "arch": "x64"
+  },
+  "woof": {
+   "works": true,
+   "fps": 364.7,
+   "runs_fps": [
+    364.7,
+    339.4,
+    378.7
+   ],
+   "noise": 0.108,
+   "api": "D3D11 (SDL3 renderer)",
+   "arch": "x86"
+  },
+  "endlesssky": {
+   "works": true,
+   "fps": 60.0,
+   "runs_fps": [
+    60.0,
+    60.0,
+    60.0
+   ],
+   "noise": 0.05,
+   "api": "OpenGL 3",
+   "arch": "x64"
+  },
+  "vkquake": {
+   "works": true,
+   "fps": 199.9,
+   "runs_fps": [
+    199.87,
+    199.87,
+    199.87
+   ],
+   "noise": 0.05,
+   "api": "Vulkan",
+   "arch": "x64"
+  },
+  "srb2": {
+   "works": true,
+   "fps": 213.3,
+   "runs_fps": [
+    213.3,
+    182.3,
+    242.9
+   ],
+   "noise": 0.284,
+   "api": "software renderer (SDL2 texture)",
+   "arch": "x86"
+  },
+  "godot": {
+   "works": true,
+   "fps": 244.0,
+   "runs_fps": [
+    244.0,
+    216.0,
+    245.5
+   ],
+   "noise": 0.121,
+   "api": "Vulkan",
+   "arch": "x64"
+  }
+ }
+}

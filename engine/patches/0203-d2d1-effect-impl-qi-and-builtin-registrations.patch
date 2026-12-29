@@ -1,0 +1,706 @@
+engine patch 0203 (app-v4 lane patch 0004): Direct2D effects glue for
+Paint.NET 5 (d3d11 vmmate). Stopgaps until a Rust Direct2D effects layer replaces d2d1's effects:
+- d2d_effect_create asks the registered factory's IUnknown for ID2D1EffectImpl (QueryInterface, as Windows)
+  instead of using the IUnknown pointer as the implementation: a .NET ComWrappers object (such as Paint.NET's
+  custom effects) has one vtable per interface, so Initialize/Release went through the wrong vtable (faulting
+  during custom effect initialization and teardown at start-up).
+- d2d_effect_cleanup releases the implementation first, while the effect context and transform graph it was
+  given are alive.
+- The other built-in effects Windows registers (Histogram, Border, Tile, Turbulence, Morphology, transfer and
+  lighting effects, Opacity, AlphaMask, Contrast, Invert, Sepia, ...) are registered with their system
+  properties only (Category 'Stub', no rendering, as Wine's own stubs): apps such as Paint.NET read every
+  built-in effect's category at start-up and fail on the first ERROR_NOT_FOUND (Histogram).
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -1802,8 +1802,579 @@
+         .interpolation_mode = D2D1_SCALE_INTERPOLATION_MODE_LINEAR,
+     };
+     return d2d_effect_create_impl(effect, &properties, sizeof(properties));
++}
++
++
++/* vmmate (engine patch): the other built-in effects Windows registers, registration only (no rendering,
++ * Category 'Stub' as Wine's own stubs): apps such as Paint.NET 5 read every built-in effect's
++ * category at start-up and fail on the first ERROR_NOT_FOUND. */
++static HRESULT __stdcall stub_effect_factory(IUnknown **effect)
++{
++    return d2d_effect_create_impl(effect, NULL, 0);
+ }
++
++static const WCHAR histogram_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Histogram'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Histogram'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR border_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Border'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Border'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR convolve_matrix_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Convolve Matrix'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Convolve Matrix'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR discrete_transfer_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Discrete Transfer'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Discrete Transfer'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR displacement_map_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Displacement Map'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Displacement Map'/>           \
++    <Inputs>                                                              \
++      <Input name='Source1'/>                                              \
++      <Input name='Source2'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR distant_diffuse_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Distant-light Diffuse'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Distant-light Diffuse'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR distant_specular_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Distant-light Specular'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Distant-light Specular'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR dpi_compensation_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='DPI Compensation'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='DPI Compensation'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR gamma_transfer_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Gamma Transfer'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Gamma Transfer'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR highlights_shadows_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Highlights and Shadows'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Highlights and Shadows'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR linear_transfer_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Linear Transfer'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Linear Transfer'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR luminance_to_alpha_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Luminance To Alpha'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Luminance To Alpha'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR morphology_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Morphology'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Morphology'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR opacity_metadata_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Opacity Metadata'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Opacity Metadata'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR point_diffuse_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Point-light Diffuse'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Point-light Diffuse'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR premultiply_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Premultiply'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Premultiply'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR spot_diffuse_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Spot-light Diffuse'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Spot-light Diffuse'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR spot_specular_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Spot-light Specular'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Spot-light Specular'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR table_transfer_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Table Transfer'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Table Transfer'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR tile_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Tile'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Tile'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR turbulence_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Turbulence'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Turbulence'/>           \
++    <Inputs minimum='0' maximum='0' >                                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR unpremultiply_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Unpremultiply'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Unpremultiply'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR color_management_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Color Management'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Color Management'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR ycbcr_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='YCbCr'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='YCbCr'/>           \
++    <Inputs>                                                              \
++      <Input name='Source1'/>                                              \
++      <Input name='Source2'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR _3d_transform_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='3D Transform'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='3D Transform'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const WCHAR atlas_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Atlas'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Atlas'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_opacity = { 0x811d79a4, 0xde28, 0x4454, { 0x80, 0x94, 0xc6, 0x46, 0x85, 0xf8, 0xbd, 0x4c } };
++static const WCHAR opacity_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Opacity'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Opacity'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_alpha_mask = { 0xc80ecff0, 0x3fd5, 0x4f05, { 0x83, 0x28, 0xc5, 0xd1, 0x72, 0x4b, 0x4f, 0x0a } };
++static const WCHAR alpha_mask_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Alpha Mask'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Alpha Mask'/>           \
++    <Inputs>                                                              \
++      <Input name='Source1'/>                                              \
++      <Input name='Source2'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_cross_fade = { 0x12f575e8, 0x4db1, 0x485f, { 0x9a, 0x84, 0x03, 0xa0, 0x7d, 0xd3, 0x82, 0x9f } };
++static const WCHAR cross_fade_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Cross Fade'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Cross Fade'/>           \
++    <Inputs>                                                              \
++      <Input name='Source1'/>                                              \
++      <Input name='Source2'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_tint = { 0x36312b17, 0xf7dd, 0x4014, { 0x91, 0x5d, 0xff, 0xca, 0x76, 0x8c, 0xf2, 0x11 } };
++static const WCHAR tint_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Tint'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Tint'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_contrast = { 0xb648a78a, 0x0ed5, 0x4f80, { 0xa9, 0x4a, 0x8e, 0x82, 0x5a, 0xca, 0x6b, 0x77 } };
++static const WCHAR contrast_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Contrast'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Contrast'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_rgb_to_hue = { 0x23f3e5ec, 0x91e8, 0x4d3d, { 0xad, 0x0a, 0xaf, 0xad, 0xc1, 0x00, 0x4a, 0xa1 } };
++static const WCHAR rgb_to_hue_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='RGB to Hue'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='RGB to Hue'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_hue_to_rgb = { 0x7b78a6bd, 0x0141, 0x4def, { 0x8a, 0x52, 0x63, 0x56, 0xee, 0x0c, 0xbd, 0xd5 } };
++static const WCHAR hue_to_rgb_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Hue to RGB'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Hue to RGB'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_chroma_key = { 0x74c01f5b, 0x2a0d, 0x408c, { 0x88, 0xe2, 0xc7, 0xa3, 0xc7, 0x19, 0x77, 0x42 } };
++static const WCHAR chroma_key_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Chroma Key'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Chroma Key'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_emboss = { 0xb1c5eb2b, 0x0348, 0x43f0, { 0x81, 0x07, 0x49, 0x57, 0xca, 0xcb, 0xa2, 0xae } };
++static const WCHAR emboss_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Emboss'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Emboss'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_exposure = { 0xb56c8cfa, 0xf634, 0x41ee, { 0xbe, 0xe0, 0xff, 0xa6, 0x17, 0x10, 0x60, 0x04 } };
++static const WCHAR exposure_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Exposure'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Exposure'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_invert = { 0xe0c3784d, 0xcb39, 0x4e84, { 0xb6, 0xfd, 0x6b, 0x72, 0xf0, 0x81, 0x02, 0x63 } };
++static const WCHAR invert_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Invert'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Invert'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_posterize = { 0x2188945e, 0x33a3, 0x4366, { 0xb7, 0xbc, 0x08, 0x6a, 0xe0, 0x2c, 0x1d, 0xe5 } };
++static const WCHAR posterize_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Posterize'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Posterize'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_sepia = { 0x3a1af410, 0x5f1d, 0x4dbe, { 0x84, 0xdf, 0x91, 0x5d, 0xa7, 0x9b, 0x71, 0x53 } };
++static const WCHAR sepia_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Sepia'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Sepia'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
+ 
++static const GUID vmmate_clsid_sharpen = { 0xc9b887cb, 0xc5ff, 0x4dc5, { 0x97, 0x79, 0x27, 0x3d, 0xcf, 0x41, 0x7c, 0x7d } };
++static const WCHAR sharpen_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Sharpen'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Sharpen'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_straighten = { 0x4da47b12, 0x79a3, 0x4fb0, { 0x82, 0x37, 0xbb, 0xc3, 0xb2, 0xa4, 0xde, 0x08 } };
++static const WCHAR straighten_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Straighten'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Straighten'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_temperature_tint = { 0x89176087, 0x8af9, 0x4a08, { 0xae, 0xb1, 0x89, 0x5f, 0x38, 0xdb, 0x17, 0x66 } };
++static const WCHAR temperature_tint_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Temperature and Tint'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Temperature and Tint'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_vignette = { 0xc00c40be, 0x5e67, 0x4ca3, { 0x95, 0xb4, 0xf4, 0xb0, 0x2c, 0x11, 0x51, 0x35 } };
++static const WCHAR vignette_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Vignette'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Vignette'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_edge_detection = { 0xeff583ca, 0xcb07, 0x4aa9, { 0xac, 0x5d, 0x2c, 0xc4, 0x4c, 0x76, 0x46, 0x0f } };
++static const WCHAR edge_detection_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Edge Detection'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Edge Detection'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
++static const GUID vmmate_clsid_lookup_table_3d = { 0x349e0eda, 0x0088, 0x4a79, { 0x9c, 0xa3, 0xc7, 0xe3, 0x00, 0x20, 0x20, 0x20 } };
++static const WCHAR lookup_table_3d_description[] =
++L"<?xml version='1.0'?>                                                   \
++  <Effect>                                                                \
++    <Property name='DisplayName' type='string' value='Lookup Table 3D'/>           \
++    <Property name='Author'      type='string' value='The Wine Project'/> \
++    <Property name='Category'    type='string' value='Stub'/>             \
++    <Property name='Description' type='string' value='Lookup Table 3D'/>           \
++    <Inputs>                                                              \
++      <Input name='Source'/>                                              \
++    </Inputs>                                                             \
++  </Effect>";
++
+ void d2d_effects_init_builtins(struct d2d_factory *factory)
+ {
+     static const struct builtin_description
+@@ -1835,6 +2406,51 @@
+         { &CLSID_D2D1HueRotation, X2(hue_rotation) },
+         { &CLSID_D2D1Saturation, X2(saturation) },
+         { &CLSID_D2D1Scale, X2(scale) },
++        { &CLSID_D2D1Histogram, histogram_description, stub_effect_factory },
++        { &CLSID_D2D1Border, border_description, stub_effect_factory },
++        { &CLSID_D2D1ConvolveMatrix, convolve_matrix_description, stub_effect_factory },
++        { &CLSID_D2D1DiscreteTransfer, discrete_transfer_description, stub_effect_factory },
++        { &CLSID_D2D1DisplacementMap, displacement_map_description, stub_effect_factory },
++        { &CLSID_D2D1DistantDiffuse, distant_diffuse_description, stub_effect_factory },
++        { &CLSID_D2D1DistantSpecular, distant_specular_description, stub_effect_factory },
++        { &CLSID_D2D1DpiCompensation, dpi_compensation_description, stub_effect_factory },
++        { &CLSID_D2D1GammaTransfer, gamma_transfer_description, stub_effect_factory },
++        { &CLSID_D2D1HighlightsShadows, highlights_shadows_description, stub_effect_factory },
++        { &CLSID_D2D1LinearTransfer, linear_transfer_description, stub_effect_factory },
++        { &CLSID_D2D1LuminanceToAlpha, luminance_to_alpha_description, stub_effect_factory },
++        { &CLSID_D2D1Morphology, morphology_description, stub_effect_factory },
++        { &CLSID_D2D1OpacityMetadata, opacity_metadata_description, stub_effect_factory },
++        { &CLSID_D2D1PointDiffuse, point_diffuse_description, stub_effect_factory },
++        { &CLSID_D2D1Premultiply, premultiply_description, stub_effect_factory },
++        { &CLSID_D2D1SpotDiffuse, spot_diffuse_description, stub_effect_factory },
++        { &CLSID_D2D1SpotSpecular, spot_specular_description, stub_effect_factory },
++        { &CLSID_D2D1TableTransfer, table_transfer_description, stub_effect_factory },
++        { &CLSID_D2D1Tile, tile_description, stub_effect_factory },
++        { &CLSID_D2D1Turbulence, turbulence_description, stub_effect_factory },
++        { &CLSID_D2D1UnPremultiply, unpremultiply_description, stub_effect_factory },
++        { &CLSID_D2D1ColorManagement, color_management_description, stub_effect_factory },
++        { &CLSID_D2D1YCbCr, ycbcr_description, stub_effect_factory },
++        { &CLSID_D2D13DTransform, _3d_transform_description, stub_effect_factory },
++        { &CLSID_D2D1Atlas, atlas_description, stub_effect_factory },
++        { &vmmate_clsid_opacity, opacity_description, stub_effect_factory },
++        { &vmmate_clsid_alpha_mask, alpha_mask_description, stub_effect_factory },
++        { &vmmate_clsid_cross_fade, cross_fade_description, stub_effect_factory },
++        { &vmmate_clsid_tint, tint_description, stub_effect_factory },
++        { &vmmate_clsid_contrast, contrast_description, stub_effect_factory },
++        { &vmmate_clsid_rgb_to_hue, rgb_to_hue_description, stub_effect_factory },
++        { &vmmate_clsid_hue_to_rgb, hue_to_rgb_description, stub_effect_factory },
++        { &vmmate_clsid_chroma_key, chroma_key_description, stub_effect_factory },
++        { &vmmate_clsid_emboss, emboss_description, stub_effect_factory },
++        { &vmmate_clsid_exposure, exposure_description, stub_effect_factory },
++        { &vmmate_clsid_invert, invert_description, stub_effect_factory },
++        { &vmmate_clsid_posterize, posterize_description, stub_effect_factory },
++        { &vmmate_clsid_sepia, sepia_description, stub_effect_factory },
++        { &vmmate_clsid_sharpen, sharpen_description, stub_effect_factory },
++        { &vmmate_clsid_straighten, straighten_description, stub_effect_factory },
++        { &vmmate_clsid_temperature_tint, temperature_tint_description, stub_effect_factory },
++        { &vmmate_clsid_vignette, vignette_description, stub_effect_factory },
++        { &vmmate_clsid_edge_detection, edge_detection_description, stub_effect_factory },
++        { &vmmate_clsid_lookup_table_3d, lookup_table_3d_description, stub_effect_factory },
+ #undef X2
+ #undef X
+     };
+@@ -2613,6 +3229,15 @@
+ {
+     unsigned int i;
+ 
++    /* vmmate (engine patch): the implementation goes first, while the effect context and the transform
++     * graph it was given in Initialize/SetGraph are still alive (as on Windows): a custom effect's
++     * Release (such as Paint.NET 5's managed effects) may still use them, whereas Wine released it
++     * last, causing an access violation at start-up. */
++    if (effect->impl)
++    {
++        ID2D1EffectImpl_Release(effect->impl);
++        effect->impl = NULL;
++    }
+     for (i = 0; i < effect->input_count; ++i)
+     {
+         if (effect->inputs[i])
+@@ -2623,8 +3248,6 @@
+     if (effect->graph)
+         ID2D1TransformGraph_Release(&effect->graph->ID2D1TransformGraph_iface);
+     d2d_effect_properties_cleanup(&effect->properties);
+-    if (effect->impl)
+-        ID2D1EffectImpl_Release(effect->impl);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_effect_QueryInterface(ID2D1Effect *iface, REFIID iid, void **out)
+@@ -3465,11 +4088,28 @@
+         return hr;
+     }
+ 
+-    if (FAILED(hr = reg->factory((IUnknown **)&object->impl)))
++    /* vmmate (engine patch): the factory returns an IUnknown, which is not necessarily the
++     * ID2D1EffectImpl interface (a .NET ComWrappers object has one vtable per interface: Paint.NET 5's
++     * effects); Windows asks it for ID2D1EffectImpl. Wine called Initialize/Release through the
++     * IUnknown's vtable (an execute fault in Paint.NET at start). */
+     {
+-        WARN("Failed to create implementation object, hr %#lx.\n", hr);
+-        ID2D1Effect_Release(&object->ID2D1Effect_iface);
+-        return hr;
++        IUnknown *unk = NULL;
++
++        if (FAILED(hr = reg->factory(&unk)))
++        {
++            WARN("Failed to create implementation object, hr %#lx.\n", hr);
++            ID2D1Effect_Release(&object->ID2D1Effect_iface);
++            return hr;
++        }
++        hr = IUnknown_QueryInterface(unk, &IID_ID2D1EffectImpl, (void **)&object->impl);
++        IUnknown_Release(unk);
++        if (FAILED(hr))
++        {
++            WARN("Implementation object has no ID2D1EffectImpl, hr %#lx.\n", hr);
++            object->impl = NULL;
++            ID2D1Effect_Release(&object->ID2D1Effect_iface);
++            return hr;
++        }
+     }
+ 
+     if (FAILED(hr = ID2D1EffectImpl_Initialize(object->impl, &effect_context->ID2D1EffectContext_iface,

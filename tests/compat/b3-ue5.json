@@ -1,0 +1,86 @@
+{
+ "_doc": "B3 (docs/designs/b3-dx12-ue5.md section 6.1) UE5 DX12 probe set for scripts/d3d12-gate.py (GATE_SET=tests/compat/b3-ue5.json GATE_BASE=b3-ue5; same title format as tests/compat/d3d12-gate.json, plus ue_log: the title's own Unreal log, a glob relative to drive_c, parsed into the record's `ue` field: SM, feature level, binding tier, wave ops, atomic64, the chosen RHI and its errors). Free downloads only (no purchase, no sign-in); each tree is sha256-pinned and its licence logged in docs/compat/licences.md before it moves from candidates to titles. The A/B: VMMATE_D3D12_CAPS unset (current) vs next, d3d12 modes none and vmmate; the pass rule is section 6.3 (UE log: D3D12 with SM6, no RHI error; renders).",
+ "trees": {
+  "ue5-marble": {
+   "licence": "none stated (itch.io page and archive carry no licence text; free download, name-your-own-price at 0)",
+   "stage_src": "ue5-marble/MARBLE",
+   "prep_run": [
+    "Engine\\Extras\\Redist\\en-us\\UEPrereqSetup_x64.exe",
+    "/quiet",
+    "/norestart"
+   ],
+   "engine": "UE 5.0 Early Access (++UE5+Release-5.0-EarlyAccess-CL-166..., shipping exe version strings)",
+   "sources": [
+    {
+     "url": "https://pixelspeed.itch.io/unreal-marble-5 (upload 5091466 marble.rar, RAR v4)",
+     "sha256": "3861adc57c0f00d13ab0e89c53aa69a3bc0705cf666cc7f24e653740ef7d5f76",
+     "how": "page csrf -> /download_url -> /file/<upload>?source=game_download (no account, no key); unpacked with bsdtar into WORK/src/ue5-marble"
+    }
+   ]
+  },
+  "ue5-lumen-interior": {
+   "licence": "none stated (itch.io page and archive carry no licence text; free download, name-your-own-price at 0)",
+   "stage_src": "ue5-lumen-interior/LumenInteriorDemo",
+   "prep_run": [
+    "Engine\\Extras\\Redist\\en-us\\UEPrereqSetup_x64.exe",
+    "/quiet",
+    "/norestart"
+   ],
+   "engine": "UE 5.0 Early Access CL-16433597 (Lumen)",
+   "sources": [
+    {
+     "url": "https://extrone.itch.io/ue5-lumen-interior (LumenInteriorDemo.zip)",
+     "sha256": "f1c4362f437a25016a7f3f2ad885218db1e2bba0bf92a4dff15d19a5082b4c99",
+     "how": "same as ue5-marble"
+    }
+   ]
+  }
+ },
+ "titles": [
+  {
+   "id": "ue5-marble",
+   "name": "Unreal Marble 5 (UE 5.0 EA)",
+   "tree": "ue5-marble",
+   "exe": "ue5-marble\\rool\\Binaries\\Win64\\rool.exe",
+   "args": [
+    "-dx12"
+   ],
+   "alt_args": [
+    "-dx11"
+   ],
+   "ue_log": "users/*/AppData/Local/rool/Saved/Logs/*.log",
+   "warmup_s": 45,
+   "segment_s": 30
+  },
+  {
+   "id": "ue5-lumen-interior",
+   "name": "UE5 Lumen Interior (FurnitureRoom, UE 5.0 EA)",
+   "tree": "ue5-lumen-interior",
+   "exe": "ue5-lumen-interior\\FurnitureRoom.exe",
+   "args": [
+    "-dx12"
+   ],
+   "alt_args": [
+    "-dx11"
+   ],
+   "ue_log": "users/*/AppData/Local/FurnitureRoom/Saved/Logs/*.log",
+   "warmup_s": 45,
+   "segment_s": 30
+  }
+ ],
+ "candidates": [
+  {
+   "id": "ue53-unreal-game",
+   "name": "Unreal Game (skypro86, itch.io, UE 5.3 per its page)",
+   "page": "https://skypro86.itch.io/unreal-game",
+   "engine": "Unreal Engine 5.3 (page text)",
+   "status": "rejected for now: its upload is a Google Drive link, not a file the author hosts on itch.io",
+   "ue_log": "users/*/AppData/Local/*/Saved/Logs/*.log"
+  },
+  {
+   "id": "steam-sub0-ue5-demos",
+   "name": "UE 5.3-5.6 Steam demos downloadable on sub 0 (no licence add)",
+   "status": "approved 2026-11-03 to add the free licences Black Myth: Wukong Benchmark Tool (3132990, UE5, 8.4 GB windows depots, b1_benchmark.exe), GameTechBench (3309720, UE5, DX12 + RT, 5.8 GB, GameTechBench.exe) and 3DMark Demo (231350, DX12 Time Spy, not UE, 7.2 GB); verified free (store appdetails is_free, no price) 2026-11-03; not added yet: disk (23 GB free on 2026-11-03, the disk watchdog cleans below 25 GB). Tooling: GV1_STEAM_BASE=b3-ue5-steam scripts/games-v1.py steam-prep --app 3132990:'Black Myth Wukong Benchmark Tool' (steam://install requests the free licence; Steam's EULA dialog text to hash into licences.md)"
+  }
+ ]
+}

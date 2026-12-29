@@ -1,0 +1,115 @@
+paintnet-composition lane patch (independent; lead renumbers into engine/patches at merge):
+user32 SetWindowFeedbackSetting / GetWindowFeedbackSetting (both were missing exports). Paint.NET 5 calls
+SetWindowFeedbackSetting when creating its canvas window and crashed with EntryPointNotFoundException. Settings
+are kept as window properties so Get reads back what Set stored; parameters are checked as on Windows (window,
+feedback type 1..11, flags 0, a BOOL-sized value).
+Licence: LGPL-2.1-or-later (Wine's user32; the patch is Wine code).
+
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -704,7 +704,7 @@
+ @ stdcall GetWindowDisplayAffinity(long ptr) NtUserGetWindowDisplayAffinity
+ @ stdcall GetWindowDpiAwarenessContext(long)
+ @ stdcall GetWindowDpiHostingBehavior(long)
+-# @ stub GetWindowFeedbackSetting
++@ stdcall GetWindowFeedbackSetting(long long long ptr ptr)
+ @ stdcall GetWindowInfo(long ptr)
+ @ stdcall GetWindowLongA(long long)
+ @ stdcall -arch=win64 GetWindowLongPtrA(long long)
+@@ -1108,7 +1108,7 @@
+ # @ stub SetWindowCompositionTransition
+ @ stdcall SetWindowContextHelpId(long long) NtUserSetWindowContextHelpId
+ @ stdcall SetWindowDisplayAffinity(long long)
+-# @ stub SetWindowFeedbackSetting
++@ stdcall SetWindowFeedbackSetting(long long long long ptr)
+ @ stdcall SetWindowLongA(long long long)
+ @ stdcall -arch=win64 SetWindowLongPtrA(long long long)
+ @ stdcall -arch=win64 SetWindowLongPtrW(long long long)
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -1603,7 +1603,85 @@
+ }
+ 
+ #endif /* _WIN64 */
++
++/* vmmate (engine patch): per-window touch/pen feedback settings (Paint.NET 5 turns them off when
++ * creating its canvas window and crashed on the missing export). Kept as window properties so Get
++ * reads back what Set stored; there is no touch or pen feedback to change on this desktop. */
++static const WCHAR *vmm_feedback_prop(FEEDBACK_TYPE type, WCHAR *buf)
++{
++    static const WCHAR fmt[] = {'_','_','v','m','m','_','f','b','%','u',0};
++    swprintf(buf, 16, fmt, (unsigned int)type);
++    return buf;
++}
++
++/*****************************************************************************
++ *              SetWindowFeedbackSetting (USER32.@)
++ */
++BOOL WINAPI SetWindowFeedbackSetting(HWND hwnd, FEEDBACK_TYPE type, DWORD flags, UINT32 size, const void *config)
++{
++    WCHAR name[16];
++
++    TRACE("(%p, %u, %#lx, %u, %p)\n", hwnd, type, flags, size, config);
++
++    if (!IsWindow(hwnd))
++    {
++        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
++        return FALSE;
++    }
++    if (type < FEEDBACK_TOUCH_CONTACTVISUALIZATION || type > FEEDBACK_GESTURE_PRESSANDTAP || flags
++            || (config && size != sizeof(BOOL)) || (!config && size))
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    vmm_feedback_prop(type, name);
++    if (!config)
++        RemovePropW(hwnd, name);
++    else
++        SetPropW(hwnd, name, (HANDLE)(ULONG_PTR)(*(const BOOL *)config ? 2 : 1));
++    return TRUE;
++}
++
++/*****************************************************************************
++ *              GetWindowFeedbackSetting (USER32.@)
++ */
++BOOL WINAPI GetWindowFeedbackSetting(HWND hwnd, FEEDBACK_TYPE type, DWORD flags, UINT32 *size, void *config)
++{
++    WCHAR name[16];
++    ULONG_PTR v;
+ 
++    TRACE("(%p, %u, %#lx, %p, %p)\n", hwnd, type, flags, size, config);
++
++    if (!IsWindow(hwnd))
++    {
++        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
++        return FALSE;
++    }
++    if (type < FEEDBACK_TOUCH_CONTACTVISUALIZATION || type > FEEDBACK_GESTURE_PRESSANDTAP || !size
++            || (flags & ~GWFS_INCLUDE_ANCESTORS))
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    vmm_feedback_prop(type, name);
++    v = (ULONG_PTR)GetPropW(hwnd, name);
++    if (!v)
++    {
++        /* not set on this window: no value */
++        *size = 0;
++        return TRUE;
++    }
++    if (!config || *size < sizeof(BOOL))
++    {
++        *size = sizeof(BOOL);
++        SetLastError(ERROR_INSUFFICIENT_BUFFER);
++        return FALSE;
++    }
++    *(BOOL *)config = v == 2;
++    *size = sizeof(BOOL);
++    return TRUE;
++}
++
+ /*****************************************************************************
+  *              SetWindowDisplayAffinity (USER32.@)
+  */

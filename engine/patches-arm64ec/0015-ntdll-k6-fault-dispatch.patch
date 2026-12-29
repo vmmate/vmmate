@@ -1,0 +1,342 @@
+From: vmmate (own runtime, threads/signals/exceptions)
+Subject: ntdll: K6 slice 2: the fault handlers' stage order from Wine's C or vmmate-nt's dispatcher
+
+docs/designs/k6-threads-signals.md section 7. Applies on top of engine patch arm64ec/0014. The SIGSEGV/SIGBUS,
+SIGILL, SIGTRAP and SIGFPE handlers' stages (emulator hook FIRST/UNRESOLVED, virtual_handle_fault,
+handle_syscall_fault, foreign_thread_fault, setup_exception, the trap raise, the mrs CurrentEL emulation)
+become fault_op_* callbacks; Wine's order is wine_segv/ill/trap/fpe (the code that was inline). Per
+VMMATE_NT_FAULT: unset/0 Wine's order, 1 vmmate-nt's vmm_fault_dispatch (crates/vmmate-nt/src/fault/
+dispatch.rs), verify Wine's order with every stage recorded and vmm_fault_replay comparing the Rust order
+with it before the exception is raised (a difference logged as a "dispatch" fault rule mismatch).
+Needs engine/nt/vmmate_nt.h (struct vmm_fault_in/ops/trace). Mode 1 and verify run in the noinline
+fault_run_vmm, so their input and verify trace (~900 bytes) are not on the signal stack in mode 0.
+
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -1310,46 +1310,233 @@
+  *
+  * Handler for SIGSEGV.
+  */
+-static void segv_handler( int signal, siginfo_t *siginfo, void *sigcontext )
++/* vmmate K6 slice 2 (engine patch arm64ec/0015, docs/designs/k6-threads-signals.md section 7): each handler's stages are
++ * the fault_op_* callbacks below. VMMATE_NT_FAULT unset/0: Wine's order (the wine_* functions: the code that was
++ * inline in the handlers); 1: the order of crates/vmmate-nt/src/fault/dispatch.rs (vmm_fault_dispatch);
++ * verify: Wine's order, each stage recorded, and the Rust order replayed against the recording before the
++ * exception is raised (a difference is logged as a "dispatch" fault rule mismatch). */
++struct fault_cx
++{
++    int signal;
++    siginfo_t *siginfo;
++    ucontext_t *context;
++    struct vmm_fault_trace *trace;  /* verify mode */
++    const struct vmm_fault_in *in;
++    int checked;
++};
++
++C_ASSERT( sizeof(EXCEPTION_RECORD) == 152 );
++C_ASSERT( offsetof(EXCEPTION_RECORD, ExceptionAddress) == 16 );
++C_ASSERT( offsetof(EXCEPTION_RECORD, NumberParameters) == 24 );
++C_ASSERT( offsetof(EXCEPTION_RECORD, ExceptionInformation) == 32 );
++
++static inline unsigned int fault_trace_begin( struct fault_cx *cx, unsigned int stage, const EXCEPTION_RECORD *rec )
++{
++    return cx->trace ? vmm_fault_trace_begin( cx->trace, stage, rec ) : 0;
++}
++
++static inline void fault_trace_end( struct fault_cx *cx, unsigned int slot, unsigned int result,
++                                    const EXCEPTION_RECORD *rec )
++{
++    if (cx->trace) vmm_fault_trace_end( cx->trace, slot, result, rec );
++}
++
++/* verify mode: the Rust order against Wine's, before the fault is carried out (once) */
++static inline void fault_check( struct fault_cx *cx )
++{
++    if (!cx->trace || cx->checked) return;
++    cx->checked = 1;
++    vmm_fault_replay( cx->in, cx->trace );
++}
++
++static unsigned int fault_op_emulator( void *p, void *r, unsigned int stage )
++{
++    struct fault_cx *cx = p;
++    EXCEPTION_RECORD *rec = r;
++    unsigned int slot = fault_trace_begin( cx, stage == WINE_EMU_FAULT_FIRST ? VMM_FSTAGE_EMU_FIRST
++                                                                          : VMM_FSTAGE_EMU_UNRESOLVED, rec );
++    unsigned int ret = emulator_fault( cx->signal, cx->siginfo, cx->context, rec, stage );
++    fault_trace_end( cx, slot, ret, rec );
++    return ret;
++}
++
++static unsigned int fault_op_handle_fault( void *p, void *r )
++{
++    struct fault_cx *cx = p;
++    EXCEPTION_RECORD *rec = r;
++    unsigned int slot = fault_trace_begin( cx, VMM_FSTAGE_HANDLE_FAULT, rec );
++    unsigned int ret = virtual_handle_fault( rec, (void *)SP_sig(cx->context) );
++    fault_trace_end( cx, slot, ret, rec );
++    return ret;
++}
++
++static unsigned int fault_op_syscall_fault( void *p, void *r )
++{
++    struct fault_cx *cx = p;
++    EXCEPTION_RECORD *rec = r;
++    unsigned int slot = fault_trace_begin( cx, VMM_FSTAGE_SYSCALL_FAULT, rec );
++    unsigned int ret;
++
++    if (cx->trace && !NtCurrentTeb())  /* the thread dies in foreign_thread_fault: compare first */
++    {
++        fault_trace_end( cx, slot, 1, rec );
++        fault_check( cx );
++    }
++    ret = handle_syscall_fault( cx->context, rec );
++    fault_trace_end( cx, slot, ret, rec );
++    return ret;
++}
++
++static unsigned int fault_op_foreign( void *p, void *r )
++{
++    struct fault_cx *cx = p;
++    EXCEPTION_RECORD *rec = r;
++    unsigned int slot = fault_trace_begin( cx, VMM_FSTAGE_FOREIGN, rec );
++    unsigned int ret;
++
++    if (cx->trace && !NtCurrentTeb())  /* the thread dies in foreign_thread_fault */
++    {
++        fault_trace_end( cx, slot, 1, rec );
++        fault_check( cx );
++    }
++    ret = foreign_thread_fault( cx->context, rec );
++    fault_trace_end( cx, slot, ret, rec );
++    return ret;
++}
++
++static void fault_op_raise( void *p, void *r )
++{
++    struct fault_cx *cx = p;
++    EXCEPTION_RECORD *rec = r;
++    unsigned int slot;
++
++    rec->ExceptionAddress = (void *)PC_sig(cx->context);  /* as setup_exception */
++    slot = fault_trace_begin( cx, VMM_FSTAGE_RAISE, rec );
++    fault_trace_end( cx, slot, 0, rec );
++    fault_check( cx );
++    setup_exception( cx->context, rec );
++}
++
++static void fault_op_raise_trap( void *p, void *r, unsigned int flags )
++{
++    struct fault_cx *cx = p;
++    EXCEPTION_RECORD *rec = r;
++    unsigned int slot = fault_trace_begin( cx, VMM_FSTAGE_RAISE_TRAP, rec );
++    CONTEXT ctx;
++
++    fault_trace_end( cx, slot, flags, rec );
++    fault_check( cx );
++    save_context( &ctx, cx->context );
++    if (flags & VMM_TRAP_SKIP) ctx.Pc += 4;  /* skip the brk instruction */
++    if (flags & VMM_TRAP_RAISE_NOW) NtRaiseException( rec, &ctx, FALSE );
++    setup_raise_exception( cx->context, rec, &ctx );
++}
++
++static void fault_op_emulate_mrs( void *p, unsigned int reg )
++{
++    struct fault_cx *cx = p;
++    unsigned int slot = fault_trace_begin( cx, VMM_FSTAGE_EMULATE_MRS, NULL );
++
++    fault_trace_end( cx, slot, reg, NULL );
++    fault_check( cx );
++    /* ignore writes to xzr */
++    if (reg != 31) REGn_sig(reg, cx->context) = 0;
++    PC_sig(cx->context) += 4;
++}
++
++static const struct vmm_fault_ops fault_ops =
+ {
++    sizeof(struct vmm_fault_ops), fault_op_emulator, fault_op_handle_fault, fault_op_syscall_fault,
++    fault_op_foreign, fault_op_raise, fault_op_raise_trap, fault_op_emulate_mrs
++};
++
++/* VMMATE_NT_FAULT 1 or verify: the Rust dispatcher, or Wine's order recorded and replayed. Not inlined:
++ * the input and the verify trace (~900 bytes) stay off the signal stack in the default mode 0. */
++static void __attribute__((noinline)) fault_run_vmm( int signal, siginfo_t *siginfo, void *sigcontext,
++                                                     void (*wine)( struct fault_cx * ), unsigned int mode )
++{
++    struct fault_cx cx = { signal, siginfo, sigcontext };
++    struct vmm_fault_in in;
++    struct vmm_fault_trace trace;
++
++    in.sig = signal;
++    in.si_code = siginfo->si_code;
++    in.addr = (ULONG_PTR)siginfo->si_addr;
++    in.pc = PC_sig( cx.context );
++    in.pstate = PSTATE_sig( cx.context );
++    in.esr = signal == SIGSEGV || signal == SIGBUS ? get_fault_esr( cx.context ) : 0;
++    in.x0 = REGn_sig( 0, cx.context );
++    if (mode == 1)
++    {
++        vmm_fault_dispatch( &in, &fault_ops, &cx );
++        return;
++    }
++    memset( &trace, 0, sizeof(trace) );
++    cx.trace = &trace;
++    cx.in = &in;
++    wine( &cx );
++    fault_check( &cx );
++}
++
++/* runs a fault: Wine's order (wine), the Rust dispatcher, or both (verify) */
++static void fault_run( int signal, siginfo_t *siginfo, void *sigcontext, void (*wine)( struct fault_cx * ) )
++{
++    struct fault_cx cx = { signal, siginfo, sigcontext };
++    unsigned int mode = vmm_fault_mode();
++
++    if (mode)
++    {
++        fault_run_vmm( signal, siginfo, sigcontext, wine, mode );
++        return;
++    }
++    wine( &cx );
++}
++
++static void wine_segv( struct fault_cx *cx )
++{
+     EXCEPTION_RECORD rec = { 0 };
+-    ucontext_t *context = sigcontext;
++    ucontext_t *context = cx->context;
+     DWORD64 esr = get_fault_esr( context );
+ 
+-    if (emulator_fault( signal, siginfo, sigcontext, NULL, WINE_EMU_FAULT_FIRST )) return;
++    if (fault_op_emulator( cx, NULL, WINE_EMU_FAULT_FIRST )) return;
+     rec.NumberParameters = 2;
+     rec.ExceptionInformation[0] = fault_access( esr );  /* vmmate K6 */
+-    rec.ExceptionInformation[1] = (ULONG_PTR)siginfo->si_addr;
++    rec.ExceptionInformation[1] = (ULONG_PTR)cx->siginfo->si_addr;
+     rec.ExceptionAddress = (void *)PC_sig(context);  /* VMMate: virtual_handle_fault's W^X flips */
+-    if (!virtual_handle_fault( &rec, (void *)SP_sig(context) )) return;
+-    if (emulator_fault( signal, siginfo, sigcontext, &rec, WINE_EMU_FAULT_UNRESOLVED )) return;
+-    if (handle_syscall_fault( context, &rec )) return;
+-    setup_exception( context, &rec );
++    if (!fault_op_handle_fault( cx, &rec )) return;
++    if (fault_op_emulator( cx, &rec, WINE_EMU_FAULT_UNRESOLVED )) return;
++    if (fault_op_syscall_fault( cx, &rec )) return;
++    fault_op_raise( cx, &rec );
+ }
+ 
++static void segv_handler( int signal, siginfo_t *siginfo, void *sigcontext )
++{
++    fault_run( signal, siginfo, sigcontext, wine_segv );
++}
+ 
++
+ /**********************************************************************
+  *		ill_handler
+  *
+  * Handler for SIGILL.
+  */
+-static void ill_handler( int signal, siginfo_t *siginfo, void *sigcontext )
++static void wine_ill( struct fault_cx *cx )
+ {
+     EXCEPTION_RECORD rec = { EXCEPTION_ILLEGAL_INSTRUCTION };
+-    ucontext_t *context = sigcontext;
+     unsigned int emulate;
+ 
+-    if (emulator_fault( signal, siginfo, sigcontext, NULL, WINE_EMU_FAULT_FIRST )) return;
+-    if ((emulate = fault_ill( context )))  /* vmmate K6: emulate mrs xN, CurrentEL */
++    if (fault_op_emulator( cx, NULL, WINE_EMU_FAULT_FIRST )) return;
++    if ((emulate = fault_ill( cx->context )))  /* vmmate K6: emulate mrs xN, CurrentEL */
+     {
+-        ULONG reg = emulate - 1;
+-        /* ignore writes to xzr */
+-        if (reg != 31) REGn_sig(reg, context) = 0;
+-        PC_sig(context) += 4;
++        fault_op_emulate_mrs( cx, emulate - 1 );
+         return;
+     }
++    fault_op_raise( cx, &rec );
++}
+ 
+-    setup_exception( sigcontext, &rec );
++static void ill_handler( int signal, siginfo_t *siginfo, void *sigcontext )
++{
++    fault_run( signal, siginfo, sigcontext, wine_ill );
+ }
+ 
+ 
+@@ -1385,32 +1572,31 @@
+  *
+  * Handler for SIGTRAP.
+  */
+-static void trap_handler( int signal, siginfo_t *siginfo, void *sigcontext )
++static void wine_trap( struct fault_cx *cx )
+ {
+     EXCEPTION_RECORD rec = { 0 };
+-    ucontext_t *context = sigcontext;
+-    CONTEXT ctx;
++    ucontext_t *context = cx->context;
+     UINT64 verdict;
+     unsigned int flags;
+ 
+-    if (emulator_fault( signal, siginfo, sigcontext, NULL, WINE_EMU_FAULT_FIRST )) return;
++    if (fault_op_emulator( cx, NULL, WINE_EMU_FAULT_FIRST )) return;
+     rec.ExceptionAddress = (void *)PC_sig(context);
+     rec.ExceptionCode = EXCEPTION_BREAKPOINT;
+-    if (foreign_thread_fault( context, &rec )) return;  /* vmmate: no TEB below */
+-    rec.ExceptionCode = 0;
+-    save_context( &ctx, sigcontext );
++    if (fault_op_foreign( cx, &rec )) return;  /* vmmate: no TEB below */
+ 
+-    /* vmmate K6: the trap's verdict (wine_fault_trap / vmmate-nt), carried out here */
+-    verdict = fault_trap( siginfo, context );
++    /* vmmate K6: the trap's verdict (wine_fault_trap / vmmate-nt), carried out by fault_op_raise_trap */
++    verdict = fault_trap( cx->siginfo, context );
+     flags = verdict >> 40;
+     rec.ExceptionCode = (DWORD)verdict;
+     rec.NumberParameters = (verdict >> 32) & 0xff;
+-    if (flags & VMM_TRAP_SKIP) ctx.Pc += 4;  /* skip the brk instruction */
+     if (flags & VMM_TRAP_NONCONTINUABLE) rec.ExceptionFlags = EXCEPTION_NONCONTINUABLE;
+-    if (flags & VMM_TRAP_INFO0_X0) rec.ExceptionInformation[0] = ctx.X[0];
+-    if (flags & VMM_TRAP_RAISE_NOW) NtRaiseException( &rec, &ctx, FALSE );
++    if (flags & VMM_TRAP_INFO0_X0) rec.ExceptionInformation[0] = REGn_sig(0, context);  /* = save_context's X[0] */
++    fault_op_raise_trap( cx, &rec, flags );
++}
+ 
+-    setup_raise_exception( sigcontext, &rec, &ctx );
++static void trap_handler( int signal, siginfo_t *siginfo, void *sigcontext )
++{
++    fault_run( signal, siginfo, sigcontext, wine_trap );
+ }
+ 
+ /**********************************************************************
+@@ -1418,11 +1604,12 @@
+  *
+  * Handler for SIGFPE.
+  */
+-static void fpe_handler( int signal, siginfo_t *siginfo, void *sigcontext )
++static void wine_fpe( struct fault_cx *cx )
+ {
+     EXCEPTION_RECORD rec = { 0 };
++    siginfo_t *siginfo = cx->siginfo;
+ 
+-    if (emulator_fault( signal, siginfo, sigcontext, NULL, WINE_EMU_FAULT_FIRST )) return;
++    if (fault_op_emulator( cx, NULL, WINE_EMU_FAULT_FIRST )) return;
+     switch (siginfo->si_code & 0xffff )
+     {
+ #ifdef FPE_FLTSUB
+@@ -1467,9 +1654,14 @@
+         rec.ExceptionCode = EXCEPTION_FLT_INVALID_OPERATION;
+         break;
+     }
+-    setup_exception( sigcontext, &rec );
++    fault_op_raise( cx, &rec );
+ }
+ 
++static void fpe_handler( int signal, siginfo_t *siginfo, void *sigcontext )
++{
++    fault_run( signal, siginfo, sigcontext, wine_fpe );
++}
++
+ 
+ /**********************************************************************
+  *		int_handler

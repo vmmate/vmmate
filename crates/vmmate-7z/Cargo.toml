@@ -1,0 +1,27 @@
+[package]
+name = "vmmate-7z"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Safe, dependency-free 7z / 7z-SFX extractor for untrusted installers (LZMA, LZMA2, BCJ, BCJ2, Delta, ARM64, Copy)"
+publish = false
+
+[dependencies]
+
+# Own lints table (unsafe_code forbid): the workspace lints of the root Cargo.toml are repeated here.
+[lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+todo = "deny"
+
+[package.metadata.vmmate.licence]
+class = "own"
+basis = "own"
+other-ancestry = "LZMA SDK / xz (public domain): LZMA decoder state model (src/lzma.rs: LzmaDec, is_rep0_long) and BCJ x86 filter (src/filters.rs:15 'from the public-domain xz/7-Zip algorithm'); no attribution required"
+evidence = "0 Wine mentions; from-scratch safe Rust (src/lib.rs:1); 5 commits from c197af1cd 2026-10-13."

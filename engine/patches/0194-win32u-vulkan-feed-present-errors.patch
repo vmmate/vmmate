@@ -1,0 +1,93 @@
+gfx-v3 lane patch (engine patch 0194 at integ-1029b; on top of 0184): a Vulkan present into a
+window's layer or winemagic frame that the window cannot show returns a VkResult error to the app instead of success.
+winemagic's vmmate_vk_present returns a negative INT64 then: VK_ERROR_SURFACE_LOST_KHR for an image format the
+window cannot show, VK_ERROR_OUT_OF_DATE_KHR when an earlier image's copy did not complete in time (at most once a
+second). win32u's vkQueuePresentKHR puts it in pResults[i] and, after the loop, in the call's result (an error replaces
+success and VK_SUBOPTIMAL_KHR; kept apart until then so that with pResults NULL the later swapchains, which read the
+call's result as their own, still get their copies). Before, such presents returned VK_SUCCESS and the window stayed
+black. gfx-v3b: the swapchain's imageColorSpace goes along (vmmate_vk_present_cs, looked up optionally; display ABI
+6), so a half-float image of VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT is sRGB-encoded on the way and one of
+VK_COLOR_SPACE_SRGB_NONLINEAR_KHR is shown as stored. An older winemagic never returns a negative value and has no
+vmmate_vk_present_cs. LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/win32u/vulkan.c
++++ b/dlls/win32u/vulkan.c
+@@ -160,7 +160,11 @@
+ static struct
+ {
+     int (*layer)( UINT64 hwnd, int enable );
++    /* the copy's number (0: not presented), or a VkResult error as a negative INT64 */
+     UINT64 (*present)( UINT64 hwnd, void *queue, void *texture, UINT sync_interval );
++    /* present with the swapchain's VkColorSpaceKHR (NULL: an older winemagic, which takes every
++     * image as VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) */
++    UINT64 (*present_cs)( UINT64 hwnd, void *queue, void *texture, UINT sync_interval, UINT color_space );
+     int (*wait)( UINT64 n, UINT timeout_ms );
+     void (*get_texture)( VkImage image, void **texture );
+     void (*get_queue)( VkQueue queue, void **queue_mtl );
+@@ -182,6 +186,7 @@
+     if (!(module = dlopen( path, RTLD_NOW | RTLD_LOCAL ))) return;  /* kept loaded once resolved */
+     layer_feed.layer = dlsym( module, "vmmate_vk_layer" );
+     layer_feed.present = dlsym( module, "vmmate_vk_present" );
++    layer_feed.present_cs = dlsym( module, "vmmate_vk_present_cs" );  /* optional */
+     layer_feed.wait = dlsym( module, "vmmate_vk_wait" );
+     layer_feed.get_texture = dlsym( vulkan_handle, "vkGetMTLTextureMVK" );
+     layer_feed.get_queue = dlsym( vulkan_handle, "vkGetMTLCommandQueueMVK" );
+@@ -248,6 +253,7 @@
+     UINT64 *feed_copies;
+     UINT64 feed_last;       /* the last copy of any image */
+     UINT feed_sync;         /* the present mode's sync interval: 0 immediate/mailbox, 1 FIFO */
++    VkColorSpaceKHR feed_color_space;  /* how the window reads a half-float image (linear or sRGB) */
+ };
+ 
+ static struct swapchain *swapchain_from_handle( VkSwapchainKHR handle )
+@@ -2103,6 +2109,7 @@
+             swapchain->feed_count = count;
+         swapchain->feed_sync = create_info->presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR ||
+                                create_info->presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? 0 : 1;
++        swapchain->feed_color_space = create_info->imageColorSpace;
+         TRACE( "swapchain %p: %u images, present mode %d, layer feed\n", swapchain, swapchain->feed_count,
+                create_info->presentMode );
+     }
+@@ -2369,7 +2376,7 @@
+     BOOL fenced = FALSE;
+     struct vulkan_device *device = queue->device;
+     const VkSwapchainKHR *client_swapchains;
+-    VkResult res;
++    VkResult res, feed_res = VK_SUCCESS;  /* vmmate: the first layer feed error, merged after the loop */
+ 
+     TRACE( "queue %p, present_info %p\n", queue, present_info );
+ 
+@@ -2454,8 +2461,24 @@
+ 
+             layer_feed.get_queue( queue->host.queue, &queue_mtl );
+             if (index < swapchain->feed_count) layer_feed.get_texture( swapchain->feed_images[index], &texture );
+-            if (texture && queue_mtl)
++            if (texture && queue_mtl && layer_feed.present_cs)
++                copy = layer_feed.present_cs( (UINT64)(ULONG_PTR)surface->hwnd, queue_mtl, texture, swapchain->feed_sync,
++                                              swapchain->feed_color_space );
++            else if (texture && queue_mtl)
+                 copy = layer_feed.present( (UINT64)(ULONG_PTR)surface->hwnd, queue_mtl, texture, swapchain->feed_sync );
++            if ((INT64)copy < 0)
++            {
++                /* vmmate: not presented, a VkResult error (VK_ERROR_SURFACE_LOST_KHR: an image
++                 * format the window cannot show; VK_ERROR_OUT_OF_DATE_KHR: an earlier copy did not
++                 * complete in time). Kept apart from res until after the loop: with pResults NULL
++                 * the later swapchains read res as their own result and must still get their copy. */
++                VkResult err = (VkResult)(INT64)copy;
++
++                WARN( "Swapchain %p: the window could not show image %u, returning %d\n", swapchain, index, err );
++                if (present_info->pResults) present_info->pResults[i] = err;
++                if (feed_res >= VK_SUCCESS) feed_res = err;
++                continue;
++            }
+             if (copy) swapchain->feed_copies[index] = swapchain->feed_last = copy;
+         }
+         if (!get_surface_rect( surface->hwnd, &client_rect, NtUserGetDpiForWindow( surface->hwnd ) ))
+@@ -2475,6 +2498,7 @@
+         }
+     }
+ 
++    if (feed_res < VK_SUCCESS && res >= VK_SUCCESS) res = feed_res;  /* vmmate */
+     if (swapchains != swapchains_buffer) free( swapchains );
+ 
+     if (TRACE_ON( fps ))

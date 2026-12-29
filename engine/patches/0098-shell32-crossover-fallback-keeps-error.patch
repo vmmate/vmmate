@@ -1,0 +1,25 @@
+vmmate engine patch 0098: ShellExecute/FindExecutable keep
+their real error when there is no CrossOver fallback. CodeWeavers' shell32 hack 2412 (SHELL_CrossOverFallback) looks
+up a "CrossOverFallback" class after a failed lookup, to hand the file to the host's own association, and returned
+that lookup's result unconditionally. vmmate registers no such class, so every failure (file not found, no
+association, ...) became SE_ERR_NOASSOC (31): shell32:shlexec, 44 checks per arch on every engine, Rosetta included.
+The fallback's result now replaces the error only when it found a command. Glue.
+
+--- a/dlls/shell32/shlexec.c
++++ b/dlls/shell32/shlexec.c
+@@ -1201,9 +1201,14 @@
+     if (!nofallback || wcscmp(nofallback, lpFile) != 0)
+     {
+         WCHAR szFallback[MAX_PATH] = L"CrossOverFallback";
++        UINT_PTR fallback;
+ 
+         TRACE("Trying CrossOverFallback, verb=%s\n", debugstr_w(lpVerb));
+-        retval=SHELL_FindExecutableByVerb(lpVerb, NULL, szFallback, cmdFormat, cmdFormatSize);
++        /* VMMate: patch 0098. Without a CrossOverFallback class (VMMate registers none) the
++         * lookup's SE_ERR_NOASSOC replaced the real error (SE_ERR_FNF, ...); keep it unless the
++         * fallback found a command. */
++        fallback=SHELL_FindExecutableByVerb(lpVerb, NULL, szFallback, cmdFormat, cmdFormatSize);
++        if (fallback > 32) retval = fallback;
+     }
+     if (nofallback)
+         HeapFree(GetProcessHeap(), 0, nofallback);

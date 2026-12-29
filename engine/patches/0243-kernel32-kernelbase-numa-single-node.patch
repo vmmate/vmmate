@@ -1,0 +1,244 @@
+vmmate patch (docs/designs/perf-quickwins.md 1.2): the NUMA family on
+one node. 0 A.D.'s wnuma.cpp asserts when GetNumaNodeProcessorMask fails (Wine's stub, CrossOver too); its assertion
+handler then writes a minidump with the game's own Microsoft dbgcore.dll. GetNumaHighestNodeNumber,
+GetNumaNodeProcessorMask(Ex), GetNumaAvailableMemoryNode(Ex), GetNumaProcessorNode(Ex) and GetNumaProximityNode(Ex)
+answer from GetLogicalProcessorInformationEx's RelationNumaNode list (NtQuerySystemInformationEx), so both always
+agree: node 0 holds every processor of group 0 and all of the (unified) memory, an unknown node or processor gives
+ERROR_INVALID_PARAMETER as on Windows. winbase.h gains the SDK's GetNumaHighestNodeNumber prototype. Glue only
+(argument checks around one system call). LGPL-2.1-or-later, like the files it changes.
+
+--- a/dlls/kernel32/process.c
++++ b/dlls/kernel32/process.c
+@@ -763,9 +763,13 @@ BOOL WINAPI GetFirmwareType(FIRMWARE_TYPE *type)
+  */
+ BOOL WINAPI GetNumaNodeProcessorMask(UCHAR node, PULONGLONG mask)
+ {
+-    FIXME("(%c %p): stub\n", node, mask);
+-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+-    return FALSE;
++    GROUP_AFFINITY affinity;
++
++    TRACE("(%u %p)\n", node, mask);
++    /* vmmate (engine patch 0243): the node's processors in the caller's group (group 0) */
++    if (!GetNumaNodeProcessorMaskEx( node, &affinity )) return FALSE;
++    *mask = affinity.Group ? 0 : affinity.Mask;
++    return TRUE;
+ }
+ 
+ /**********************************************************************
+@@ -773,9 +777,7 @@ BOOL WINAPI GetNumaNodeProcessorMask(UCHAR node, PULONGLONG mask)
+  */
+ BOOL WINAPI GetNumaAvailableMemoryNode(UCHAR node, PULONGLONG available_bytes)
+ {
+-    FIXME("(%c %p): stub\n", node, available_bytes);
+-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+-    return FALSE;
++    return GetNumaAvailableMemoryNodeEx( node, available_bytes );
+ }
+ 
+ /**********************************************************************
+@@ -783,9 +785,16 @@ BOOL WINAPI GetNumaAvailableMemoryNode(UCHAR node, PULONGLONG available_bytes)
+  */
+ BOOL WINAPI GetNumaAvailableMemoryNodeEx(USHORT node, PULONGLONG available_bytes)
+ {
+-    FIXME("(%hu %p): stub\n", node, available_bytes);
+-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+-    return FALSE;
++    GROUP_AFFINITY affinity;
++    MEMORYSTATUSEX status;
++
++    TRACE("(%hu %p)\n", node, available_bytes);
++    /* vmmate (engine patch 0243): unified memory, all of it on node 0 */
++    if (!GetNumaNodeProcessorMaskEx( node, &affinity )) return FALSE;
++    status.dwLength = sizeof(status);
++    if (!GlobalMemoryStatusEx( &status )) return FALSE;
++    *available_bytes = node ? 0 : status.ullAvailPhys;
++    return TRUE;
+ }
+ 
+ /***********************************************************************
+@@ -793,11 +802,14 @@ BOOL WINAPI GetNumaAvailableMemoryNodeEx(USHORT node, PULONGLONG available_bytes
+  */
+ BOOL WINAPI GetNumaProcessorNode(UCHAR processor, PUCHAR node)
+ {
++    PROCESSOR_NUMBER number = { 0, processor, 0 };
++    USHORT n;
++
+     TRACE("(%d, %p)\n", processor, node);
+ 
+-    if (processor < system_info.NumberOfProcessors)
++    if (GetNumaProcessorNodeEx( &number, &n ) && n < 0xff)
+     {
+-        *node = 0;
++        *node = n;
+         return TRUE;
+     }
+ 
+@@ -811,7 +823,31 @@ BOOL WINAPI GetNumaProcessorNode(UCHAR processor, PUCHAR node)
+  */
+ BOOL WINAPI GetNumaProcessorNodeEx(PPROCESSOR_NUMBER processor, PUSHORT node_number)
+ {
+-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
++    GROUP_AFFINITY affinity;
++    ULONG highest, n;
++
++    TRACE("(%p, %p)\n", processor, node_number);
++    /* vmmate (engine patch 0243): the node whose group mask holds the processor */
++    if (!processor || !node_number)
++    {
++        if (node_number) *node_number = 0xffff;
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (processor->Number < 8 * sizeof(KAFFINITY) && GetNumaHighestNodeNumber( &highest ))
++    {
++        for (n = 0; n <= highest && n < 0xffff; n++)
++        {
++            if (GetNumaNodeProcessorMaskEx( n, &affinity ) && affinity.Group == processor->Group
++                && (affinity.Mask >> processor->Number) & 1)
++            {
++                *node_number = n;
++                return TRUE;
++            }
++        }
++    }
++    *node_number = 0xffff;
++    SetLastError(ERROR_INVALID_PARAMETER);
+     return FALSE;
+ }
+ 
+@@ -820,8 +856,11 @@ BOOL WINAPI GetNumaProcessorNodeEx(PPROCESSOR_NUMBER processor, PUSHORT node_num
+  */
+ BOOL WINAPI GetNumaProximityNode(ULONG  proximity_id, PUCHAR node_number)
+ {
+-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+-    return FALSE;
++    USHORT node;
++
++    if (!GetNumaProximityNodeEx( proximity_id, &node )) return FALSE;
++    *node_number = node;
++    return TRUE;
+ }
+ 
+ /**********************************************************************
+--- a/dlls/kernelbase/memory.c
++++ b/dlls/kernelbase/memory.c
+@@ -1663,13 +1663,62 @@ BOOL WINAPI GetProcessDefaultCpuSets(HANDLE process, ULONG *cpu_set_ids, ULONG c
+ }
+ 
+ 
++/* vmmate (engine patch 0243, docs/designs/perf-quickwins.md 1.2): the NUMA node table is
++ * GetLogicalProcessorInformationEx's RelationNumaNode list, so both always agree. Returns FALSE when
++ * the list cannot be read; *found tells whether `node` is in it (its group mask in *mask). */
++static BOOL numa_nodes( USHORT node, GROUP_AFFINITY *mask, ULONG *highest, BOOL *found )
++{
++    LOGICAL_PROCESSOR_RELATIONSHIP relationship = RelationNumaNode;
++    SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *info = NULL, *p;
++    DWORD len = 0, pos;
++    NTSTATUS status;
++    int tries;
++
++    *highest = 0;
++    *found = FALSE;
++    for (tries = 0; tries < 4; tries++)  /* the list may grow between the two calls */
++    {
++        status = NtQuerySystemInformationEx( SystemLogicalProcessorInformationEx, &relationship,
++                                             sizeof(relationship), info, len, &len );
++        if (status != STATUS_INFO_LENGTH_MISMATCH) break;
++        HeapFree( GetProcessHeap(), 0, info );
++        if (!len || !(info = HeapAlloc( GetProcessHeap(), 0, len ))) return FALSE;
++    }
++    if (status || !info)
++    {
++        HeapFree( GetProcessHeap(), 0, info );
++        return FALSE;
++    }
++    for (pos = 0; pos + FIELD_OFFSET( SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, NumaNode ) <= len; pos += p->Size)
++    {
++        p = (SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *)((char *)info + pos);
++        if (p->Size < FIELD_OFFSET( SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, NumaNode ) + sizeof(p->NumaNode)
++            || p->Size > len - pos) break;
++        if (p->Relationship != RelationNumaNode) continue;
++        if (p->NumaNode.NodeNumber > *highest) *highest = p->NumaNode.NodeNumber;
++        if (p->NumaNode.NodeNumber == node && !*found)
++        {
++            *mask = p->NumaNode.GroupMask;
++            *found = TRUE;
++        }
++    }
++    HeapFree( GetProcessHeap(), 0, info );
++    return TRUE;
++}
++
++
+ /**********************************************************************
+  *             GetNumaHighestNodeNumber   (kernelbase.@)
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH GetNumaHighestNodeNumber( ULONG *node )
+ {
+-    FIXME( "semi-stub: %p\n", node );
+-    *node = 0;
++    GROUP_AFFINITY mask;
++    ULONG highest;
++    BOOL found;
++
++    TRACE( "%p\n", node );
++    /* a host without the list still has one node */
++    *node = numa_nodes( 0, &mask, &highest, &found ) ? highest : 0;
+     return TRUE;
+ }
+ 
+@@ -1679,9 +1728,18 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetNumaHighestNodeNumber( ULONG *node )
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH GetNumaNodeProcessorMaskEx( USHORT node, GROUP_AFFINITY *mask )
+ {
+-    FIXME( "stub: %hu %p\n", node, mask );
+-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+-    return FALSE;
++    GROUP_AFFINITY m;
++    ULONG highest;
++    BOOL found;
++
++    TRACE( "%hu %p\n", node, mask );
++    if (!numa_nodes( node, &m, &highest, &found ) || !found)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    *mask = m;
++    return TRUE;
+ }
+ 
+ 
+@@ -1690,8 +1748,19 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetNumaNodeProcessorMaskEx( USHORT node, GROUP_AFF
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH GetNumaProximityNodeEx( ULONG proximity_id, USHORT *node )
+ {
+-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+-    return FALSE;
++    GROUP_AFFINITY mask;
++    ULONG highest;
++    BOOL found;
++
++    TRACE( "%lu %p\n", proximity_id, node );
++    /* vmmate: no ACPI SRAT here; a single-node host has proximity domain 0 only */
++    if (proximity_id || !numa_nodes( 0, &mask, &highest, &found ) || !found || highest)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    *node = 0;
++    return TRUE;
+ }
+ 
+ 
+--- a/include/winbase.h
++++ b/include/winbase.h
+@@ -1945,6 +1945,7 @@ WINBASEAPI BOOL        WINAPI GetNamedPipeServerSessionId(HANDLE,PULONG);
+ WINBASEAPI PUMS_CONTEXT WINAPI GetNextUmsListItem(PUMS_CONTEXT);
+ WINBASEAPI BOOL        WINAPI GetNumaAvailableMemoryNode(UCHAR,PULONGLONG);
+ WINBASEAPI BOOL        WINAPI GetNumaAvailableMemoryNodeEx(USHORT,PULONGLONG);
++WINBASEAPI BOOL        WINAPI GetNumaHighestNodeNumber(PULONG);
+ WINBASEAPI BOOL        WINAPI GetNumaNodeProcessorMaskEx(USHORT,PGROUP_AFFINITY);
+ WINBASEAPI BOOL        WINAPI GetNumaProcessorNode(UCHAR,PUCHAR);
+ WINBASEAPI BOOL        WINAPI GetNumaProcessorNodeEx(PPROCESSOR_NUMBER,PUSHORT);

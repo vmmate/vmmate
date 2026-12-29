@@ -1,0 +1,1224 @@
+vmmate: the user mirror (window manager + message queue phase 1, docs/designs/vmmate-server.md
+"User mirror").
+
+wineserver publishes window properties, the global atom table and each thread's hook chains (its
+queue's hook table and its desktop's global table) into a per-environment shared mapping
+(<server dir>/vmmate-user, crates/vmmate-server user_writer.rs); every change to what a record
+holds drops it before the reply to the changing request (property set/remove/destroy, a user
+handle freed, an atom added or deleted, a hook added/removed/freed, a thread's queue table or
+desktop changed; a global hook table change makes every hook record stale). ntdll answers
+get_window_property, get_window_properties, get_hook_info and start_hook_chain in the client
+process (user_reader.rs: the server's handlers ported to the protocol level), with no round trip
+and no system call. A hook chain started in process is counted in the thread's slot of a second,
+read-write mapping (<server dir>/vmmate-user-rw) instead of the server's hook_table.counts: the
+server adds those counts when it decides whether a removed hook is still in use, and the
+matching finish_hook_chain is answered in process unless hooks removed while the chain ran must
+be freed (then the server gets it with VMM_HOOK_LOCAL_FINISH). WH_WINEVENT and the low-level
+hooks always go to the server. Anything not answered exactly goes to the server unchanged.
+VMMATE_USERFAST=0 (process) / VMMATE_USERMIRROR=0 (server) turn it off;
+VMMATE_USERFAST_VERIFY=1 asks the server every answered read too and reports differences
+(+userfast); the patch 0040 stats line gets a second line with these counters and every request
+type the process sent. Needs engine/server/vmmate_server.h in server/ and dlls/ntdll/ and the
+vmmate-ntmem staticlib (which carries vmmate-server) in build64v2/server/ and dlls/ntdll/.
+Bridge; Rust destination: vmmate-server (native arm64), which takes over the window manager family.
+
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -86,6 +86,7 @@
+ WINE_DEFAULT_DEBUG_CHANNEL(server);
+ WINE_DECLARE_DEBUG_CHANNEL(syscall);
+ WINE_DECLARE_DEBUG_CHANNEL(regfast);
++WINE_DECLARE_DEBUG_CHANNEL(userfast);
+ 
+ #ifndef MSG_CMSG_CLOEXEC
+ #define MSG_CMSG_CLOEXEC 0
+@@ -316,6 +317,28 @@
+ static char *regfast_stats_file;
+ static unsigned int regfast_sent[REQ_NB_REQUESTS];
+ 
++static unsigned int userfast_bad;  /* VMMate: patch 0049, VMMATE_USERFAST_VERIFY differences */
++
++/* VMMate: patch 0049, the user mirror's counters and every request type this process sent
++ * (by request number: include/wine/server_protocol.h enum request), one line */
++static int userfast_dump_line( char *line, int size )
++{
++    unsigned long long st[18] = { 0 };
++    int i, n = 0;
++
++    if (size < 400) return 0;
++    vmm_userfast_stats( st, 18 );
++    n += snprintf( line + n, size - n, "userfast-stats pid=%04x hits=", (unsigned int)GetCurrentProcessId() );
++    for (i = 0; i < 9; i++) n += snprintf( line + n, size - n, i ? ",%llu" : "%llu", st[i] );
++    n += snprintf( line + n, size - n, " misses=" );
++    for (i = 9; i < 18; i++) n += snprintf( line + n, size - n, i > 9 ? ",%llu" : "%llu", st[i] );
++    n += snprintf( line + n, size - n, " verify_bad=%u reqs", userfast_bad );
++    for (i = 0; i < REQ_NB_REQUESTS && n < size - 24; i++)
++        if (regfast_sent[i]) n += snprintf( line + n, size - n, " %u:%u", i, regfast_sent[i] );
++    n += snprintf( line + n, size - n, "\n" );
++    return n;
++}
++
+ static void regfast_dump(void)
+ {
+     static const enum request reqs[] = { REQ_open_key, REQ_create_key, REQ_get_key_value, REQ_enum_key,
+@@ -323,7 +346,7 @@
+     static const char *names[] = { "open_key", "create_key", "get_key_value", "enum_key", "enum_key_value",
+         "set_key_value", "delete_key_value", "delete_key", "set_registry_notification" };
+     unsigned long long st[6] = { 0 };
+-    char line[768];
++    char line[8192];
+     int i, n = 0;
+ 
+     unsigned long long rc[5] = { 0 };
+@@ -343,6 +366,7 @@
+                        vmmsrv_sent[VMM_OP_CLOSE_HANDLE], vmmsrv_sent[VMM_OP_SET_KEY_VALUE] );
+     }
+     n += snprintf( line + n, sizeof(line) - n, "\n" );
++    n += userfast_dump_line( line + n, sizeof(line) - n );
+     if (regfast_stats_file)
+     {
+         int fd = open( regfast_stats_file, O_WRONLY | O_APPEND | O_CLOEXEC );
+@@ -959,8 +983,358 @@
+     inh.u.req.request_header.req = REQ_close_handle;  /* (any; the op says what it is) */
+     vmmsrv_call( &inh, VMM_OP_INHERIT, x, 12 + 4 * count, NULL, NULL );
+     free( x );
++}
++
++/* VMMate: window manager reads answered from the wineserver's user mirror (patch 0049;
++ * crates/vmmate-server user*.rs, docs/designs/vmmate-server.md "User mirror").
++ * get_window_property, get_window_properties, get_hook_info and start_hook_chain are answered
++ * in this process, without a round trip or a system call, when the mirror holds the window's
++ * properties (and, for a name, the global atom table) or the thread's hook chains; the reply
++ * is the one the server would send. A hook chain started here is counted in the thread's
++ * read-write slot instead of the server's table (so a hook removed while it runs is kept,
++ * as Wine does), and its finish_hook_chain is answered here too, unless hooks removed while
++ * it ran must be freed: then the server gets it with VMM_HOOK_LOCAL_FINISH. Which chains
++ * were started here is a per-thread stack, since chains nest. Anything else goes to the
++ * server unchanged. VMMATE_USERFAST=0 in a process's environment keeps every request on
++ * the server; VMMATE_USERFAST_VERIFY=1 also asks the server every answered read and counts
++ * (and traces, +userfast) any difference. Bridge; Rust destination: vmmate-server's client
++ * transport. */
++static int userfast_state;  /* 0 not tried, 1 on, -1 off */
++C_ASSERT( sizeof(struct vmm_user_call) == 184 );  /* user_reader.rs UserCall */
++static int userfast_verify;
++#define VMM_HOOK_LOCAL_FINISH 0x40000000
++
++struct vmm_chain_stack
++{
++    unsigned long long bits[NB_HOOKS];  /* bit d: the chain at depth d was started here */
++    unsigned int depth[NB_HOOKS];
++};
++static __thread struct vmm_chain_stack vmm_chains;
++
++static unsigned int vmm_send( void *req_ptr );
++
++static int userfast_init(void)
++{
++    const char *env = getenv( "VMMATE_USERFAST" );
++    const char *dir = server_dir;
++    struct stat st;
++    char *path, *rw;
++
++    if (env && !strcmp( env, "0" )) return userfast_state = -1;
++    env = getenv( "VMMATE_USERFAST_VERIFY" );
++    userfast_verify = env && !strcmp( env, "1" );
++    if (!dir && config_dir && !stat( config_dir, &st )) dir = init_server_dir( st.st_dev, st.st_ino );
++    if (!dir) return userfast_state = -1;
++    path = rw = NULL;
++    if (asprintf( &path, "%s/vmmate-user", dir ) != -1 && asprintf( &rw, "%s/vmmate-user-rw", dir ) != -1)
++        userfast_state = vmm_userfast_open( path, rw, server_start_time ) ? 1 : -1;
++    else userfast_state = -1;
++    free( path );
++    free( rw );
++    if (dir != server_dir) free( (char *)dir );
++    return userfast_state;
++}
++
++static void vmm_chain_push( int index, int local )
++{
++    struct vmm_chain_stack *s = &vmm_chains;
++    unsigned int d = s->depth[index]++;
++
++    if (d < 64)
++    {
++        if (local) s->bits[index] |= 1ull << d;
++        else s->bits[index] &= ~(1ull << d);
++    }
++}
++
++/* copy a served reply into the request */
++static void userfast_reply( struct __server_request_info *req, const struct vmm_user_call *c )
++{
++    unsigned int code = req->u.req.request_header.req;
++
++    memset( &req->u.reply, 0, sizeof(req->u.reply) );
++    req->u.reply.reply_header.error = c->error;
++    req->u.reply.reply_header.reply_size = c->reply_size;
++    switch (code)
++    {
++    case REQ_get_window_property:
++        req->u.reply.get_window_property_reply.data = c->r_data;
++        break;
++    case REQ_get_window_properties:
++        req->u.reply.get_window_properties_reply.total = c->r_total;
++        break;
++    case REQ_get_hook_info:
++        req->u.reply.get_hook_info_reply.handle  = c->r_handle;
++        req->u.reply.get_hook_info_reply.id      = c->r_id;
++        req->u.reply.get_hook_info_reply.pid     = c->r_pid;
++        req->u.reply.get_hook_info_reply.tid     = c->r_tid;
++        req->u.reply.get_hook_info_reply.proc    = c->r_proc;
++        req->u.reply.get_hook_info_reply.unicode = c->r_unicode;
++        break;
++    case REQ_start_hook_chain:
++        req->u.reply.start_hook_chain_reply.handle  = c->r_handle;
++        req->u.reply.start_hook_chain_reply.pid     = c->r_pid;
++        req->u.reply.start_hook_chain_reply.tid     = c->r_tid;
++        req->u.reply.start_hook_chain_reply.unicode = c->r_unicode;
++        req->u.reply.start_hook_chain_reply.proc    = c->r_proc;
++        break;
++    case REQ_get_window_info:
++        req->u.reply.get_window_info_reply.last_active = c->r_handle;
++        req->u.reply.get_window_info_reply.is_unicode  = c->r_unicode;
++        req->u.reply.get_window_info_reply.info        = c->r_data;
++        break;
++    case REQ_get_window_tree:
++        req->u.reply.get_window_tree_reply.parent        = c->r_tree[0];
++        req->u.reply.get_window_tree_reply.owner         = c->r_tree[1];
++        req->u.reply.get_window_tree_reply.next_sibling  = c->r_tree[2];
++        req->u.reply.get_window_tree_reply.prev_sibling  = c->r_tree[3];
++        req->u.reply.get_window_tree_reply.first_sibling = c->r_tree[4];
++        req->u.reply.get_window_tree_reply.last_sibling  = c->r_tree[5];
++        req->u.reply.get_window_tree_reply.first_child   = c->r_tree[6];
++        req->u.reply.get_window_tree_reply.last_child    = c->r_tree[7];
++        break;
++    case REQ_get_window_list:
++        req->u.reply.get_window_list_reply.count = c->r_total;
++        break;
++    case REQ_get_window_region:
++        req->u.reply.get_window_region_reply.visible_rect.left   = c->r_rect[0];
++        req->u.reply.get_window_region_reply.visible_rect.top    = c->r_rect[1];
++        req->u.reply.get_window_region_reply.visible_rect.right  = c->r_rect[2];
++        req->u.reply.get_window_region_reply.visible_rect.bottom = c->r_rect[3];
++        req->u.reply.get_window_region_reply.total_size          = c->r_size;
++        break;
++    }
+ }
+ 
++/* VMMATE_USERFAST_VERIFY=1: the server's answer to the same request, asked just before and just
++ * after the served one, must be the served one (another thread may change the state in between:
++ * an answer equal to either is the state at some moment between them) */
++struct userfast_snap
++{
++    union generic_reply reply;
++    unsigned int size;
++    void *data;
++};
++
++static void userfast_snap( struct __server_request_info *req, const union generic_request *orig,
++                           struct userfast_snap *snap )
++{
++    req->u.req = *orig;
++    vmm_send( req );
++    snap->reply = req->u.reply;
++    snap->size = req->u.reply.reply_header.reply_size;
++    if (snap->size && (snap->data = malloc( snap->size ))) memcpy( snap->data, req->reply_data, snap->size );
++    req->u.req = *orig;
++}
++
++static int userfast_same( const union generic_reply *r, unsigned int size, const void *data,
++                          const struct userfast_snap *snap )
++{
++    return !memcmp( r, &snap->reply, sizeof(*r) ) && size == snap->size &&
++           (!size || (snap->data && !memcmp( data, snap->data, size )));
++}
++
++static void userfast_check( struct __server_request_info *req, const union generic_request *orig, int index,
++                            struct userfast_snap *before )
++{
++    union generic_reply mine = req->u.reply;
++    unsigned int size = req->u.reply.reply_header.reply_size, code = orig->request_header.req;
++    struct userfast_snap after = { 0 };
++    void *data = NULL;
++
++    if (size && !(data = malloc( size ))) return;
++    if (size) memcpy( data, req->reply_data, size );
++    userfast_snap( req, orig, &after );
++    req->u.reply = after.reply;
++    if (after.size && after.data) memcpy( req->reply_data, after.data, after.size );
++    if (!userfast_same( &mine, size, data, &after ) &&
++        (code == REQ_start_hook_chain || !userfast_same( &mine, size, data, before )))
++    {
++        const unsigned int *a = (const unsigned int *)&orig->request_header + 3, *m = (const unsigned int *)&mine,
++                           *r = (const unsigned int *)&after.reply;
++        __atomic_fetch_add( &userfast_bad, 1, __ATOMIC_RELAXED );
++        ERR_(userfast)( "verify: request %u (%08x %08x %08x) answered differently by the server (error %x/%x size %u/%u)"
++                        " mine %08x %08x %08x %08x %08x %08x %08x %08x server %08x %08x %08x %08x %08x %08x %08x %08x\n",
++                        code, a[0], a[1], a[2], mine.reply_header.error, after.reply.reply_header.error, size,
++                        after.size, m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9],
++                        r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9] );
++    }
++    /* a chain the server started for the comparison ends there (ours stays counted here) */
++    if (code == REQ_start_hook_chain && !after.reply.reply_header.error &&
++        (after.reply.start_hook_chain_reply.proc || after.reply.start_hook_chain_reply.tid))
++    {
++        struct __server_request_info fin;
++        memset( &fin, 0, sizeof(fin) );
++        fin.u.req.request_header.req = REQ_finish_hook_chain;
++        fin.u.req.finish_hook_chain_request.id = index + WH_MINHOOK;
++        vmm_send( &fin );
++    }
++    /* the caller gets the server's (later) answer */
++    free( after.data );
++    free( data );
++}
++
++static int userfast_finish( struct __server_request_info *req, unsigned int *ret )
++{
++    struct vmm_chain_stack *s = &vmm_chains;
++    int id = req->u.req.finish_hook_chain_request.id, index = id - WH_MINHOOK;
++    unsigned int d;
++    int local;
++
++    if (id < WH_MINHOOK || id > WH_WINEVENT || !s->depth[index]) return 0;
++    d = --s->depth[index];
++    local = d < 64 && (s->bits[index] >> d) & 1;
++    if (!local) return 0;
++    if (vmm_userfast_hook_finish( GetCurrentThreadId(), index ))
++    {
++        req->u.req.finish_hook_chain_request.id = id | VMM_HOOK_LOCAL_FINISH;
++        *ret = vmm_send( req );
++        return 1;
++    }
++    memset( &req->u.reply, 0, sizeof(req->u.reply) );
++    *ret = 0;
++    return 1;
++}
++
++static int userfast_call( struct __server_request_info *req, unsigned int *ret )
++{
++    struct vmm_user_call c;
++    struct userfast_snap before = { 0 };
++    union generic_request orig;
++    unsigned int code = req->u.req.request_header.req;
++    int index = -1;
++
++    switch (code)
++    {
++    case REQ_get_window_property:
++    case REQ_get_window_properties:
++    case REQ_get_hook_info:
++    case REQ_start_hook_chain:
++    case REQ_finish_hook_chain:
++    case REQ_get_window_info:
++    case REQ_get_window_tree:
++    case REQ_get_window_list:
++    case REQ_get_window_region:
++        break;
++    default:
++        return 0;
++    }
++    if (userfast_state <= 0 && (userfast_state < 0 || userfast_init() < 0)) return 0;
++    if (code == REQ_finish_hook_chain) return userfast_finish( req, ret );
++
++    memset( &c, 0, sizeof(c) );
++    c.pid = GetCurrentProcessId();
++    c.tid = GetCurrentThreadId();
++    c.reply = req->reply_data;
++    c.reply_max = req->u.req.request_header.reply_size;
++    switch (code)
++    {
++    case REQ_get_window_property:
++        if (req->data_count > 1) return 0;
++        c.op = VMM_USER_GET_PROP;
++        c.handle = req->u.req.get_window_property_request.window;
++        c.atom = req->u.req.get_window_property_request.atom;
++        if (req->data_count)
++        {
++            c.name = req->data[0].ptr;
++            c.namelen = req->data[0].size;
++        }
++        break;
++    case REQ_get_window_properties:
++        if (req->data_count) return 0;
++        c.op = VMM_USER_GET_PROPS;
++        c.handle = req->u.req.get_window_properties_request.window;
++        break;
++    case REQ_get_hook_info:
++        if (req->data_count) return 0;
++        c.op = VMM_USER_HOOK_INFO;
++        c.handle = req->u.req.get_hook_info_request.handle;
++        c.get_next = req->u.req.get_hook_info_request.get_next;
++        c.event = req->u.req.get_hook_info_request.event;
++        break;
++    case REQ_start_hook_chain:
++        c.op = VMM_USER_HOOK_START;
++        c.id = req->u.req.start_hook_chain_request.id;
++        c.event = req->u.req.start_hook_chain_request.event;
++        if (c.id < WH_MINHOOK || c.id > WH_WINEVENT) return 0;
++        index = c.id - WH_MINHOOK;
++        /* a chain nested too deep to be tracked starts on the server */
++        if (req->data_count || vmm_chains.depth[index] >= 64) goto server_start;
++        break;
++    case REQ_get_window_info:
++        if (req->data_count) return 0;
++        c.op = VMM_USER_WIN_INFO;
++        c.handle = req->u.req.get_window_info_request.handle;
++        c.offset = req->u.req.get_window_info_request.offset;
++        c.size = req->u.req.get_window_info_request.size;
++        break;
++    case REQ_get_window_tree:
++        if (req->data_count) return 0;
++        c.op = VMM_USER_WIN_TREE;
++        c.handle = req->u.req.get_window_tree_request.handle;
++        break;
++    case REQ_get_window_list:
++        if (req->data_count || req->u.req.get_window_list_request.desktop) return 0;
++        c.op = VMM_USER_WIN_LIST;
++        c.handle = req->u.req.get_window_list_request.handle;
++        c.filter_tid = req->u.req.get_window_list_request.tid;
++        c.flags = req->u.req.get_window_list_request.children;
++        break;
++    case REQ_get_window_region:
++        if (req->data_count) return 0;
++        c.op = VMM_USER_WIN_REGION;
++        c.handle = req->u.req.get_window_region_request.window;
++        c.flags = req->u.req.get_window_region_request.surface;
++        break;
++    }
++    if (userfast_verify)
++    {
++        orig = req->u.req;
++        /* hook lookups may post out-of-context events: only side-effect-free reads are asked twice */
++        if (code != REQ_start_hook_chain && code != REQ_get_hook_info) userfast_snap( req, &orig, &before );
++    }
++    if (!vmm_userfast_call( &c ))
++    {
++        TRACE_(userfast)( "miss op %u handle %08x id %d\n", c.op, c.handle, c.id );
++        free( before.data );
++        if (code == REQ_start_hook_chain) goto server_start;
++        return 0;
++    }
++    userfast_reply( req, &c );
++    *ret = c.error;
++    if (code == REQ_start_hook_chain && c.local) vmm_chain_push( index, 1 );
++    if (userfast_verify)
++    {
++        userfast_check( req, &orig, index, &before );
++        free( before.data );
++        *ret = req->u.reply.reply_header.error;
++    }
++    return 1;
++
++server_start:
++    *ret = vmm_send( req );
++    if (!*ret && (req->u.reply.start_hook_chain_reply.proc || req->u.reply.start_hook_chain_reply.tid))
++        vmm_chain_push( index, 0 );
++    return 1;
++}
++
++/* a request to the server (counted for VMMATE_REGFAST_STATS) */
++static unsigned int vmm_send( void *req_ptr )
++{
++    sigset_t old_set;
++    unsigned int ret;
++
++    if (regfast_stats)
++    {
++        unsigned int code = ((struct __server_request_info *)req_ptr)->u.req.request_header.req;
++        if (code < REQ_NB_REQUESTS) __atomic_fetch_add( &regfast_sent[code], 1, __ATOMIC_RELAXED );
++    }
++    pthread_sigmask( SIG_BLOCK, &server_block_set, &old_set );
++    ret = server_call_unlocked( req_ptr );
++    pthread_sigmask( SIG_SETMASK, &old_set, NULL );
++    return ret;
++}
++
+ /***********************************************************************
+  *           wine_server_call
+  *
+@@ -979,6 +1353,7 @@
+ 
+     if (regfast_state >= 0 && regfast_call( req_ptr, &ret )) return ret;
+     if (vmmsrv_state >= 0 && vmmsrv_serve( req, &ret )) return ret;  /* VMMate: patch 0046 */
++    if (userfast_state >= 0 && userfast_call( req, &ret )) return ret;  /* VMMate: patch 0049 */
+     if (regfast_stats && code < REQ_NB_REQUESTS) __atomic_fetch_add( &regfast_sent[code], 1, __ATOMIC_RELAXED );
+     if (code == REQ_new_process)
+     {
+--- a/server/atom.c
++++ b/server/atom.c
+@@ -37,6 +37,7 @@
+ #include "user.h"
+ #include "winuser.h"
+ #include "winternl.h"
++#include "vmmate_server.h"
+ 
+ #define HASH_SIZE     37
+ #define MIN_HASH_SIZE 4
+@@ -206,6 +207,28 @@
+     return entry;
+ }
+ 
++/* VMMate: publish the global atom table into the user mirror (patch 0049), so that clients
++ * resolve property names exactly as find_atom does; dropped by every atom added or deleted */
++void vmm_publish_global_atoms(void)
++{
++    struct vmm_userm_atom *atoms;
++    int i, n = 0;
++
++    if (!global_table || !vmm_userm_active() || vmm_userm_has_atoms()) return;
++    if (!(atoms = malloc( (global_table->count + 1) * sizeof(*atoms) ))) return;
++    for (i = 0; i < global_table->count; i++)
++    {
++        struct atom_entry *entry = global_table->atoms[i];
++        if (!entry) continue;
++        atoms[n].name = entry->str;
++        atoms[n].atom = entry->atom;
++        atoms[n].len  = entry->len;
++        n++;
++    }
++    vmm_userm_publish_atoms( atoms, n );
++    free( atoms );
++}
++
+ /* add an atom entry in the table and return its handle */
+ static atom_t add_atom_entry( struct atom_table *table, struct atom_entry *entry )
+ {
+@@ -306,6 +329,7 @@
+     {
+         if ((atom = add_atom_entry( table, entry )))
+         {
++            if (table == global_table) vmm_userm_atoms_changed();  /* VMMate: patch 0049 */
+             entry->prev  = NULL;
+             if ((entry->next = table->entries[hash])) entry->next->prev = entry;
+             table->entries[hash] = entry;
+@@ -331,6 +355,7 @@
+     if (!entry) return;
+     if (!--entry->count)
+     {
++        if (table == global_table) vmm_userm_atoms_changed();  /* VMMate: patch 0049 */
+         if (entry->next) entry->next->prev = entry->prev;
+         if (entry->prev) entry->prev->next = entry->next;
+         else table->entries[entry->hash] = entry->next;
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -977,6 +977,7 @@
+     set_current_time();
+     server_start_time = current_time;
+     init_registry_mirror();  /* VMMate: patch 0040 */
++    init_user_mirror();      /* VMMate: patch 0049 */
+ 
+     main_loop_epoll();
+     /* fall through to normal poll loop */
+--- a/server/hook.c
++++ b/server/hook.c
+@@ -36,6 +36,7 @@
+ #include "process.h"
+ #include "request.h"
+ #include "user.h"
++#include "vmmate_server.h"
+ 
+ struct hook_table;
+ 
+@@ -123,6 +124,34 @@
+     return table;
+ }
+ 
++/* VMMate: the user mirror's hook records (patch 0049, see server/window.c). A thread's record
++ * holds its queue's hook table and its desktop's global table; a change to a queue table drops
++ * that thread's record, a change to a global table makes every record stale. A thread may
++ * call a chain it started from the record (no round trip): it counts it in its read-write
++ * slot instead of hook_table.counts, so "in use" is the server's count plus those. */
++static void vmm_hook_table_changed( struct hook_table *table, struct desktop *desktop, struct thread *thread )
++{
++    if (!vmm_userm_active()) return;
++    if (desktop && table == desktop->global_hooks) vmm_userm_hooks_changed( 0 );
++    else if (thread) vmm_userm_hooks_changed( thread->id );
++    else vmm_userm_hooks_changed( 0 );
++}
++
++/* chains of this table and index that threads started in process and still call */
++static int vmm_local_in_use( struct hook_table *table, struct desktop *desktop, struct thread *owner, int index )
++{
++    struct thread *thread;
++
++    if (!vmm_userm_active()) return 0;
++    if (desktop && table == desktop->global_hooks)
++    {
++        LIST_FOR_EACH_ENTRY( thread, &desktop->threads, struct thread, desktop_entry )
++            if (vmm_userm_local_chains( thread->id, index )) return 1;
++        return 0;
++    }
++    return owner && vmm_userm_local_chains( owner->id, index );
++}
++
+ /* check if a given hook should run in the given thread */
+ static int run_hook_in_thread( struct hook *hook, struct thread *thread )
+ {
+@@ -169,6 +198,7 @@
+     hook->module_size = module_size;
+     list_add_head( &table->hooks[index], &hook->chain );
+     if (thread) thread->desktop_users++;
++    vmm_hook_table_changed( table, desktop, global ? NULL : thread );  /* VMMate: patch 0049 */
+ 
+     if (!global)
+         add_queue_hook_count( hook->thread, index, 1 );
+@@ -184,6 +214,7 @@
+ /* free a hook, removing it from its chain */
+ static void free_hook( struct hook *hook )
+ {
++    vmm_hook_table_changed( hook->table, hook->desktop, hook->thread );  /* VMMate: patch 0049 */
+     free_user_handle( hook->handle );
+     free( hook->module );
+     if (hook->thread)
+@@ -319,7 +350,11 @@
+         add_queue_hook_count( thread, hook->index, -1 );
+     }
+ 
+-    if (hook->table->counts[hook->index])
++    /* VMMate: patch 0049, the records go first (a client that starts a chain from its
++     * record after this misses), then chains clients started in process count as in use */
++    vmm_hook_table_changed( hook->table, desktop, global ? NULL : hook->thread );
++    if (hook->table->counts[hook->index] ||
++        vmm_local_in_use( hook->table, desktop, global ? NULL : hook->thread, hook->index ))
+         hook->proc = 0; /* chain is in use, just mark it and return */
+     else
+         free_hook( hook );
+@@ -345,14 +380,14 @@
+ }
+ 
+ /* release a hook chain, removing deleted hooks if the use count drops to 0 */
+-static void release_hook_chain( struct hook_table *table, int index )
++static void release_hook_chain( struct hook_table *table, int index, struct desktop *desktop )
+ {
+     if (!table->counts[index])  /* use count shouldn't already be 0 */
+     {
+         set_error( STATUS_INVALID_PARAMETER );
+         return;
+     }
+-    if (!--table->counts[index])
++    if (!--table->counts[index] && !vmm_local_in_use( table, desktop, current, index ))  /* VMMate: patch 0049 */
+     {
+         struct hook *hook, *next;
+ 
+@@ -384,6 +419,59 @@
+     if (!global_hooks) return NULL;
+     if (!(hook = get_first_valid_hook( global_hooks, id - WH_MINHOOK, EVENT_MIN, 0, 0, 0 ))) return NULL;
+     return hook->owner;
++}
++
++/* VMMate: free the removed hooks of a chain nobody calls any more (a chain a client
++ * started in process ended while its record showed removed hooks, or had gone) */
++static void vmm_free_dead_hooks( struct hook_table *table, int index, struct desktop *desktop )
++{
++    struct hook *hook, *next;
++
++    if (table->counts[index] || vmm_local_in_use( table, desktop, current, index )) return;
++    LIST_FOR_EACH_ENTRY_SAFE( hook, next, &table->hooks[index], struct hook, chain )
++        if (!hook->proc) free_hook( hook );
++}
++
++/* VMMate: publish the current thread's hook record (patch 0049): every chain of its queue
++ * table, then every chain of its desktop's global table */
++static void vmm_publish_hooks(void)
++{
++    struct hook_table *tables[2] = { get_queue_hooks( current ), get_global_hooks( current ) };
++    struct vmm_userm_hook *hooks;
++    struct hook *hook;
++    int t, index, n = 0, max = 0;
++
++    if (!vmm_userm_active() || vmm_userm_has_hooks( current->id )) return;
++    for (t = 0; t < 2; t++)
++        if (tables[t])
++            for (index = 0; index < NB_HOOKS; index++) max += list_count( &tables[t]->hooks[index] );
++    if (!(hooks = malloc( (max + 1) * sizeof(*hooks) ))) return;
++    for (t = 0; t < 2; t++)
++    {
++        if (!tables[t]) continue;
++        for (index = 0; index < NB_HOOKS; index++)
++        {
++            LIST_FOR_EACH_ENTRY( hook, &tables[t]->hooks[index], struct hook, chain )
++            {
++                hooks[n].proc       = hook->proc;
++                hooks[n].module     = hook->module;
++                hooks[n].handle     = hook->handle;
++                hooks[n].pid        = hook->process ? hook->process->id : 0;
++                hooks[n].tid        = hook->thread ? hook->thread->id : 0;
++                hooks[n].flags      = hook->flags;
++                hooks[n].event_min  = hook->event_min;
++                hooks[n].event_max  = hook->event_max;
++                hooks[n].unicode    = hook->unicode;
++                hooks[n].module_len = hook->module ? hook->module_size : 0;
++                hooks[n].table      = t;
++                hooks[n].index      = index;
++                hooks[n].pad        = 0;
++                n++;
++            }
++        }
++    }
++    vmm_userm_publish_hooks( current->id, hooks, n, (tables[0] ? 1 : 0) | (tables[1] ? 2 : 0) );
++    free( hooks );
+ }
+ 
+ /* set a window hook */
+@@ -513,6 +601,7 @@
+         return;
+     }
+ 
++    vmm_publish_hooks();  /* VMMate: patch 0049, the client could not start it in process */
+     if (!table || !(hook = get_first_valid_hook( table, req->id - WH_MINHOOK, req->event,
+                                                  req->window, req->object_id, req->child_id )))
+     {
+@@ -546,15 +635,31 @@
+ {
+     struct hook_table *table = get_queue_hooks( current );
+     struct hook_table *global_hooks = get_global_hooks( current );
+-    int index = req->id - WH_MINHOOK;
++    /* VMMate: patch 0049, VMM_HOOK_LOCAL_FINISH: a chain the client counted in process
++     * ended; only the removed hooks nobody calls any more are freed */
++    int local = (req->id & 0x40000000) != 0;
++    int id = req->id & ~0x40000000;
++    int index = id - WH_MINHOOK;
++    struct desktop *desktop = NULL;
+ 
+-    if (req->id < WH_MINHOOK || req->id > WH_WINEVENT)
++    if (id < WH_MINHOOK || id > WH_WINEVENT)
+     {
+         set_error( STATUS_INVALID_PARAMETER );
+         return;
+     }
+-    if (table) release_hook_chain( table, index );
+-    if (global_hooks) release_hook_chain( global_hooks, index );
++    if (global_hooks && current->desktop && !(desktop = get_thread_desktop( current, 0 ))) clear_error();
++    if (local)
++    {
++        if (table) vmm_free_dead_hooks( table, index, desktop );
++        if (global_hooks) vmm_free_dead_hooks( global_hooks, index, desktop );
++    }
++    else
++    {
++        if (table) release_hook_chain( table, index, desktop );
++        if (global_hooks) release_hook_chain( global_hooks, index, desktop );
++    }
++    if (desktop) release_object( desktop );
++    vmm_publish_hooks();
+ }
+ 
+ 
+@@ -569,6 +674,7 @@
+         set_error( STATUS_INVALID_HANDLE );
+         return;
+     }
++    vmm_publish_hooks();  /* VMMate: patch 0049 */
+     if (req->get_next && !(hook = get_next_hook( current, hook, req->event, req->window,
+                                                  req->object_id, req->child_id )))
+         return;
+--- a/server/object.h
++++ b/server/object.h
+@@ -278,6 +278,7 @@
+ extern void init_registry(void);
+ extern void flush_registry(void);
+ extern void init_registry_mirror(void);
++extern void init_user_mirror(void);
+ extern unsigned long long vmm_key_serial( struct object *obj );
+ 
+ static inline int is_machine_32bit( unsigned short machine )
+@@ -316,6 +317,7 @@
+ extern atom_t find_atom( struct atom_table *table, const struct unicode_str *str );
+ extern atom_t grab_atom( struct atom_table *table, atom_t atom );
+ extern void release_atom( struct atom_table *table, atom_t atom );
++extern void vmm_publish_global_atoms(void);  /* VMMate: patch 0049 */
+ 
+ /* directory functions */
+ 
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -45,6 +45,7 @@
+ #include "process.h"
+ #include "request.h"
+ #include "user.h"
++#include "vmmate_server.h"
+ 
+ #define QS_DRIVER       0x80000000
+ #define QS_HARDWARE     0x40000000
+@@ -699,6 +700,7 @@
+ void set_queue_hooks( struct thread *thread, struct hook_table *hooks )
+ {
+     struct msg_queue *queue = thread->queue;
++    vmm_userm_hooks_changed( thread->id );  /* VMMate: patch 0049 */
+     if (!queue && !(queue = create_msg_queue( thread, NULL ))) return;
+     if (queue->hooks) release_object( queue->hooks );
+     queue->hooks = hooks;
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -59,6 +59,7 @@
+ #include "thread.h"
+ #include "request.h"
+ #include "user.h"
++#include "vmmate_server.h"
+ #include "security.h"
+ #include "msync.h"
+ 
+@@ -563,6 +564,7 @@
+         release_object( thread );
+         return NULL;
+     }
++    vmm_userm_thread_reset( thread->id );  /* VMMate: patch 0049, a fresh hook slot */
+     if (!(thread->request_fd = create_anonymous_fd( &thread_fd_ops, fd, &thread->obj, 0 ))) goto error;
+     if (!(thread->sync = create_internal_sync( 1, 0 ))) goto error;
+     if (get_inproc_device_fd() >= 0 && !(thread->alert_sync = create_inproc_internal_sync( 1, 0 ))) goto error;
+@@ -658,6 +660,7 @@
+     list_remove( &thread->entry );
+     cleanup_thread( thread );
+     release_object( thread->process );
++    if (thread->id) vmm_userm_thread_reset( thread->id );  /* VMMate: patch 0049 */
+     if (thread->id) free_ptid( thread->id );
+     if (thread->token) release_object( thread->token );
+     if (thread->alert_sync) release_object( thread->alert_sync );
+--- a/server/user.c
++++ b/server/user.c
+@@ -29,6 +29,7 @@
+ #include "file.h"
+ #include "process.h"
+ #include "request.h"
++#include "vmmate_server.h"
+ 
+ typedef volatile struct user_entry user_entry_t;
+ 
+@@ -106,6 +107,9 @@
+     user_entry_t *handles = shared_session->user_entries;
+     size_t index = entry - handles;
+ 
++    /* VMMate: the object behind this handle is gone: its user mirror record goes (patch 0049) */
++    vmm_userm_handle_changed( entry_to_handle( entry ) );
++
+     WriteRelease64( &entry->uniq, MAKELONG(0, entry->generation) );
+     entry->offset = freelist;
+     freelist = index;
+--- a/server/window.c
++++ b/server/window.c
+@@ -22,6 +22,10 @@
+ 
+ #include <assert.h>
+ #include <stdarg.h>
++#include <fcntl.h>  /* VMMate: patch 0049 */
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
+ 
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+@@ -36,6 +40,7 @@
+ #include "process.h"
+ #include "user.h"
+ #include "unicode.h"
++#include "vmmate_server.h"
+ 
+ /* a window property */
+ struct property
+@@ -163,6 +168,8 @@
+     fprintf( stderr, "window %p handle %x\n", win, win->handle );
+ }
+ 
++static inline void vmm_children_changed( const struct window *parent );  /* VMMate: patch 0049 */
++
+ static void window_destroy( struct object *obj )
+ {
+     struct window *win = (struct window *)obj;
+@@ -171,6 +178,7 @@
+ 
+     if (win->parent)
+     {
++        vmm_children_changed( win->parent );  /* VMMate: patch 0049 */
+         list_remove( &win->entry );
+         release_object( win->parent );
+     }
+@@ -203,6 +211,20 @@
+     return !win->parent;  /* only desktop windows have no parent */
+ }
+ 
++/* VMMate: patch 0049, the user mirror's window records (see init_user_mirror): a window's own
++ * fields (parent, owner, linked, thread, styles, id, instance, user data, unicode, last active,
++ * private range, extra bytes, visible rectangle, window region) and a parent's list of linked
++ * children (handle and thread of each, in Z-order). Every change drops the record first. */
++static inline void vmm_win_changed( const struct window *win )
++{
++    if (win && win->handle) vmm_userm_win_changed( win->handle, 0 );
++}
++
++static inline void vmm_children_changed( const struct window *parent )
++{
++    if (parent && parent->handle) vmm_userm_win_changed( parent->handle, 1 );
++}
++
+ /* check if window is orphaned */
+ static int is_orphan_window( struct window *win )
+ {
+@@ -349,6 +371,9 @@
+ {
+     struct list *old_prev;
+ 
++    vmm_win_changed( win );  /* VMMate: patch 0049, linked state and topmost style */
++    vmm_children_changed( win->parent );
++
+     if (previous == WINPTR_NOTOPMOST)
+     {
+         if (!(win->ex_style & WS_EX_TOPMOST) && win->is_linked) return 0;  /* nothing to do */
+@@ -418,6 +443,8 @@
+         }
+     }
+ 
++    vmm_win_changed( win );  /* VMMate: patch 0049, the old parent's list changes too */
++    vmm_children_changed( win->parent );
+     if (parent)
+     {
+         if (win->parent) release_object( win->parent );
+@@ -478,6 +505,8 @@
+     int i, free = -1;
+     struct property *new_props;
+ 
++    vmm_userm_handle_changed( win->handle );  /* VMMate: patch 0049 */
++
+     /* check if it exists already */
+     for (i = 0; i < win->prop_inuse; i++)
+     {
+@@ -525,6 +554,8 @@
+     struct atom_table *table = get_global_atom_table();
+     int i;
+ 
++    vmm_userm_handle_changed( win->handle );  /* VMMate: patch 0049 */
++
+     for (i = 0; i < win->prop_inuse; i++)
+     {
+         if (win->properties[i].type == PROP_TYPE_FREE) continue;
+@@ -560,19 +591,154 @@
+     int i;
+ 
+     if (!win->properties) return;
++    vmm_userm_handle_changed( win->handle );  /* VMMate: patch 0049 */
+     for (i = 0; i < win->prop_inuse; i++)
+     {
+         if (win->properties[i].type == PROP_TYPE_FREE) continue;
+         release_atom( table, win->properties[i].atom );
+     }
+     free( win->properties );
++}
++
++/* VMMate: the user mirror (patch 0049; crates/vmmate-server user*.rs, docs/designs/
++ * vmmate-server.md "User mirror"). Window properties, the global atom table and each
++ * thread's hook chains are published into a per-environment shared mapping
++ * (<server dir>/vmmate-user) from which ntdll answers get_window_property,
++ * get_window_properties, get_hook_info and start_hook_chain/finish_hook_chain without a round
++ * trip. The rules that keep it exact:
++ * - a record is published only from the live state, here, while a request is handled (after
++ *   a read the client could not answer itself);
++ * - any change to what a record holds drops it before the reply to the changing request is
++ *   sent: a window's properties (set_property, remove_property, destroy_properties, the
++ *   handle freed in server/user.c), the global atom table (server/atom.c), a thread's hook
++ *   chains (server/hook.c; its queue and desktop: server/queue.c, server/winstation.c,
++ *   server/thread.c).
++ * This server stays the authority: every write, and every read the mirror cannot answer
++ * exactly, is handled here. Rust destination: vmmate-server's window manager family. */
++static const char vmm_user_name[] = "vmmate-user", vmm_user_rw_name[] = "vmmate-user-rw";
++C_ASSERT( sizeof(struct vmm_userm_prop) == 16 );  /* user_writer.rs PropIn */
++C_ASSERT( sizeof(struct vmm_userm_atom) == 16 );  /* AtomIn */
++C_ASSERT( sizeof(struct vmm_userm_hook) == 56 );  /* HookIn */
++C_ASSERT( sizeof(struct vmm_userm_win) == 104 );  /* WinIn */
++
++static void vmm_publish_props( struct window *win )
++{
++    struct vmm_userm_prop *props;
++    int i, n = 0;
++
++    if (!vmm_userm_active() || vmm_userm_has_props( win->handle )) return;
++    if (!(props = malloc( (win->prop_inuse + 1) * sizeof(*props) ))) return;
++    for (i = 0; i < win->prop_inuse; i++)
++    {
++        if (win->properties[i].type == PROP_TYPE_FREE) continue;
++        props[n].data = win->properties[i].data;
++        props[n].atom = win->properties[i].atom;
++        props[n].type = win->properties[i].type;
++        n++;
++    }
++    vmm_userm_publish_props( win->handle, props, n );
++    free( props );
+ }
+ 
++/* publish a window's record (a read the client could not answer); the server's error state
++ * is kept (get_region_data allocates) */
++static void vmm_publish_win( struct window *win )
++{
++    struct vmm_userm_win w;
++    struct rectangle *rects = NULL;
++    data_size_t total = 0;
++    unsigned int error;
++
++    if (!win || !win->handle || !vmm_userm_active() || vmm_userm_has_win( win->handle, 0 )) return;
++    if (win->parent && !win->parent->handle) return;  /* its parent is being destroyed: the server answers */
++    error = get_error();
++    memset( &w, 0, sizeof(w) );
++    if (win->win_region && !(rects = get_region_data( win->win_region, ~0u, &total ))) goto done;
++    w.id          = win->id;
++    w.instance    = win->instance;
++    w.user_data   = win->user_data;
++    w.extra       = win->extra_bytes;
++    w.rects       = (const int32_t *)rects;
++    w.handle      = win->handle;
++    w.parent      = win->parent ? win->parent->handle : 0;
++    w.owner       = win->owner;
++    w.flags       = (win->is_linked ? 1 : 0) | (win->is_unicode ? 2 : 0) | (win->win_region ? 4 : 0);
++    w.tid         = win->thread ? win->thread->id : 0;
++    w.style       = win->style;
++    w.ex_style    = win->ex_style;
++    w.last_active = win->last_active;
++    w.priv_off    = win->private_off;
++    w.priv_len    = win->private_len;
++    w.nextra      = win->nb_extra_bytes;
++    w.nrects      = total / sizeof(struct rectangle);
++    w.visible[0]  = win->visible_rect.left;
++    w.visible[1]  = win->visible_rect.top;
++    w.visible[2]  = win->visible_rect.right;
++    w.visible[3]  = win->visible_rect.bottom;
++    vmm_userm_publish_win( &w );
++done:
++    free( rects );
++    set_error( error );
++}
++
++/* publish a window's list of linked children */
++static void vmm_publish_children( struct window *parent )
++{
++    struct window *child;
++    unsigned int *pairs;
++    int n = 0;
++
++    if (!parent || !parent->handle || !vmm_userm_active() || vmm_userm_has_win( parent->handle, 1 )) return;
++    if (!(pairs = malloc( (list_count( &parent->children ) + 1) * 2 * sizeof(*pairs) ))) return;
++    LIST_FOR_EACH_ENTRY( child, &parent->children, struct window, entry )
++    {
++        pairs[2 * n]     = child->handle;
++        pairs[2 * n + 1] = child->thread ? child->thread->id : 0;
++        n++;
++    }
++    vmm_userm_publish_children( parent->handle, pairs, n );
++    free( pairs );
++}
++
++/* publish the children lists of a window and of all its descendants (get_window_list with children) */
++static void vmm_publish_tree( struct window *win, int depth )
++{
++    struct window *child;
++
++    if (depth > 64) return;
++    vmm_publish_children( win );
++    LIST_FOR_EACH_ENTRY( child, &win->children, struct window, entry ) vmm_publish_tree( child, depth + 1 );
++}
++
++static void vmm_user_remove(void)
++{
++    unlinkat( server_dir_fd, vmm_user_name, 0 );
++    unlinkat( server_dir_fd, vmm_user_rw_name, 0 );
++}
++
++/* create the mirror (fd.c main_loop, once server_start_time is known); off with
++ * VMMATE_USERMIRROR=0 in the server's environment */
++void init_user_mirror(void)
++{
++    const char *env = getenv( "VMMATE_USERMIRROR" );
++    const unsigned short *map;
++    unsigned int len;
++
++    vmm_user_remove();
++    if (env && !strcmp( env, "0" )) return;
++    if (!(map = get_casemap( &len ))) return;
++    if (vmm_userm_create( vmm_user_name, vmm_user_rw_name, server_start_time, map, len ))
++        atexit( vmm_user_remove );
++}
++
+ /* detach a window from its owner thread but keep the window around */
+ static void detach_window_thread( struct window *win )
+ {
+     struct thread *thread = win->thread;
+ 
++    vmm_win_changed( win );  /* VMMate: patch 0049, its thread (also in its parent's list) */
++    vmm_children_changed( win->parent );
++
+     if (!thread) return;
+     if (thread->queue)
+     {
+@@ -816,6 +982,7 @@
+     owner = win;
+     while (owner)
+     {
++        vmm_win_changed( owner );  /* VMMate: patch 0049 */
+         owner->last_active = win->handle;
+         owner = get_user_object( owner->owner, NTUSER_OBJ_WINDOW );
+     }
+@@ -1948,6 +2115,8 @@
+     int visible = (win->style & WS_VISIBLE) || (swp_flags & SWP_SHOWWINDOW);
+     int zorder_changed = 0;
+ 
++    vmm_win_changed( win );  /* VMMate: patch 0049 */
++
+     if (win->parent && !is_visible( win->parent )) visible = 0;
+ 
+     if (visible && !(old_vis_rgn = get_visible_region( win, DCX_WINDOW ))) return;
+@@ -2109,6 +2278,8 @@
+ {
+     struct region *old_vis_rgn = NULL, *exposed_rgn;
+ 
++    vmm_win_changed( win );  /* VMMate: patch 0049 */
++
+     /* no need to redraw if window is not visible */
+     if (redraw && !is_visible( win )) redraw = 0;
+ 
+@@ -2135,6 +2306,7 @@
+     struct window *child, *next;
+ 
+     assert( win->handle );
++    vmm_win_changed( win );  /* VMMate: patch 0049 */
+ 
+     /* hide the window */
+     if (is_visible(win))
+@@ -2199,6 +2371,7 @@
+ 
+ static void fix_window_ex_style( struct window *win )
+ {
++    vmm_win_changed( win );  /* VMMate: patch 0049 */
+     if (win->ex_style & WS_EX_DLGMODALFRAME) win->ex_style |= WS_EX_WINDOWEDGE;
+     else if (win->ex_style & WS_EX_STATICEDGE) win->ex_style &= ~WS_EX_WINDOWEDGE;
+     else if (win->style & (WS_DLGFRAME | WS_THICKFRAME)) win->ex_style |= WS_EX_WINDOWEDGE;
+@@ -2207,6 +2380,7 @@
+ 
+ static void set_window_ex_style( struct window *win, unsigned int ex_style )
+ {
++    vmm_win_changed( win );  /* VMMate: patch 0049 */
+     /* WS_EX_TOPMOST can only be changed for unlinked windows */
+     if (!win->is_linked) win->ex_style = ex_style;
+     else win->ex_style = (ex_style & ~WS_EX_TOPMOST) | (win->ex_style & WS_EX_TOPMOST);
+@@ -2266,6 +2440,7 @@
+     }
+     SHARED_WRITE_END;
+ 
++    vmm_win_changed( win );  /* VMMate: patch 0049 */
+     win->style = req->style;
+     win->ex_style = req->ex_style;
+ 
+@@ -2378,6 +2553,7 @@
+         }
+     }
+ 
++    vmm_win_changed( win );  /* VMMate: patch 0049 */
+     reply->prev_owner = win->owner;
+     reply->full_owner = win->owner = owner ? owner->handle : 0;
+ }
+@@ -2393,6 +2569,9 @@
+     reply->last_active = win->handle;
+     reply->is_unicode  = win->is_unicode;
+     if (get_user_object( win->last_active, NTUSER_OBJ_WINDOW )) reply->last_active = win->last_active;
++    /* VMMate: patch 0049, a read the client could not answer: publish */
++    vmm_publish_win( win );
++    if (reply->last_active != win->handle) vmm_publish_win( get_user_object( win->last_active, NTUSER_OBJ_WINDOW ) );
+ 
+     switch (req->offset)
+     {
+@@ -2422,6 +2601,7 @@
+     struct window *win;
+ 
+     if (!(win = get_window( req->handle ))) return;
++    vmm_win_changed( win );  /* VMMate: patch 0049 */
+     win->style = req->style;
+     win->ex_style = req->ex_style;
+     win->is_unicode = req->is_unicode;
+@@ -2442,6 +2622,7 @@
+         set_error( STATUS_ACCESS_DENIED );
+         return;
+     }
++    vmm_win_changed( win );  /* VMMate: patch 0049 */
+ 
+     switch (req->offset)
+     {
+@@ -2536,6 +2717,12 @@
+     }
+ 
+     max_count = min( max_count, MAX_USER_HANDLES );
++    if (win && !desktop)  /* VMMate: patch 0049 */
++    {
++        vmm_publish_win( win );
++        if (req->children) vmm_publish_tree( win, 0 );
++        else vmm_publish_children( win->parent );
++    }
+     if ((data = mem_alloc( max_count * sizeof(*data) )))
+     {
+         get_window_list( desktop, win, thread, req->children, data, &count, max_count );
+@@ -2660,6 +2847,10 @@
+     }
+     if ((ptr = get_first_child( win ))) reply->first_child = ptr->handle;
+     if ((ptr = get_last_child( win ))) reply->last_child = ptr->handle;
++    /* VMMate: patch 0049 */
++    vmm_publish_win( win );
++    vmm_publish_children( win );
++    vmm_publish_children( win->parent );
+ }
+ 
+ 
+@@ -2905,6 +3096,7 @@
+     if (!win) return;
+ 
+     reply->visible_rect = win->visible_rect;
++    if (!req->surface) vmm_publish_win( win );  /* VMMate: patch 0049 */
+     if (req->surface)
+     {
+         if (!is_visible( win )) return;
+@@ -3058,6 +3250,7 @@
+         /* making sure to not violate the topmost rule */
+         if (!(ptr->ex_style & WS_EX_TOPMOST) || (win->ex_style & WS_EX_TOPMOST))
+         {
++            vmm_children_changed( win->parent );  /* VMMate: patch 0049 */
+             list_remove( &win->entry );
+             list_add_before( &ptr->entry, &win->entry );
+         }
+@@ -3148,6 +3341,9 @@
+     {
+         atom_t atom = name.len ? find_atom( table, &name ) : req->atom;
+         if (atom) reply->data = get_property( win, atom );
++        /* VMMate: patch 0049, a read the client could not answer: publish */
++        vmm_publish_props( win );
++        if (name.len) vmm_publish_global_atoms();
+     }
+ }
+ 
+@@ -3161,6 +3357,7 @@
+ 
+     reply->total = 0;
+     if (!win) return;
++    vmm_publish_props( win );  /* VMMate: patch 0049 */
+ 
+     for (i = count = 0; i < win->prop_inuse; i++)
+         if (win->properties[i].type != PROP_TYPE_FREE) count++;
+--- a/server/winstation.c
++++ b/server/winstation.c
+@@ -37,6 +37,7 @@
+ #include "request.h"
+ #include "process.h"
+ #include "user.h"
++#include "vmmate_server.h"
+ #include "file.h"
+ #include "security.h"
+ 
+@@ -425,6 +426,7 @@
+ /* add a user of the desktop and cancel the close timeout */
+ static void add_desktop_thread( struct desktop *desktop, struct thread *thread )
+ {
++    vmm_userm_hooks_changed( thread->id );  /* VMMate: patch 0049, its global hooks change */
+     list_add_tail( &desktop->threads, &thread->desktop_entry );
+     add_desktop_hook_count( desktop, thread, 1 );
+ 
+@@ -458,6 +460,7 @@
+ /* remove a thread from the list of threads attached to a desktop */
+ static void remove_desktop_thread( struct desktop *desktop, struct thread *thread )
+ {
++    vmm_userm_hooks_changed( thread->id );  /* VMMate: patch 0049, its global hooks change */
+     add_desktop_hook_count( desktop, thread, -1 );
+     list_remove( &thread->desktop_entry );
+ 

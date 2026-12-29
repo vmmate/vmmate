@@ -1,0 +1,197 @@
+vmmate lane patch (k9g, docs/designs/k9-server-trips.md 9c; engine patch patches-arm64ec/0041 since integ-1103d): the
+server never takes a feed ring's packets for another process (it seals the ring), and the ring's process is
+known by id and start time.
+
+k9f review (MEDIUM): a wait on the feed from another process (completion_get_sync), Wine's own
+remove_completion and a foreign vmm_remove_completions or detach moved the ring's packets to the list through
+vmm_cring_take, i.e. the server consumed ring slots while the ring's process could be draining them under its own
+lock (vmmate-nt iocp.rs drain_ring): both read the same head, so packets could be duplicated and head move
+backwards. Now only a request of the ring's process takes ring slots (its fetch, put-front and promotion
+detach, which its only consumer serializes); every other consumer seals the ring (vmm_cring_seal: no more
+pushes, nothing taken, nothing allocated, the waiter woken): later packets go to the list and signal the sync,
+the process drains what is left and then treats the feed as plain (no request). k9f review (LOW): the ring's
+and the feed's process were compared by process id only, which is reused; now id and start time. (INFO: the
+seal cannot fail, so completion_get_sync no longer ignores an allocation failure.) Logic in Rust: vmmate-nt
+src/sync/cring.rs (seal), iocp.rs (drain_ring: a sealed, drained ring goes off).
+LGPL-2.1-or-later, like the files it changes. Bridge; Rust destination: vmmate-server's completion ports.
+Applies on top of patches-arm64ec/0040.
+
+--- a/server/completion.c
++++ b/server/completion.c
+@@ -91,9 +91,11 @@
+      * of the process it was made for (only its threads are woken through it) */
+     struct vmm_cring_srv vmm_ring;
+     process_id_t        vmm_ring_pid;
++    timeout_t           vmm_ring_start;  /* k9g: with the id (ids are reused): its start time */
+     /* VMMate k9f: the id of the process that made this port as a K3 feed (vmm_port_ring detach 2),
+      * 0 for every other port: only a feed gets a ring, only for that process */
+     process_id_t        vmm_feed_pid;
++    timeout_t           vmm_feed_start;  /* k9g: its start time (ids are reused) */
+ };
+ 
+ static void completion_wait_dump( struct object*, int );
+@@ -223,20 +225,27 @@
+     fprintf( stderr, "Completion depth=%u\n", completion->depth );
+ }
+ 
+-static int vmm_ring_to_list( struct completion *completion, int detach );
++static void vmm_ring_seal( struct completion *completion );
+ 
++/* VMMate k9g: process is the one the feed's ring was made for (id and start time: ids are reused) */
++static int vmm_ring_owner( const struct completion *completion, const struct process *process )
++{
++    return process && completion->vmm_ring_pid && process->id == completion->vmm_ring_pid
++           && process->start_time == completion->vmm_ring_start;
++}
++
+ static struct object *completion_get_sync( struct object *obj )
+ {
+     struct completion *completion = (struct completion *)obj;
+     assert( obj->ops == &completion_ops );
+-    /* VMMate k9f: ring packets do not signal the sync (the ring's process sleeps for the ring, not on
+-     * it): a wait on the feed from any other process turns the ring off first, so its packets are on
+-     * the list and the sync is signaled for them. (The ring's own process never waits on the feed's
+-     * sync while its ring is live and empty-listed: vmmate-nt waits on it only with spill, i.e. list
+-     * packets, which signal it; a ring it cannot read it turns off or drops the feed, k9f.) */
+-    if (current && completion->vmm_ring.ring && !completion->vmm_ring.dead
+-        && current->process->id != completion->vmm_ring_pid)
+-        vmm_ring_to_list( completion, 1 );
++    /* VMMate k9g: ring packets do not signal the sync (the ring's process sleeps for the ring, not on
++     * it): a wait on the feed from any other process seals the ring, so every later packet goes to the
++     * list and signals the sync. The packets already in the ring stay there for the ring's process,
++     * which drains them itself: the server never takes ring slots for another process, which would race
++     * that process's drain on the same head (k9f review). (The ring's own process never waits on the
++     * feed's sync while its ring is live and empty-listed: vmmate-nt waits on it only with spill, i.e.
++     * list packets, which signal it; a ring it cannot read it turns off or drops the feed, k9f.) */
++    if (current && !vmm_ring_owner( completion, current->process )) vmm_ring_seal( completion );
+     return grab_object( completion->sync );
+ }
+ 
+@@ -308,7 +317,9 @@
+             completion->depth = 0;
+             vmm_cring_init( &completion->vmm_ring, NULL );  /* VMMate K9e: no ring */
+             completion->vmm_ring_pid = 0;
++            completion->vmm_ring_start = 0;
+             completion->vmm_feed_pid = 0;
++            completion->vmm_feed_start = 0;
+ 
+             if (!(completion->sync = create_internal_sync( 1, 0 )))
+             {
+@@ -336,13 +347,23 @@
+     if (!completion->vmm_ring.ring) return;
+     tid = vmm_cring_publish( &completion->vmm_ring, completion->depth );
+     if (!wake || !tid || !(thread = get_thread_from_id( tid ))) return;
+-    if (thread->process->id == completion->vmm_ring_pid) msync_wake_thread( tid );
++    if (vmm_ring_owner( completion, thread->process )) msync_wake_thread( tid );
+     release_object( thread );
+ }
+ 
+-/* VMMate K9e: the ring's packets go to the front of the list, in order, all or none (put-front and
+- * Wine's own removals must see them first); detach: then the ring goes off for good. 0: out of memory
+- * (the ring keeps them). */
++/* VMMate k9g: a consumer that is not the ring's process (another process's wait or removal on the feed,
++ * Wine's own removal): the ring takes no more packets (they go to the list, which signals the sync) and
++ * keeps the ones it has for its process, which drains them and then treats the feed as plain. Takes
++ * nothing and allocates nothing; its waiter is woken to see the seal. */
++static void vmm_ring_seal( struct completion *completion )
++{
++    if (completion->vmm_ring.ring && vmm_cring_seal( &completion->vmm_ring )) vmm_ring_publish( completion, 1 );
++}
++
++/* VMMate K9e: the ring's packets go to the front of the list, in order, all or none (put-front must see
++ * them first); detach: then the ring goes off for good. 0: out of memory (the ring keeps them). k9g: only
++ * inside a request of the ring's process, whose only consumer is then not draining (its fetch,
++ * put-front or promotion detach); every other consumer seals instead (vmm_ring_seal). */
+ static int vmm_ring_to_list( struct completion *completion, int detach )
+ {
+     struct vmm_cring_pkt pkts[VMM_CRING_CAP];
+@@ -489,12 +510,10 @@
+ 
+     if (!completion) return;
+ 
+-    /* VMMate K9e: Wine's own removal from a feed with a ring (not K3's): the ring goes off first */
+-    if (completion->vmm_ring.ring && !completion->vmm_ring.dead && !vmm_ring_to_list( completion, 1 ))
+-    {
+-        release_object( completion );
+-        return;
+-    }
++    /* VMMate k9g: Wine's own removal from a feed with a ring (not K3's, which is vmm_remove_completions;
++     * from any process: the ring's process may be draining on another thread) seals the ring: it sees
++     * the list only (K3 never removes this way while its ring is live: a promotion detaches first) */
++    vmm_ring_seal( completion );
+     entry = list_head( &completion->queue );
+     if (req->alertable && !list_empty( &current->user_apc )
+         && !(entry && current->completion_wait && current->completion_wait->completion == completion))
+@@ -581,6 +600,7 @@
+     unsigned int n = 0;
+     struct list *entry, front;
+     struct completion_wait *wait;
++    int own;
+ 
+     if (!completion) return;
+     if (get_req_data_size() % sizeof(*in))
+@@ -589,8 +609,11 @@
+         release_object( completion );
+         return;
+     }
+-    /* VMMate K9e: put-front packets go in front of the ring's too */
+-    if (nin && !vmm_ring_to_list( completion, 0 ))
++    /* VMMate K9e: put-front packets go in front of the ring's too. k9g: only for the ring's process
++     * (another process with a handle of the feed seals it and sees the list only) */
++    own = vmm_ring_owner( completion, current->process );
++    if (!own) vmm_ring_seal( completion );
++    if (nin && own && !vmm_ring_to_list( completion, 0 ))
+     {
+         release_object( completion );
+         return;
+@@ -633,12 +656,12 @@
+     room = get_reply_max_size() / sizeof(*out);
+     {
+         /* VMMate K9e: the ring's packets first (they are older than the list's) */
+-        data_size_t inring = vmm_cring_len( &completion->vmm_ring );
++        data_size_t inring = own ? vmm_cring_len( &completion->vmm_ring ) : 0;
+         if (room > completion->depth + inring) room = completion->depth + inring;
+     }
+     if (room && (out = set_reply_data_size( room * sizeof(*out) )))
+     {
+-        n = vmm_cring_take( &completion->vmm_ring, (struct vmm_cring_pkt *)out, room );
++        n = own ? vmm_cring_take( &completion->vmm_ring, (struct vmm_cring_pkt *)out, room ) : 0;
+         while (n < room && (entry = list_head( &completion->queue )))
+         {
+             struct comp_msg *msg = LIST_ENTRY( entry, struct comp_msg, queue_entry );
+@@ -707,6 +730,7 @@
+         if ((completion = create_completion( NULL, NULL, 0, 0, NULL )))
+         {
+             completion->vmm_feed_pid = current->process->id;
++            completion->vmm_feed_start = current->process->start_time;
+             reply->feed = alloc_handle_no_access_check( current->process, completion, IO_COMPLETION_ALL_ACCESS, 0 );
+             release_object( completion );
+         }
+@@ -720,14 +744,17 @@
+     if (!(completion = get_completion_obj( current->process, req->handle, IO_COMPLETION_MODIFY_STATE ))) return;
+     if (req->detach)
+     {
+-        if (!vmm_ring_to_list( completion, 1 )) set_error( STATUS_NO_MEMORY );
++        /* k9g: another process (a duplicate of the feed's handle) only seals it */
++        if (!vmm_ring_owner( completion, current->process )) vmm_ring_seal( completion );
++        else if (!vmm_ring_to_list( completion, 1 )) set_error( STATUS_NO_MEMORY );
+         release_object( completion );
+         return;
+     }
+     if (on < 0) on = vmm_nt_on( "cring" );
+     /* k9f: only a feed this process made (another port could be shared with other processes) */
+     if (!on || completion->vmm_ring.ring || !list_empty( &completion->wait_queue )
+-        || completion->vmm_feed_pid != current->process->id)
++        || completion->vmm_feed_pid != current->process->id
++        || completion->vmm_feed_start != current->process->start_time)
+     {
+         set_error( STATUS_NOT_SUPPORTED );
+         release_object( completion );
+@@ -749,6 +776,7 @@
+     }
+     vmm_cring_init( &completion->vmm_ring, ring );
+     completion->vmm_ring_pid = current->process->id;
++    completion->vmm_ring_start = current->process->start_time;
+     vmm_ring_publish( completion, 0 );  /* packets already on the list stay in front */
+     send_client_fd( current->process, fd, req->handle );
+     close( fd );

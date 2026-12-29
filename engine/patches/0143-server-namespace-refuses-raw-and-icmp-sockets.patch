@@ -1,0 +1,28 @@
+vmmate engine patch 0143 (vnet lane patch 0007 before the merge): under the loopback namespace a
+datagram ICMP socket became an AF_UNIX socket that behaved as UDP, and a raw socket was created as a real one (only
+the sandbox stopped its traffic). server/sock.c init_socket now refuses, with the namespace on, a raw socket
+(WSAEACCES, as Windows answers a non-administrator) and a datagram or stream socket of any protocol other than
+UDP/TCP (WSAEPROTONOSUPPORT). ICMP echo stays available through IcmpSendEcho*, answered by the environment's network
+view (vmmate-svchost icmp.rs). LGPL-2.1-or-later, like the file it changes.
+
+--- a/server/sock.c
++++ b/server/sock.c
+@@ -2233,6 +2233,18 @@
+ 
+     sockfd = -1;
+     sock->vmm_lo = 0;
++    /* vmmate (patch 0143): the namespace carries UDP and TCP only. A raw socket is refused as
++     * Windows refuses it to a non-administrator, and an ICMP (or other non-UDP) datagram socket as an
++     * unsupported protocol: inside the namespace it would only behave as UDP (ICMP echo is answered by
++     * the network view, IcmpSendEcho), and outside it would reach the Mac's network. */
++    if ((family == WS_AF_INET || family == WS_AF_INET6) && vmm_netns_on()
++            && (unix_type == SOCK_RAW
++                || (unix_type == SOCK_DGRAM && unix_protocol && unix_protocol != IPPROTO_UDP)
++                || (unix_type == SOCK_STREAM && unix_protocol && unix_protocol != IPPROTO_TCP)))
++    {
++        set_win32_error( unix_type == SOCK_RAW ? WSAEACCES : WSAEPROTONOSUPPORT );
++        return -1;
++    }
+     if ((family == WS_AF_INET || family == WS_AF_INET6) && (unix_type == SOCK_STREAM || unix_type == SOCK_DGRAM)
+             && vmm_netns_on())
+     {

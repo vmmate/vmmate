@@ -1,0 +1,154 @@
+From: vmmate lane A (arm64 Wine phase 5)
+Subject: ntdll: the low layout for processes started from the entitled loader
+
+A plain arm64 macOS process cannot map below 4 GB (patches-arm64/0001 starts the address space
+at 4 GB, makes no low reservations, puts TEBs anywhere and moves KUSER_SHARED_DATA to
+0x7f7ffe0000). A process started from the loader signed with the cross-architecture entitlement
+can (MAP_FIXED at 0x10000/0x7ffe0000 succeeds). virtual_init() now probes that once,
+before anything is mapped (MAP_FIXED over __PAGEZERO at 0x10000, then __PAGEZERO is unmapped up
+to 4 GB so that fixed mach_vm_map allocations can use it; VMMATE_LOW_LAYOUT=0 forces it
+off), and then gives the process Windows' layout: user space from 0x10000, the low reservations
+(0x10000-0x68000000, 0x7f000000-0x7fff0000), TEBs below 2 GB, and KUSER_SHARED_DATA mapped at its
+real address 0x7ffe0000 as well as at 0x7f7ffe0000 (read-only views of the server's one page):
+what i386 code under WoW64 and x86-64 code that reads the page directly need
+(docs/designs/arm64-wine.md section 10). Unentitled processes are unchanged.
+Without it, a 32-bit (WoW64) process ends with an ERR naming the entitlement and
+STATUS_INVALID_IMAGE_WIN_32 instead of an assertion on its first low allocation.
+
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -220,6 +220,36 @@
+ 
+ ULONG_PTR user_space_wow_limit = 0;
+ struct _KUSER_SHARED_DATA *user_shared_data = (void *)WINE_USER_SHARED_DATA_ADDR;
++
++#if defined(__APPLE__) && defined(__aarch64__)
++/* VMMate (arm64-wine.md section 10): the low layout. A plain arm64 macOS process cannot map
++ * below 4 GB; one started from the loader signed with the cross-architecture entitlement can.
++ * Then the process gets Windows' layout (user space from 0x10000, TEBs below 2 GB, the low
++ * reservations) and KUSER_SHARED_DATA at its real address 0x7ffe0000 as well, which i386 code
++ * (WoW64) and x86-64 code read directly. Probed once, before anything is mapped. */
++static BOOL vmm_low_layout;
++static struct _KUSER_SHARED_DATA *user_shared_data_low;
++
++static BOOL vmm_probe_low_layout(void)
++{
++    const char *env = getenv( "VMMATE_LOW_LAYOUT" );
++    void *low = (void *)0x10000, *ptr;
++
++    if (env && !strcmp( env, "0" )) return FALSE;  /* forced off (A/B) */
++    /* The low 4 GB is the loader's __PAGEZERO. Only MAP_FIXED replaces it, and only in a
++     * process with the entitlement (a plain process gets EPERM or is unchanged). Then the
++     * rest of __PAGEZERO is unmapped so that Wine's own fixed allocations (mach_vm_map,
++     * which never replaces a mapping) can use 0x10000 - 4 GB. */
++    ptr = mmap( low, host_page_size, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0 );
++    if (ptr != low) return FALSE;
++    if (munmap( low, 0x100000000 - (size_t)low ))
++    {
++        munmap( low, host_page_size );
++        return FALSE;
++    }
++    return TRUE;
++}
++#endif
+ 
+ /* TEB allocation blocks */
+ static void *teb_block;
+@@ -769,7 +799,13 @@
+     if (preload_info) return;
+ #if defined(__APPLE__) && defined(__aarch64__)
+     /* VMMate: nothing below 4 GB can be mapped (hard __PAGEZERO) and nothing above
+-     * MACH_VM_MAX_ADDRESS exists: no low or top reservations on arm64 macOS */
++     * MACH_VM_MAX_ADDRESS exists: no low or top reservations on arm64 macOS, unless the
++     * entitled loader gives the process its low 4 GB (the low layout). */
++    if (!vmm_low_layout) return;
++    /* all of the low 4 GB: with __PAGEZERO gone, macOS places mmap(NULL) bottom-up, so host
++     * allocations (malloc arenas, ntmem/vmmate-server shared memory, winemagic and GPU rings,
++     * the emulator's code cache) would otherwise land where 32-bit programs live */
++    reserve_area( (void *)0x000000010000, (void *)0x000100000000 );
+     return;
+ #endif
+     /* if we don't have a preloader, try to reserve the space now */
+@@ -3805,6 +3841,14 @@
+ #endif
+ 
+     kernel_writewatch_init();
++
++#if defined(__APPLE__) && defined(__aarch64__)
++    if ((vmm_low_layout = vmm_probe_low_layout()))
++    {
++        address_space_start = (void *)0x10000;
++        TRACE( "low layout: the process can map below 4 GB (entitled loader)\n" );
++    }
++#endif
+ 
+     if (preload_info && *preload_info)
+         for (i = 0; (*preload_info)[i].size; i++)
+@@ -4194,11 +4238,24 @@
+     {
+         ERR( "wine: failed to map the shared user data: %08x\n", status );
+         exit(1);
++    }
++#if defined(__APPLE__) && defined(__aarch64__)
++    if (vmm_low_layout && (ULONG_PTR)user_shared_data != 0x7ffe0000)
++    {
++        void *low = (void *)0x7ffe0000;
++        SIZE_T low_size = page_size;
++        if (!NtAllocateVirtualMemory( NtCurrentProcess(), &low, 0, &low_size,
++                                      MEM_RESERVE | MEM_COMMIT, PAGE_READONLY ))
++            user_shared_data_low = low;
++        else
++            ERR( "low layout: 0x7ffe0000 is taken, KUSER_SHARED_DATA only at %p\n", user_shared_data );
+     }
++#endif
+ 
+ #if defined(__aarch64__) && defined(__APPLE__)
+-    /* VMMate: nothing can be mapped below 4 GB in a native arm64 macOS process */
+-    NtAllocateVirtualMemory( NtCurrentProcess(), &teb_block, 0, &total,
++    /* VMMate: nothing can be mapped below 4 GB in a native arm64 macOS process (outside the
++     * low layout) */
++    NtAllocateVirtualMemory( NtCurrentProcess(), &teb_block, vmm_low_layout && is_win64 ? limit_2g - 1 : 0, &total,
+ #else
+     NtAllocateVirtualMemory( NtCurrentProcess(), &teb_block, is_win64 ? limit_2g - 1 : 0, &total,
+ #endif
+@@ -4559,6 +4616,15 @@
+         ERR( "failed to remap the process USD: %d\n", res );
+         exit(1);
+     }
++#if defined(__APPLE__) && defined(__aarch64__)
++    /* the low layout: the same page, read-only, at 0x7ffe0000 too */
++    if (user_shared_data_low &&
++        user_shared_data_low != mmap( user_shared_data_low, page_size, PROT_READ, MAP_SHARED|MAP_FIXED, fd, 0 ))
++    {
++        ERR( "failed to map the USD at %p\n", user_shared_data_low );
++        exit(1);
++    }
++#endif
+     if (needs_close) close( fd );
+     NtClose( section );
+ }
+@@ -5296,13 +5362,23 @@
+  */
+ void virtual_set_large_address_space(void)
+ {
++#if defined(__APPLE__) && defined(__aarch64__)
++    /* VMMate (arm64-wine.md section 10): a 32-bit process lives below 4 GB, which only the
++     * entitled loader's processes can map; say so instead of failing on the first allocation */
++    if (is_wow64() && !vmm_low_layout)
++    {
++        ERR( "32-bit (WoW64) programs need the engine's loader signed with the cross-architecture "
++             "entitlement (low 4 GB); see docs/designs/arm64-wine.md section 10\n" );
++        NtTerminateProcess( GetCurrentProcess(), STATUS_INVALID_IMAGE_WIN_32 );
++    }
++#endif
+     BOOL large_address_space_active = ((main_image_info.ImageCharacteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) || force_laa());
+     if (is_win64)
+     {
+         if (!is_wow64())
+         {
+ #ifdef VMM_ADDRESS_SPACE_START
+-            address_space_start = VMM_ADDRESS_SPACE_START;
++            address_space_start = vmm_low_layout ? (void *)0x10000 : VMM_ADDRESS_SPACE_START;
+ #else
+             address_space_start = (void *)0x10000;
+ #endif

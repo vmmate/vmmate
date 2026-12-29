@@ -1,0 +1,17 @@
+vmmate patch 0026: wined3d's client thread sleeps instead of spinning.
+WINED3D_CS_CLIENT_WAIT_TIMEOUT 0 made every wait for the command stream thread (resource
+maps, finish) a Sleep(0) loop after 200 spins: a Direct3D 9 game whose CS thread waits in a
+vsync'd present kept its main thread at ~100 % of a core in yields. 50 us sleeps (precise
+with patch 0025) instead. Bridge; Rust destination: VMMate's own Direct3D 9.
+
+--- a/dlls/wined3d/wined3d_private.h
++++ b/dlls/wined3d/wined3d_private.h
+@@ -3662,7 +3662,7 @@
+ /* How long to wait for commands when there are active queries, in µs. */
+ #define WINED3D_CS_COMMAND_WAIT_WITH_QUERIES_TIMEOUT 100
+ /* How long to wait for the CS from the client thread, in µs. */
+-#define WINED3D_CS_CLIENT_WAIT_TIMEOUT  0
++#define WINED3D_CS_CLIENT_WAIT_TIMEOUT  50 /* VMMate patch 0026: 0 (yield) spun the client thread */
+ #define WINED3D_CS_QUEUE_MASK           (WINED3D_CS_QUEUE_SIZE - 1)
+ 
+ C_ASSERT(!(WINED3D_CS_QUEUE_SIZE & (WINED3D_CS_QUEUE_SIZE - 1)));

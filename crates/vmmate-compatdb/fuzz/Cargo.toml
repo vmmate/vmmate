@@ -1,0 +1,27 @@
+# cargo-fuzz target for vmmate-compatdb's MSI summary reader (outside the workspace: `cargo fuzz`
+# needs nightly and libfuzzer-sys, which the product build never uses). Run: ./run-fuzz.sh <seconds>
+[package]
+name = "vmmate-compatdb-fuzz"
+license = "GPL-3.0-or-later"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vmmate-compatdb = { path = ".." }
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "msi"
+path = "fuzz_targets/msi.rs"
+test = false
+doc = false
+bench = false

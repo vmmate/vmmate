@@ -1,0 +1,148 @@
+vmmate engine patch 0261 (docs/designs/url-broker.md):
+glue only. With VMMATE_URLBROKER=<port> set (the controller sets it only with VMMATE_URL_BROKER=1), winebrowser
+hands an http(s) link to the environment's URL broker instead of running /usr/bin/open (which the sandbox refuses
+with -54): it connects TCP 127.0.0.1:<port>, which the loopback namespace (VMMATE_NETNS=1, patches 0034/0035)
+turns into the broker's socket <server dir>/lo/t4-<port>, sends "OPEN<TAB><opener exe name><TAB><url><LF>" and
+reads "OK ..." or "NO <reason>". Parsing and policy are in Rust on the controller side (vmmate-urlbroker). The
+URL is never logged (it can carry sign-in codes). Without the variable winebrowser behaves exactly as before.
+Checked: applies to wine-11.0's programs/winebrowser; the two new functions built with mingw-w64 and run under
+Wine 9 against a fake broker (line format, UTF-8, OK/NO/no-broker return codes).
+The connect is non-blocking with a 2 s limit and sends time out after 5 s;
+under Wine 9 against a fake broker: OK in 2 ms, no listener refused in 2 ms, a listener whose
+backlog is full given up after 2001 ms.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/programs/winebrowser/Makefile.in
++++ b/programs/winebrowser/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = winebrowser.exe
+-IMPORTS   = urlmon oleaut32 shell32 user32 advapi32
++IMPORTS   = urlmon oleaut32 shell32 user32 advapi32 ws2_32
+ 
+ EXTRADLLFLAGS = -mwindows -municode
+ 
+--- a/programs/winebrowser/main.c
++++ b/programs/winebrowser/main.c
+@@ -43,6 +43,7 @@
+ 
+ #include <ntstatus.h>
+ #define WIN32_NO_STATUS
++#include <winsock2.h>
+ #include <windows.h>
+ #include <winternl.h>
+ #include <shlwapi.h>
+@@ -112,6 +113,101 @@ static LSTATUS get_commands( HKEY key, c
+     return res;
+ }
+ 
++/* vmmate URL broker (docs/designs/url-broker.md in the vmmate tree): with VMMATE_URLBROKER=<port>
++ * set, the link goes to 127.0.0.1:<port>, which the environment's loopback namespace makes the
++ * broker's socket. Parsing and policy are on the controller side; this only sends one line,
++ * "OPEN<TAB><opener><TAB><url><LF>", and reads "OK ..." or "NO <reason>". */
++static void opener_name( char *out, int size )
++{
++    PROCESS_BASIC_INFORMATION pbi;
++    WCHAR path[MAX_PATH], *name;
++    DWORD len = ARRAY_SIZE(path);
++    HANDLE proc;
++
++    lstrcpynA( out, "-", size );
++    if (NtQueryInformationProcess( GetCurrentProcess(), ProcessBasicInformation, &pbi, sizeof(pbi), NULL ))
++        return;
++    if (!(proc = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pbi.InheritedFromUniqueProcessId )))
++        return;
++    if (QueryFullProcessImageNameW( proc, 0, path, &len ))
++    {
++        name = wcsrchr( path, '\\' );
++        name = name ? name + 1 : path;
++        if (!WideCharToMultiByte( CP_UTF8, 0, name, -1, out, size, NULL, NULL )) lstrcpynA( out, "-", size );
++    }
++    CloseHandle( proc );
++}
++
++static int open_with_broker( const char *port_str, const WCHAR *url )
++{
++    char from[65], reply[64], *buf;
++    int port = atoi( port_str ), len, n, rc, sent = 0, got = 0, ret = 1;
++    DWORD timeout = 5000;
++    u_long nonblocking = 1;
++    struct sockaddr_in sin;
++    struct timeval tv = { 2, 0 };
++    fd_set wfds, efds;
++    WSADATA wsa;
++    SOCKET s;
++
++    if (port <= 0 || port > 65535) return 1;
++    if (!(len = WideCharToMultiByte( CP_UTF8, 0, url, -1, NULL, 0, NULL, NULL ))) return 1;
++    opener_name( from, sizeof(from) );
++    if (!(buf = malloc( len + sizeof(from) + 8 ))) return 1;
++    n = sprintf( buf, "OPEN\t%s\t", from );
++    WideCharToMultiByte( CP_UTF8, 0, url, -1, buf + n, len, NULL, NULL );
++    n += len - 1;
++    buf[n++] = '\n';
++
++    if (WSAStartup( MAKEWORD(2, 2), &wsa ))
++    {
++        free( buf );
++        return 1;
++    }
++    if ((s = socket( AF_INET, SOCK_STREAM, IPPROTO_TCP )) != INVALID_SOCKET)
++    {
++        memset( &sin, 0, sizeof(sin) );
++        sin.sin_family = AF_INET;
++        sin.sin_port = htons( port );
++        sin.sin_addr.s_addr = htonl( INADDR_LOOPBACK );
++        setsockopt( s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof(timeout) );
++        setsockopt( s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeout, sizeof(timeout) );
++        /* connect within 2 s: a broker that stopped accepting must not hang the opener */
++        ioctlsocket( s, FIONBIO, &nonblocking );
++        rc = connect( s, (struct sockaddr *)&sin, sizeof(sin) );
++        if (rc && WSAGetLastError() == WSAEWOULDBLOCK)
++        {
++            FD_ZERO( &wfds );
++            FD_SET( s, &wfds );
++            FD_ZERO( &efds );
++            FD_SET( s, &efds );
++            rc = select( 0, NULL, &wfds, &efds, &tv ) == 1 && FD_ISSET( s, &wfds ) ? 0 : -1;
++        }
++        nonblocking = 0;
++        if (!rc && ioctlsocket( s, FIONBIO, &nonblocking )) rc = -1;
++        if (!rc)
++        {
++            while (sent < n && (len = send( s, buf + sent, n - sent, 0 )) > 0) sent += len;
++            if (sent == n)
++            {
++                shutdown( s, SD_SEND );
++                while (got < (int)sizeof(reply) - 1 &&
++                       (len = recv( s, reply + got, sizeof(reply) - 1 - got, 0 )) > 0)
++                    got += len;
++                reply[got] = 0;
++                if (!strncmp( reply, "OK ", 3 )) ret = 0;
++                /* never the URL: it can carry sign-in codes */
++                else WINE_ERR( "the URL broker did not open the link: %s\n", debugstr_a( reply ) );
++            }
++        }
++        else WINE_ERR( "no URL broker on 127.0.0.1:%d\n", port );
++        closesocket( s );
++    }
++    WSACleanup();
++    free( buf );
++    return ret;
++}
++
+ static int open_http_url( const WCHAR *url )
+ {
+     static const WCHAR defaultbrowsers[] =
+@@ -123,9 +219,12 @@ static int open_http_url( const WCHAR *u
+         "opera\0"
+         "dillo\0";
+     WCHAR browsers[256];
++    const char *broker = getenv( "VMMATE_URLBROKER" );
+     HKEY key;
+     LONG r;
+ 
++    if (broker && *broker) return open_with_broker( broker, url );
++
+     /* @@ Wine registry key: HKCU\Software\Wine\WineBrowser */
+     if  (!(r = RegOpenKeyW( HKEY_CURRENT_USER, L"Software\\Wine\\WineBrowser", &key )))
+     {

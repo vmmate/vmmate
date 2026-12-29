@@ -1,0 +1,55 @@
+app-v7 lane patch 0008 (merged as 0209 at integ-1030a): ID3D11ShaderReflection::GetMinFeatureLevel answers
+the lowest feature level the shader's model runs on instead of E_NOTIMPL: shader model 5 -> 11_0, 4.1 -> 10_1,
+4.0 -> 10_0, a 4_0_level_9_x shader (it carries a Direct3D 9 copy, the Aon9 section, now recorded) -> 9_1.
+Apps such as Paint.NET 5 query this for every pixel-shader effect and fail on E_NOTIMPL at start-up. Glue only.
+LGPL-2.1-or-later, like the file it changes.
+
+--- a/dlls/d3dcompiler_43/reflection.c
++++ b/dlls/d3dcompiler_43/reflection.c
+@@ -135,6 +135,7 @@
+     char *creator;
+     UINT flags;
+     UINT version;
++    BOOL aon9; /* has a Direct3D 9 ("Aon9") copy: a 4_0_level_9_x target */
+     UINT bound_resource_count;
+     UINT constant_buffer_count;
+ 
+@@ -700,9 +701,25 @@
+ static HRESULT STDMETHODCALLTYPE d3dcompiler_shader_reflection_GetMinFeatureLevel(
+         ID3D11ShaderReflection *iface, D3D_FEATURE_LEVEL *level)
+ {
+-    FIXME("iface %p, level %p stub!\n", iface, level);
++    struct d3dcompiler_shader_reflection *reflection = impl_from_ID3D11ShaderReflection(iface);
++    UINT major = (reflection->version >> 4) & 0xf, minor = reflection->version & 0xf;
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, level %p.\n", iface, level);
++
++    /* vmmate (engine patch): the lowest feature level the shader model runs on (apps such as
++     * Paint.NET 5 query this for every pixel-shader effect and fail on E_NOTIMPL). A 4_0_level_9_x
++     * shader carries a Direct3D 9 copy (Aon9); 9_1 is the lowest such level. */
++    if (!level)
++        return E_INVALIDARG;
++    if (major >= 5)
++        *level = D3D_FEATURE_LEVEL_11_0;
++    else if (major == 4 && minor >= 1)
++        *level = D3D_FEATURE_LEVEL_10_1;
++    else if (reflection->aon9)
++        *level = D3D_FEATURE_LEVEL_9_1;
++    else
++        *level = D3D_FEATURE_LEVEL_10_0;
++    return S_OK;
+ }
+ 
+ static UINT STDMETHODCALLTYPE d3dcompiler_shader_reflection_GetThreadGroupSize(
+@@ -1947,6 +1964,10 @@
+                 }
+                 break;
+ 
++            case TAG_Aon9:
++                reflection->aon9 = TRUE;
++                break;
++
+             default:
+                 FIXME("Unhandled section %s!\n", debugstr_fourcc(section->tag));
+                 break;

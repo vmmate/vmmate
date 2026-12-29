@@ -1,0 +1,312 @@
+vmmate: the caret predicted in the client (window manager phase 4c).
+
+A thread's set_caret_info (SetCaretPos, ShowCaret, HideCaret, the blink toggle, GetCaretPos) is
+kept in patch 0050's batch with the reply computed in process (crates/vmmate-server
+user_overlay.rs predict_caret: DECL_HANDLER(set_caret_info) ported, including the
+STATUS_ACCESS_DENIED reply for a window that is not the caret's), from a new user mirror record
+(KIND_CARET, keyed by thread id: caret window, rectangle, hide count, state) the wineserver
+publishes after set_caret_info / set_caret_window for a thread whose thread input is its own,
+and drops before any change (set_caret_window, set_caret_info, a thread input attached,
+detached or destroyed). The kept changes go into the thread's overlay (tied to the record's
+slot and sequence: a server change since is a miss); the overlay's caret entry is emptied when
+the batch is sent. win32u marks every set_caret_info VMM_REQ_DEFER and, before it reads its
+thread input's shared memory (get_shared_input: GetGUIThreadInfo's caret), sends the batch when
+caret changes are kept (vmm_server_caret_pending). A predicted error is returned by
+wine_server_call. VMMATE_USERFAST_VERIFY=1 compares every prediction (reply and status) with
+the server's; the stats line gets a 15th op. Notepad's steady per-character path is one round
+trip now (get_message carrying the kept paints, timers and caret).
+Bridge; Rust destination: the window manager and queues in vmmate-server (phase 4).
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -325,15 +325,15 @@
+  * (by request number: include/wine/server_protocol.h enum request), one line */
+ static int userfast_dump_line( char *line, int size )
+ {
+-    unsigned long long st[28] = { 0 };  /* 0053: + surface and visible regions; 0054: + predictions */
++    unsigned long long st[30] = { 0 };  /* 0053: + regions; 0054: + predictions; 0060: + caret */
+     int i, n = 0;
+ 
+     if (size < 400) return 0;
+-    vmm_userfast_stats( st, 28 );
+-    n += snprintf( line + n, size - n, "userfast-stats pid=%04x hits=", (unsigned int)GetCurrentProcessId() );
+-    for (i = 0; i < 14; i++) n += snprintf( line + n, size - n, i ? ",%llu" : "%llu", st[i] );
++    vmm_userfast_stats( st, 30 );
++    n += snprintf( line + n, size - n, "userfast-stats pid=%04x hits=", (unsigned int)GetCurrentProcessId() );
++    for (i = 0; i < 15; i++) n += snprintf( line + n, size - n, i ? ",%llu" : "%llu", st[i] );
+     n += snprintf( line + n, size - n, " misses=" );
+-    for (i = 14; i < 28; i++) n += snprintf( line + n, size - n, i > 14 ? ",%llu" : "%llu", st[i] );
++    for (i = 15; i < 30; i++) n += snprintf( line + n, size - n, i > 15 ? ",%llu" : "%llu", st[i] );
+     n += snprintf( line + n, size - n, " verify_bad=%u batch=%u,%u,%u events=%u,%u,%u reqs", userfast_bad,
+                    vmm_batch_counts[0], vmm_batch_counts[1], vmm_batch_counts[2],
+                    vmm_ev_stats[0], vmm_ev_stats[1], vmm_ev_stats[2] );  /* patch 0051: recycled, kept, created */
+@@ -1492,6 +1492,7 @@
+     }
+     b->count = b->used = b->win_dirty = 0;
+     b->overlay[0] = 0;  /* patch 0054: the server has the writes now */
++    b->overlay[VMM_OVERLAY_CARET_OFFSET / 8] = 0;  /* patch 0060: and the caret changes */
+     if (!ret && br.u.reply.reply_header.reply_size >= sizeof(union generic_reply) && req)
+     {
+         data_size_t size = br.u.reply.reply_header.reply_size - sizeof(union generic_reply);
+@@ -1556,6 +1557,31 @@
+         if (!vmm_userfast_predict( &c )) return 0;
+         reply->set_window_info_reply.old_info = c.r_data;
+         return 1;
++    case REQ_set_caret_info:  /* patch 0060 */
++        c.op = VMM_USER_PREDICT_CARET;
++        c.handle = req->u.req.set_caret_info_request.handle;
++        c.flags = req->u.req.set_caret_info_request.flags;
++        c.in_rects[0] = req->u.req.set_caret_info_request.x;
++        c.in_rects[1] = req->u.req.set_caret_info_request.y;
++        c.in_rects[2] = req->u.req.set_caret_info_request.hide;
++        c.size = req->u.req.set_caret_info_request.state;
++        if (!vmm_userfast_predict( &c ))
++        {
++            if (reqlog_fd != -1)  /* the request log: why a caret change was not predicted */
++            {
++                char line[96];
++                int len = snprintf( line, sizeof(line), "%04x 0 0 X %x %x c %d 0\n", (unsigned int)GetCurrentThreadId(),
++                                    c.handle, c.flags, c.r_id );
++                write( reqlog_fd, line, len );
++            }
++            return 0;
++        }
++        reply->set_caret_info_reply.full_handle = c.r_handle;
++        memcpy( &reply->set_caret_info_reply.old_rect, c.r_rect, sizeof(c.r_rect) );
++        reply->set_caret_info_reply.old_hide = c.r_tree[0];
++        reply->set_caret_info_reply.old_state = c.r_tree[1];
++        reply->reply_header.error = c.error;  /* a caret that is not the window's: the server's error */
++        return 1;
+     case REQ_init_window_info:
+         c.op = VMM_USER_PREDICT_INIT;
+         c.handle = req->u.req.init_window_info_request.handle;
+@@ -1576,7 +1602,7 @@
+     unsigned int code = req->u.req.request_header.req;
+     unsigned int a[3];
+ 
+-    if (code != REQ_set_window_pos && code != REQ_set_window_info) return 0;
++    if (code != REQ_set_window_pos && code != REQ_set_window_info && code != REQ_set_caret_info) return 0;
+     if (vmm_userfast_overlay_size() != VMM_OVERLAY_SIZE) return 0;
+     ov[0] = 0;
+     memset( &want, 0, sizeof(want) );
+@@ -1587,11 +1613,23 @@
+     if (code == REQ_set_window_info) a[0] = req->u.req.set_window_info_request.handle;
+     if (!vmm_predict( ov, req, &want )) return 0;
+     *ret = vmm_send( req );
+-    if (*ret) return 1;
++    if (*ret || want.reply_header.error)
++    {
++        if (*ret != want.reply_header.error)
++        {
++            __atomic_fetch_add( &userfast_bad, 1, __ATOMIC_RELAXED );
++            ERR_(userfast)( "verify: predicted request %u (%08x %08x) status %x, server %x\n", code, a[0], a[1],
++                            want.reply_header.error, *ret );
++        }
++        return 1;
++    }
+     if (code == REQ_set_window_pos ?
+         (want.set_window_pos_reply.new_style != req->u.reply.set_window_pos_reply.new_style ||
+          want.set_window_pos_reply.new_ex_style != req->u.reply.set_window_pos_reply.new_ex_style ||
+          want.set_window_pos_reply.surface_win != req->u.reply.set_window_pos_reply.surface_win) :
++        code == REQ_set_caret_info ?
++        memcmp( &want.set_caret_info_reply.full_handle, &req->u.reply.set_caret_info_reply.full_handle,
++                sizeof(want.set_caret_info_reply) - sizeof(struct reply_header) ) :
+         want.set_window_info_reply.old_info != req->u.reply.set_window_info_reply.old_info)
+     {
+         __atomic_fetch_add( &userfast_bad, 1, __ATOMIC_RELAXED );
+@@ -1637,6 +1675,7 @@
+         break;
+     case REQ_set_window_pos:  /* patch 0054: predicted, applied to the overlay */
+     case REQ_set_window_info:
++    case REQ_set_caret_info:  /* patch 0060 */
+         if (!vmm_predict( b->overlay, req, &reply )) return 0;
+         break;
+     case REQ_set_window_text:
+@@ -1705,6 +1744,14 @@
+ {
+     free( vmm_batch );
+     vmm_batch = NULL;
++}
++
++/* does this thread keep caret changes (its thread input's shared memory does not show them
++ * yet)? patch 0060 */
++int CDECL vmm_server_caret_pending(void)
++{
++    struct vmm_batch *b = vmm_batch;
++    return b && b->count && ((const unsigned int *)b->overlay)[VMM_OVERLAY_CARET_OFFSET / 4];
+ }
+ 
+ /* does this thread keep requests (its queue's shared memory may not show them yet)? */
+@@ -1808,7 +1855,7 @@
+     {
+         code &= ~VMM_REQ_DEFER;
+         req->u.req.request_header.req = code;
+-        if (vmm_batch_on() && vmm_batch_defer( req )) return STATUS_SUCCESS;
++        if (vmm_batch_on() && vmm_batch_defer( req )) return req->u.reply.reply_header.error;  /* predicted */
+         if (userfast_verify == 1 && userfast_state > 0 && vmm_predict_verify( req, &ret )) return ret;
+     }
+     if (regfast_state >= 0 && regfast_call( req_ptr, &ret )) return ret;
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -2445,6 +2445,7 @@
+ 
+     SERVER_START_REQ( set_caret_info )
+     {
++        __req.u.req.request_header.req |= VMM_REQ_DEFER;  /* VMMate: patch 0060, ntdll predicts the reply */
+         req->flags  = 0;  /* don't set anything */
+         req->handle = 0;
+         req->x      = 0;
+@@ -2484,6 +2485,7 @@
+ 
+     SERVER_START_REQ( set_caret_info )
+     {
++        __req.u.req.request_header.req |= VMM_REQ_DEFER;  /* VMMate: patch 0060, ntdll predicts the reply */
+         req->flags  = SET_CARET_POS|SET_CARET_STATE;
+         req->handle = 0;
+         req->x      = x;
+@@ -2524,6 +2526,7 @@
+ 
+     SERVER_START_REQ( set_caret_info )
+     {
++        __req.u.req.request_header.req |= VMM_REQ_DEFER;  /* VMMate: patch 0060, ntdll predicts the reply */
+         req->flags  = SET_CARET_HIDE | SET_CARET_STATE;
+         req->handle = wine_server_user_handle( hwnd );
+         req->x      = 0;
+@@ -2560,6 +2563,7 @@
+ 
+     SERVER_START_REQ( set_caret_info )
+     {
++        __req.u.req.request_header.req |= VMM_REQ_DEFER;  /* VMMate: patch 0060, ntdll predicts the reply */
+         req->flags  = SET_CARET_HIDE | SET_CARET_STATE;
+         req->handle = wine_server_user_handle( hwnd );
+         req->x      = 0;
+@@ -2592,6 +2596,7 @@
+ 
+     SERVER_START_REQ( set_caret_info )
+     {
++        __req.u.req.request_header.req |= VMM_REQ_DEFER;  /* VMMate: patch 0060, ntdll predicts the reply */
+         req->flags  = SET_CARET_STATE;
+         req->handle = wine_server_user_handle( hwnd );
+         req->x      = 0;
+--- a/dlls/win32u/winstation.c
++++ b/dlls/win32u/winstation.c
+@@ -321,6 +321,8 @@
+     UINT status;
+ 
+     TRACE( "tid %u, lock %p, input_shm %p\n", tid, lock, input_shm );
++    /* VMMate: patch 0060, this thread's kept caret changes reach the shared memory first */
++    if (!lock->id && vmm_server_caret_pending()) vmm_server_flush();
+ 
+     if (tid == GetCurrentThreadId()) cache = &data->shared_input;
+     else if (!tid) cache = &data->shared_foreground;
+--- a/include/wine/server.h
++++ b/include/wine/server.h
+@@ -57,6 +57,7 @@
+ #define VMM_REQ_DEFER 0x40000000
+ NTSYSAPI void CDECL vmm_server_flush(void);
+ NTSYSAPI int CDECL vmm_server_pending(void);
++NTSYSAPI int CDECL vmm_server_caret_pending(void);
+ NTSYSAPI NTSTATUS CDECL wine_server_fd_to_handle( int fd, unsigned int access, unsigned int attributes, HANDLE *handle );
+ NTSYSAPI NTSTATUS CDECL wine_server_handle_to_fd( HANDLE handle, unsigned int access, int *unix_fd, unsigned int *options );
+ 
+--- a/server/queue.c
++++ b/server/queue.c
+@@ -116,6 +116,7 @@
+     timeout_t              user_time;     /* time of last user input */
+     unsigned char          desktop_keystate[256]; /* desktop keystate when keystate was synced */
+     input_shm_t           *shared;        /* thread input in session shared memory */
++    unsigned int           vmm_tid;       /* VMMate patch 0060: the thread its caret record is keyed by */
+ };
+ 
+ struct msg_queue
+@@ -233,8 +234,31 @@
+ static void free_message( struct message *msg );
+ 
+ /* set the caret window in a given thread input, requires write lock on the thread input shared member */
++/* VMMate: patch 0060, the caret record (user mirror, KIND_CARET) of a thread whose thread
++ * input is its own: dropped before every change, published after set_caret_info and
++ * set_caret_window, so a thread's set_caret_info is predicted in the client */
++static void vmm_caret_changed( struct thread_input *input )
++{
++    if (input->vmm_tid) vmm_userm_caret_changed( input->vmm_tid );
++}
++
++static void vmm_publish_caret( struct thread_input *input )
++{
++    const input_shm_t *shared = input->shared;
++    int rect[4];
++
++    if (!vmm_userm_active() || input->obj.refcount != 1) return;  /* shared by threads: the server's */
++    input->vmm_tid = current->id;
++    rect[0] = shared->caret_rect.left;
++    rect[1] = shared->caret_rect.top;
++    rect[2] = shared->caret_rect.right;
++    rect[3] = shared->caret_rect.bottom;
++    vmm_userm_publish_caret( current->id, shared->caret, rect, input->caret_hide, input->caret_state );
++}
++
+ static void set_caret_window( struct thread_input *input, input_shm_t *shared, user_handle_t win )
+ {
++    vmm_caret_changed( input );  /* VMMate: patch 0060 */
+     if (!win || win != shared->caret)
+     {
+         shared->caret_rect.left   = 0;
+@@ -443,8 +467,10 @@
+ 
+         /* invalidate the old object to force clients to refresh their cached thread input */
+         invalidate_shared_object( queue->input->shared );
++        vmm_caret_changed( queue->input );  /* VMMate: patch 0060, shared or given up */
+         release_object( queue->input );
+     }
++    vmm_caret_changed( new_input );  /* VMMate: patch 0060, maybe shared now */
+     queue->input = (struct thread_input *)grab_object( new_input );
+     if (queue->keystate_lock) lock_input_keystate( queue->input );
+ 
+@@ -1373,6 +1399,7 @@
+     struct thread_input *input = (struct thread_input *)obj;
+     struct desktop *desktop;
+ 
++    vmm_caret_changed( input );  /* VMMate: patch 0060 */
+     empty_msg_list( &input->msg_list );
+     if ((desktop = input->desktop))
+     {
+@@ -3950,6 +3977,7 @@
+             shared->caret_rect.bottom = shared->caret_rect.top + req->height;
+         }
+         SHARED_WRITE_END;
++        vmm_publish_caret( input );  /* VMMate: patch 0060 */
+     }
+ }
+ 
+@@ -3974,6 +4002,7 @@
+         set_error( STATUS_ACCESS_DENIED );
+         return;
+     }
++    if (req->flags) vmm_caret_changed( input );  /* VMMate: patch 0060 */
+     if (req->flags & SET_CARET_POS)
+     {
+         SHARED_WRITE_BEGIN( input_shm, input_shm_t )
+@@ -4002,6 +4031,7 @@
+             break;
+         }
+     }
++    vmm_publish_caret( input );  /* VMMate: patch 0060 */
+ }
+ 
+ 
+--- a/server/request.c
++++ b/server/request.c
+@@ -342,13 +342,13 @@
+     case REQ_set_window_text:
+     case REQ_set_window_pos:   /* patch 0054: predicted in the client */
+     case REQ_set_window_info:
++    case REQ_set_caret_info:   /* patch 0060 */
+         return 1;
+     case REQ_get_message:
+     case REQ_send_message:
+     case REQ_reply_message:
+     case REQ_get_message_reply:
+     case REQ_set_caret_window:
+-    case REQ_set_caret_info:
+     case REQ_get_update_region:
+     case REQ_get_visible_region:
+     case REQ_get_window_region:

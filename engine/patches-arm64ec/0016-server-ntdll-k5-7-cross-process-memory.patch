@@ -1,0 +1,565 @@
+Engine patch arm64ec/0016 (in patches-arm64ec: its virtual.c hunks need the arm64/arm64ec context), K5.7/K5.8 lane (lane patch 0003 before the merge; docs/designs/k5-sections.md §21): another
+process's memory and lasting facts without a wineserver round trip. Applies after engine patches 0200 and 0205 and patches-arm64ec 0001-0015 (0014 adds virtual.c's vmmate_nt.h include).
+- server: request vmm_task_port (protocol.def, appended after the last request so the others keep their
+  numbers; SERVER_PROTOCOL_VERSION stays 1811, which vmmate-server and vmmate-svchost pin). process.c
+  checks the handle (K5.8: only the control port, for PROCESS_VM_WRITE, PROCESS_VM_OPERATION,
+  PROCESS_CREATE_THREAD and PROCESS_SUSPEND_RESUME together; not the caller itself);
+  mach.c vmm_send_task_port sends the target's control port (a task's read port is an immovable right:
+  no read port is sent) to the caller's receive right, through a send-once right extracted from the
+  caller's own task.
+- ntdll virtual.c: NtReadVirtualMemory / NtWriteVirtualMemory of another process go through the task port
+  in the process when the handle's mirror entry allows it and the Mach call fully succeeds
+  (crates/vmmate-nt/src/xproc.rs vmm_xp_read/vmm_xp_write), else the request path as before; the port is
+  fetched once per handle (vmm_xp_fetch, under a mutex with signals blocked). Verify mode
+  (VMMATE_NT_VERIFY=SECTION) reads both ways and compares, writes through the server and reads back.
+  K5.8: verify mode also asks once for the control port of a handle that may write without the thread
+  rights and counts the server's refusal (vmm_xp_deny_probe / vmm_xp_deny_note).
+  patch arm64/0019's vmm_is_self asks vmmate-nt first (this process's learned object);
+  vmm_remote_code_changed takes the PEB from the handle's kept facts and writes the nonce through the port
+  (no code check for the PEB). Switch VMMATE_NT_OFF=xproc_mem.
+- ntdll process.c: ProcessWow64Information of another process from the kept machine and PEB; the facts are
+  kept after get_process_info (ProcessBasicInformation, ProcessWow64Information). server.c NtCompareObjects
+  of the current process with a handle teaches vmmate-nt the answer. Switch VMMATE_NT_OFF=xproc_info.
+LGPL-2.1-or-later, like the files it changes.
+
+--- a/server/protocol.def
++++ b/server/protocol.def
+@@ -4300,3 +4300,18 @@
+     unsigned int   depth;          /* packets left */
+     VARARG(packets,bytes);         /* the packets */
+ @END
++
++/* VMMate K5.7 (engine patch arm64ec/0016, crates/vmmate-nt/src/xproc.rs): send the task port of the process the
++ * handle names (its read port; with write, its control port) to the caller's receive right `port`, as a
++ * Mach message queued before this reply. Only the control port is sent (write 1; K5.8: a task's read port is
++ * an immovable right, whose send kills the server with EXC_GUARD); it also starts threads, ends the task and
++ * takes its rights, so the handle needs PROCESS_VM_WRITE, PROCESS_VM_OPERATION, PROCESS_CREATE_THREAD and
++ * PROCESS_SUSPEND_RESUME together. Appended after the last request: the others keep
++ * their numbers and SERVER_PROTOCOL_VERSION stays (vmmate-server and vmmate-svchost pin both). */
++@REQ(vmm_task_port)
++    obj_handle_t   handle;         /* process handle */
++    unsigned int   port;           /* the caller's receive right (its name in the caller's space) */
++    int            write;          /* the control port instead of the read port */
++@REPLY
++    int            unix_pid;       /* the target's Unix pid */
++@END
+--- a/include/wine/server_protocol.h
++++ b/include/wine/server_protocol.h
+@@ -6196,7 +6196,28 @@
+     unsigned int   count;
+     unsigned int   depth;
+     /* VARARG(packets,bytes); */
++};
++
++/* VMMate K5.7 (engine patch arm64ec/0016, crates/vmmate-nt/src/xproc.rs): send the task port of the process the
++ * handle names (its read port; with write, its control port) to the caller's receive right `port`, as a
++ * Mach message queued before this reply. Only the control port is sent (write 1; K5.8: a task's read port is
++ * an immovable right, whose send kills the server with EXC_GUARD); it also starts threads, ends the task and
++ * takes its rights, so the handle needs PROCESS_VM_WRITE, PROCESS_VM_OPERATION, PROCESS_CREATE_THREAD and
++ * PROCESS_SUSPEND_RESUME together. Appended after the last request: the others keep
++ * their numbers and SERVER_PROTOCOL_VERSION stays (vmmate-server and vmmate-svchost pin both). */
++struct vmm_task_port_request
++{
++    struct request_header __header;
++    obj_handle_t   handle;
++    unsigned int   port;
++    int            write;
+ };
++struct vmm_task_port_reply
++{
++    struct reply_header __header;
++    int            unix_pid;
++    char __pad_12[4];
++};
+ 
+ 
+ enum request
+@@ -6509,6 +6530,7 @@
+     REQ_d3dkmt_mutex_release,
+     REQ_vmm_batch,
+     REQ_vmm_remove_completions,
++    REQ_vmm_task_port,
+     REQ_NB_REQUESTS
+ };
+ 
+@@ -6824,6 +6846,7 @@
+     struct d3dkmt_mutex_release_request d3dkmt_mutex_release_request;
+     struct vmm_batch_request vmm_batch_request;
+     struct vmm_remove_completions_request vmm_remove_completions_request;
++    struct vmm_task_port_request vmm_task_port_request;
+ };
+ union generic_reply
+ {
+@@ -7137,6 +7160,7 @@
+     struct d3dkmt_mutex_release_reply d3dkmt_mutex_release_reply;
+     struct vmm_batch_reply vmm_batch_reply;
+     struct vmm_remove_completions_reply vmm_remove_completions_reply;
++    struct vmm_task_port_reply vmm_task_port_reply;
+ };
+ 
+ #define SERVER_PROTOCOL_VERSION 1811
+--- a/server/request_handlers.h
++++ b/server/request_handlers.h
+@@ -315,6 +315,7 @@
+ DECL_HANDLER(d3dkmt_mutex_release);
+ DECL_HANDLER(vmm_batch);
+ DECL_HANDLER(vmm_remove_completions);
++DECL_HANDLER(vmm_task_port);
+ 
+ typedef void (*req_handler)( const void *req, void *reply );
+ static const req_handler req_handlers[REQ_NB_REQUESTS] =
+@@ -627,6 +628,7 @@
+     (req_handler)req_d3dkmt_mutex_release,
+     (req_handler)req_vmm_batch,
+     (req_handler)req_vmm_remove_completions,
++    (req_handler)req_vmm_task_port,
+ };
+ 
+ C_ASSERT( sizeof(abstime_t) == 8 );
+@@ -2388,3 +2390,9 @@
+ C_ASSERT( offsetof(struct vmm_remove_completions_reply, count) == 8 );
+ C_ASSERT( offsetof(struct vmm_remove_completions_reply, depth) == 12 );
+ C_ASSERT( sizeof(struct vmm_remove_completions_reply) == 16 );
++C_ASSERT( offsetof(struct vmm_task_port_request, handle) == 12 );
++C_ASSERT( offsetof(struct vmm_task_port_request, port) == 16 );
++C_ASSERT( offsetof(struct vmm_task_port_request, write) == 20 );
++C_ASSERT( sizeof(struct vmm_task_port_request) == 24 );
++C_ASSERT( offsetof(struct vmm_task_port_reply, unix_pid) == 8 );
++C_ASSERT( sizeof(struct vmm_task_port_reply) == 16 );
+--- a/server/request_trace.h
++++ b/server/request_trace.h
+@@ -3535,6 +3535,18 @@
+     dump_varargs_bytes( ", packets=", cur_size );
+ }
+ 
++static void dump_vmm_task_port_request( const struct vmm_task_port_request *req )
++{
++    fprintf( stderr, " handle=%04x", req->handle );
++    fprintf( stderr, ", port=%08x", req->port );
++    fprintf( stderr, ", write=%d", req->write );
++}
++
++static void dump_vmm_task_port_reply( const struct vmm_task_port_reply *req )
++{
++    fprintf( stderr, " unix_pid=%d", req->unix_pid );
++}
++
+ typedef void (*dump_func)( const void *req );
+ 
+ static const dump_func req_dumpers[REQ_NB_REQUESTS] =
+@@ -3847,6 +3859,7 @@
+     (dump_func)dump_d3dkmt_mutex_release_request,
+     (dump_func)dump_vmm_batch_request,
+     (dump_func)dump_vmm_remove_completions_request,
++    (dump_func)dump_vmm_task_port_request,
+ };
+ 
+ static const dump_func reply_dumpers[REQ_NB_REQUESTS] =
+@@ -4159,6 +4172,7 @@
+     NULL,
+     (dump_func)dump_vmm_batch_reply,
+     (dump_func)dump_vmm_remove_completions_reply,
++    (dump_func)dump_vmm_task_port_reply,
+ };
+ 
+ static const char * const req_names[REQ_NB_REQUESTS] =
+@@ -4471,6 +4485,7 @@
+     "d3dkmt_mutex_release",
+     "vmm_batch",
+     "vmm_remove_completions",
++    "vmm_task_port",
+ };
+ 
+ static const struct
+--- a/server/mach.c
++++ b/server/mach.c
+@@ -552,5 +552,70 @@
+     if (ret == KERN_SUCCESS && written) *written = size;
+     return (ret == KERN_SUCCESS);
+ }
++
++/* VMMate K5.7 (engine patch arm64ec/0016, crates/vmmate-nt/src/xproc.rs): sends `target`'s task port (its read
++ * port unless `write`) to `client`'s receive right `name`: a send-once right made from the client's own
++ * receive right through its task port, so only the client can be the destination. The caller checked
++ * the handle's access. */
++int vmm_send_task_port( struct process *client, unsigned int name, struct process *target, int write,
++                        obj_handle_t handle )
++{
++    struct
++    {
++        mach_msg_header_t           header;
++        mach_msg_body_t             body;
++        mach_msg_port_descriptor_t  port;
++        unsigned int                handle;
++        unsigned int                write;
++        int                         unix_pid;
++        unsigned int                pad;
++    } msg;
++    mach_port_t task = get_process_port( target ), client_task = get_process_port( client );
++    mach_port_t dest = MACH_PORT_NULL, send;
++    mach_msg_type_name_t type;
++    kern_return_t kr;
+ 
++    if (!task || !client_task || !name)
++    {
++        set_error( STATUS_ACCESS_DENIED );
++        return 0;
++    }
++    /* only the control port (K5.8): a task's read port is immovable, its send raises EXC_GUARD */
++    if (!write)
++    {
++        set_error( STATUS_NOT_SUPPORTED );
++        return 0;
++    }
++    send = task;
++    if (mach_port_extract_right( client_task, name, MACH_MSG_TYPE_MAKE_SEND_ONCE, &dest, &type ) != KERN_SUCCESS)
++    {
++        if (send != task) mach_port_deallocate( mach_task_self(), send );
++        set_error( STATUS_INVALID_PARAMETER );
++        return 0;
++    }
++    memset( &msg, 0, sizeof(msg) );
++    msg.header.msgh_bits = MACH_MSGH_BITS( MACH_MSG_TYPE_MOVE_SEND_ONCE, 0 ) | MACH_MSGH_BITS_COMPLEX;
++    msg.header.msgh_size = sizeof(msg);
++    msg.header.msgh_remote_port = dest;
++    msg.header.msgh_id = 0x766d6d54;  /* "vmmT" */
++    msg.body.msgh_descriptor_count = 1;
++    msg.port.name = send;
++    msg.port.disposition = send == task ? MACH_MSG_TYPE_COPY_SEND : MACH_MSG_TYPE_MOVE_SEND;
++    msg.port.type = MACH_MSG_PORT_DESCRIPTOR;
++    msg.handle = handle;
++    msg.write = !!write;
++    msg.unix_pid = target->unix_pid;
++    /* a send-once right ignores the queue limit: no wait */
++    kr = mach_msg( &msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(msg), 0, MACH_PORT_NULL, 0,
++                   MACH_PORT_NULL );
++    if (kr != MACH_MSG_SUCCESS)
++    {
++        mach_port_deallocate( mach_task_self(), dest );
++        if (send != task) mach_port_deallocate( mach_task_self(), send );
++        set_error( STATUS_UNSUCCESSFUL );
++        return 0;
++    }
++    return 1;
++}
++
+ #endif  /* USE_MACH */
+--- a/server/process.h
++++ b/server/process.h
+@@ -137,6 +137,9 @@
+ extern void init_process_tracing( struct process *process );
+ extern void finish_process_tracing( struct process *process );
+ extern int read_process_memory( struct process *process, client_ptr_t ptr, data_size_t size, char *dest );
++/* VMMate K5.7 (engine patch arm64ec/0016): mach.c */
++extern int vmm_send_task_port( struct process *client, unsigned int name, struct process *target, int write,
++                               obj_handle_t handle );
+ extern int write_process_memory( struct process *process, client_ptr_t ptr, data_size_t size, const char *src,
+                                  data_size_t *written );
+ 
+--- a/server/process.c
++++ b/server/process.c
+@@ -1967,6 +1967,33 @@
+     release_object( process );
+ }
+ 
++/* VMMate K5.7 (engine patch arm64ec/0016, crates/vmmate-nt/src/xproc.rs): the target's task port for the
++ * caller's own reads and writes of its memory (the handle's access checked as for those requests) */
++DECL_HANDLER(vmm_task_port)
++{
++    /* VMMate K5.8: the control port also starts and steers threads, ends the task, sets its exception
++     * ports and takes any right it holds, so it needs the handle rights that allow the same through the
++     * server; every other handle reads and writes through read/write_process_memory. No read port is
++     * sent: a task's read port is an immovable right (its send raised EXC_GUARD ILLEGAL_MOVE here). */
++    const unsigned int control = PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_CREATE_THREAD | PROCESS_SUSPEND_RESUME;
++    struct process *process;
++
++    if (!req->write)
++    {
++        set_error( STATUS_NOT_SUPPORTED );
++        return;
++    }
++    if (!(process = get_process_from_handle( req->handle, control ))) return;
++#ifdef __APPLE__
++    if (process == current->process || process->unix_pid == -1) set_error( STATUS_ACCESS_DENIED );
++    else if (vmm_send_task_port( current->process, req->port, process, req->write, req->handle ))
++        reply->unix_pid = process->unix_pid;
++#else
++    set_error( STATUS_NOT_SUPPORTED );
++#endif
++    release_object( process );
++}
++
+ /* write data to a process address space */
+ DECL_HANDLER(write_process_memory)
+ {
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -8044,8 +8045,88 @@
+ 
+     server_leave_uninterrupted_section( &virtual_mutex, &sigset );
+     return status;
++}
++
++
++/* VMMate K5.7 (engine patch arm64ec/0016, crates/vmmate-nt/src/xproc.rs): another process's memory through its
++ * task port in this process. The port comes from the server once per process handle (vmm_task_port,
++ * which checks the handle's access); every call checks the handle's mirror entry (live, a process, the
++ * access) and uses the port only for a Mach call that fully succeeds, else the request path decides. */
++static pthread_mutex_t vmm_xp_mutex = PTHREAD_MUTEX_INITIALIZER;
++
++static void vmm_xp_fetch( HANDLE handle, int write )
++{
++    UINT64 token = vmm_xp_token( (ULONG_PTR)handle );
++    unsigned int port = vmm_xp_port(), status;
++    int unix_pid = 0;
++    sigset_t sigset;
++
++    if (!token || !port) return;
++    server_enter_uninterrupted_section( &vmm_xp_mutex, &sigset );
++    vmm_xp_drain();
++    SERVER_START_REQ( vmm_task_port )
++    {
++        req->handle = wine_server_obj_handle( handle );
++        req->port   = port;
++        req->write  = write;
++        status = wine_server_call( req );
++        unix_pid = reply->unix_pid;
++    }
++    SERVER_END_REQ;
++    vmm_xp_take( (ULONG_PTR)handle, write, token, status, unix_pid );
++    server_leave_uninterrupted_section( &vmm_xp_mutex, &sigset );
++}
++
++/* VMMate K5.8: verify mode checks once per handle that may write without the thread rights that the
++ * server refuses it the control port and sends none (counted xp-rights-ok / xp-rights-bad) */
++static void vmm_xp_deny_probe( HANDLE handle )
++{
++    unsigned int port = vmm_xp_port(), status;
++    sigset_t sigset;
++
++    if (!port) return;
++    server_enter_uninterrupted_section( &vmm_xp_mutex, &sigset );
++    vmm_xp_drain();
++    SERVER_START_REQ( vmm_task_port )
++    {
++        req->handle = wine_server_obj_handle( handle );
++        req->port   = port;
++        req->write  = 1;
++        status = wine_server_call( req );
++    }
++    SERVER_END_REQ;
++    vmm_xp_deny_note( status );
++    server_leave_uninterrupted_section( &vmm_xp_mutex, &sigset );
++}
++
++/* 0: done in the process; -1: the request path; else the server's status for a read the target's range
++ * fails (nothing copied) */
++static int vmm_xp_read_local( HANDLE process, const void *addr, void *buffer, SIZE_T size )
++{
++    int r = vmm_xp_read( (ULONG_PTR)process, (ULONG_PTR)addr, buffer, size );
++    if (r == 3)
++    {
++        vmm_xp_deny_probe( process );
++        return -1;
++    }
++    if (r > 0)
++    {
++        vmm_xp_fetch( process, r == 2 );
++        r = vmm_xp_read( (ULONG_PTR)process, (ULONG_PTR)addr, buffer, size );
++    }
++    return r > 0 ? -1 : r;
+ }
+ 
++static int vmm_xp_write_local( HANDLE process, void *addr, const void *buffer, SIZE_T size )
++{
++    int r = vmm_xp_write( (ULONG_PTR)process, (ULONG_PTR)addr, buffer, size );
++    if (r > 0)
++    {
++        vmm_xp_fetch( process, 1 );
++        r = vmm_xp_write( (ULONG_PTR)process, (ULONG_PTR)addr, buffer, size );
++    }
++    return r == 0 ? 0 : -1;
++}
+ 
+ /***********************************************************************
+  *             NtReadVirtualMemory   (NTDLL.@)
+@@ -8055,6 +8136,8 @@
+                                      SIZE_T size, SIZE_T *bytes_read )
+ {
+     unsigned int status;
++    SIZE_T want = size;
++    int xp = -1;
+ 
+     if (!virtual_check_buffer_for_write( buffer, size ))
+     {
+@@ -8082,6 +8165,11 @@
+         }
+         __ENDTRY
+     }
++    else if (!vmm_xp_verify() && (xp = vmm_xp_read_local( process, addr, buffer, size )) != -1)
++    {
++        /* VMMate K5.7: read in the process, or failed there as the server's read would */
++        if ((status = xp)) size = 0;
++    }
+     else
+     {
+         SERVER_START_REQ( read_process_memory )
+@@ -8092,6 +8180,14 @@
+             if ((status = wine_server_call( req ))) size = 0;
+         }
+         SERVER_END_REQ;
++        /* VMMate K5.7: verify mode reads both ways and compares the status and the bytes */
++        if (vmm_xp_verify() && want <= 0x100000)
++        {
++            void *copy = malloc( max( want, 1 ) );
++            if (copy && (xp = vmm_xp_read_local( process, addr, copy, want )) != -1)
++                vmm_xp_note( (unsigned int)xp == status && (status || !memcmp( copy, buffer, want )) );
++            free( copy );
++        }
+     }
+     if (bytes_read) *bytes_read = size;
+     return status;
+@@ -8203,7 +8299,11 @@
+ static BOOL vmm_is_self( HANDLE process )
+ {
+     /* (needs no access right on the handle) */
+-    return process == NtCurrentProcess() || !NtCompareObjects( process, NtCurrentProcess() );
++    int self;
++    if (process == NtCurrentProcess()) return TRUE;
++    /* VMMate K5.7: from this process's learned object (crates/vmmate-nt/src/xproc.rs) */
++    if ((self = vmm_obj_self( (ULONG_PTR)process )) >= 0) return self;
++    return !NtCompareObjects( process, NtCurrentProcess() );
+ }
+ 
+ /* VMMate: patch arm64/0019. Code in another process changed (a debugger's breakpoint, an
+@@ -8225,7 +8325,13 @@
+      * process's id, its first use's time, a serial of its own) needs no read access and loses
+      * no update when several processes write; the time keeps a writer relaunched under a
+      * reused pid from repeating its predecessor's values */
+-    if (!NtQueryInformationProcess( process, ProcessBasicInformation, &pbi, sizeof(pbi), NULL )
++    uint64_t peb64 = 0;
++    uint16_t machine;
++
++    /* VMMate K5.7: the PEB address kept with the handle (crates/vmmate-nt/src/xproc.rs) */
++    if (vmm_xp_info_get( (ULONG_PTR)process, &peb64, &machine ))
++        pbi.PebBaseAddress = (PEB *)(ULONG_PTR)peb64;
++    if ((peb64 || !NtQueryInformationProcess( process, ProcessBasicInformation, &pbi, sizeof(pbi), NULL ))
+         && pbi.PebBaseAddress)
+     {
+         if (!ReadNoFence( &seed ))
+@@ -8236,7 +8342,9 @@
+         }
+         nonce = (HandleToULong( NtCurrentTeb()->ClientId.UniqueProcess ) * 0x9e3779b1u)
+                 ^ (ULONG)ReadNoFence( &seed ) ^ (ULONG)InterlockedIncrement( &serial );
+-        NtWriteVirtualMemory( process, (char *)pbi.PebBaseAddress + 0x348, &nonce, sizeof(nonce), NULL );
++        /* VMMate K5.7: the PEB is data: written through the task port, without the code check */
++        if (vmm_xp_write_local( process, (char *)pbi.PebBaseAddress + 0x348, &nonce, sizeof(nonce) ))
++            NtWriteVirtualMemory( process, (char *)pbi.PebBaseAddress + 0x348, &nonce, sizeof(nonce), NULL );
+     }
+     if (!NtSuspendProcess( process )) NtResumeProcess( process );
+ }
+@@ -8297,15 +8405,21 @@
+ #ifdef __aarch64__
+         SIZE_T total = size;
+ #endif
+-        SERVER_START_REQ( write_process_memory )
++        /* VMMate K5.7: through the task port in the process when it fully succeeds */
++        if (!vmm_xp_write_local( process, addr, buffer, size )) status = STATUS_SUCCESS;
++        else
+         {
+-            req->handle     = wine_server_obj_handle( process );
+-            req->addr       = wine_server_client_ptr( addr );
+-            wine_server_add_data( req, buffer, size );
+-            status = wine_server_call( req );
+-            size = reply->written;
++            SERVER_START_REQ( write_process_memory )
++            {
++                req->handle     = wine_server_obj_handle( process );
++                req->addr       = wine_server_client_ptr( addr );
++                wine_server_add_data( req, buffer, size );
++                status = wine_server_call( req );
++                size = reply->written;
++            }
++            SERVER_END_REQ;
++            if (!status && size) vmm_xp_write_check( (ULONG_PTR)process, (ULONG_PTR)addr, buffer, size );
+         }
+-        SERVER_END_REQ;
+ #ifdef __aarch64__
+         /* VMMate: patch arm64/0019 (see vmm_write_retry and vmm_remote_code_changed): code
+          * written into another process reaches its emulator even without a later
+--- a/dlls/ntdll/unix/process.c
++++ b/dlls/ntdll/unix/process.c
+@@ -78,6 +78,7 @@
+ #include "ddk/ntddk.h"
+ #include "unix_private.h"
+ #include "vmmate_ntmem.h"
++#include "vmmate_nt.h"
+ #include "wine/condrv.h"
+ #include "wine/server.h"
+ #include "wine/debug.h"
+@@ -1851,11 +1852,14 @@
+                 if (!info) ret = STATUS_ACCESS_VIOLATION;
+                 else
+                 {
++                    UINT64 token = handle == GetCurrentProcess() ? 0 : vmm_xp_token( (ULONG_PTR)handle );  /* VMMate K5.7 */
+                     SERVER_START_REQ(get_process_info)
+                     {
+                         req->handle = wine_server_obj_handle( handle );
+                         if ((ret = wine_server_call( req )) == STATUS_SUCCESS)
+                         {
++                            if (token) vmm_xp_info_put( (ULONG_PTR)handle, token, reply->peb, reply->machine,
++                                                        reply->pid, reply->ppid );
+                             pbi.ExitStatus = reply->exit_code;
+                             pbi.PebBaseAddress = wine_server_get_ptr( reply->peb );
+                             pbi.AffinityMask = reply->affinity & affinity_mask;
+@@ -2159,13 +2163,28 @@
+         else
+         {
+             ULONG_PTR val = 0;
++            uint64_t peb64, token;
++            uint16_t machine;
+ 
++            /* VMMate K5.7: the machine and PEB kept with the handle (crates/vmmate-nt/src/xproc.rs) */
++            if (vmm_xp_info_get( (ULONG_PTR)handle, &peb64, &machine ))
++            {
++                if (!is_machine_64bit( machine ) && is_machine_64bit( native_machine )) val = peb64 + 0x1000;
++                *(ULONG_PTR *)info = val;
++                break;
++            }
++            token = vmm_xp_token( (ULONG_PTR)handle );
+             SERVER_START_REQ( get_process_info )
+             {
+                 req->handle = wine_server_obj_handle( handle );
+                 ret = wine_server_call( req );
+                 if (!ret && !is_machine_64bit( reply->machine ) && is_machine_64bit( native_machine ))
+                     val = reply->peb + 0x1000;
++                if (!ret && token)
++                {
++                    vmm_xp_info_check( (ULONG_PTR)handle, reply->peb, reply->machine );
++                    vmm_xp_info_put( (ULONG_PTR)handle, token, reply->peb, reply->machine, reply->pid, reply->ppid );
++                }
+             }
+             SERVER_END_REQ;
+             if (!ret) *(ULONG_PTR *)info = val;
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -4329,6 +4329,10 @@
+ NTSTATUS WINAPI NtCompareObjects( HANDLE first, HANDLE second )
+ {
+     unsigned int status;
++    /* VMMate K5.7 (engine patch arm64ec/0016): a comparison with the current process teaches vmmate-nt whether
++     * the other handle's object is this process (crates/vmmate-nt/src/xproc.rs vmm_obj_self_note) */
++    HANDLE other = first == GetCurrentProcess() ? second : second == GetCurrentProcess() ? first : 0;
++    UINT64 token = other && other != GetCurrentProcess() ? vmm_xp_token( (ULONG_PTR)other ) : 0;
+ 
+     SERVER_START_REQ( compare_objects )
+     {
+@@ -4337,6 +4341,8 @@
+         status = wine_server_call( req );
+     }
+     SERVER_END_REQ;
++    if (token && (status == STATUS_SUCCESS || status == STATUS_NOT_SAME_OBJECT))
++        vmm_obj_self_note( (ULONG_PTR)other, token, status == STATUS_SUCCESS );
+ 
+     return status;
+ }

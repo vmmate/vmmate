@@ -1,0 +1,29 @@
+# cargo-fuzz target for vmmate-heap (outside the workspace: `cargo fuzz` needs nightly and
+# libfuzzer-sys, which the product build never uses). Run with debug assertions on:
+#   cd crates/vmmate-heap/fuzz && cargo +nightly fuzz run -a ops -- -rss_limit_mb=4096 -timeout=20
+# ops: a random sequence of alloc, free, realloc, size, compact, lock, create and destroy on two
+# threads at once, over shared heaps (cross-thread frees) and per-thread private heaps, with
+# content checks; each run ends with a full heap walk check.
+[package]
+name = "vmmate-heap-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "LGPL-2.1-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+libc = "=0.2.177"
+vmmate-heap = { path = ".." }
+
+[workspace]
+
+[[bin]]
+name = "ops"
+path = "fuzz_targets/ops.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,501 @@
+paintnet-composition lane patch (after lane patch 0004: touches its vmm_image_bounds; lead renumbers at merge):
+Direct2D gaps Paint.NET 5 hits once its UI renders (after CompositorController works):
+- ID2D1StrokeStyle1 from QueryInterface (Factory1::CreateStrokeStyle's object is one; Paint.NET 5 QIs
+  for it and fails with E_NOINTERFACE otherwise);
+- GetImageLocalBounds of command lists (E_NOTIMPL; Paint.NET measures brush sprites recorded into command
+  lists): d2d_command_list_vmm_bounds walks the recorded commands under their transforms, clipped by pushed
+  clips/layer content bounds (stack of 32, deeper pushes counted); clears and meshes are unbounded, glyph
+  runs an em-box over-estimate, drawn images measured by effect.c's walk (depth and visit bounded);
+- CreateBitmapFromWicBitmap of 64bppPRGBAHalf / 64bppRGBHalf (R16G16B16A16_FLOAT) and 128bppPRGBAFloat /
+  128bppRGBFloat (R32G32B32A32_FLOAT) sources (Paint.NET's UI bitmaps are PRGBA half), with a 32-bit size
+  overflow check;
+- the Opacity effect's Opacity property (float, default 1; the stub had none: D2DERR_INVALID_PROPERTY).
+- ID2D1Effect::SetInput with a NULL image clears the input (it AddRef'd NULL: Paint.NET 5's document strip
+  crashed with an access violation once its Direct2D controls rendered; paintnet-canvas lane).
+Licence: LGPL-2.1-or-later (Wine's d2d1; the patch is Wine code).
+
+--- a/dlls/d2d1/bitmap.c
++++ b/dlls/d2d1/bitmap.c
+@@ -16,6 +16,7 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
++#include <limits.h>
+ #include "d2d1_private.h"
+ #include "wincodec.h"
+ 
+@@ -710,6 +711,11 @@
+         {&GUID_WICPixelFormat32bppPRGBA, {DXGI_FORMAT_R8G8B8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}},
+         {&GUID_WICPixelFormat32bppBGR,   {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE}},
+         {&GUID_WICPixelFormat32bppRGB,   {DXGI_FORMAT_R8G8B8A8_UNORM, D2D1_ALPHA_MODE_IGNORE}},
++        /* vmmate (engine patch): the half and full float formats (Paint.NET 5's UI bitmaps are 64bppPRGBAHalf) */
++        {&GUID_WICPixelFormat64bppPRGBAHalf,  {DXGI_FORMAT_R16G16B16A16_FLOAT, D2D1_ALPHA_MODE_PREMULTIPLIED}},
++        {&GUID_WICPixelFormat64bppRGBHalf,    {DXGI_FORMAT_R16G16B16A16_FLOAT, D2D1_ALPHA_MODE_IGNORE}},
++        {&GUID_WICPixelFormat128bppPRGBAFloat, {DXGI_FORMAT_R32G32B32A32_FLOAT, D2D1_ALPHA_MODE_PREMULTIPLIED}},
++        {&GUID_WICPixelFormat128bppRGBFloat,  {DXGI_FORMAT_R32G32B32A32_FLOAT, D2D1_ALPHA_MODE_IGNORE}},
+     };
+ 
+     if (FAILED(hr = IWICBitmapSource_GetSize(bitmap_source, &size.width, &size.height)))
+@@ -765,6 +771,14 @@
+             bpp = 4;
+             break;
+ 
++        case DXGI_FORMAT_R16G16B16A16_FLOAT:
++            bpp = 8;
++            break;
++
++        case DXGI_FORMAT_R32G32B32A32_FLOAT:
++            bpp = 16;
++            break;
++
+         default:
+             FIXME("Unhandled format %#x.\n", bitmap_desc.pixelFormat.format);
+             return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
+@@ -773,6 +787,9 @@
+     pitch = ((bpp * size.width) + 15) & ~15;
+     if (pitch / bpp < size.width)
+         return E_OUTOFMEMORY;
++    /* vmmate (engine patch): data_size below is 32-bit */
++    if (size.height && pitch > UINT_MAX / size.height)
++        return E_OUTOFMEMORY;
+     if (!(data = calloc(size.height, pitch)))
+         return E_OUTOFMEMORY;
+     data_size = size.height * pitch;
+--- a/dlls/d2d1/command_list.c
++++ b/dlls/d2d1/command_list.c
+@@ -16,6 +16,7 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
++#include <float.h>
+ #include "d2d1_private.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(d2d);
+@@ -506,6 +507,299 @@
+     d2d_command_list_Stream,
+     d2d_command_list_Close,
+ };
++
++/* vmmate (engine patch): the bounds of a command list's content, for ID2D1DeviceContext::GetImageLocalBounds
++ * (effect.c; Paint.NET 5 measures its brush sprites, recorded into command lists, and its brush tool's
++ * background warm-up crashed on E_NOTIMPL). Every drawing command's bounds, in the list's coordinates
++ * after the recorded transform, clipped by the pushed axis-aligned clips and layer content bounds; a
++ * clear, a mesh and a glyph run without advances are unbounded (an over-estimate, never a clip). Unbounded
++ * edges are -FLT_MAX/FLT_MAX. image_bounds measures a drawn image (effects, bitmaps, nested lists). */
++#define VMM_CL_CLIPS 32
++
++static const D2D1_RECT_F vmm_cl_infinite = {-FLT_MAX, -FLT_MAX, FLT_MAX, FLT_MAX};
++
++static BOOL vmm_cl_empty(const D2D1_RECT_F *r)
++{
++    return !(r->left < r->right && r->top < r->bottom);
++}
++
++static BOOL vmm_cl_unbounded(const D2D1_RECT_F *r)
++{
++    return !(r->left > -FLT_MAX && r->top > -FLT_MAX && r->right < FLT_MAX && r->bottom < FLT_MAX);
++}
++
++static void vmm_cl_union(D2D1_RECT_F *dst, const D2D1_RECT_F *r)
++{
++    if (vmm_cl_empty(r))
++        return;
++    if (vmm_cl_empty(dst))
++    {
++        *dst = *r;
++        return;
++    }
++    dst->left = min(dst->left, r->left);
++    dst->top = min(dst->top, r->top);
++    dst->right = max(dst->right, r->right);
++    dst->bottom = max(dst->bottom, r->bottom);
++}
++
++static void vmm_cl_intersect(D2D1_RECT_F *dst, const D2D1_RECT_F *r)
++{
++    dst->left = max(dst->left, r->left);
++    dst->top = max(dst->top, r->top);
++    dst->right = min(dst->right, r->right);
++    dst->bottom = min(dst->bottom, r->bottom);
++}
++
++/* The axis-aligned box of r under m; an unbounded or non-finite r stays unbounded. */
++static void vmm_cl_transform(const D2D1_MATRIX_3X2_F *m, D2D1_RECT_F *r)
++{
++    float x[4], y[4];
++    unsigned int i;
++
++    if (vmm_cl_empty(r))
++        return;
++    if (vmm_cl_unbounded(r))
++    {
++        *r = vmm_cl_infinite;
++        return;
++    }
++    x[0] = r->left; y[0] = r->top; x[1] = r->right; y[1] = r->top;
++    x[2] = r->left; y[2] = r->bottom; x[3] = r->right; y[3] = r->bottom;
++    for (i = 0; i < 4; ++i)
++    {
++        float tx = x[i] * m->_11 + y[i] * m->_21 + m->_31;
++        float ty = x[i] * m->_12 + y[i] * m->_22 + m->_32;
++
++        x[i] = tx;
++        y[i] = ty;
++    }
++    r->left = min(min(x[0], x[1]), min(x[2], x[3]));
++    r->right = max(max(x[0], x[1]), max(x[2], x[3]));
++    r->top = min(min(y[0], y[1]), min(y[2], y[3]));
++    r->bottom = max(max(y[0], y[1]), max(y[2], y[3]));
++    if (!isfinite(r->left) || !isfinite(r->right) || !isfinite(r->top) || !isfinite(r->bottom))
++        *r = vmm_cl_infinite;
++}
++
++static void vmm_cl_inflate(D2D1_RECT_F *r, float d)
++{
++    if (isnan(d))
++    {
++        *r = vmm_cl_infinite;
++        return;
++    }
++    d = fabsf(d);
++    r->left -= d;
++    r->top -= d;
++    r->right += d;
++    r->bottom += d;
++}
++
++HRESULT d2d_command_list_vmm_bounds(struct d2d_command_list *command_list,
++        HRESULT (*image_bounds)(ID2D1Image *image, void *ctx, D2D1_RECT_F *bounds), void *ctx, D2D1_RECT_F *bounds)
++{
++    D2D1_MATRIX_3X2_F m = {{{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f}}};
++    D2D1_RECT_F clips[VMM_CL_CLIPS], total = {0}, r;
++    unsigned int depth = 0, lost = 0;
++    const void *data, *end;
++    HRESULT hr = S_OK;
++
++    data = command_list->data;
++    end = (char *)command_list->data + command_list->size;
++    while (data < end && SUCCEEDED(hr))
++    {
++        const struct d2d_command *command = data;
++        BOOL draws = TRUE;
++
++        r = vmm_cl_infinite;
++        switch (command->op)
++        {
++            case D2D_COMMAND_SET_TRANSFORM:
++                m = ((const struct d2d_command_set_transform *)data)->transform;
++                draws = FALSE;
++                break;
++            case D2D_COMMAND_CLEAR:
++            case D2D_COMMAND_FILL_MESH:
++                break;
++            case D2D_COMMAND_DRAW_LINE:
++            {
++                const struct d2d_command_draw_line *c = data;
++
++                r.left = min(c->p0.x, c->p1.x);
++                r.right = max(c->p0.x, c->p1.x);
++                r.top = min(c->p0.y, c->p1.y);
++                r.bottom = max(c->p0.y, c->p1.y);
++                /* a square cap or miter reaches at most width * sqrt(2) / 2; half the width is not enough */
++                vmm_cl_inflate(&r, c->stroke_width);
++                vmm_cl_transform(&m, &r);
++                break;
++            }
++            case D2D_COMMAND_DRAW_GEOMETRY:
++            {
++                const struct d2d_command_draw_geometry *c = data;
++
++                if (FAILED(ID2D1Geometry_GetWidenedBounds(c->geometry, c->stroke_width, c->stroke_style, &m,
++                        D2D1_DEFAULT_FLATTENING_TOLERANCE, &r)))
++                    r = vmm_cl_infinite;
++                break;
++            }
++            case D2D_COMMAND_FILL_GEOMETRY:
++            {
++                const struct d2d_command_fill_geometry *c = data;
++
++                if (FAILED(ID2D1Geometry_GetBounds(c->geometry, &m, &r)))
++                    r = vmm_cl_infinite;
++                break;
++            }
++            case D2D_COMMAND_DRAW_RECTANGLE:
++            {
++                const struct d2d_command_draw_rectangle *c = data;
++
++                r = c->rect;
++                vmm_cl_inflate(&r, c->stroke_width);
++                vmm_cl_transform(&m, &r);
++                break;
++            }
++            case D2D_COMMAND_FILL_RECTANGLE:
++                r = ((const struct d2d_command_fill_rectangle *)data)->rect;
++                vmm_cl_transform(&m, &r);
++                break;
++            case D2D_COMMAND_FILL_OPACITY_MASK:
++            {
++                const struct d2d_command_fill_opacity_mask *c = data;
++
++                if (c->dst_rect)
++                {
++                    r = *c->dst_rect;
++                }
++                else
++                {
++                    D2D1_SIZE_F size = ID2D1Bitmap_GetSize(c->bitmap);
++
++                    r.left = r.top = 0.0f;
++                    r.right = size.width;
++                    r.bottom = size.height;
++                }
++                vmm_cl_transform(&m, &r);
++                break;
++            }
++            case D2D_COMMAND_DRAW_BITMAP:
++            {
++                const struct d2d_command_draw_bitmap *c = data;
++
++                if (c->perspective_transform)
++                    break;
++                if (c->dst_rect)
++                {
++                    r = *c->dst_rect;
++                }
++                else
++                {
++                    D2D1_SIZE_F size = ID2D1Bitmap_GetSize(c->bitmap);
++
++                    r.left = r.top = 0.0f;
++                    r.right = size.width;
++                    r.bottom = size.height;
++                    if (c->src_rect)
++                    {
++                        r.right = c->src_rect->right - c->src_rect->left;
++                        r.bottom = c->src_rect->bottom - c->src_rect->top;
++                    }
++                }
++                vmm_cl_transform(&m, &r);
++                break;
++            }
++            case D2D_COMMAND_DRAW_IMAGE:
++            {
++                const struct d2d_command_draw_image *c = data;
++                D2D1_POINT_2F offset = {0.0f, 0.0f};
++
++                /* an image the walk cannot measure (or past its visit cap) is unbounded, not an error */
++                if (FAILED(image_bounds(c->image, ctx, &r)))
++                {
++                    r = vmm_cl_infinite;
++                    break;
++                }
++                if (c->image_rect)
++                {
++                    vmm_cl_intersect(&r, c->image_rect);
++                    offset.x = -c->image_rect->left;
++                    offset.y = -c->image_rect->top;
++                }
++                if (c->target_offset)
++                {
++                    offset.x += c->target_offset->x;
++                    offset.y += c->target_offset->y;
++                }
++                if (!vmm_cl_empty(&r) && !vmm_cl_unbounded(&r))
++                {
++                    r.left += offset.x;
++                    r.right += offset.x;
++                    r.top += offset.y;
++                    r.bottom += offset.y;
++                }
++                vmm_cl_transform(&m, &r);
++                break;
++            }
++            case D2D_COMMAND_DRAW_GLYPH_RUN:
++            {
++                const struct d2d_command_draw_glyph_run *c = data;
++                float em = fabsf(c->run.fontEmSize), advance = 0.0f;
++                unsigned int i;
++
++                if (!c->run.glyphAdvances || !isfinite(em))
++                    break;
++                for (i = 0; i < c->run.glyphCount; ++i)
++                    advance += fabsf(c->run.glyphAdvances[i]);
++                /* every glyph within its em box around the pen, plus one em of overhang on each side */
++                r.left = c->origin.x - advance - 2.0f * em;
++                r.right = c->origin.x + advance + 2.0f * em;
++                r.top = c->origin.y - 2.0f * em;
++                r.bottom = c->origin.y + 2.0f * em;
++                vmm_cl_transform(&m, &r);
++                break;
++            }
++            case D2D_COMMAND_PUSH_CLIP:
++            case D2D_COMMAND_PUSH_LAYER:
++                if (command->op == D2D_COMMAND_PUSH_CLIP)
++                    r = ((const struct d2d_command_push_clip *)data)->rect;
++                else
++                    r = ((const struct d2d_command_push_layer *)data)->params.contentBounds;
++                vmm_cl_transform(&m, &r);
++                if (depth)
++                    vmm_cl_intersect(&r, &clips[depth - 1]);
++                if (depth < VMM_CL_CLIPS)
++                    clips[depth++] = r;
++                else
++                    ++lost;
++                draws = FALSE;
++                break;
++            case D2D_COMMAND_POP_CLIP:
++            case D2D_COMMAND_POP_LAYER:
++                if (lost)
++                    --lost;
++                else if (depth)
++                    --depth;
++                draws = FALSE;
++                break;
++            default:
++                draws = FALSE;
++                break;
++        }
++        if (draws && SUCCEEDED(hr))
++        {
++            if (depth)
++                vmm_cl_intersect(&r, &clips[depth - 1]);
++            vmm_cl_union(&total, &r);
++        }
++        data = (char *)data + command->size;
++    }
++    if (vmm_cl_empty(&total))
++        memset(&total, 0, sizeof(total));
++    *bounds = total;
++    return hr;
++}
+ 
+ HRESULT d2d_command_list_create(ID2D1Factory *factory, struct d2d_command_list **command_list)
+ {
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -959,6 +959,10 @@
+ 
+ HRESULT d2d_command_list_create(ID2D1Factory *factory, struct d2d_command_list **command_list);
+ struct d2d_command_list *unsafe_impl_from_ID2D1CommandList(ID2D1CommandList *iface);
++/* vmmate (engine patch): command list content bounds (command_list.c) */
++HRESULT d2d_command_list_vmm_bounds(struct d2d_command_list *command_list,
++        HRESULT (*image_bounds)(ID2D1Image *image, void *ctx, D2D1_RECT_F *bounds), void *ctx,
++        D2D1_RECT_F *bounds);
+ void d2d_command_list_begin_draw(struct d2d_command_list *command_list, const struct d2d_device_context *context);
+ void d2d_command_list_set_antialias_mode(struct d2d_command_list *command_list, D2D1_ANTIALIAS_MODE mode);
+ void d2d_command_list_set_primitive_blend(struct d2d_command_list *command_list,
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -2280,7 +2280,30 @@
+     <Inputs>                                                              \
+       <Input name='Source'/>                                              \
+     </Inputs>                                                             \
++    <Property name='Opacity' type='float' />                              \
+   </Effect>";
++
++/* vmmate (engine patch): Opacity's one property (Paint.NET 5 sets it on every layer thumbnail) */
++struct opacity_properties
++{
++    float opacity;
++};
++
++EFFECT_PROPERTY_RW(opacity, opacity, FLOAT)
++
++static const D2D1_PROPERTY_BINDING opacity_bindings[] =
++{
++    { L"Opacity", BINDING_RW(opacity, opacity) },
++};
++
++static HRESULT __stdcall opacity_factory(IUnknown **effect)
++{
++    static const struct opacity_properties properties =
++    {
++        .opacity = 1.0f,
++    };
++    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
++}
+ 
+ static const GUID vmmate_clsid_alpha_mask = { 0xc80ecff0, 0x3fd5, 0x4f05, { 0x83, 0x28, 0xc5, 0xd1, 0x72, 0x4b, 0x4f, 0x0a } };
+ static const WCHAR alpha_mask_description[] =
+@@ -2667,7 +2690,7 @@
+         { &CLSID_D2D1YCbCr, ycbcr_description, stub_effect_factory },
+         { &CLSID_D2D13DTransform, _3d_transform_description, stub_effect_factory },
+         { &CLSID_D2D1Atlas, atlas_description, stub_effect_factory },
+-        { &vmmate_clsid_opacity, opacity_description, stub_effect_factory },
++        { &vmmate_clsid_opacity, X2(opacity) },
+         { &vmmate_clsid_alpha_mask, alpha_mask_description, stub_effect_factory },
+         { &vmmate_clsid_cross_fade, cross_fade_description, stub_effect_factory },
+         { &vmmate_clsid_tint, tint_description, stub_effect_factory },
+@@ -4054,7 +4077,9 @@
+     if (index >= effect->input_count)
+         return;
+ 
+-    ID2D1Image_AddRef(input);
++    /* NULL clears the input (Paint.NET's effect input accessors do) */
++    if (input)
++        ID2D1Image_AddRef(input);
+     if (effect->inputs[index])
+         ID2D1Image_Release(effect->inputs[index]);
+     effect->inputs[index] = input;
+@@ -5859,10 +5884,29 @@
+     if (in != stack_in)
+         free(in);
+     return hr;
++}
++
++struct vmm_cl_ctx
++{
++    unsigned int depth;
++    struct vmm_bounds_walk *w;
++};
++
++static HRESULT vmm_image_bounds(ID2D1Image *image, unsigned int depth, struct vmm_bounds_walk *w, D2D1_RECT_F *r);
++
++/* an image drawn inside a command list (bounded by the walk's depth and visit counts) */
++static HRESULT vmm_cl_image_bounds(ID2D1Image *image, void *ctx, D2D1_RECT_F *bounds)
++{
++    struct vmm_cl_ctx *c = ctx;
++
++    if (++c->w->visits > VMM_BOUNDS_MAX_VISITS)
++        return E_NOTIMPL;
++    return vmm_image_bounds(image, c->depth, c->w, bounds);
+ }
+ 
+ static HRESULT vmm_image_bounds(ID2D1Image *image, unsigned int depth, struct vmm_bounds_walk *w, D2D1_RECT_F *r)
+ {
++    ID2D1CommandList *list;
+     ID2D1Effect *effect;
+     ID2D1Bitmap *bitmap;
+     HRESULT hr;
+@@ -5887,6 +5931,18 @@
+         ID2D1Effect_Release(effect);
+         return hr;
+     }
++    /* vmmate (engine patch): a command list's content (command_list.c) */
++    if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1CommandList, (void **)&list)))
++    {
++        struct d2d_command_list *impl = unsafe_impl_from_ID2D1CommandList(list);
++        struct vmm_cl_ctx ctx = {depth + 1, w};
++
++        hr = impl ? d2d_command_list_vmm_bounds(impl, vmm_cl_image_bounds, &ctx, r) : E_NOTIMPL;
++        ID2D1CommandList_Release(list);
++        if (SUCCEEDED(hr))
++            vmm_bounds_clamp(r);
++        return hr;
++    }
+     return E_NOTIMPL;
+ }
+ 
+--- a/dlls/d2d1/stroke.c
++++ b/dlls/d2d1/stroke.c
+@@ -29,7 +29,9 @@
+ {
+     TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
+ 
+-    if (IsEqualGUID(iid, &IID_ID2D1StrokeStyle)
++    /* vmmate (engine patch): the object is an ID2D1StrokeStyle1 (Paint.NET 5 QIs for it) */
++    if (IsEqualGUID(iid, &IID_ID2D1StrokeStyle1)
++            || IsEqualGUID(iid, &IID_ID2D1StrokeStyle)
+             || IsEqualGUID(iid, &IID_ID2D1Resource)
+             || IsEqualGUID(iid, &IID_IUnknown))
+     {

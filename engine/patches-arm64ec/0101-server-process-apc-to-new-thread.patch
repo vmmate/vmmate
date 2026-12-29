@@ -1,0 +1,100 @@
+From: VMMate
+Subject: server: a system APC is not lost on a thread that has not started yet
+
+A request from another process (DuplicateHandle with DUPLICATE_CLOSE_SOURCE, VirtualAllocEx, MapViewOfSection,
+CreateRemoteThread) is a system APC on one thread of the target, and its caller waits without a time limit.
+
+Every CreateThread creates the thread suspended and resumes it at once. queue_apc took such a thread for one
+waiting for APCs. Resumed before it had fetched the APC, it started as not suspended and skipped wait_suspend; the
+in-process waits never ask the server, so it then slept with the APC in its queue and the caller waited for good
+(Chrome's Chrome_IOThread, 2026-12-26). Now a thread held at its start gate (vmm_held, K8b) is only the last
+choice, and is then started suspended, as stop_thread does. A thread that starts with an APC in its queue goes
+through wait_suspend on every start path: the gate, init_thread and init_process_done.
+
+Not covered, as before: an APC already fetched by a thread that is killed before it sends the result.
+--- a/server/process.c
++++ b/server/process.c
+@@ -1753,7 +1753,8 @@
+     if (process->image_info.subsystem != IMAGE_SUBSYSTEM_WINDOWS_CUI)
+         process->idle_event = create_event( NULL, NULL, 0, 1, 0, NULL );
+     if (process->debug_obj) set_process_debug_flag( process, 1 );
+-    reply->suspend = (current->suspend || process->suspend);
++    /* VMMate: patch 0101, run queued system APCs in wait_suspend even if resumed before init_process_done */
++    reply->suspend = (current->suspend || process->suspend || !list_empty( &current->system_apc ));
+     /* VMMate: K7c, the image info is fixed from now on (mapping.c sets it only before init is done):
+      * a client that asks for it keeps it for ProcessImageInformation on itself */
+     if (get_reply_max_size())
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -1108,7 +1108,9 @@
+ /* a held thread whose suspend count reached 0 starts */
+ void vmm_start_gate( struct thread *thread )
+ {
+-    if (thread->vmm_held && !is_thread_suspended( thread )) vmm_gate_open( thread, 0 );
++    /* VMMate: patch 0101, start suspended if system APCs are queued so wait_suspend runs them */
++    if (thread->vmm_held && !is_thread_suspended( thread ))
++        vmm_gate_open( thread, !list_empty( &thread->system_apc ));
+ }
+ 
+ /* VMMate K8b review F1: a suspend, a resume other than the posted first one, or a kill reached a thread whose
+@@ -1653,6 +1655,7 @@
+         LIST_FOR_EACH_ENTRY( candidate, &process->thread_list, struct thread, proc_entry )
+         {
+             if (candidate->state == TERMINATED) continue;
++            if (candidate->vmm_held) continue;  /* VMMate: patch 0101, waits on gate */
+             /* vmmate K6h: a deferring thread only in an interruptible wait (that select clears the mark) */
+             if (candidate->vmm_kapc_defer && !candidate->wait) continue;
+             if (is_in_apc_wait( candidate ))
+@@ -1669,6 +1672,7 @@
+             LIST_FOR_EACH_ENTRY( candidate, &process->thread_list, struct thread, proc_entry )
+             {
+                 if (candidate->state == TERMINATED) continue;  /* VMMate: patch 0090, a dying thread */
++                if (candidate->vmm_held) continue;  /* VMMate: patch 0101, waits on gate */
+                 if (is_in_kapc_hold( candidate )) continue;
+                 if (candidate->vmm_kapc_defer) continue;
+                 if (send_thread_signal( candidate, SIGUSR1 ))
+@@ -1684,7 +1688,7 @@
+              * APC ends the hold (check_wait VMM_STATUS_KAPC_ROLL) */
+             LIST_FOR_EACH_ENTRY( candidate, &process->thread_list, struct thread, proc_entry )
+             {
+-                if (candidate->state == TERMINATED) continue;
++                if (candidate->state == TERMINATED || candidate->vmm_held) continue;  /* VMMate: patch 0101 */
+                 if (is_in_kapc_hold( candidate ))
+                 {
+                     thread = candidate;
+@@ -1701,12 +1705,23 @@
+             if (vmm_rerouting && vmm_rerouting->process == process) thread = vmm_rerouting;
+             else LIST_FOR_EACH_ENTRY( candidate, &process->thread_list, struct thread, proc_entry )
+             {
+-                if (candidate->state == TERMINATED || !candidate->vmm_kapc_defer) continue;
++                if (candidate->state == TERMINATED || candidate->vmm_held || !candidate->vmm_kapc_defer) continue;  /* VMMate: patch 0101 */
+                 if (list_empty( &candidate->system_apc )) send_thread_signal( candidate, SIGUSR1 );
+                 thread = candidate;
+                 break;
+             }
+         }
++        if (!thread)
++        {
++            /* VMMate: patch 0101, only gate-held threads left: open one suspended so wait_suspend runs the APC */
++            LIST_FOR_EACH_ENTRY( candidate, &process->thread_list, struct thread, proc_entry )
++            {
++                if (candidate->state == TERMINATED || !candidate->vmm_held) continue;
++                stop_thread( candidate );
++                thread = candidate;
++                break;
++            }
++        }
+         if (!thread) return 0;  /* nothing found */
+         if (!(queue = get_apc_queue( thread, apc->call.type ))) return 1;
+     }
+@@ -2281,7 +2296,9 @@
+     set_thread_base_priority( current, current->base_priority );
+     set_thread_affinity( current, current->affinity );
+ 
+-    reply->suspend = (is_thread_suspended( current ) || current->context != NULL);
++    /* VMMate: patch 0101, run queued system APCs in wait_suspend even if resumed before init_thread */
++    reply->suspend = (is_thread_suspended( current ) || current->context != NULL ||
++                      !list_empty( &current->system_apc ));
+ }
+ 
+ /* terminate a thread */

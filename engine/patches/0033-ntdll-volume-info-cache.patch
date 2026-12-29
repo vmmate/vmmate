@@ -1,0 +1,74 @@
+vmmate patch 0033 (hotspot census docs/perf/hotspots.md): volume information
+without a mountmgr round trip per call. FileFsVolumeInformation, FileFsAttributeInformation and
+FileIdInformation asked mountmgr every time (server round trips for the unix name, opening the
+device and closing it, plus a synchronous ioctl served by the driver host process): 0.4-0.7 ms
+per call, and Chromium/Electron asks for every file it opens (VSCodium ~12,000 calls at start).
+The drive's answer (asked once with the largest buffer any caller uses) is now reused for 2 s
+per drive letter / unix device (crates/vmmate-ntmem src/volcache.rs); errors are never cached.
+VMMATE_VOLCACHE=0 in a Wine process's environment keeps Wine's path (A/B, probe). Bridge; Rust
+destination: VMMate's volume/file-system layer.
+Needs engine/ntmem/vmmate_ntmem.h and libvmmate_ntmem.a, like patch 0014.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -122,6 +122,7 @@
+ #include "wine/list.h"
+ #include "wine/debug.h"
+ #include "unix_private.h"
++#include "vmmate_ntmem.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(file);
+ WINE_DECLARE_DEBUG_CHANNEL(winediag);
+@@ -2400,6 +2401,52 @@
+     else
+         drive->letter = 'a' + letter;
+ 
++    /* VMMate patch 0033: the drive's answer is reused for 2 s (crates/vmmate-ntmem/src/volcache.rs);
++     * the query below asks with the largest buffer any caller uses, so a cached answer serves every size */
++    {
++        static int volcache = -1;
++        ULONGLONG full[VMM_VOLCACHE_MAX / sizeof(ULONGLONG)];
++        struct mountmgr_unix_drive *fdrive = (struct mountmgr_unix_drive *)full;
++        ULONGLONG key = letter != -1 ? (ULONGLONG)letter + 1 : (drive->unix_dev | (1ull << 63));
++        ULONGLONG now = clock_gettime_nsec_np( CLOCK_UPTIME_RAW );
++        ULONG copy = min( size, sizeof(full) );
++
++        if (volcache == -1)
++        {
++            const char *env = getenv( "VMMATE_VOLCACHE" );
++            volcache = !(env && env[0] == '0');
++        }
++        if (volcache && size <= sizeof(full) &&
++            vmm_volcache_get( key, now, (uint8_t *)drive, size ) >= sizeof(*drive))
++        {
++            TRACE( "drive %c: / dev %s from the volume cache\n", letter != -1 ? 'a' + letter : '-',
++                   wine_dbgstr_longlong( drive->unix_dev ));
++            return STATUS_SUCCESS;
++        }
++        if (volcache && size <= sizeof(full))
++        {
++            memset( full, 0, sizeof(full) );
++            memcpy( fdrive, drive, sizeof(*drive) );
++            init_unicode_string( &string, MOUNTMGR_DEVICE_NAME );
++            InitializeObjectAttributes( &attr, &string, 0, NULL, NULL );
++            status = server_open_file_object( &mountmgr, GENERIC_READ | SYNCHRONIZE, &attr,
++                                              FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SYNCHRONOUS_IO_NONALERT );
++            if (status) return status;
++            status = sync_ioctl( mountmgr, IOCTL_MOUNTMGR_QUERY_UNIX_DRIVE, fdrive, sizeof(*fdrive), fdrive, sizeof(full) );
++            NtClose( mountmgr );
++            if (status == STATUS_SUCCESS || status == STATUS_BUFFER_OVERFLOW)
++            {
++                memcpy( drive, full, copy );
++                /* a caller asking with less room than the answer needs is told so, as before */
++                status = (fdrive->size > size) ? STATUS_BUFFER_OVERFLOW : STATUS_SUCCESS;
++                vmm_volcache_put( key, now, (const uint8_t *)full, sizeof(full) );
++            }
++            if (status == STATUS_BUFFER_OVERFLOW) status = STATUS_SUCCESS;
++            else if (status) WARN("failed to retrieve filesystem type from mountmgr, status %#x\n", status);
++            return status;
++        }
++    }
++
+     init_unicode_string( &string, MOUNTMGR_DEVICE_NAME );
+     InitializeObjectAttributes( &attr, &string, 0, NULL, NULL );
+     status = server_open_file_object( &mountmgr, GENERIC_READ | SYNCHRONIZE, &attr,
