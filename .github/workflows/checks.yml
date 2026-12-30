@@ -46,7 +46,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: cargo test --release --no-fail-fast --locked -p vmmate-x86
+      # exec_fuzz_matches_rosetta needs Rosetta and the x86_64-apple-darwin target; we run it on our own Mac.
+      # Without them, other tests here use recorded results or skip their comparison with Rosetta.
+      - name: Translator tests, without the live comparison with Rosetta
+        run: cargo test --release --no-fail-fast --locked -p vmmate-x86 -- --skip exec_fuzz_matches_rosetta
   signed-off:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

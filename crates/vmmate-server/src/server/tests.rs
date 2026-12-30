@@ -1225,7 +1225,8 @@ fn key_rare_parts_round_trip() {
 /// only, so the anonymous shared ring's other channel pages are never allocated.
 #[test]
 fn the_exit_scan_reads_only_the_served_channels() {
-    let page = 16 * 1024;
+    // SAFETY: only reads a system setting.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
     // SAFETY: an anonymous shared mapping of our own, unmapped below.
     let base = unsafe {
         libc::mmap(
@@ -1259,7 +1260,8 @@ fn the_exit_scan_reads_only_the_served_channels() {
     let rc = unsafe { libc::mincore(base, TOTAL_SIZE, v.as_mut_ptr().cast()) };
     assert_eq!(rc, 0);
     let resident: Vec<usize> = (0..v.len()).filter(|&p| v[p] & 1 != 0).collect();
-    // the header's page (channel 0's header shares it) and one page per other channel read
+    // the header's page (with 16 KiB pages channel 0's header shares it) and one page per other
+    // channel read
     let mut want: Vec<usize> = core::iter::once(0)
         .chain(
             chans

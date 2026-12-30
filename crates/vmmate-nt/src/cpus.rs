@@ -2289,7 +2289,9 @@ mod tests {
             let tid = 0x7400_0104;
             let epoch = PRIO_EPOCH.load(Ordering::Acquire);
             host::set_note(begin_note(THREAD_BASE_PRIORITY, 2, w, epoch).pack());
-            assert_eq!(self_set_in(LOCAL_ON, tid, w), 1);
+            // only macOS keeps the note; elsewhere the set always falls back
+            let mapped = u32::from(cfg!(target_os = "macos"));
+            assert_eq!(self_set_in(LOCAL_ON, tid, w), mapped);
             assert_eq!(host::note(), 0);
             #[cfg(target_os = "macos")]
             assert_eq!(host::hints().prio, 10);
