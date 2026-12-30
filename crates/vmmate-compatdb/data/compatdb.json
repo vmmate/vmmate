@@ -7492,7 +7492,7 @@
    "kind": "app",
    "name": "WinSCP 6.7",
    "notes": [
-    "The first start after installing shows no window. In VMMate, choose Cancel, then quit WinSCP and open it again"
+    "The first start after installing shows no window. If VMMate still shows Installing, choose Cancel. Then quit WinSCP and open it again"
    ],
    "reasons": [
     "gaps"

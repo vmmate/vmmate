@@ -9,7 +9,8 @@
 //!   InstallShield, WiX Burn, a 7-Zip SFX, or "setup"/"install" in its name) runs with its
 //!   windows on the Mac (`display: desktop`). The person answers its pages; vmmate never
 //!   clicks anything in it. When it has ended, the environment is stopped (the registry is
-//!   saved) and the installed programs are found:
+//!   saved), unless a program it installed is open already ("Launch now" on its last page): that
+//!   one keeps running. Then the installed programs are found:
 //!   1. new Start-menu and desktop shortcuts to an `.exe` (uninstallers, read-me files and
 //!      web links left out);
 //!   2. else new uninstall registry entries (`DisplayIcon`, else the main `.exe` in
@@ -48,6 +49,10 @@ type Res<T> = std::result::Result<T, Failure>;
 /// The tool calls an install makes.
 pub trait AppTools: Sync {
     fn call(&self, tool: &str, args: Value) -> Res<Value>;
+    /// Whether what a call started keeps running once this process has ended.
+    fn outlives_us(&self) -> bool {
+        true
+    }
 }
 
 impl<T: Tools + ?Sized> AppTools for T {
@@ -62,11 +67,17 @@ impl<T: Tools + ?Sized> AppTools for T {
 pub(crate) struct Forwarding<'a> {
     rt: &'a crate::runtime::Runtime,
     home: PathBuf,
+    /// A call ran in this process: its programs end with it.
+    in_process: AtomicBool,
 }
 
 impl<'a> Forwarding<'a> {
     pub(crate) fn new(rt: &'a crate::runtime::Runtime, home: PathBuf) -> Self {
-        Forwarding { rt, home }
+        Forwarding {
+            rt,
+            home,
+            in_process: AtomicBool::new(false),
+        }
     }
 }
 
@@ -74,8 +85,15 @@ impl AppTools for Forwarding<'_> {
     fn call(&self, tool: &str, args: Value) -> Res<Value> {
         match crate::ctl::call_value(&self.home, tool, &args) {
             Some(r) => r.map_err(|(kind, message)| Failure::new(&kind, message)),
-            None => Tools::call(self.rt, tool, args).map_err(Failure::from),
+            None => {
+                self.in_process.store(true, Ordering::SeqCst);
+                Tools::call(self.rt, tool, args).map_err(Failure::from)
+            }
         }
+    }
+
+    fn outlives_us(&self) -> bool {
+        !self.in_process.load(Ordering::SeqCst)
     }
 }
 
@@ -1126,6 +1144,9 @@ const RECORD_EVERY: Duration = if cfg!(test) {
     Duration::from_secs(5)
 };
 
+/// Where `install` puts the picked file, lower-case: what runs from there is the installer.
+const PICKED_DIR: &str = "c:\\vmmate\\install\\";
+
 /// An installer that runs in the new environment, and what was there before it.
 struct Installer {
     home: PathBuf,
@@ -1166,6 +1187,32 @@ impl Installer {
             name: program_name(&self.name, product),
             exe: self.exe.clone(),
         }
+    }
+
+    /// The installer has ended and a program it installed is open ("Launch now" on its last page).
+    /// `starter` is that part of `status`, only there once the started program has ended and left
+    /// others running. Any installer process among them: not done.
+    fn app_open(&self, starter: &Value) -> bool {
+        let left: Vec<&str> = ["running", "unclear"]
+            .iter()
+            .filter_map(|k| starter[*k].as_array())
+            .flatten()
+            .map(|p| p["program"].as_str().unwrap_or_default())
+            .collect();
+        let own = [PICKED_DIR.to_string()];
+        let path = crate::starter::normalize_program_path;
+        if starter["exited"] != true
+            || left
+                .iter()
+                .any(|p| p.trim().is_empty() || crate::runtime::is_install_process(&path(p), &own))
+        {
+            return false;
+        }
+        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.iter()
+            .map(|f| path(&f.exe))
+            .filter(|e| *e != path(&self.exe))
+            .any(|e| left.iter().any(|p| path(p) == e))
     }
 
     /// The programs it has installed so far. Empty: it has installed nothing.
@@ -1294,12 +1341,14 @@ impl Run<'_> {
         json!({"env": env, "kind": kind.as_str(), "apps": apps})
     }
 
-    fn running(&self, env: &str) -> Res<bool> {
-        let s = self.call("status", json!({"env": env}))?;
-        Ok(matches!(
+    /// Whether something runs in the environment, and `status`'s `starter` part.
+    fn running(&self, env: &str) -> Res<(bool, Value)> {
+        let mut s = self.call("status", json!({"env": env}))?;
+        let running = matches!(
             s["status"][0]["state"].as_str().unwrap_or(""),
             "running" | "spawning" | "created" | "background"
-        ))
+        );
+        Ok((running, s["status"][0]["starter"].take()))
     }
 
     fn windows(&self, env: &str) -> Res<usize> {
@@ -1310,22 +1359,25 @@ impl Run<'_> {
         }
     }
 
-    /// Wait until the installer has ended (see the module docs).
-    fn wait_installer(&self, env: &str, inst: &Installer) -> Res<()> {
+    /// Wait until the installer has ended (see the module docs). True: a program it installed is
+    /// open, so the environment must not be stopped.
+    fn wait_installer(&self, env: &str, inst: &Installer) -> Res<bool> {
         let mut quiet_since: Option<Instant> = None;
+        let mut open_since: Option<Instant> = None;
         let mut failing: Option<Instant> = None;
         let mut record_at = Instant::now();
         loop {
             let look = self
                 .running(env)
                 .and_then(|r| self.windows(env).map(|w| (r, w)));
-            let (running, windows) = match look {
+            let ((running, starter), windows) = match look {
                 Ok(v) => {
                     failing = None;
                     v
                 }
                 Err(e) => {
                     self.check()?;
+                    open_since = None;
                     let since = *failing.get_or_insert_with(Instant::now);
                     if since.elapsed() >= LINGER {
                         return Err(e);
@@ -1346,6 +1398,13 @@ impl Run<'_> {
                     *seen = found;
                 }
             }
+            if windows > 0 && self.tools.outlives_us() && inst.app_open(&starter) {
+                if open_since.get_or_insert_with(Instant::now).elapsed() >= SETTLE {
+                    return Ok(true);
+                }
+            } else {
+                open_since = None;
+            }
             if windows == 0 {
                 let since = *quiet_since.get_or_insert_with(Instant::now);
                 let new_shortcuts = || {
@@ -1357,7 +1416,7 @@ impl Run<'_> {
                 if (!running && since.elapsed() >= SETTLE)
                     || (since.elapsed() >= LINGER && new_shortcuts())
                 {
-                    return Ok(());
+                    return Ok(false);
                 }
                 if since.elapsed() > PERSON_LIMIT {
                     return Err(Failure::new(
@@ -1479,6 +1538,7 @@ impl Run<'_> {
                     Err(why) => not_silent = Some(why),
                 }
             }
+            let mut app_open = false;
             if silent.is_none() {
                 let mut step = json!({"step": "installer_open"});
                 if let Some(n) = &not_silent {
@@ -1526,13 +1586,18 @@ impl Run<'_> {
                     Err(f) => return Err(f),
                 }
                 inst.launched.store(true, Ordering::SeqCst);
-                self.wait_installer(&env, &inst)?;
+                app_open = self.wait_installer(&env, &inst)?;
             }
             (self.say)(json!({"step": "finding"}));
             // Stopped first: the registry is on disk then, and nothing the installer started
-            // keeps running unseen.
-            self.call("stop", json!({"env": env}))?;
+            // keeps running unseen. Never under a program of the person's.
+            if !app_open {
+                self.call("stop", json!({"env": env}))?;
+            }
             let mut found = inst.programs();
+            if app_open && found.is_empty() {
+                found = inst.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            }
             if found.is_empty() && kind == Kind::MaybeInstaller {
                 // It installed nothing: it is a program that wants administrator rights.
                 program = true;
@@ -2338,10 +2403,7 @@ fn open_cli(
             return 1;
         }
     };
-    let tools = Forwarding {
-        rt: &rt,
-        home: home.clone(),
-    };
+    let tools = Forwarding::new(&rt, home.clone());
     let store = find_store(&home, &id);
     // Open already: its window comes forward (a second copy would start otherwise). A store
     // game's environment is its client's, open most of the time: the game goes through the client.
@@ -2610,7 +2672,7 @@ fn rollback_cli(
             return 1;
         }
     };
-    let tools = Forwarding { rt: &rt, home };
+    let tools = Forwarding::new(&rt, home);
     let mut call = json!({"env": env});
     if let Some(to) = to {
         call["snapshot"] = json!(to);
@@ -2730,7 +2792,7 @@ pub fn cli(
                     base,
                     home: home.clone(),
                 };
-                let tools = Forwarding { rt, home };
+                let tools = Forwarding::new(rt, home);
                 add_base(&tools, &opts, &Cancel::with_sigint(), emit)
             });
         }
@@ -2783,7 +2845,7 @@ pub fn cli(
             silent: vmmate_compatdb::intel::enabled(),
             folder,
         };
-        let tools = Forwarding { rt, home };
+        let tools = Forwarding::new(rt, home);
         install(&tools, &opts, &Cancel::with_sigint(), emit)
     })
 }

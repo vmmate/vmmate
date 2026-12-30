@@ -408,6 +408,9 @@ pub const OPEN_CANCELLED: &str = "cancelled";
 /// `open_app`'s error when the trial has ended and no licence key is saved.
 pub const OPEN_NEEDS_LICENCE: &str = "needs_license";
 
+/// `open_app`'s error when a program of the app's environment runs already.
+pub const OPEN_ALREADY: &str = "already-open";
+
 pub trait Backend: Send + Sync {
     /// VMMate's data directory (`~/.vmmate`, or `VMMATE_HOME`): sizes, removal, run folders.
     fn home(&self) -> PathBuf;

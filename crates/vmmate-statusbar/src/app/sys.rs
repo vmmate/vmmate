@@ -260,6 +260,118 @@ pub fn set_login_item(on: bool) -> Result<(), String> {
     }
 }
 
+#[link(name = "UniformTypeIdentifiers", kind = "framework")]
+unsafe extern "C" {}
+
+/// The home folder of this macOS account, from the user database (`HOME` can be anything).
+fn account_home() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut buf = vec![0 as libc::c_char; 16 << 10];
+    // SAFETY: passwd is plain data, for which all-zero is a valid value.
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut out: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: pw, buf (with its length) and out are valid for the call; the strings in pw point
+    // into buf, which outlives their use below.
+    let rc = unsafe {
+        libc::getpwuid_r(
+            libc::getuid(),
+            &mut pw,
+            buf.as_mut_ptr(),
+            buf.len(),
+            &mut out,
+        )
+    };
+    if rc != 0 || out.is_null() || pw.pw_dir.is_null() {
+        return None;
+    }
+    // SAFETY: pw_dir is a NUL-terminated string inside buf.
+    let dir = unsafe { std::ffi::CStr::from_ptr(pw.pw_dir) };
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(dir.to_bytes())))
+}
+
+/// macOS's side of [`crate::open_with`], for the running app.
+pub struct OpenWith {
+    app: Option<PathBuf>,
+    allowed: bool,
+}
+
+impl OpenWith {
+    pub fn new(home: &Path) -> OpenWith {
+        let app = bundled().then(|| PathBuf::from(NSBundle::mainBundle().bundlePath().to_string()));
+        let allowed = !cfg!(test)
+            && crate::open_with::is_installed(
+                app.as_deref(),
+                home,
+                vmmate_brand::home_override().is_some(),
+                account_home().as_deref(),
+            );
+        OpenWith { app, allowed }
+    }
+
+    /// The type macOS gives files with this extension (a `UTType`).
+    fn content_type(extension: &str) -> Option<Retained<AnyObject>> {
+        let cls = AnyClass::get(c"UTType")?;
+        // SAFETY: documented UniformTypeIdentifiers API: a string in, a UTType or nil out.
+        unsafe { msg_send![cls, typeWithFilenameExtension: &*ns(extension)] }
+    }
+}
+
+impl crate::open_with::System for OpenWith {
+    fn allowed(&self) -> bool {
+        self.allowed
+    }
+
+    fn asked(&self) -> bool {
+        NSUserDefaults::standardUserDefaults().boolForKey(&ns(OPEN_WITH_ASKED))
+    }
+
+    fn set_asked(&self) -> bool {
+        let d = NSUserDefaults::standardUserDefaults();
+        d.setBool_forKey(true, &ns(OPEN_WITH_ASKED));
+        // SAFETY: documented NSUserDefaults API without arguments: written before macOS is asked.
+        unsafe { msg_send![&*d, synchronize] }
+    }
+
+    fn is_ours(&self, extension: &str) -> bool {
+        let (Some(app), Some(t)) = (&self.app, Self::content_type(extension)) else {
+            return false;
+        };
+        let ws = NSWorkspace::sharedWorkspace();
+        // SAFETY: documented NSWorkspace API: a UTType in, an NSURL or nil out.
+        let url: Option<Retained<NSURL>> =
+            unsafe { msg_send![&*ws, URLForApplicationToOpenContentType: &*t] };
+        url.and_then(|u| u.path())
+            .is_some_and(|p| Path::new(&p.to_string()) == app)
+    }
+
+    fn ask(&self, extension: &str) {
+        let (true, Some(app), Some(t)) = (self.allowed, &self.app, Self::content_type(extension))
+        else {
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ext = extension.to_string();
+        let done = block2::RcBlock::new(move |err: *mut AnyObject| {
+            if !err.is_null() {
+                eprintln!("vmmate-statusbar: macOS keeps another app for .{ext} files");
+            }
+            let _ = tx.send(());
+        });
+        let url = NSURL::fileURLWithPath(&ns(&app.to_string_lossy()));
+        // SAFETY: documented NSWorkspace API; macOS copies the block and calls it once, after it
+        // asked the person where it needs to.
+        unsafe {
+            let _: () = msg_send![&*NSWorkspace::sharedWorkspace(),
+                setDefaultApplicationAtURL: &*url,
+                toOpenContentType: &*t,
+                completionHandler: &*done];
+        }
+        // the block's sender goes with macOS's copy, so this ends too if it is never called
+        drop(done);
+        let _ = rx.recv();
+    }
+}
+
 /// Bring another process's window to the front.
 pub fn activate_pid(pid: i32) {
     let Some(cls) = AnyClass::get(c"NSRunningApplication") else {
@@ -729,6 +841,10 @@ pub fn pick_installer(mtm: MainThreadMarker) -> Option<PathBuf> {
 /// The app's settings; `standard`: the app's own domain (not the drive or dev suite).
 pub struct Defaults(Retained<NSUserDefaults>, bool);
 
+/// The saved mark that VMMate asked macOS to open .exe and .msi files with it. No [`Prefs`] key:
+/// removing VMMate's data keeps it, and so does an older version that doesn't know it.
+const OPEN_WITH_ASKED: &str = "openWithAsked";
+
 impl Defaults {
     pub fn open(dev: bool) -> Defaults {
         // Drive mode: its own suite, emptied at start (it shows first launch).
@@ -756,6 +872,7 @@ impl Defaults {
     /// Remove every saved setting: vmmate's keys, and for the app's own domain the whole domain
     /// (`defaults delete <bundle id>`, also what AppKit keeps there).
     pub fn clear(&self) {
+        let asked = self.0.boolForKey(&ns(OPEN_WITH_ASKED));
         for k in Prefs::keys() {
             self.0.removeObjectForKey(&ns(k));
         }
@@ -763,6 +880,10 @@ impl Defaults {
             && let Some(id) = NSBundle::mainBundle().bundleIdentifier()
         {
             self.0.removePersistentDomainForName(&id);
+        }
+        // once per macOS account, not per data folder
+        if asked {
+            self.0.setBool_forKey(true, &ns(OPEN_WITH_ASKED));
         }
     }
 

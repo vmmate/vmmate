@@ -5447,3 +5447,139 @@ fn folder_question_copy_for_skipped_counts_sizes_and_errors() {
             .contains("VMMate asks before it copies anything else from the folder.")
     );
 }
+
+/// An installer can leave its app open ("Launch now"): the list reads the running state at once.
+#[test]
+fn the_running_state_is_read_right_after_an_install() {
+    let mut a = ready();
+    pick_checked(&mut a, "/d/npp.Installer.x64.exe".into());
+    let npp = rec("e2-0", "Notepad++");
+    let fx = a.update(Msg::InstallDone(Ok(Installed {
+        apps: vec![npp.clone()],
+        program: false,
+        signed_in: false,
+    })));
+    assert!(fx.contains(&Effect::PollRunning), "{fx:?}");
+    assert!(a.next_wake().is_some());
+    a.update(Msg::Running(Some(vec!["e2".into()])));
+    assert_eq!(
+        a.update(Msg::Act(Action::App(0, AppOp::Open))),
+        vec![Effect::ShowApp(npp)]
+    );
+}
+
+/// Open before the list knows that the app runs: its window comes forward, nothing failed.
+#[test]
+fn open_refused_because_the_app_runs_brings_it_forward() {
+    let mut a = ready();
+    // two programs of one environment: the state is the environment's, for both
+    a.update(Msg::AppsLoaded(vec![
+        rec("e1-0", "Editor"),
+        rec("e1-1", "Viewer"),
+    ]));
+    a.update(Msg::Running(Some(vec![])));
+    for (i, id, name) in [(0, "e1-0", "Editor"), (1, "e1-1", "Viewer")] {
+        a.running.clear();
+        assert_eq!(
+            a.update(Msg::Act(Action::App(i, AppOp::Open))),
+            vec![Effect::OpenApp(rec(id, name))]
+        );
+        let fx = a.update(Msg::AppDone {
+            id: id.into(),
+            op: AppOp::Open,
+            result: Err(crate::backend::OPEN_ALREADY.into()),
+        });
+        assert!(fx.contains(&Effect::ShowApp(rec(id, name))), "{fx:?}");
+        assert!(fx.contains(&Effect::PollRunning), "{fx:?}");
+        assert!(
+            !fx.iter()
+                .any(|e| matches!(e, Effect::AlertDetails { .. } | Effect::Alert(_))),
+            "{fx:?}"
+        );
+        assert!(!a.busy.contains_key(id));
+        assert!(a.app_running(&rec(id, name)));
+        a.update(Msg::Running(Some(vec!["e1".into()])));
+        assert_eq!(
+            a.update(Msg::Act(Action::App(i, AppOp::Open))),
+            vec![Effect::ShowApp(rec(id, name))]
+        );
+    }
+}
+
+fn asks_open_with(fx: &[Effect]) -> bool {
+    fx.contains(&Effect::OpenWithVmmate { by_person: false })
+}
+
+/// An account without the mark is asked once, when VMMate is ready: also one set up earlier.
+#[test]
+fn opening_windows_files_is_asked_once_when_ready() {
+    let start = |due: bool, passed: bool| {
+        let mut a = App::new(
+            Prefs {
+                launched: true,
+                setup_done: true,
+                auto_update: false,
+                ..Prefs::default()
+            },
+            Path::new("/Applications/vmmate.app/Contents/MacOS/vmmate"),
+            '.',
+            1_000,
+        );
+        a.open_with_due = due;
+        let mut fx = a.update(Msg::Launched);
+        fx.extend(a.update(Msg::Preflight(Preflight::default())));
+        fx.extend(a.update(Msg::AppsLoaded(vec![rec("e1-0", "PuTTY")])));
+        assert!(!asks_open_with(&fx), "not before VMMate is ready");
+        let fx = a.update(Msg::SetupDone(Ok(SelfTest {
+            passed,
+            diagnostics: String::new(),
+        })));
+        (a, fx)
+    };
+    let (mut a, fx) = start(true, true);
+    assert!(asks_open_with(&fx), "{fx:?}");
+    assert!(!asks_open_with(&a.update(Msg::Running(Some(vec![])))));
+    assert!(!asks_open_with(&start(false, true).1));
+    let (mut a, fx) = start(true, false);
+    assert!(!asks_open_with(&fx));
+    assert!(!asks_open_with(&a.update(Msg::Running(Some(vec![])))));
+}
+
+#[test]
+fn opening_windows_files_waits_for_an_install() {
+    let mut a = ready();
+    a.update(Msg::AppsLoaded(vec![]));
+    pick_checked(&mut a, "/d/npp.Installer.x64.exe".into());
+    a.open_with_due = true;
+    assert!(!asks_open_with(
+        &a.update(Msg::Install(InstallEvent::InstallerOpen))
+    ));
+    let fx = a.update(Msg::InstallDone(Ok(Installed {
+        apps: vec![rec("e2-0", "Notepad++")],
+        program: false,
+        signed_in: false,
+    })));
+    assert!(asks_open_with(&fx), "{fx:?}");
+}
+
+#[test]
+fn settings_offers_windows_files_only_in_the_installed_app() {
+    let mut a = ready();
+    let offered = |a: &App| {
+        view::settings(a, false)
+            .iter()
+            .flat_map(|g| &g.rows)
+            .any(|r| r.label == copy::SET_OPEN_WITH)
+    };
+    assert!(!offered(&a));
+    a.open_with_offered = true;
+    assert!(offered(&a));
+    assert_eq!(
+        a.update(Msg::Act(Action::OpenWithVmmate)),
+        vec![Effect::OpenWithVmmate { by_person: true }]
+    );
+    assert_eq!(
+        a.update(Msg::OpensWindowsFiles),
+        vec![Effect::Alert(copy::OPEN_WITH_DONE.into())]
+    );
+}

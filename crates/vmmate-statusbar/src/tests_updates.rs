@@ -403,7 +403,8 @@ fn licence_renew_action_and_stable_action_tags() {
     assert_eq!(Action::LicenceWindow.tag(), 37);
     assert_eq!(Action::LicenceDone.tag(), 44);
     assert_eq!(Action::LicenceRenew.tag(), 45);
-    assert_eq!(Action::ALL.len(), 46);
+    assert_eq!(Action::OpenWithVmmate.tag(), 46);
+    assert_eq!(Action::ALL.len(), 47);
     assert_eq!(Action::ALL[45], Action::LicenceRenew);
     for (i, &act) in Action::ALL.iter().enumerate() {
         assert_eq!(act.tag(), i as isize);

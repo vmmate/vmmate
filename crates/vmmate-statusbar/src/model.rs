@@ -550,10 +550,12 @@ pub enum Action {
     LicenceDone,
     /// "Renew…" on the update-renewal alert.
     LicenceRenew,
+    /// "Use VMMate" in Settings: open .exe and .msi files with VMMate.
+    OpenWithVmmate,
 }
 
 impl Action {
-    pub const ALL: [Action; 46] = [
+    pub const ALL: [Action; 47] = [
         Action::CopyDiagnostics,
         Action::CheckUpdates,
         Action::InstallUpdate,
@@ -600,6 +602,7 @@ impl Action {
         Action::LicenceCancel,
         Action::LicenceDone,
         Action::LicenceRenew,
+        Action::OpenWithVmmate,
     ];
     /// Stable integer for AppKit tags.
     pub fn tag(self) -> isize {
@@ -853,6 +856,8 @@ pub enum Msg {
     WindowClosed,
     /// The person opened VMMate again while it runs.
     Reopened,
+    /// The person chose VMMate for .exe and .msi files in Settings, and it opens both now.
+    OpensWindowsFiles,
 }
 
 /// What is asked of Mac Steam (block LS2, `vmmate macsteam`).
@@ -977,6 +982,11 @@ pub enum Effect {
         details: String,
         /// The app that didn't open: the alert offers "Report a Problem…" about it.
         report: Option<String>,
+    },
+    /// Ask macOS to open .exe and .msi files with VMMate (`open_with`), by itself or because the
+    /// person chose it in Settings ([`Msg::OpensWindowsFiles`] answers).
+    OpenWithVmmate {
+        by_person: bool,
     },
     /// Ask, then open the public report form in the browser, about this program when there is one.
     ReportProblem(Option<String>),
@@ -1314,6 +1324,10 @@ pub struct App {
     folder_asking: Option<(u64, String, Beside)>,
     /// When a deferred [`Effect::AskFolder`] (`FolderAnswer::Later`) is tried again.
     folder_retry_at_ms: Option<u64>,
+    /// Settings offers to open .exe and .msi files with VMMate (the installed app only).
+    pub open_with_offered: bool,
+    /// VMMate has not asked macOS for that in this account yet: once it is ready, it does.
+    pub open_with_due: bool,
 }
 
 impl App {
@@ -1410,6 +1424,8 @@ impl App {
             verdict_done_pick: 0,
             folder_asking: None,
             folder_retry_at_ms: None,
+            open_with_offered: false,
+            open_with_due: false,
         }
     }
 
@@ -2834,6 +2850,10 @@ impl App {
                             // A plain program is the app: it opens now.
                             self.busy.insert(a.id.clone(), AppBusy::Opening);
                             fx.push(Effect::OpenApp(a.clone()));
+                        } else {
+                            // The installer may have opened it already.
+                            self.poll_now(&mut fx);
+                            self.plan_poll();
                         }
                         self.install = self.install.take().map(|i| Install {
                             step: InstallStep::Done(ids),
@@ -3010,6 +3030,14 @@ impl App {
                     }
                     Err(e) if op == AppOp::Open && e == crate::backend::OPEN_NEEDS_LICENCE => {
                         self.show_licence_offer(&mut fx);
+                    }
+                    // Open already, only the list didn't know yet: its window comes forward.
+                    Err(e) if op == AppOp::Open && e == crate::backend::OPEN_ALREADY => {
+                        self.running.insert(a.env.clone());
+                        self.background.remove(&a.env);
+                        fx.push(Effect::ShowApp(a.clone()));
+                        self.poll_now(&mut fx);
+                        self.plan_poll();
                     }
                     Err(e) => {
                         if op == AppOp::Remove {
@@ -3624,10 +3652,38 @@ impl App {
                 }
             }
             Msg::Reopened => fx.push(Effect::OpenWindow),
+            Msg::OpensWindowsFiles => fx.push(Effect::Alert(copy::OPEN_WITH_DONE.into())),
         }
         self.update_outcome(&mut fx);
         self.next_opened(&mut fx);
+        self.ask_open_with(&mut fx);
         fx
+    }
+
+    /// Ask macOS once to open .exe and .msi files with VMMate: when it is ready and nothing else
+    /// is going on or waits for the person.
+    fn ask_open_with(&mut self, fx: &mut Vec<Effect>) {
+        if self.open_with_due
+            && self.engine_ready()
+            && self.apps_loaded
+            && !self.installing()
+            && self.busy.is_empty()
+            && self.opened.is_empty()
+            && self.opened_notice.is_none()
+            && self.opened_noticed.is_none()
+            && self.opened_asking.is_none()
+            && self.folder_asking.is_none()
+            && self.consent.is_none()
+            && self.dlss_ask.is_none()
+            && self.licence_ask.is_none()
+            && self.updating.is_none()
+            && self.update_pending.is_none()
+            && !self.quit_pending
+            && !self.removing_data
+        {
+            self.open_with_due = false;
+            fx.push(Effect::OpenWithVmmate { by_person: false });
+        }
     }
 
     /// One source per app and per file: the newest.
@@ -4144,6 +4200,10 @@ impl App {
             Action::ToggleDetails => self.details_open = !self.details_open,
             Action::ConnectAgent => fx.push(Effect::ConnectAgent(self.mcp_command.clone())),
             Action::AddToPath => fx.push(Effect::AddToPath),
+            Action::OpenWithVmmate => {
+                self.open_with_due = false;
+                fx.push(Effect::OpenWithVmmate { by_person: true });
+            }
             Action::ToggleInternet => {
                 self.prefs.apps_internet = !self.prefs.apps_internet;
                 fx.push(Effect::SavePrefs);

@@ -1522,6 +1522,10 @@ struct Live {
     stopped_with_window: AtomicBool,
     /// Number of `status` calls made so far.
     status_polls: std::sync::atomic::AtomicUsize,
+    /// `status`'s `starter` part while something runs (null: none).
+    starter: Mutex<Value>,
+    /// What [`AppTools::outlives_us`] says.
+    outlives: bool,
 }
 
 impl Live {
@@ -1543,6 +1547,8 @@ impl Live {
                 fail_stop: AtomicBool::new(false),
                 stopped_with_window: AtomicBool::new(false),
                 status_polls: std::sync::atomic::AtomicUsize::new(0),
+                starter: Mutex::default(),
+                outlives: true,
             },
             home,
         )
@@ -1559,6 +1565,10 @@ impl Live {
 }
 
 impl AppTools for Live {
+    fn outlives_us(&self) -> bool {
+        self.outlives
+    }
+
     fn call(&self, tool: &str, args: Value) -> Res<Value> {
         self.calls.lock().unwrap().push(tool.to_string());
         match tool {
@@ -1597,7 +1607,12 @@ impl AppTools for Live {
                 } else {
                     "exited"
                 };
-                Ok(json!({"status": [{"state": state}]}))
+                let mut v = json!({"state": state});
+                let starter = self.starter.lock().unwrap().clone();
+                if state == "running" && !starter.is_null() {
+                    v["starter"] = starter;
+                }
+                Ok(json!({"status": [v]}))
             }
             "windows" => {
                 let left = self.fail_windows.load(Ordering::SeqCst);
@@ -2190,4 +2205,178 @@ fn without_folder_flag_install_passes_file_path_only() {
         .map(|(_, a)| a)
         .unwrap();
     assert_eq!(inst_args["path"].as_str().unwrap(), exe.to_string_lossy());
+}
+
+const NPP: &str = "C:\\Program Files\\Notepad++\\notepad++.exe";
+
+/// `status`'s `starter` part: the installer has ended and left these running.
+fn left_running(running: &[&str], unclear: &[&str]) -> Value {
+    let list = |v: &[&str]| -> Vec<Value> {
+        v.iter()
+            .map(|p| json!({"program": p, "mac_pid": 7}))
+            .collect()
+    };
+    json!({"exited": true, "exit_code": 0, "running": list(running), "unclear": list(unclear)})
+}
+
+/// Install while the ended installer has left `starter` running with a window: whether the
+/// install ended with the app still open, and what `stop` calls there were. An install that
+/// waits is ended by closing the app.
+fn install_with_left(
+    tag: &str,
+    file: &str,
+    installs: Vec<(String, Vec<u8>)>,
+    starter: Value,
+    outlives: bool,
+) -> (bool, Live, PathBuf, Value) {
+    let (mut live, home) = Live::new(tag, installs);
+    live.outlives = outlives;
+    *live.starter.lock().unwrap() = starter;
+    let exe = installer_exe(&home, file);
+    let done = AtomicBool::new(false);
+    let still_open = AtomicBool::new(false);
+    let r = std::thread::scope(|sc| {
+        sc.spawn(|| {
+            wait_until(|| live.launched.load(Ordering::SeqCst), "launch");
+            let t = Instant::now();
+            while !done.load(Ordering::SeqCst) && t.elapsed() < SETTLE * 12 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            still_open.store(
+                done.load(Ordering::SeqCst) && live.running.load(Ordering::SeqCst),
+                Ordering::SeqCst,
+            );
+            live.close_app();
+        });
+        let r = install(&live, &opts(&home, &exe), &Cancel::new(), &|_| {});
+        done.store(true, Ordering::SeqCst);
+        r
+    });
+    (still_open.load(Ordering::SeqCst), live, home, r.unwrap())
+}
+
+#[test]
+fn an_app_the_installer_opened_ends_the_install_and_stays_open() {
+    for (tag, starter) in [
+        ("left-unclear", left_running(&[], &[NPP])),
+        (
+            "left-running",
+            left_running(&["c:/program files/notepad++/NOTEPAD++.EXE"], &[]),
+        ),
+        // an updater of its own beside it may stay
+        (
+            "left-updater",
+            left_running(&[NPP], &["C:\\Program Files\\Notepad++\\updater\\gup.exe"]),
+        ),
+    ] {
+        let (open, live, home, v) =
+            install_with_left(tag, "npp-setup.exe", npp_installs(), starter, true);
+        assert!(open, "{tag}: the install waited for the app to close");
+        assert!(!live.has_call("stop"), "{tag}");
+        assert!(!live.has_call("env_destroy"), "{tag}");
+        assert_kept(&home, &v, "Notepad++", NPP);
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&live.dir);
+    }
+}
+
+#[test]
+fn an_msi_whose_app_is_open_ends_too() {
+    let (live, home) = Live::new("left-msi", npp_installs());
+    *live.starter.lock().unwrap() = left_running(&[], &[NPP]);
+    let msi = home.join("npp.msi");
+    std::fs::write(&msi, [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]).unwrap();
+    let v = install(&live, &opts(&home, &msi), &Cancel::new(), &|_| {}).unwrap();
+    assert_eq!(v["kind"], "msi");
+    assert!(!live.has_call("stop"));
+    assert!(live.running.load(Ordering::SeqCst));
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&live.dir);
+}
+
+#[test]
+fn an_installer_still_at_work_is_waited_for() {
+    for (tag, left) in [
+        (
+            "work-temp",
+            vec![NPP, "C:\\users\\vmmate\\Temp\\is-X.tmp\\setup.tmp"],
+        ),
+        ("work-self", vec![NPP, "C:\\vmmate\\install\\npp-setup.exe"]),
+        ("work-msi", vec![NPP, "C:\\windows\\system32\\msiexec.exe"]),
+        (
+            "work-slashes",
+            vec![NPP, "C:/users/vmmate/Temp/is-X.tmp/setup.tmp"],
+        ),
+        ("work-unknown", vec![NPP, ""]),
+        ("work-other", vec!["C:\\Program Files\\Maker\\updater.exe"]),
+    ] {
+        let (open, live, home, _) = install_with_left(
+            tag,
+            "npp-setup.exe",
+            npp_installs(),
+            left_running(&[], &left),
+            true,
+        );
+        assert!(!open, "{tag}: ended while the installer was at work");
+        assert!(live.has_call("stop"), "{tag}");
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&live.dir);
+    }
+}
+
+#[test]
+fn an_entry_that_only_names_the_installer_is_no_open_app() {
+    let me = "C:\\vmmate\\install\\setup.exe";
+    let (live, home) = Live::new("left-entry", vec![]);
+    let inst = Installer {
+        home: home.clone(),
+        dir: live.dir.clone(),
+        kind: Kind::Installer,
+        name: "setup.exe".into(),
+        exe: me.into(),
+        shortcuts: BTreeSet::new(),
+        entries: BTreeSet::new(),
+        started: AtomicBool::new(true),
+        launched: AtomicBool::new(true),
+        seen: Mutex::new(vec![Found {
+            name: "Setup".into(),
+            exe: me.into(),
+        }]),
+    };
+    assert!(!inst.app_open(&left_running(&[me], &[])));
+    assert!(!inst.app_open(&left_running(&["C:\\Other\\a.exe"], &[])));
+    assert!(!inst.app_open(&Value::Null));
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&live.dir);
+}
+
+#[test]
+fn an_app_closed_at_once_or_one_that_would_end_with_us_ends_the_old_way() {
+    // open for less than SETTLE
+    let (live, home) = Live::new("left-short", npp_installs());
+    *live.starter.lock().unwrap() = left_running(&[], &[NPP]);
+    let exe = installer_exe(&home, "npp-setup.exe");
+    std::thread::scope(|sc| {
+        sc.spawn(|| {
+            wait_until(|| live.launched.load(Ordering::SeqCst), "launch");
+            live.close_app();
+        });
+        install(&live, &opts(&home, &exe), &Cancel::new(), &|_| {}).unwrap();
+    });
+    assert!(live.has_call("stop"));
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&live.dir);
+
+    // run in this process: the app would close as soon as the install returned
+    let (open, live, home, _) = install_with_left(
+        "left-own",
+        "npp-setup.exe",
+        npp_installs(),
+        left_running(&[], &[NPP]),
+        false,
+    );
+    assert!(!open);
+    assert!(live.has_call("stop"));
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&live.dir);
 }

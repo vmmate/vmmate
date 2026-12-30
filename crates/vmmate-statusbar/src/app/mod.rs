@@ -1093,6 +1093,11 @@ impl Delegate {
         );
         app.folder_question = crate::apps::folder_switch();
         app.store_steam = vmmate_store::steam1_enabled();
+        if !self.ivars().dev && !self.drive_mode() {
+            let s = sys::OpenWith::new(&backend.home());
+            app.open_with_offered = crate::open_with::System::allowed(&s);
+            app.open_with_due = crate::open_with::is_due(&s);
+        }
 
         let status =
             NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
@@ -1350,6 +1355,32 @@ impl Delegate {
                 // Production already attempted `update_recover()` in `run()` before UI setup;
                 // never execute recovery while UI setup is running and never retry-loop if
                 // postponed.
+            }
+            Effect::OpenWithVmmate { .. } if self.ivars().dev || self.drive_mode() => {}
+            Effect::OpenWithVmmate { by_person } => {
+                // never on top of a question of our own: the next message tries again
+                if !by_person
+                    && NSApplication::sharedApplication(mtm)
+                        .modalWindow()
+                        .is_some()
+                {
+                    self.with(|s| s.app.open_with_due = true);
+                    return vec![];
+                }
+                // macOS answers when the person has: beside everything else
+                self.spawn(move |b, p| {
+                    static ASKING: AtomicBool = AtomicBool::new(false);
+                    if ASKING.swap(true, Ordering::SeqCst) {
+                        return;
+                    }
+                    let ours = objc2::rc::autoreleasepool(|_| {
+                        crate::open_with::make_default(&sys::OpenWith::new(&b.home()), by_person)
+                    });
+                    ASKING.store(false, Ordering::SeqCst);
+                    if by_person && ours == Some(true) {
+                        p.model(Msg::OpensWindowsFiles);
+                    }
+                });
             }
             Effect::AddToPath => {
                 // (plain text, the technical reason if any)

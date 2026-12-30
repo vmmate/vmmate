@@ -93,7 +93,7 @@ We started each program and looked at its window, unless its row says otherwise.
 | Winamp 5.92 | media | 32-bit | Works | - | 2026-12-29 |
 | WinMerge 2.16.58.2 | utility | 64-bit | Works | - | 2026-12-30 |
 | WinRAR 7.23 (trial) | archiver | 64-bit | Works | - | 2026-12-29 |
-| WinSCP 6.7 | communication | 32-bit | Works with a problem | The first start after installing shows no window. In VMMate, choose Cancel, then quit WinSCP and open it again | 2026-12-30 |
+| WinSCP 6.7 | communication | 32-bit | Works with a problem | The first start after installing shows no window. If VMMate still shows Installing, choose Cancel. Then quit WinSCP and open it again | 2026-12-30 |
 
 ## Games
 

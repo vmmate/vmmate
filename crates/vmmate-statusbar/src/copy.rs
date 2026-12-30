@@ -167,6 +167,12 @@ pub const SET_INTERNET_DETAIL: &str =
     "For apps you install from now on. They can’t reach other devices on your local network.";
 pub const SET_NVIDIA: &str = "Offer DLSS in games";
 pub const SET_NVIDIA_DETAIL: &str = "Reports an NVIDIA graphics card, so some games show a DLSS option. Automatic does this only for games that include DLSS.";
+pub const SET_OPEN_WITH: &str = "Open .exe and .msi files with VMMate";
+pub const SET_OPEN_WITH_DETAIL: &str =
+    "When you double-click one in the Finder. macOS may ask you to confirm.";
+pub const SET_OPEN_WITH_BTN: &str = "Use VMMate";
+pub const OPEN_WITH_DONE: &str =
+    "VMMate opens .exe and .msi files\nDouble-click one in the Finder to install or open it.";
 pub const SET_TERMINAL: &str = "Use VMMate in Terminal";
 pub const SET_TERMINAL_DETAIL: &str =
     "Only for people who work in Terminal. Your Windows apps don’t need it.";

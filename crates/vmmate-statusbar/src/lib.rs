@@ -26,6 +26,7 @@ pub mod drive;
 pub mod fake;
 pub mod fixtures;
 pub mod model;
+pub mod open_with;
 pub mod prefs;
 pub mod report;
 pub mod view;

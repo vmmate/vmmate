@@ -646,7 +646,7 @@
    "toolkit": "C++Builder VCL",
    "vmmate": {
     "verdict": "works_with_gaps",
-    "note": "The first start after installing shows no window. In VMMate, choose Cancel, then quit WinSCP and open it again.",
+    "note": "The first start after installing shows no window. If VMMate still shows Installing, choose Cancel. Then quit WinSCP and open it again.",
     "checked": "installed from the maker's installer on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],

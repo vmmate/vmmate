@@ -2304,10 +2304,7 @@ pub fn cli(
         home: crate::default_home(),
         win32: win32_import_enabled(),
     };
-    let tools = Forwarding {
-        rt: &rt,
-        home: opts.home.clone(),
-    };
+    let tools = Forwarding::new(&rt, opts.home.clone());
     let emit = |v: Value| {
         if json_out {
             println!("{v}");

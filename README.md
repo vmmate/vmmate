@@ -86,7 +86,9 @@ VMMate is open source. You can try the ready-made app for 14 days, then it needs
 
 1. Download the DMG from [vmmate.com](https://vmmate.com) or from [GitHub Releases](https://github.com/vmmate/vmmate/releases). Those are the only official places.
 2. Open the DMG and drag **VMMate** to Applications. Then open VMMate from there. It is signed and notarized so macOS can open it normally. That is not a safety review. If macOS says it can't check the DMG or the app, stop: don't work around the warning, and tell us.
-3. Look for the icon in the menu bar. When it says **Ready**, choose **Install Windows App…** and pick the app's Windows installer. You can also double-click an .exe or .msi file in the Finder. If another app opens it, right-click the file and choose **Open With › VMMate**. VMMate asks before it runs a file for the first time.
+3. Look for the icon in the menu bar. When it says **Ready**, choose **Install Windows App…** and pick the app's Windows installer. You can also double-click an .exe or .msi file in the Finder. VMMate asks before it runs a file for the first time.
+
+   When VMMate is ready for the first time, it asks macOS to open .exe and .msi files with it. If another app opens them now, macOS may ask you first. If you keep the other app, right-click a file and choose **Open With › VMMate**, or choose **Use VMMate** in VMMate's Settings later. To choose another app, select an .exe file in the Finder, choose **File › Get Info**, pick the app under **Open with** and click **Change All…**. Do the same with an .msi file. VMMate doesn't change your choice again by itself.
 4. Have a license key? In the VMMate menu, choose **Settings…**, then **Get License…**, then **Enter Key…**, and paste it.
 
 The [release page](https://github.com/vmmate/vmmate/releases) also has a ZIP with the same app, if you prefer that: unpack it and move VMMate to Applications. The page has the SHA-256 of each file.

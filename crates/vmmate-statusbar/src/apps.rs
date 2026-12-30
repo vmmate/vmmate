@@ -1919,6 +1919,20 @@ const VMMATE_SETTINGS: &[&str] = &[
     "LICENCE_TEST_KEY",
 ];
 
+/// Switches a call carries only as `0`: what they turn off is on where it belongs, and
+/// `VMMATE_URL_BROKER=1` would turn web links on where they are off (an agent's environment, one
+/// without the internet).
+const OFF_SWITCHES: &[&str] = &[
+    "VMMATE_URL_BROKER",
+    "VMMATE_SETUP_MONO",
+    "VMMATE_ICU",
+    "VMMATE_PRESENT_PASTE",
+    "VMMATE_PRESENT_OPTION_SIGNS",
+    "VMMATE_PRESENT_ACCENTS",
+    "VMMATE_PRESENT_KEY_LAYOUT",
+    "VMMATE_PRESENT_REAL_KEYS",
+];
+
 /// The person's variables a controller call carries: who they are, where temporary files go,
 /// their language, locale and time zone (the apps show them), and the proxy fetch.rs uses.
 const PERSON_VARS: &[&str] = &[
@@ -1970,7 +1984,10 @@ pub fn controller_env(
 ) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = vars
         .into_iter()
-        .filter(|(k, v)| controller_var(k) && !v.contains('\0'))
+        .filter(|(k, v)| {
+            (controller_var(k) && !v.contains('\0'))
+                || (OFF_SWITCHES.contains(&k.as_str()) && v == "0")
+        })
         .collect();
     out.push(("PATH".into(), CONTROLLER_PATH.into()));
     out.push(("VMMATE_HOME".into(), home.to_string_lossy().into_owned()));
@@ -2652,6 +2669,29 @@ mod tests {
              a menu-bar add always gets the measured default",
         ),
     ];
+
+    /// Each off switch reaches the controller as `0` and never as anything else, and is read
+    /// under that name.
+    #[test]
+    fn off_switches_reach_the_controller_only_as_off() {
+        let read = [
+            include_str!("../../vmmate/src/urlbroker.rs"),
+            include_str!("../../vmmate/src/monort.rs"),
+            include_str!("../../vmmate/src/icu.rs"),
+            include_str!("../../vmmate-present/src/app.rs"),
+        ];
+        for k in OFF_SWITCHES {
+            assert!(
+                read.iter().any(|s| s.contains(&format!("\"{k}\""))),
+                "{k}: read nowhere"
+            );
+            let env = |v: &str| controller_env([(k.to_string(), v.to_string())], Path::new("/h"));
+            assert!(env("0").contains(&(k.to_string(), "0".to_string())), "{k}");
+            for v in ["1", "", "on", "00"] {
+                assert!(!env(v).iter().any(|(n, _)| n == k), "{k}={v}");
+            }
+        }
+    }
 
     /// The `"VMMATE_X"` literals of a source file (comments skipped).
     fn switch_literals(src: &str) -> Vec<(usize, String)> {

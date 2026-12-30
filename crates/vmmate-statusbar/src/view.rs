@@ -553,6 +553,18 @@ pub fn settings(app: &App, open_at_login: bool) -> Vec<SettingGroup> {
             },
         ],
     }];
+    if app.open_with_offered {
+        groups[0].rows.push(SettingRow {
+            label: copy::SET_OPEN_WITH.into(),
+            detail: Some(copy::SET_OPEN_WITH_DETAIL.into()),
+            control: SettingControl::Button {
+                action: Action::OpenWithVmmate,
+                title: copy::SET_OPEN_WITH_BTN.into(),
+                enabled: true,
+                destructive: false,
+            },
+        });
+    }
     if let Some(state) = app.licence_state() {
         let today = u16::try_from(app.wall_s / 86_400).unwrap_or(u16::MAX);
         let title = match state {

@@ -945,6 +945,8 @@ impl Backend for CliBackend {
                     OPEN_CANCELLED.into()
                 } else if e.kind == "needs_license" {
                     crate::backend::OPEN_NEEDS_LICENCE.into()
+                } else if app.store.is_none() && already_running(&e) {
+                    crate::backend::OPEN_ALREADY.into()
                 } else {
                     e.message
                 }
@@ -1846,6 +1848,12 @@ pub fn top_windows(v: &Value) -> Vec<i64> {
         .collect()
 }
 
+/// `launch` was refused because a program of this environment runs already (the controller's
+/// `busy_with_app`), not for any of the other reasons to be busy.
+fn already_running(e: &ToolError) -> bool {
+    e.kind == "busy" && e.message.contains(" already has a running app (")
+}
+
 /// The process showing an on-screen Mac window (`windows` with host: true).
 pub fn onscreen_pid(v: &Value) -> Option<i32> {
     v.get("host_windows")?
@@ -2111,6 +2119,31 @@ mod tests {
         assert!(err.contains("busy"), "{err}");
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The controller's own words for it (`busy_with_app`), and no other reason to be busy.
+    #[test]
+    fn only_a_running_app_reads_as_already_open() {
+        let e = |kind: &str, message: &str| ToolError {
+            kind: kind.into(),
+            message: message.into(),
+        };
+        let words = " already has a running app (";
+        assert!(include_str!("../../vmmate/src/runtime.rs").contains(words));
+        assert!(already_running(&e(
+            "busy",
+            "busy: environment e1 already has a running app (C:\\vmmate\\install\\setup.exe, run 1); an environment runs one app at a time."
+        )));
+        for other in [
+            "busy: environment e1: its wineserver did not stop within 10 s; launch again once it has",
+            "busy: environment e1 is used by another controller",
+        ] {
+            assert!(!already_running(&e("busy", other)), "{other}");
+        }
+        assert!(!already_running(&e(
+            "io",
+            "e1 already has a running app (x)"
+        )));
     }
 
     #[test]
