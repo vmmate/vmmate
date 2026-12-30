@@ -78,7 +78,10 @@ run_static() {
 }
 
 run_lint() {
-  cargo clippy --workspace --all-targets --locked ${MACOS_EX[@]+"${MACOS_EX[@]}"} -- -D warnings
+  local allow=()
+  # Code only macOS uses looks unused on Linux, and some casts and returns only macOS needs look needless there.
+  [ "$OS" = Darwin ] || allow=(-A dead-code -A clippy::unnecessary-cast -A clippy::needless-return)
+  cargo clippy --workspace --all-targets --locked ${MACOS_EX[@]+"${MACOS_EX[@]}"} -- -D warnings ${allow[@]+"${allow[@]}"}
 }
 
 run_test() {
@@ -109,7 +112,18 @@ run_test() {
     echo "INFO  no Wine source: the test that compares our exports with it is skipped (engine/fetch-source.sh fetches it)"
   fi
   TMP_LOG=$(mktemp "${TMPDIR:-/tmp}/vmmate-check-public.XXXXXX") || return 1
+  local set name sets=() skip=()
+  if [ "$OS" != Darwin ]; then
+    # Its tests need about 12 GB in one run. In three parts none needs more than 6, so GitHub's machines are large enough.
+    test_ex+=(--exclude vmmate-d3d-ndll)
+    sets=("ctx:: d3d9" "abi dispatch dynpool recorder swapchain" "")
+  fi
   cargo test --workspace --no-fail-fast --locked ${test_ex[@]+"${test_ex[@]}"} 2>&1 | tee "$TMP_LOG" || rc=$?
+  for set in ${sets[@]+"${sets[@]}"}; do
+    # shellcheck disable=SC2086
+    cargo test -p vmmate-d3d-ndll --no-fail-fast --locked -- $set ${skip[@]+"${skip[@]}"} 2>&1 | tee -a "$TMP_LOG" || rc=$?
+    for name in $set; do skip+=(--skip "$name"); done
+  done
   if [ "$rc" = 0 ]; then
     if ! python3 -I scripts/test-summaries.py "$TMP_LOG"; then
       echo "FAIL  test (a test binary ended without its summary)"

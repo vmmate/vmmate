@@ -19975,7 +19975,9 @@ mod tests {
             1,
             "RDTSC; LFENCE: the block's first RDTSC"
         );
-        assert_eq!(n(&c, ISB) - n(&b, ISB), 1, "RDTSC; LFENCE");
+        // without FEAT_ECV (M1) a block's first RDTSC has an ISB of its own
+        let isb = 1 + usize::from(!super::super::has_ecv());
+        assert_eq!(n(&c, ISB) - n(&b, ISB), isb, "RDTSC; LFENCE");
         // lfence; jmp +0; ret: no DSB, the dropped DMB recorded in CpuState::fence_owed (a
         // STRB of W16 = 1) for the next block's RDTSC; LFENCE; RDTSC records nothing (the RDTSC
         // emits the DMB); a block's first RDTSC tests the record (LDRB W16, CBZ)
