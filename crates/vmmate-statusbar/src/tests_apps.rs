@@ -288,7 +288,7 @@ fn stop_asks_then_force_stop() {
         fx,
         vec![
             Effect::AlertDetails {
-                text: "Pidgin couldn’t open\nTry again. If it still doesn’t open, check that your Mac has free disk space. If it came from a ZIP, it may need the other files from its folder, and VMMate can only take one file. If there’s an installer for it, use that."
+                text: "Pidgin couldn’t open\nTry again. If it still doesn’t open, check that your Mac has free disk space. If it came from a ZIP or a folder, it may need the files beside it. Choose Install Windows App… again, pick the program in its folder, then choose Copy Folder if VMMate asks. If there’s an installer for it, use that."
                     .into(),
                 details: "app exited early with code 29".into(),
                 report: Some("Pidgin".into()),
@@ -943,6 +943,7 @@ fn install_note_and_paused_text_stay_plain_and_omit_verdict_meta() {
         will_run: Some(works_notes.clone()),
         store: None,
         signed_in: false,
+        folder: None,
     });
     assert!(
         view::screen(&a)
@@ -4995,4 +4996,454 @@ fn a_file_question_shows_the_name_as_it_is() {
     let text = copy::opened_text("~/Downloads", true, 2);
     assert!(text.contains("downloaded") && text.contains("2 more files"));
     assert!(!copy::opened_text("~", false, 0).contains("downloaded"));
+}
+
+#[test]
+fn folder_question_flow_for_each_answer_and_edge_cases() {
+    use crate::apps::{Beside, FolderPick, OpenedFile};
+    use vmmate_fscopy::folder::{Look, Refusal};
+
+    let sample_pick = || FolderPick {
+        dir: PathBuf::from("/Users/p/Games/MyApp"),
+        name: "MyApp".into(),
+        look: Look {
+            files: 4,
+            folders: 0,
+            bytes: 12_000_000,
+            skipped: vec![],
+            skipped_n: 0,
+            needs: true,
+            own: true,
+        },
+    };
+    let exe = PathBuf::from("/Users/p/Games/MyApp/game.exe");
+
+    // 1. FolderAnswer::Folder -> sets install.folder and pushes StartInstall.
+    let mut a = ready();
+    a.folder_question = true;
+    let fx = a.update(Msg::InstallFile(exe.clone()));
+    assert!(fx.contains(&Effect::CheckWillRun {
+        pick: 1,
+        path: exe.clone(),
+    }));
+    let fx = a.update(Msg::InstallVerdict {
+        pick: 1,
+        path: exe.clone(),
+        will_run: None,
+    });
+    assert_eq!(
+        fx,
+        vec![Effect::LookBeside {
+            pick: 1,
+            path: exe.clone(),
+        }]
+    );
+    // A late duplicate verdict while still in Checking is dropped.
+    assert!(
+        a.update(Msg::InstallVerdict {
+            pick: 1,
+            path: exe.clone(),
+            will_run: None,
+        })
+        .is_empty()
+    );
+    let fp = sample_pick();
+    let fx = a.update(Msg::BesideLooked {
+        pick: 1,
+        path: exe.clone(),
+        beside: Beside::Folder(fp.clone()),
+    });
+    assert_eq!(
+        fx,
+        vec![Effect::AskFolder {
+            pick: 1,
+            file: "game.exe".into(),
+            beside: Beside::Folder(fp.clone()),
+        }]
+    );
+    let fx = a.update(Msg::FolderAnswer {
+        pick: 1,
+        answer: FolderAnswer::Folder,
+    });
+    assert_eq!(fx, vec![Effect::StartInstall(exe.clone())]);
+    assert_eq!(a.install.as_ref().unwrap().folder, Some(fp.clone()));
+    assert_eq!(a.install.as_ref().unwrap().step, InstallStep::Preparing);
+
+    // 2. FolderAnswer::File -> folder stays None, pushes StartInstall.
+    let mut a = ready();
+    a.folder_question = true;
+    a.update(Msg::InstallFile(exe.clone()));
+    a.update(Msg::InstallVerdict {
+        pick: 1,
+        path: exe.clone(),
+        will_run: None,
+    });
+    a.update(Msg::BesideLooked {
+        pick: 1,
+        path: exe.clone(),
+        beside: Beside::Folder(fp.clone()),
+    });
+    let fx = a.update(Msg::FolderAnswer {
+        pick: 1,
+        answer: FolderAnswer::File,
+    });
+    assert_eq!(fx, vec![Effect::StartInstall(exe.clone())]);
+    assert_eq!(a.install.as_ref().unwrap().folder, None);
+    assert_eq!(a.install.as_ref().unwrap().step, InstallStep::Preparing);
+
+    // 3. FolderAnswer::Cancel -> drops install and opened_agreed.
+    let mut a = ready();
+    a.folder_question = true;
+    a.opened_agreed = Some(OpenedFile {
+        path: exe.clone(),
+        dev: 1,
+        ino: 2,
+        size: 3,
+        modified: 4,
+        downloaded: false,
+    });
+    a.update(Msg::InstallFile(exe.clone()));
+    a.update(Msg::InstallVerdict {
+        pick: 1,
+        path: exe.clone(),
+        will_run: None,
+    });
+    a.update(Msg::BesideLooked {
+        pick: 1,
+        path: exe.clone(),
+        beside: Beside::Folder(fp.clone()),
+    });
+    let fx = a.update(Msg::FolderAnswer {
+        pick: 1,
+        answer: FolderAnswer::Cancel,
+    });
+    assert!(fx.is_empty());
+    assert!(a.install.is_none());
+    assert!(a.opened_agreed.is_none());
+
+    // 4. Beside::Alone -> goes straight to Preparing + StartInstall without AskFolder.
+    let mut a = ready();
+    a.folder_question = true;
+    a.update(Msg::InstallFile(exe.clone()));
+    a.update(Msg::InstallVerdict {
+        pick: 1,
+        path: exe.clone(),
+        will_run: None,
+    });
+    let fx = a.update(Msg::BesideLooked {
+        pick: 1,
+        path: exe.clone(),
+        beside: Beside::Alone,
+    });
+    assert_eq!(fx, vec![Effect::StartInstall(exe.clone())]);
+    assert_eq!(a.install.as_ref().unwrap().step, InstallStep::Preparing);
+
+    // 5. Beside::Refused -> asks, File proceeds, Cancel drops.
+    let mut a = ready();
+    a.folder_question = true;
+    a.update(Msg::InstallFile(exe.clone()));
+    a.update(Msg::InstallVerdict {
+        pick: 1,
+        path: exe.clone(),
+        will_run: None,
+    });
+    let refused = Beside::Refused {
+        name: "MyApp".into(),
+        why: Refusal::TooLarge,
+    };
+    let fx = a.update(Msg::BesideLooked {
+        pick: 1,
+        path: exe.clone(),
+        beside: refused.clone(),
+    });
+    assert_eq!(
+        fx,
+        vec![Effect::AskFolder {
+            pick: 1,
+            file: "game.exe".into(),
+            beside: refused,
+        }]
+    );
+    let fx = a.update(Msg::FolderAnswer {
+        pick: 1,
+        answer: FolderAnswer::File,
+    });
+    assert_eq!(fx, vec![Effect::StartInstall(exe.clone())]);
+
+    // 6. Cancel during LookBeside stops the look and drops install; late BesideLooked is ignored.
+    let mut a = ready();
+    a.folder_question = true;
+    a.update(Msg::InstallFile(exe.clone()));
+    a.update(Msg::InstallVerdict {
+        pick: 1,
+        path: exe.clone(),
+        will_run: None,
+    });
+    let fx = a.update(Msg::Act(Action::CancelInstall));
+    assert_eq!(fx, vec![Effect::CancelWillRun]);
+    assert!(a.install.is_none());
+    assert!(
+        a.update(Msg::BesideLooked {
+            pick: 1,
+            path: exe.clone(),
+            beside: Beside::Folder(fp.clone()),
+        })
+        .is_empty()
+    );
+
+    // 7. Cancel during AskFolder and a late answer for an earlier pick.
+    let mut a = ready();
+    a.folder_question = true;
+    a.update(Msg::InstallFile(exe.clone()));
+    a.update(Msg::InstallVerdict {
+        pick: 1,
+        path: exe.clone(),
+        will_run: None,
+    });
+    a.update(Msg::BesideLooked {
+        pick: 1,
+        path: exe.clone(),
+        beside: Beside::Folder(fp.clone()),
+    });
+    let fx = a.update(Msg::Act(Action::CancelInstall));
+    assert_eq!(fx, vec![Effect::CancelWillRun]);
+    assert!(a.install.is_none());
+    // Start pick 2, then deliver a stale FolderAnswer for pick 1 -> ignored.
+    a.update(Msg::InstallFile(exe.clone()));
+    a.update(Msg::InstallVerdict {
+        pick: 2,
+        path: exe.clone(),
+        will_run: None,
+    });
+    a.update(Msg::BesideLooked {
+        pick: 2,
+        path: exe.clone(),
+        beside: Beside::Folder(fp.clone()),
+    });
+    assert!(
+        a.update(Msg::FolderAnswer {
+            pick: 1,
+            answer: FolderAnswer::Cancel,
+        })
+        .is_empty()
+    );
+    assert_eq!(a.install.as_ref().unwrap().pick, 2);
+
+    // 8. FolderAnswer::Later retries AskFolder after OPENED_RETRY_MS while pick is still current.
+    let t0 = a.now_ms;
+    assert!(
+        a.update(Msg::FolderAnswer {
+            pick: 2,
+            answer: FolderAnswer::Later,
+        })
+        .is_empty()
+    );
+    assert!(a.update(Msg::Tick(t0 + OPENED_RETRY_MS - 1)).is_empty());
+    let fx = a.update(Msg::Tick(t0 + OPENED_RETRY_MS));
+    assert_eq!(
+        fx,
+        vec![Effect::AskFolder {
+            pick: 2,
+            file: "game.exe".into(),
+            beside: Beside::Folder(fp.clone()),
+        }]
+    );
+
+    // 9. InstallAnyway from Paused goes through LookBeside when folder_question is on.
+    let mut a = ready();
+    a.folder_question = true;
+    a.update(Msg::InstallFile(exe.clone()));
+    a.update(Msg::InstallVerdict {
+        pick: 1,
+        path: exe.clone(),
+        will_run: Some(WillRun {
+            verdict: vmmate_compatdb::Verdict::DoesntWorkYet,
+            label: "Known problem".into(),
+            tested: true,
+            listed: false,
+            date: None,
+            notes: vec!["fails".into()],
+            setup: None,
+        }),
+    });
+    assert_eq!(a.install.as_ref().unwrap().step, InstallStep::Paused);
+    let fx = a.update(Msg::Act(Action::InstallAnyway));
+    assert_eq!(
+        fx,
+        vec![Effect::LookBeside {
+            pick: 1,
+            path: exe.clone(),
+        }]
+    );
+    assert_eq!(a.install.as_ref().unwrap().step, InstallStep::Checking);
+
+    // 10. Feature off = no LookBeside; .msi = no LookBeside.
+    let mut a = ready();
+    assert!(!a.folder_question);
+    a.update(Msg::InstallFile(exe.clone()));
+    let fx = a.update(Msg::InstallVerdict {
+        pick: 1,
+        path: exe.clone(),
+        will_run: None,
+    });
+    assert_eq!(fx, vec![Effect::StartInstall(exe.clone())]);
+
+    let mut a = ready();
+    a.folder_question = true;
+    let msi = PathBuf::from("/Users/p/Games/MyApp/setup.msi");
+    a.update(Msg::InstallFile(msi.clone()));
+    let fx = a.update(Msg::InstallVerdict {
+        pick: 1,
+        path: msi.clone(),
+        will_run: None,
+    });
+    assert_eq!(fx, vec![Effect::StartInstall(msi)]);
+
+    // a look that comes late, while a newer install is being stopped for Quit, leaves that install
+    let mut a = ready();
+    a.folder_question = true;
+    a.update(Msg::InstallFile(exe.clone()));
+    a.update(Msg::Act(Action::CancelInstall));
+    a.update(Msg::InstallFile(exe.clone()));
+    a.update(Msg::InstallVerdict {
+        pick: 2,
+        path: exe.clone(),
+        will_run: None,
+    });
+    a.update(Msg::BesideLooked {
+        pick: 2,
+        path: exe.clone(),
+        beside: Beside::Alone,
+    });
+    a.quit_pending = true;
+    a.update(Msg::BesideLooked {
+        pick: 1,
+        path: exe.clone(),
+        beside: Beside::Alone,
+    });
+    assert_eq!(a.install.as_ref().unwrap().pick, 2);
+    let fx = a.update(Msg::InstallDone(Err(InstallError::Cancelled)));
+    assert!(fx.contains(&Effect::Terminate));
+
+    // 11. quit_pending drops install instead of asking.
+    let mut a = ready();
+    a.folder_question = true;
+    a.update(Msg::InstallFile(exe.clone()));
+    a.update(Msg::InstallVerdict {
+        pick: 1,
+        path: exe.clone(),
+        will_run: None,
+    });
+    a.quit_pending = true;
+    let fx = a.update(Msg::BesideLooked {
+        pick: 1,
+        path: exe,
+        beside: Beside::Folder(fp),
+    });
+    assert!(fx.is_empty());
+    assert!(a.install.is_none());
+}
+
+#[test]
+fn folder_question_copy_for_skipped_counts_sizes_and_errors() {
+    use vmmate_fscopy::folder::{Look, Refusal};
+
+    assert_eq!(copy::folder_size(850_000), "850 KB");
+    assert_eq!(copy::folder_size(12_000_000), "12 MB");
+    assert_eq!(copy::folder_size(1_200_000_000), "1.2 GB");
+    assert_eq!(
+        copy::folder_title("MyApp"),
+        "Copy the whole folder “MyApp”?"
+    );
+
+    let make = |skipped: Vec<&str>, skipped_n: u64| Look {
+        files: 4,
+        folders: 0,
+        bytes: 12_000_000,
+        skipped: skipped.into_iter().map(String::from).collect(),
+        skipped_n,
+        needs: true,
+        own: true,
+    };
+
+    // 0 skipped
+    let t0 = copy::folder_text("game.exe", &make(vec![], 0));
+    assert_eq!(
+        t0,
+        "“game.exe” has other files beside it. If the program needs them, copy the folder. The folder has 4 files (12 MB). VMMate copies it. The program can read everything in the copy. Your folder stays as it is."
+    );
+
+    let many = Look {
+        files: 12_345,
+        ..make(vec![], 0)
+    };
+    assert!(copy::folder_text("game.exe", &many).contains("has 12,345 files (12 MB)"));
+
+    // 1 skipped
+    let t1 = copy::folder_text("game.exe", &make(vec!["out.lnk"], 1));
+    assert!(t1.ends_with("\n\n1 link isn’t copied: out.lnk"), "{t1}");
+
+    // 3 skipped
+    let t3 = copy::folder_text("game.exe", &make(vec!["a", "b", "c"], 3));
+    assert!(
+        t3.ends_with("\n\n3 links and special files aren’t copied: a, b, c"),
+        "{t3}"
+    );
+
+    // 5 skipped
+    let t5 = copy::folder_text("game.exe", &make(vec!["a", "b", "c", "d", "e"], 5));
+    assert!(
+        t5.ends_with("\n\n5 links and special files aren’t copied: a, b, c and 2 more"),
+        "{t5}"
+    );
+
+    // Refused and copy-error wording
+    assert_eq!(
+        copy::folder_refused_title("MyApp"),
+        "The folder “MyApp” can’t be copied"
+    );
+    assert_eq!(
+        copy::folder_refused_text("game.exe", &Refusal::TooManyFiles),
+        "It has more than 100,000 files. VMMate can take only “game.exe”. That’s enough if the program doesn’t need the other files."
+    );
+    assert_eq!(
+        copy::folder_refusal_reason(&Refusal::TooLarge),
+        "It’s larger than 16 GB."
+    );
+    assert_eq!(
+        copy::folder_refusal_reason(&Refusal::TooDeep),
+        "Its folders are nested too deeply."
+    );
+    assert_eq!(
+        copy::folder_refusal_reason(&Refusal::NotDownloaded),
+        "Some of its files are still in the cloud. Download the folder in the Finder, then try again."
+    );
+    assert_eq!(
+        copy::folder_refusal_reason(&Refusal::BadName("CON.txt".into())),
+        "Windows can’t use the name “CON.txt”."
+    );
+    assert_eq!(
+        copy::folder_refusal_reason(&Refusal::SameName("readme.txt".into())),
+        "It has two files whose names differ only in capital letters: “readme.txt”."
+    );
+    assert_eq!(
+        copy::folder_refusal_reason(&Refusal::Unreadable("secret".into())),
+        "VMMate isn’t allowed to read “secret”. You can allow it in System Settings > Privacy & Security > Files & Folders."
+    );
+    assert_eq!(
+        copy::folder_refusal_reason(&Refusal::Failed("io".into())),
+        "It couldn’t be read."
+    );
+    assert_eq!(
+        copy::folder_copy_error(&Refusal::Changed),
+        "The folder changed while it was being copied. Nothing was installed. Try again."
+    );
+    assert_eq!(
+        copy::folder_copy_error(&Refusal::NoSpace(1_200_000_000)),
+        "There isn’t enough free space to copy the folder (1.2 GB needed)."
+    );
+    assert!(
+        copy::opened_text_folder("~/Downloads", false, 0)
+            .contains("VMMate asks before it copies anything else from the folder.")
+    );
 }

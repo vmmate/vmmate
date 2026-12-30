@@ -1,7 +1,8 @@
 //! The URL broker (block U1, docs/designs/url-broker.md): a Windows app's https link, or a
 //! launcher's browser sign-in, reaches the Mac's default browser, and the launcher's loopback
-//! callback comes back to it. Behind `VMMATE_URL_BROKER=1` in the controller's environment
-//! (default off: winebrowser runs `/usr/bin/open`, which the sandbox refuses with -54).
+//! callback comes back to it. With `VMMATE_URL_BROKER` unset, a broker runs only for an
+//! environment the person made with internet on, where every link asks (`Runtime::web_links_ask`);
+//! `=0` turns it off everywhere and `=1` on everywhere.
 //!
 //! One broker per environment, the controller's own binary (`vmmate __url-broker`), outside the
 //! sandbox like the egress proxy, started before the environment's processes. It listens on the
@@ -27,7 +28,9 @@ use vmmate_urlbroker::testprofile::{self, TestProfile};
 
 use crate::error::{Error, Result};
 
-/// The controller's switch (default off).
+/// The controller's switch: unset, a broker runs only for an environment the person made with
+/// internet on, where every link asks (`Runtime::web_links_ask`); `=0` turns it off everywhere,
+/// `=1` on everywhere.
 pub const SWITCH: &str = "VMMATE_URL_BROKER";
 /// The variable naming the broker's port to the engine (winebrowser lane patch).
 pub const GUEST_ENV: &str = "VMMATE_URLBROKER";
@@ -55,6 +58,12 @@ pub const DEFAULT_ON: bool = false;
 /// Whether the switch is on in this controller.
 pub fn switch_on() -> bool {
     switch_value(std::env::var(SWITCH).ok().as_deref(), DEFAULT_ON)
+}
+
+/// Whether the switch is on in this controller, or `wanted` when the switch is neither `0` nor
+/// `1`.
+pub fn switch_on_or(wanted: bool) -> bool {
+    switch_value(std::env::var(SWITCH).ok().as_deref(), DEFAULT_ON || wanted)
 }
 
 /// `VMMATE_URL_BROKER=1` is on and `=0` off whatever the default; anything else is `default_on`.
@@ -149,6 +158,28 @@ pub fn running_port(home: &Path, env: &str, server_dir: &Path) -> Option<u16> {
     }
     let guest = Guest::open(server_dir).ok()?;
     serving(&dir, &guest).then_some(BROKER_PORT)
+}
+
+/// Make [`running_port`] see a running broker for `env` serving `server_dir`; keeping the
+/// returned lock file and listener alive keeps it running (tests).
+#[cfg(test)]
+pub(crate) fn pretend_running(
+    home: &Path,
+    env: &str,
+    server_dir: &Path,
+) -> (File, std::os::unix::net::UnixListener) {
+    let dir = broker_dir(home, env);
+    std::fs::create_dir_all(&dir).unwrap();
+    let lock = open_lock(&dir).unwrap();
+    // SAFETY: flock on a descriptor we own; held until the caller drops the returned file.
+    let rc = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    assert_eq!(rc, 0);
+    let guest = Guest::open(server_dir).unwrap();
+    let name = tcp_name(BROKER_PORT, false);
+    let listener = guest.bind(&name).unwrap();
+    let (dev, ino) = guest.socket_id(&name).unwrap();
+    std::fs::write(dir.join(SOCKET_ID), format!("{dev} {ino}")).unwrap();
+    (lock, listener)
 }
 
 /// Stop the environment's broker (waiting up to 2 s) and remove its directory (env_destroy).
@@ -989,6 +1020,18 @@ mod tests {
             assert_eq!(switch_value(Some("yes"), default_on), default_on);
         }
         const { assert!(!DEFAULT_ON) };
+    }
+
+    #[test]
+    fn the_switch_overrides_the_environments_answer() {
+        for wanted in [false, true] {
+            let default_on = DEFAULT_ON || wanted;
+            assert!(!switch_value(Some("0"), default_on));
+            assert!(switch_value(Some("1"), default_on));
+            assert_eq!(switch_value(None, default_on), wanted);
+            assert_eq!(switch_value(Some(""), default_on), wanted);
+            assert_eq!(switch_value(Some("yes"), default_on), wanted);
+        }
     }
 
     #[test]

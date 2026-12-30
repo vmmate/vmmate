@@ -523,6 +523,16 @@ impl Runtime {
         Some(mode)
     }
 
+    /// Whether this environment's web links may ask the person without `VMMATE_URL_BROKER`: only
+    /// an environment the person made whose internet is on. In this mode the broker gets no
+    /// launcher profile, so each link asks and no sign-in relay starts. Never an agent's
+    /// environment, a vendor mode, one on the always-offline list or one whose internet is off.
+    pub(crate) fn web_links_ask(&self, meta: &EnvMeta) -> bool {
+        !meta.agent_created
+            && !meta.net.internet_off
+            && self.effective_egress_mode(meta) == Some(crate::egress::Mode::Internet)
+    }
+
     /// Whether this controller may act on environment `id` without filing a `"use"` request.
     ///
     /// Used by arrival and post-call hooks (such as `env_destroy`'s early `doom` and `preboot`)

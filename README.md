@@ -68,14 +68,14 @@ VMMate has its own x86 translator and its own Direct3D code for Metal, both writ
 
 | | Tested | Works | Works with a problem | Problem found | Not known |
 |---|---|---|---|---|---|
-| 78 Windows programs | December 2026 | 61 | 13 | 1 | 3 |
+| 78 Windows programs | December 2026 | 39 | 21 | 2 | 16 |
 | 23 games, started and watched | October to December 2026 | 17 | 3 | 3 | 0 |
 
-"Works" means what we checked on our Mac was right, not that every feature works. We started each program and looked at its window, or at its output for command-line programs, unless its row in the full list says otherwise. In many we also opened a test file. "Works with a problem" means it ran, but something went wrong. "Problem found" means it failed: it didn't install, didn't start or gave a wrong result. The [full list](docs/compatibility.md) names all of them.
+"Works" means what we checked on our Mac was right, not that every feature works. We started each program and looked at its window, or at its output for command-line programs, unless its row in the full list says otherwise. In many we also opened a test file. "Works with a problem" means it ran, but something went wrong. "Problem found" means it failed: it didn't install, didn't start or gave a wrong result. "Not known" means we haven't tried it on a new VMMate setup, or couldn't check it fully. The game results are from the dates in the list, on earlier versions of VMMate. The [full list](docs/compatibility.md) names all of them.
 
 ## Before you install
 
-- **You need** an Apple silicon Mac with macOS 27 or later, 2.1 GB free for setup, and more for your apps.
+- **You need** an Apple silicon Mac with macOS 27 or later, up to 2.5 GB free for setup, and more for your apps.
 - **Tested on an Apple silicon Mac.** Intel Macs aren't supported. Other chips and memory sizes can give other results. Please [tell us how VMMate runs on yours](https://github.com/vmmate/vmmate/issues/new/choose).
 - **Not supported:** online games with anti-cheat, and programs that need their own Windows driver.
 - **Keep a copy of files that matter.** Removing a Windows app can delete work saved inside it.
@@ -111,12 +111,17 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 - Heavy games and apps can run slowly.
 - The first start after an update can be slow, because translated code is prepared again.
 - Videos in the WMV3 and VC-1 formats don't play. Some older games use them for their films.
-- Some windows stay empty at first: Visual Studio Code for about 10 seconds, longer on a busy Mac, and OBS Studio for about eight.
+- Visual Studio Code's window stays empty for about 10 seconds at first, longer on a busy Mac.
 - The [list](docs/compatibility.md) names the problems we saw in single programs.
+- Command-V pastes text from your Mac into Windows programs. Pictures and files can't be pasted, and text you copy in a Windows program can't be pasted into a Mac app with VMMate's normal settings.
+- Chinese, Japanese and Korean input isn't supported.
+- Web links in the programs you add open in your Mac's browser after you choose Open, if the program's internet is on. In that question, Return and Escape do nothing: click Open or Cancel. Links that start with http:// and email links don't open. Type the address into your browser or mail app yourself.
+- Some shortcuts with Alt don't work on keyboards where Option and that key make a common sign or a Polish letter: for example Alt+E on Spanish and German keyboards, and Alt+N on German and French ones.
+- In programs made with GTK 3 or GTK 4, such as Inkscape, GIMP and GnuCash, keyboard shortcuts with letters don't work. Ctrl+S doesn't save there: save from the menu or with the icon.
 - In Firefox, an address typed right after a page change can get lost. If that happens, type it again.
 - In VLC 3, leftover video can cover the play and volume buttons after you maximize and restore the window or leave fullscreen. To bring them back, minimize the window to the Dock and open it again.
 - SuperTux keeps its large window after you leave fullscreen.
-- Install Windows App… takes one installer. It has to be a single file: programs that come as a folder or in several files can't be added this way in version 1.0. Files you open from the Finder have the same limit.
+- Install Windows App… takes one .exe or .msi file. If an .exe has other program files or folders beside it, VMMate asks whether to copy its whole folder. Keep such a program in a folder of its own, for example inside Downloads: if it lies directly in Downloads or on the Desktop, or its folder is in an unusual place, VMMate takes only the file without asking. An .msi that needs other files beside it can't be added. Unpack ZIP files in the Finder first.
 - The [release page](https://github.com/vmmate/vmmate/releases) lists more known issues.
 
 ## Build from source

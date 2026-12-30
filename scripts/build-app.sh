@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Build everything the vmmate command needs beside an engine, the way a release builds it
 # (scripts/package.sh, build step): the controller and its helper programs for the Mac, the Windows
-# helpers and Direct3D files, our replacements of Windows modules, and the font set.
+# helpers and Direct3D files, our replacements of Windows modules, the font set and ICU.
 #
 # Usage:
 #   scripts/build-app.sh [--engine <Wine.app>]   default: ~/.vmmate/engines/wine-arm64x-wow-dev/Wine.app
 #   scripts/build-app.sh --self-test             the build list here is the release's list
 #
 # Everything goes into the Cargo target folder, except the fonts (~/.vmmate/fonts/vmmate-1, downloaded
-# and checked by scripts/fetch-fonts.py). engine/build-public.sh --check names the tools it needs.
+# and checked by scripts/fetch-fonts.py) and ICU (~/.vmmate/icu/78.3, fetched and built by
+# scripts/fetch-icu.py). engine/build-public.sh --check names the tools it needs.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PKG="$ROOT/scripts/package.sh"
@@ -54,7 +55,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --engine) [ $# -ge 2 ] || die "--engine needs a path"; ENGINE=$2; shift 2 ;;
     --self-test) self_test; exit ;;
-    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1 (try --help)" ;;
   esac
 done
@@ -110,6 +111,9 @@ done
 
 say "fonts"
 python3 -I scripts/fetch-fonts.py
+
+say "ICU"
+python3 -I scripts/fetch-icu.py
 
 missing=0
 for spec in "$A64:WIN_A64" "$X64:WIN_X64" "$X86:WIN_X86"; do

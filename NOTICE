@@ -35,11 +35,26 @@ Rust registry crates the app links are collected by scripts/rust-notices.py at p
   and the libraries above): each with its licence in engine/notices.tsv.
 
 
-2. Fonts
---------
+2. Fonts and Windows libraries
+------------------------------
 
 Liberation 2.1.5, Carlito, Caladea and Selawik, unmodified: SIL Open Font License 1.1
 (licenses/fonts).
+
+ICU 78.3 (icudt78.dll, icuin78.dll, icuuc78.dll), the Unicode project's official Windows build,
+unmodified: Unicode-3.0 with the third-party notices in licenses/icu4c-78.3/LICENSE. Its source
+is in the whole-app source archive (upstream:
+https://github.com/unicode-org/icu/releases/tag/release-78.3, icu4c-78.3-sources.tgz). icu.dll,
+icuin.dll and icuuc.dll beside it are VMMate's own forwarders (GPL-3.0-or-later), built by
+scripts/build-icu-shim.py, and only forward Windows' names to it.
+
+Wine Mono 10.4.1 (wine-mono-10.4.1-x86.msi), the Wine project's official installer, unmodified. It
+runs programs that need .NET Framework. Its parts are under the LGPL, GPL with a linking exception,
+MIT, Ms-PL, zlib and other licenses (licenses/wine-mono-10.4.1); they are separate works, not under
+VMMate's GPL. Its source is in the whole-app source archive (upstream:
+https://dl.winehq.org/wine/wine-mono/10.4.1/, wine-mono-10.4.1-src.tar.xz). The C#
+compiler in it (Roslyn, MIT) is there as ready-made files; its source is at
+https://github.com/dotnet/roslyn.
 
 
 3. Vendored and linked Rust crates and runtime libraries

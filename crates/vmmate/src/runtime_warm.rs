@@ -516,6 +516,7 @@ impl Runtime {
         }
         self.serial_registry(&meta, serial)?;
         self.refresh_host_fonts(&meta, !prefix_is_running(&meta.dir));
+        self.refresh_icu(&meta, !prefix_is_running(&meta.dir));
         self.frames_dir(&meta, display)?;
         let _ = self.perf_dir(&meta.dir, true);
         // an env_destroy that arrived meanwhile (it dooms at arrival, then waits for this

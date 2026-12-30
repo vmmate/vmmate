@@ -5,7 +5,8 @@
 //!
 //! - **Masking, before anything is written**: SteamIDs (SteamID64 `7656119…` 17 digits, `[U:1:n]`,
 //!   `STEAM_x:y:n`) and JSON Web Tokens (Steam's refresh and access tokens are JWTs: three
-//!   base64url segments, the first starting `ey`) become `<steamid>` / `<jwt>` (`mask`).
+//!   base64url segments, the first starting `ey`) become `<steamid>` / `<jwt>` (`mask`). Of a link
+//!   macOS did not open, its error line keeps only the scheme and the site (`refused_link`).
 //! - **The engine log is capped** (`CappedLog`, default 64 MiB, `VMMATE_RUN_LOG_CAP_MB`): the
 //!   first half is kept as written (the start-up, where missing DLLs show), then one marker line
 //!   counting what was left out, then the most recent lines (a crash's last lines). The file
@@ -165,8 +166,62 @@ fn legacy_at(s: &[u8], i: usize) -> Option<usize> {
     (d > 0).then_some(j + d - i)
 }
 
-/// `line` with SteamIDs and JWTs replaced (borrowed when there is none).
+/// How macOS begins its line about a link it did not open, and what comes before the address.
+const LINK_LINE: &[u8] = b"_LSOpenURLs";
+const LINK_AT: &[u8] = b" for the URL ";
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// macOS's line about a link it did not open, with the address (it can hold a sign-in code) cut
+/// to its scheme, and for a web address its site: the end of the line goes. None for any other
+/// line.
+fn refused_link(line: &[u8]) -> Option<Vec<u8>> {
+    let mark = find(line, LINK_LINE)?;
+    let at = mark + find(&line[mark..], LINK_AT)? + LINK_AT.len();
+    let (addr, end) = match line[at..].strip_suffix(b"\n") {
+        Some(a) => (a, &b"\n"[..]),
+        None => (&line[at..], &b""[..]),
+    };
+    let mut out = line[..at].to_vec();
+    let scheme = addr.iter().position(|&b| b == b':').filter(|&n| {
+        n > 0
+            && addr[..n]
+                .iter()
+                .all(|&b| b64url(b) || b == b'+' || b == b'.')
+    });
+    if let Some(n) = scheme {
+        out.extend_from_slice(&addr[..=n]);
+        let web =
+            addr[..n].eq_ignore_ascii_case(b"http") || addr[..n].eq_ignore_ascii_case(b"https");
+        if let Some(rest) = addr[n + 1..].strip_prefix(b"//").filter(|_| web) {
+            let site = rest
+                .iter()
+                .position(|b| matches!(b, b'/' | b'?' | b'#' | b'\\' | b' '))
+                .map_or(rest, |i| &rest[..i]);
+            // a name and password before the site go too
+            let site = site.rsplit(|&b| b == b'@').next().unwrap_or_default();
+            out.extend_from_slice(b"//");
+            out.extend_from_slice(site);
+            out.push(b'/');
+        }
+    }
+    out.extend_from_slice(b"<address>");
+    out.extend_from_slice(end);
+    Some(out)
+}
+
+/// `line` with SteamIDs and JWTs replaced, and the address of a link macOS did not open cut
+/// (borrowed when there is none).
 pub fn mask(line: &[u8]) -> Cow<'_, [u8]> {
+    match refused_link(line) {
+        Some(cut) => Cow::Owned(mask_tokens(&cut).into_owned()),
+        None => mask_tokens(line),
+    }
+}
+
+fn mask_tokens(line: &[u8]) -> Cow<'_, [u8]> {
     let lower_has = |n: &[u8]| line.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n));
     if !(contains(line, b"7656119")
         || contains(line, b"ey")
@@ -300,11 +355,14 @@ fn safe_cut(p: &[u8]) -> usize {
 /// A byte stream turned into masked pieces: whole lines; an over-long line in pieces cut only
 /// between tokens; on a quiet stream, a partial line, except a trailing run of token bytes,
 /// which waits one more quiet turn for its writer's next bytes (masking never sees half a
-/// token unless the writer stops in the middle of one).
+/// token unless the writer stops in the middle of one). macOS's line about a link it did not open
+/// waits for its end, and the rest of one that had to be cut is left out.
 #[derive(Default)]
 pub struct LineMasker {
     pending: Vec<u8>,
     held: bool,
+    /// The rest of the current line belongs to an address: left out up to its end.
+    skip: bool,
 }
 
 impl LineMasker {
@@ -318,12 +376,27 @@ impl LineMasker {
     /// Complete lines and pieces of over-long ones.
     pub fn take(&mut self, out: &mut dyn FnMut(&[u8])) {
         let mut start = 0;
+        if self.skip {
+            let Some(nl) = self.pending.iter().position(|&b| b == b'\n') else {
+                self.pending.clear();
+                return;
+            };
+            out(b"\n");
+            start = nl + 1;
+            self.skip = false;
+        }
         while let Some(nl) = self.pending[start..].iter().position(|&b| b == b'\n') {
             let end = start + nl + 1;
             out(&mask(&self.pending[start..end]));
             start = end;
         }
         while self.pending.len() - start >= LINE_MAX {
+            if contains(&self.pending[start..], LINK_LINE) {
+                out(&mask(&self.pending[start..]));
+                start = self.pending.len();
+                self.skip = true;
+                break;
+            }
             let end = start + safe_cut(&self.pending[start..start + LINE_MAX]);
             out(&mask(&self.pending[start..end]));
             start = end;
@@ -342,11 +415,14 @@ impl LineMasker {
             self.finish(out);
             return;
         }
-        let cut = self
-            .pending
-            .iter()
-            .rposition(|&b| !token_byte(b))
-            .map_or(0, |i| i + 1);
+        let cut = if contains(&self.pending, LINK_LINE) {
+            0
+        } else {
+            self.pending
+                .iter()
+                .rposition(|&b| !token_byte(b))
+                .map_or(0, |i| i + 1)
+        };
         if cut > 0 {
             out(&mask(&self.pending[..cut]));
             self.pending.drain(..cut);
@@ -359,6 +435,7 @@ impl LineMasker {
         self.take(out);
         if !self.pending.is_empty() {
             out(&mask(&self.pending));
+            self.skip = contains(&self.pending, LINK_LINE);
             self.pending.clear();
         }
         self.held = false;
@@ -1218,6 +1295,93 @@ mod tests {
                 "{raw}"
             );
         }
+    }
+
+    #[test]
+    fn the_address_of_a_link_macos_did_not_open_is_cut() {
+        const HEAD: &str = "_LSOpenURLsWithCompletionHandler() failed with error -54 for the URL ";
+        for (addr, want) in [
+            (
+                "https://www.example.org/cb?code=secret#s.",
+                "https://www.example.org/<address>",
+            ),
+            (
+                "https://www.example.org?code=secret.",
+                "https://www.example.org/<address>",
+            ),
+            (
+                "HTTP://me:secret@example.org:8080/a.",
+                "HTTP://example.org:8080/<address>",
+            ),
+            ("mailto:me@example.org?subject=secret.", "mailto:<address>"),
+            ("app://secret/x.", "app:<address>"),
+            ("file:///Users/me/secret.", "file:<address>"),
+            ("secret.", "<address>"),
+            ("", "<address>"),
+        ] {
+            for (before, end) in [("", "\n"), ("0024:", ""), ("", "\r\n")] {
+                let line = format!("{before}{HEAD}{addr}{end}");
+                let nl = if end.ends_with('\n') { "\n" } else { "" };
+                let want = format!("{before}{HEAD}{want}{nl}");
+                let once = mask(line.as_bytes()).into_owned();
+                assert_eq!(String::from_utf8_lossy(&once), want, "{line:?}");
+                // a session's log is masked again when it joins the launch's
+                assert_eq!(&*mask(&once), &once[..]);
+            }
+        }
+        // a program's own output keeps its addresses
+        for keep in [
+            "Downloading https://example.org/a?b=c\n",
+            "error for the URL https://example.org/a?b=c\n",
+            "_LSOpenURLsWithCompletionHandler() done\n",
+        ] {
+            assert_eq!(&*mask(keep.as_bytes()), keep.as_bytes(), "{keep}");
+        }
+    }
+
+    /// However the line arrives (two parts with the pipe quiet between them, or longer than a
+    /// piece), nothing of the address passes, and the next line does.
+    #[test]
+    fn a_refused_links_address_in_parts_never_passes() {
+        let head = "_LSOpenURLsWithCompletionHandler() failed with error -54 for the URL ";
+        let line = format!("before\n{head}https://example.org/cb?code=secret&x=secret.\nafter\n");
+        for at in 0..=line.len() {
+            for flushed in [false, true] {
+                let mut m = LineMasker::default();
+                let mut out = Vec::new();
+                m.push(&line.as_bytes()[..at]);
+                m.take(&mut |l| out.extend_from_slice(l));
+                m.quiet(&mut |l| out.extend_from_slice(l));
+                // a log read in between makes the pump hand over what it holds
+                if flushed && line[..at].contains("_LSOpenURLs") {
+                    m.finish(&mut |l| out.extend_from_slice(l));
+                    assert_eq!(m.pending(), 0);
+                }
+                m.push(&line.as_bytes()[at..]);
+                m.finish(&mut |l| out.extend_from_slice(l));
+                let s = String::from_utf8_lossy(&out);
+                assert!(!s.contains("secret"), "at {at}, flushed {flushed}: {s}");
+                assert!(
+                    s.starts_with("before\n_LSOpenURLs") && s.ends_with("\nafter\n"),
+                    "at {at}, flushed {flushed}: {s}"
+                );
+            }
+        }
+        let long = "secret/".repeat(3 * LINE_MAX / 7);
+        let mut m = LineMasker::default();
+        let mut out = Vec::new();
+        for part in format!("{head}https://example.org/{long}.\nafter\n")
+            .as_bytes()
+            .chunks(10_000)
+        {
+            m.push(part);
+            m.take(&mut |l| out.extend_from_slice(l));
+        }
+        m.finish(&mut |l| out.extend_from_slice(l));
+        assert_eq!(
+            String::from_utf8_lossy(&out),
+            format!("{head}https://example.org/<address>\nafter\n")
+        );
     }
 
     const JWT: &str = "eyAidHlwIjogIkpXVCIsICJhbGciOiAiRWREU0EiIH0.eyJpc3MiOiJzdGVhbSIsInN1YiI6Ijc2NTYxMTk4MDAwMDAwMDAwIn0.c2lnbmF0dXJlLXZhbHVl";

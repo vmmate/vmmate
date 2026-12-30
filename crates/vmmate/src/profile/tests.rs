@@ -1892,3 +1892,112 @@ fn placement_work_switch_applies_and_sets_run_option() {
     set_options(Some(&p), &mut opts);
     assert!(opts.placement_work);
 }
+
+/// Minimal PE32+ image with a .NET Framework 4.8 CLR metadata header (`dotnetfx` need).
+fn pe_dotnetfx() -> Vec<u8> {
+    let mut v = pe_importing(&[]);
+    let o = 0x40 + 4 + 20;
+    // COM_DESCRIPTOR data directory (index 14): RVA 0x1000, size 72.
+    v[o + 224..o + 228].copy_from_slice(&0x1000u32.to_le_bytes());
+    v[o + 228..o + 232].copy_from_slice(&72u32.to_le_bytes());
+    // COR20 header at file offset 0x200 (RVA 0x1000) -> metadata at RVA 0x1080 (offset 0x280).
+    let raw = 0x200usize;
+    v[raw..raw + 4].copy_from_slice(&72u32.to_le_bytes());
+    v[raw + 4..raw + 6].copy_from_slice(&2u16.to_le_bytes());
+    v[raw + 6..raw + 8].copy_from_slice(&5u16.to_le_bytes());
+    v[raw + 8..raw + 12].copy_from_slice(&0x1080u32.to_le_bytes());
+    v[raw + 12..raw + 16].copy_from_slice(&64u32.to_le_bytes());
+    // BSJB metadata root at offset 0x280.
+    let md = raw + 0x80;
+    v[md..md + 4].copy_from_slice(b"BSJB");
+    v[md + 4..md + 12].copy_from_slice(&[1, 0, 1, 0, 0, 0, 0, 0]);
+    v[md + 12..md + 16].copy_from_slice(&12u32.to_le_bytes());
+    v[md + 16..md + 28].copy_from_slice(b"v4.0.30319\0\0");
+    let tfm = b".NETFramework,Version=v4.8\0";
+    v[md + 28..md + 28 + tfm.len()].copy_from_slice(tfm);
+    v
+}
+
+/// Minimal PE header with the given machine (for Mono DLL proof files).
+fn pe_stub(machine: u16) -> Vec<u8> {
+    let mut v = vec![0u8; 0x80];
+    v[..2].copy_from_slice(b"MZ");
+    v[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+    v.extend_from_slice(b"PE\0\0");
+    v.extend_from_slice(&machine.to_le_bytes());
+    v.extend_from_slice(&[0u8; 64]);
+    v
+}
+
+#[test]
+fn dotnetfx_program_plans_wine_mono_once_when_packed_and_missing() {
+    let needs = vec!["dotnetfx".to_string(), "dotnetfx".to_string()];
+    let (want, un) = runtime_plan_with_mono(&[], &json!(null), &needs, false, true);
+    assert_eq!(want, ["wine-mono"]);
+    assert!(un.is_empty(), "{un:?}");
+
+    let (rt, id, dir, root) = crate::runtime::tests::test_runtime("mono-plan");
+    let app = dir.join("drive_c/App/KeePass.exe");
+    std::fs::create_dir_all(app.parent().unwrap()).unwrap();
+    std::fs::write(&app, pe_dotnetfx()).unwrap();
+    let exe = "C:\\App\\KeePass.exe";
+
+    // Packed installer present, Mono not installed -> plans wine-mono once.
+    let (want, un, _) = full_runtime_plan_in(&rt, &id, &dir, exe, &[], true, true);
+    assert_eq!(want, ["wine-mono"]);
+    assert!(un.is_empty(), "{un:?}");
+
+    // No packed installer -> nothing read, plan stays empty.
+    let (want, un, _) = full_runtime_plan_in(&rt, &id, &dir, exe, &[], true, false);
+    assert!(want.is_empty(), "{want:?}");
+    assert!(un.is_empty(), "{un:?}");
+
+    // The install failed three times here -> not tried again, reported as missing.
+    let key = crate::monort::env_key(&id);
+    for _ in 0..crate::baserefresh::MAX_TRIES {
+        crate::baserefresh::note_failure(rt.home(), &key, crate::monort::SHA256, "x");
+    }
+    let (want, un, _) = full_runtime_plan_in(&rt, &id, &dir, exe, &[], true, true);
+    assert!(want.is_empty(), "{want:?}");
+    assert_eq!(un.len(), 1, "{un:?}");
+    assert_eq!(un[0]["runtime"], "wine-mono");
+    crate::baserefresh::clear_failures(rt.home(), &key);
+
+    // Microsoft's own .NET Framework is there -> Mono never goes on top.
+    let clr = dir.join("drive_c/windows/Microsoft.NET/Framework/v4.0.30319/clr.dll");
+    std::fs::create_dir_all(clr.parent().unwrap()).unwrap();
+    std::fs::write(&clr, b"MZ").unwrap();
+    let (want, un, _) = full_runtime_plan_in(&rt, &id, &dir, exe, &[], true, true);
+    assert!(want.is_empty() && un.is_empty(), "{want:?} {un:?}");
+    std::fs::remove_file(&clr).unwrap();
+    let (want, _, _) = full_runtime_plan_in(&rt, &id, &dir, exe, &[], true, true);
+    assert_eq!(want, ["wine-mono"]);
+
+    // Mono already installed -> nothing read, plan stays empty.
+    let last = dir.join("drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/diasymreader.dll");
+    std::fs::create_dir_all(last.parent().unwrap()).unwrap();
+    std::fs::write(&last, b"MZ").unwrap();
+    let bin = dir.join("drive_c/windows/mono/mono-2.0/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let mono_dll = |machine: u16| {
+        let mut v = pe_stub(machine);
+        let mark = b"Wine builtin DLL";
+        v[0x40..0x40 + mark.len()].copy_from_slice(mark);
+        v
+    };
+    std::fs::write(
+        bin.join("libmono-2.0-x86.dll"),
+        mono_dll(crate::fetch::IMAGE_FILE_MACHINE_I386),
+    )
+    .unwrap();
+    std::fs::write(
+        bin.join("libmono-2.0-x86_64.dll"),
+        mono_dll(crate::fetch::IMAGE_FILE_MACHINE_AMD64),
+    )
+    .unwrap();
+    let (want, un, _) = full_runtime_plan_in(&rt, &id, &dir, exe, &[], true, true);
+    assert!(want.is_empty(), "{want:?}");
+    assert!(un.is_empty(), "{un:?}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}

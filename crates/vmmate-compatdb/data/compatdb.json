@@ -5509,7 +5509,7 @@
    "api": null,
    "arch": "x64",
    "category": "archiver",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "7zfm.exe"
    ],
@@ -5525,14 +5525,14 @@
    "sha256": [
     "d54bf805f9f3704d1e8db2fa3498ae7ef2df0312b40b558e7c71c734430a665d"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x86",
    "category": "archiver",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "7zfm.exe"
    ],
@@ -5548,7 +5548,7 @@
    "sha256": [
     "fe4807b4698ec89f82de7d85d32deaa4c772fc871537e31fb0fccf4473455cb8"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
@@ -5566,19 +5566,21 @@
    "installer": "msi",
    "kind": "app",
    "name": "Anki 26.09.3",
-   "notes": [],
+   "notes": [
+    "Not tried on a new VMMate setup. The date is that of our last test on a development setup"
+   ],
    "reasons": [],
    "sha256": [
     "8a45823d1c31017cebb7d3af4493d69b6ae3c185345fcb2390ede4af01e0a950"
    ],
    "tested": "2026-12-25",
-   "verdict": "works"
+   "verdict": "unknown"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "media",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "audacity4.exe"
    ],
@@ -5594,7 +5596,7 @@
    "sha256": [
     "efb652bf04168f5d4893f28b7cefaaf5ef385d9251544540ac774e3bf54793a3"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-29",
    "verdict": "works"
   },
   {
@@ -5612,19 +5614,21 @@
    "installer": "zip",
    "kind": "app",
    "name": "Audacity 3.0.2 (2021, 32-bit)",
-   "notes": [],
+   "notes": [
+    "Not tried on a new VMMate setup. The date is that of our last test on a development setup"
+   ],
    "reasons": [],
    "sha256": [
     "00b8f65fdffc6f213362bd01bb21e3c47f1b5cdf99b4fc5c8c0dd92a41e590e0"
    ],
    "tested": "2026-12-25",
-   "verdict": "works"
+   "verdict": "unknown"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "utility",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "autohotkey64.exe"
    ],
@@ -5640,7 +5644,7 @@
    "sha256": [
     "1e0ece7ecb2d5646e55758150472677996a57f9db5c83d2996d8b47b9e2f31a4"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
@@ -5658,13 +5662,15 @@
    "installer": "own (Qt IFW)",
    "kind": "app",
    "name": "Avidemux 2.8.1",
-   "notes": [],
+   "notes": [
+    "Not tried on a new VMMate setup. The date is that of our last test on a development setup"
+   ],
    "reasons": [],
    "sha256": [
     "dd962bc788d7d955b04e163e7e1a6620b573adc379bf2ea2a2c25585782b4dca"
    ],
    "tested": "2026-12-25",
-   "verdict": "works"
+   "verdict": "unknown"
   },
   {
    "api": null,
@@ -5682,20 +5688,22 @@
    "kind": "app",
    "name": "BleachBit 6.0.6",
    "notes": [
-    "Opens and lists what it can clean"
+    "Keyboard shortcuts with letters, such as Ctrl+Q, don't work. Use the menus or icons"
    ],
-   "reasons": [],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "a8d27535cdc53e89c21090eabca6026d32c4d385863f8dfc6fc8814bda7881c4"
    ],
-   "tested": "2026-12-26",
-   "verdict": "works"
+   "tested": "2026-12-29",
+   "verdict": "works_with_notes"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "graphics",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "blender.exe"
    ],
@@ -5715,14 +5723,14 @@
    "sha256": [
     "723f08a4401502561eb763cdeacf8745b31e5f3f154d287d3830d97cf75dc2fb"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works_with_notes"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "office",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "calibre.exe"
    ],
@@ -5734,13 +5742,13 @@
    "kind": "app",
    "name": "calibre 9.17.0",
    "notes": [
-    "Checked up to its welcome wizard"
+    "Its library and its built-in guide open; no book was added or converted. VMMate lists four calibre programs: choose \"calibre 64bit - E-book management\""
    ],
    "reasons": [],
    "sha256": [
     "a91ea9b26af6cd057d8b193b86edb66d1535f7c5cb0a106965fa74f8168a6bd5"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
@@ -5767,20 +5775,20 @@
    "kind": "app",
    "name": "Cataclysm: Dark Days Ahead 0.I (game)",
    "notes": [
-    "Checked up to its main menu"
+    "Not tried on a new VMMate setup. The date is that of our last test on a development setup"
    ],
    "reasons": [],
    "sha256": [
     "c0a90bfc78e5319733abea1c10ea0c0bd7e7e05a842566e9d6da90c5486e01da"
    ],
    "tested": "2026-12-25",
-   "verdict": "works"
+   "verdict": "unknown"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "browser",
-   "engine": "wine-arm64x-wow-r148 with patch 0281",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "chrome.exe"
    ],
@@ -5792,13 +5800,13 @@
    "kind": "app",
    "name": "Google Chrome 157.0.8103.39",
    "notes": [
-    "Starts and shows pages. In our ten-minute test one of Chrome's page processes crashed; the browser stayed open and kept working"
+    "Starts and shows pages. In an earlier ten-minute test one of Chrome's page processes crashed; the browser stayed open and kept working"
    ],
    "reasons": [],
    "sha256": [
     "55edacd348b4c1c9b291dab19e4665929c7a127c013d9625970be924f893273f"
    ],
-   "tested": "2026-12-26",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
@@ -5817,7 +5825,7 @@
    "kind": "app",
    "name": "CPU-Z 3.01",
    "notes": [
-    "Shows a driver error, then closes when you press OK"
+    "Closes with an error when it starts, before its window opens"
    ],
    "reasons": [
     "fails"
@@ -5825,14 +5833,14 @@
    "sha256": [
     "8ae3b45d43d97e6ce19535c045cd1e5394c7a3a5334dc01f63edd760ace40827"
    ],
-   "tested": "2026-12-26",
+   "tested": "2026-12-30",
    "verdict": "doesnt_work_yet"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "utility",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "diskinfo64.exe"
    ],
@@ -5852,7 +5860,7 @@
    "sha256": [
     "364f40d9161175a4d8b797edc21f9e57c1671dbfb689aadf9d91449ca814015c"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works_with_notes"
   },
   {
@@ -5871,16 +5879,14 @@
    "kind": "app",
    "name": "DBeaver Community 26.2.3",
    "notes": [
-    "Asks at the start to use Internet Explorer because Microsoft Edge WebView2 is missing, and the AI Chat panel shows an error. The rest of the window opens"
+    "Not tried on a new VMMate setup. In our last test on a development setup: Asks at the start to use Internet Explorer because Microsoft Edge WebView2 is missing, and the AI Chat panel shows an error. The rest of the window opens"
    ],
-   "reasons": [
-    "gaps"
-   ],
+   "reasons": [],
    "sha256": [
     "0edfc68e1efe2cc364b48466d7d94a7e029bca067c4638282bbf104cab546547"
    ],
    "tested": "2026-12-25",
-   "verdict": "works_with_notes"
+   "verdict": "unknown"
   },
   {
    "api": null,
@@ -5898,7 +5904,7 @@
    "kind": "app",
    "name": "DYMO Label 8.7.3",
    "notes": [
-    "Asks for a DYMO label printer at the start. None was connected, so its main window wasn't checked"
+    "Not tried on a new VMMate setup. In our last test on a development setup: Asks for a DYMO label printer at the start. None was connected, so its main window wasn't checked"
    ],
    "reasons": [],
    "sha256": [
@@ -5911,7 +5917,7 @@
    "api": null,
    "arch": "x64",
    "category": "browser",
-   "engine": "wine-arm64x-wow-r148 with patch 0281",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "msedge.exe"
    ],
@@ -5923,13 +5929,13 @@
    "kind": "app",
    "name": "Microsoft Edge 156.0.4314.50",
    "notes": [
-    "Starts and shows pages. It stayed open for ten minutes"
+    "Starts and shows pages. In an earlier test it stayed open for ten minutes"
    ],
    "reasons": [],
    "sha256": [
     "f7bc427c4d26aefe12bd492a24959cc6ca328aea2851614637d7133cae329071"
    ],
-   "tested": "2026-12-26",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
@@ -5946,7 +5952,7 @@
     "settings": "default window, defaults (vsync on: 60 FPS cap)"
    },
    "category": "game",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "endless sky.exe"
    ],
@@ -5964,7 +5970,7 @@
    "sha256": [
     "28c7069175923b345308b1bc74b1a853b5bdc9e125888f6d38f33fc2c500a4f7"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
@@ -5983,16 +5989,14 @@
    "kind": "app",
    "name": "Everything 1.4.1.1032 (portable)",
    "notes": [
-    "Finds files only after you add C: under Tools > Options > Indexes > Folders. It searches the Windows drive in VMMate, not your Mac"
+    "Not tried on a new VMMate setup. In our last test on a development setup: Finds files only after you add C: under Tools > Options > Indexes > Folders. It searches the Windows drive in VMMate, not your Mac"
    ],
-   "reasons": [
-    "gaps"
-   ],
+   "reasons": [],
    "sha256": [
     "698df475ec44e638f66f1b6a32d28fea613cec78d3b6310e6abe53431eeb940c"
    ],
    "tested": "2026-12-29",
-   "verdict": "works_with_notes"
+   "verdict": "unknown"
   },
   {
    "api": null,
@@ -6014,14 +6018,14 @@
    "sha256": [
     "71dc620e7749bb65be6df67b99261a303805a804f9c787b76b81c095cfa7d9ca"
    ],
-   "tested": "2026-12-26",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "media",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "foobar2000.exe"
    ],
@@ -6032,13 +6036,17 @@
    "installer": "nsis",
    "kind": "app",
    "name": "foobar2000 2.26.1",
-   "notes": [],
-   "reasons": [],
+   "notes": [
+    "Its Open and Add folder windows close when you choose something, and Add location and Preferences close the program. To play your own music, choose Show Files in Finder for foobar2000 in VMMate's menu, put the file in Music, then in foobar2000 choose Library > Album List, select the song and press Return"
+   ],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "72fe15a88b085ee4e49d68114e2bb9655000c2e0fdf40dcc128bbef8bcaf3600"
    ],
-   "tested": "2026-12-25",
-   "verdict": "works"
+   "tested": "2026-12-29",
+   "verdict": "works_with_notes"
   },
   {
    "api": null,
@@ -6056,14 +6064,14 @@
    "kind": "app",
    "name": "GCompris 26.2",
    "notes": [
-    "Checked up to its welcome message"
+    "Not tried on a new VMMate setup. The date is that of our last test on a development setup"
    ],
    "reasons": [],
    "sha256": [
     "d4427f2081a46e788acc8831292a664d82d08166679cf9f64a3504d6cda8ee9d"
    ],
    "tested": "2026-12-25",
-   "verdict": "works"
+   "verdict": "unknown"
   },
   {
    "api": null,
@@ -6081,16 +6089,14 @@
    "kind": "app",
    "name": "GeoGebra Classic 6.0.933.1",
    "notes": [
-    "Five keys on its on-screen keyboard are empty"
+    "Not tried on a new VMMate setup. In our last test on a development setup: Five keys on its on-screen keyboard are empty"
    ],
-   "reasons": [
-    "gaps"
-   ],
+   "reasons": [],
    "sha256": [
     "acae26314038df80bb1f47f8781c4b67a5a34ac58a0490c91c1fc5b72159e8bf"
    ],
    "tested": "2026-12-26",
-   "verdict": "works_with_notes"
+   "verdict": "unknown"
   },
   {
    "api": null,
@@ -6107,19 +6113,23 @@
    "installer": "inno",
    "kind": "app",
    "name": "GIMP 3.2.6",
-   "notes": [],
-   "reasons": [],
+   "notes": [
+    "Keyboard shortcuts with letters, such as Ctrl+S or Ctrl+C, don't work. Use the menus or icons"
+   ],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "9337cccbc01d4098ee7a3dab215b3afbe6ece99c5287c92441d6f12cf541ebca"
    ],
-   "tested": "2026-12-26",
-   "verdict": "works"
+   "tested": "2026-12-29",
+   "verdict": "works_with_notes"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "dev",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "git.exe"
    ],
@@ -6130,19 +6140,21 @@
    "installer": "7z-sfx",
    "kind": "app",
    "name": "Git for Windows 2.56.0.2 (portable)",
-   "notes": [],
+   "notes": [
+    "Run by command, and its answers were right. Whether VMMate's Open button starts it wasn't checked. Tested with the maker's installer, not the portable version"
+   ],
    "reasons": [],
    "sha256": [
     "075e158ef8e1f0ab80b347e245405d3eca735c2dc88fd8e032e137d0ca61f61b"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x86",
    "category": "finance",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "gnucash.exe"
    ],
@@ -6154,14 +6166,16 @@
    "kind": "app",
    "name": "GnuCash 5.17",
    "notes": [
-    "Checked up to its welcome window"
+    "Keyboard shortcuts with letters, such as Ctrl+S or Ctrl+C, don't work. Use the menus or icons"
    ],
-   "reasons": [],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "a3e8049755e536f647640762a483ebe1b6c79cc50cc81a746fa64a404e98d271"
    ],
-   "tested": "2026-12-25",
-   "verdict": "works"
+   "tested": "2026-12-29",
+   "verdict": "works_with_notes"
   },
   {
    "api": null,
@@ -6178,19 +6192,23 @@
    "installer": "inno",
    "kind": "app",
    "name": "Greenshot 1.3.328",
-   "notes": [],
-   "reasons": [],
+   "notes": [
+    "Runs as an icon in the menu bar. Its windows and their text are very small. Taking a screenshot wasn't tried"
+   ],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "5d6ec298fb30c010351c100d85dec0fa6f2188833f2bc8edf594d785d9aa478a"
    ],
-   "tested": "2026-12-26",
-   "verdict": "works"
+   "tested": "2026-12-30",
+   "verdict": "works_with_notes"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "media",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "handbrake.exe"
    ],
@@ -6202,20 +6220,22 @@
    "kind": "app",
    "name": "HandBrake 1.11.2",
    "notes": [
-    "Checked up to the page where you choose a video"
+    "Doesn't open its window: it asks for the .NET Desktop Runtime, which VMMate doesn't install"
    ],
-   "reasons": [],
+   "reasons": [
+    "fails"
+   ],
    "sha256": [
     "6becb8e5a041941d5f2fd6fe83c66fc15b2b16190e2e79f5ad47eb4cd18df8cd"
    ],
-   "tested": "2026-12-25",
-   "verdict": "works"
+   "tested": "2026-12-30",
+   "verdict": "doesnt_work_yet"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "dev",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "heidisql.exe"
    ],
@@ -6233,7 +6253,7 @@
    "sha256": [
     "fecb76a69e29a53ea05b1d57fc2f7b7aaed5b8f889556c6eca545e2a800df1ab"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
@@ -6251,19 +6271,23 @@
    "installer": "inno",
    "kind": "app",
    "name": "HomeBank 5.10.3",
-   "notes": [],
-   "reasons": [],
+   "notes": [
+    "Keyboard shortcuts with letters, such as Ctrl+S or Ctrl+C, don't work. Use the menus or icons"
+   ],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "43c7983e04f0e862c6864a486ff7c3563c1959147ce8adf9ade74ffa8bd3d7b2"
    ],
-   "tested": "2026-12-26",
-   "verdict": "works"
+   "tested": "2026-12-29",
+   "verdict": "works_with_notes"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "graphics",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "imageglass.exe"
    ],
@@ -6274,19 +6298,21 @@
    "installer": "msi",
    "kind": "app",
    "name": "ImageGlass 10.0.6.906",
-   "notes": [],
+   "notes": [
+    "Checked up to its first settings window"
+   ],
    "reasons": [],
    "sha256": [
     "c0ad65830cc75bd7bb23190c99e2fcb0d08c5ae3c5d982f1590c72539ce9e73d"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "graphics",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "inkscape.exe"
    ],
@@ -6297,19 +6323,23 @@
    "installer": "msi",
    "kind": "app",
    "name": "Inkscape 1.4.4",
-   "notes": [],
-   "reasons": [],
+   "notes": [
+    "Keyboard shortcuts with letters, such as Ctrl+S, don't work. Use the menus or icons. The New Document button in the welcome window doesn't react to clicks; press Return"
+   ],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "2fa033e95113ae83d6430b2479e7e63e4266d0632a5b03f99ee3db9360e3b8b8"
    ],
-   "tested": "2026-12-25",
-   "verdict": "works"
+   "tested": "2026-12-30",
+   "verdict": "works_with_notes"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "utility",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "keepass.exe"
    ],
@@ -6320,19 +6350,21 @@
    "installer": "zip",
    "kind": "app",
    "name": "KeePass 2.61.1",
-   "notes": [],
+   "notes": [
+    "Checked up to its main window; no password database was created"
+   ],
    "reasons": [],
    "sha256": [
     "3952354db9b117e906f7cd4f9f5591065b95186472370da47f46f3e246fea864"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "utility",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "keepassxc.exe"
    ],
@@ -6352,14 +6384,14 @@
    "sha256": [
     "958234b0669d757b53eacf42bdd5de0fa1cc1ab7527709ddf4f7e29c06a8305f"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works_with_notes"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "graphics",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "krita.exe"
    ],
@@ -6375,7 +6407,7 @@
    "sha256": [
     "025523cf1751ff209faf7ecfe1cff851f2cdab64acb8c555b307b349ad56ce8f"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
@@ -6393,12 +6425,14 @@
    "installer": "msi",
    "kind": "app",
    "name": "LibreOffice 26.8.1",
-   "notes": [],
+   "notes": [
+    "At its first start it updated itself before its own window opened. That took about two minutes"
+   ],
    "reasons": [],
    "sha256": [
     "c6298b10cfa1748bcbedad94c62ce771e240e5021bfd6d7a967cd571b04b5312"
    ],
-   "tested": "2026-12-26",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
@@ -6417,14 +6451,14 @@
    "kind": "app",
    "name": "LMMS 1.2.2",
    "notes": [
-    "Checked up to its first settings window"
+    "Not tried on a new VMMate setup. The date is that of our last test on a development setup"
    ],
    "reasons": [],
    "sha256": [
     "5f20af1d782468507417d0785826b1f064fadba88ed1691e2def269922ace56b"
    ],
    "tested": "2026-12-25",
-   "verdict": "works"
+   "verdict": "unknown"
   },
   {
    "api": "OpenGL",
@@ -6440,7 +6474,7 @@
     "settings": "default window, defaults"
    },
    "category": "game",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "luanti.exe"
    ],
@@ -6460,7 +6494,7 @@
    "sha256": [
     "3ce20c77f5c206a988d7a6b883439e2759e3cf67428c9dbcf99ecd2936da631c"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works_with_notes"
   },
   {
@@ -6479,14 +6513,14 @@
    "kind": "app",
    "name": "Money Manager Ex 1.9.4",
    "notes": [
-    "Checked up to its start window"
+    "Not tried on a new VMMate setup. The date is that of our last test on a development setup"
    ],
    "reasons": [],
    "sha256": [
     "95daa954201c834c6eeaff1d03aa41d50d3e7f1c5466cd79c98f28c1a5949f74"
    ],
    "tested": "2026-12-25",
-   "verdict": "works"
+   "verdict": "unknown"
   },
   {
    "api": null,
@@ -6504,7 +6538,7 @@
    "kind": "app",
    "name": "MPC-HC 2.8.3",
    "notes": [
-    "Says that its video renderer failed to load. After you accept the basic one it offers, the film plays"
+    "Its window opens, then it says that its video renderer failed to load and offers a basic one. Playing a film wasn't tried on a new VMMate setup. Its window and text are very small on Retina displays"
    ],
    "reasons": [
     "gaps"
@@ -6512,14 +6546,14 @@
    "sha256": [
     "b7f63edfa2bc5a68936ae126a960fca2630abeb8797d0b95a12227aafe1470c2"
    ],
-   "tested": "2026-12-26",
+   "tested": "2026-12-30",
    "verdict": "works_with_notes"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "dev",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "node.exe"
    ],
@@ -6530,19 +6564,21 @@
    "installer": "msi",
    "kind": "app",
    "name": "Node.js 24.22.1 LTS",
-   "notes": [],
+   "notes": [
+    "Run by command, and its answers were right. Whether VMMate's Open button starts it wasn't checked"
+   ],
    "reasons": [],
    "sha256": [
     "3bda4baf1ee709b33cf920dd633106ddb23951e322bff9c03ec9f64ab8981b01"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "editor",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "notepad3.exe"
    ],
@@ -6558,14 +6594,14 @@
    "sha256": [
     "9cf68b38bcc1aa679050b9069174ab222383ba004c37bdd47056cafc71626be9"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "editor",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "notepad++.exe"
    ],
@@ -6581,14 +6617,14 @@
    "sha256": [
     "beddf5548e75c97930d1575ba1c7d113e6e2b33d0a200310e734ca08e225f414"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x86",
    "category": "editor",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "notepad++.exe"
    ],
@@ -6604,14 +6640,14 @@
    "sha256": [
     "65830c1ee6b91d91aa4f11d885261b29ee7cc8959b9df07947970220eaa8a66a"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "media",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "obs64.exe"
    ],
@@ -6623,14 +6659,16 @@
    "kind": "app",
    "name": "OBS Studio 32.2.2",
    "notes": [
-    "Its window stays white for about eight seconds at the start"
+    "Opens after a message of its own that running it this way is unsupported and that many features, such as capture, won't work or only in part: choose Launch Anyway. Recording and streaming weren't tried"
    ],
-   "reasons": [],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "4d6e40e3ab155f56b30de517380566a206d74b63cdf5ad49aa596924768f97e1"
    ],
-   "tested": "2026-12-25",
-   "verdict": "works"
+   "tested": "2026-12-30",
+   "verdict": "works_with_notes"
   },
   {
    "api": null,
@@ -6654,7 +6692,7 @@
    "sha256": [
     "4b95aa855062fb253439c392a32b536c3f9f22ac7fad04f1a6cbf176ecbcfa2a"
    ],
-   "tested": "2026-12-26",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
@@ -6673,7 +6711,7 @@
    "kind": "app",
    "name": "osu! (stable) installer",
    "notes": [
-    "Only the installer was checked: it opens, but it needs the internet to download the game"
+    "Not tried on a new VMMate setup. In our last test on a development setup: Only the installer was checked: it opens, but it needs the internet to download the game"
    ],
    "reasons": [],
    "sha256": [
@@ -6698,22 +6736,20 @@
    "kind": "app",
    "name": "Paint.NET 5.1.12 (portable)",
    "notes": [
-    "The opened picture often disappears from the canvas after a few seconds, and the colour wheel too. Minimize the window to the Dock and open it again to bring them back. Paint.NET may show a crash message when you close it"
+    "Not tried on a new VMMate setup. In our last test on a development setup: The opened picture often disappears from the canvas after a few seconds, and the colour wheel too. Minimize the window to the Dock and open it again to bring them back. Paint.NET may show a crash message when you close it"
    ],
-   "reasons": [
-    "gaps"
-   ],
+   "reasons": [],
    "sha256": [
     "d5ae7043f2fb9d365b48dfe243a2aca1c74924de99b04b6445916c95354aefa3"
    ],
    "tested": "2026-12-27",
-   "verdict": "works_with_notes"
+   "verdict": "unknown"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "archiver",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "peazip.exe"
    ],
@@ -6729,14 +6765,14 @@
    "sha256": [
     "7c7e70f4bb64b0f8e6f088c33bb14d7791d9a7c1a762d062f3bfec1bbb8ac9d3"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x86",
    "category": "communication",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "pidgin.exe"
    ],
@@ -6754,7 +6790,7 @@
    "sha256": [
     "7551389982bd9a85991df7436ca1776e68bdc057374c03e8018173e95162bc84"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-29",
    "verdict": "works"
   },
   {
@@ -6773,20 +6809,22 @@
    "kind": "app",
    "name": "Pinta 3.1.2",
    "notes": [
-    "Opens a picture"
+    "Keyboard shortcuts with letters, such as Ctrl+S, don't work. Use the menus or icons"
    ],
-   "reasons": [],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "6c5c9252716a0a6860a25b3184a171045e8d4fca7b15ff3beb635bbe48bb16f6"
    ],
-   "tested": "2026-12-26",
-   "verdict": "works"
+   "tested": "2026-12-30",
+   "verdict": "works_with_notes"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "dev",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "pwsh.exe"
    ],
@@ -6797,19 +6835,23 @@
    "installer": "zip",
    "kind": "app",
    "name": "PowerShell 7.6.6",
-   "notes": [],
-   "reasons": [],
+   "notes": [
+    "VMMate's Open button shows no window: it says that PowerShell couldn't open. It runs when started by command"
+   ],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "02fe458be20493fbdf43f61ea20610b811ee6c738ab1676c61b9cfcd1a33c860"
    ],
-   "tested": "2026-12-25",
-   "verdict": "works"
+   "tested": "2026-12-30",
+   "verdict": "works_with_notes"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "utility",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "procexp64.exe"
    ],
@@ -6829,14 +6871,14 @@
    "sha256": [
     "22551d0181dde6cb6af1bc134a190d867d883673f9c35c33039e4e8f9ac75df1"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works_with_notes"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "communication",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "putty.exe"
    ],
@@ -6848,20 +6890,22 @@
    "kind": "app",
    "name": "PuTTY 0.85",
    "notes": [
-    "Checked up to its settings window; no connection was made"
+    "Checked up to its settings window; no connection was made. Its window and text are very small on Retina displays"
    ],
-   "reasons": [],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "d01fdb5aae8f112526040a39b0bfb9e27d813003178645e65f8d1cfdb2a26c87"
    ],
-   "tested": "2026-12-25",
-   "verdict": "works"
+   "tested": "2026-12-30",
+   "verdict": "works_with_notes"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "dev",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "python.exe"
    ],
@@ -6872,19 +6916,21 @@
    "installer": "wix-burn",
    "kind": "app",
    "name": "Python 3.13.17",
-   "notes": [],
+   "notes": [
+    "Run by command, and its answers were right. Whether VMMate's Open button starts it wasn't checked"
+   ],
    "reasons": [],
    "sha256": [
     "5da012101ba2e17113a9a1cd901e9ce1441086f2b7ecb5de06ec94163899a190"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "communication",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "qbittorrent.exe"
    ],
@@ -6895,19 +6941,21 @@
    "installer": "nsis",
    "kind": "app",
    "name": "qBittorrent 5.2.4",
-   "notes": [],
+   "notes": [
+    "Checked up to its main window; no torrent was added"
+   ],
    "reasons": [],
    "sha256": [
     "ef6efe581d80efeb0a77df281d93f93021fbdcc48e4d8f7b341dc864f53c30dd"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "utility",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "rufus-4.15p.exe"
    ],
@@ -6925,14 +6973,14 @@
    "sha256": [
     "84c8a437f8af89257524478489e5c85f1edf25f761d299e2bcde46ac0afbe106"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "unknown"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "graphics",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "sharex.exe"
    ],
@@ -6943,19 +6991,21 @@
    "installer": "zip",
    "kind": "app",
    "name": "ShareX 21.0.0 (portable)",
-   "notes": [],
+   "notes": [
+    "Tested with the maker's installer, not the portable version"
+   ],
    "reasons": [],
    "sha256": [
     "8124938fa718d702bb08ef29292f0140052bdad03d23b3041b5015054ff1c230"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "media",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "shotcut.exe"
    ],
@@ -6971,7 +7021,7 @@
    "sha256": [
     "1f8c50ce7b125a2f0dcb60777b358e86baf03b8515982612b6adae10a83d93a5"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
@@ -6996,14 +7046,14 @@
    "sha256": [
     "bea901eb59049f5566740f963103589215ddee4af5a85c157e679a081e644de5"
    ],
-   "tested": "2026-12-26",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "education",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "stellarium.exe"
    ],
@@ -7019,14 +7069,14 @@
    "sha256": [
     "06d0444e02bca3ad9703e08a641270576c1df581088eb3e7549870887e039cd8"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "editor",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "sublime_text.exe"
    ],
@@ -7042,7 +7092,7 @@
    "sha256": [
     "14f9d6190d5d118bd61a7067a6b00e27e6a82f5f42a94e675792ec7734e09aca"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
@@ -7065,7 +7115,7 @@
    "sha256": [
     "1eee71cccd2ea6e94d5bcea54ee2f759844da3e1a0ee2f6045035b1d17b94381"
    ],
-   "tested": "2026-12-26",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
@@ -7082,7 +7132,7 @@
     "settings": "1280x720 window, defaults (the game paces itself at about 67 FPS)"
    },
    "category": "game",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "supertux2.exe"
    ],
@@ -7094,20 +7144,20 @@
    "kind": "app",
    "name": "SuperTux 0.7.0 (game)",
    "notes": [
-    "Checked up to its title screen, which asks whether it may use the internet. Its window keeps the screen's size after fullscreen"
+    "Its first level was played for about a minute. Its window keeps the screen's size after fullscreen"
    ],
    "reasons": [],
    "sha256": [
     "d637f79e8a77fc4d42982cfea40f74f812d5050b9d6d53309b287dae734e1970"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "communication",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "telegram.exe"
    ],
@@ -7125,14 +7175,14 @@
    "sha256": [
     "f6135cfe7303beda0206897a6655ecd31975de48883728709aaa2441376a7944"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "dev",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "java.exe"
    ],
@@ -7143,12 +7193,14 @@
    "installer": "msi",
    "kind": "app",
    "name": "Eclipse Temurin JRE 21.0.12.1",
-   "notes": [],
+   "notes": [
+    "Run by command, and its answers were right. Whether VMMate's Open button starts it wasn't checked"
+   ],
    "reasons": [],
    "sha256": [
     "536eeb1dc3f743e5932a92e3549430fc75392c5d379101c1456a1c201aa6e66b"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
@@ -7166,12 +7218,14 @@
    "installer": "nsis",
    "kind": "app",
    "name": "Thunderbird 158.0.1",
-   "notes": [],
+   "notes": [
+    "Checked up to its welcome window; no mail account was added"
+   ],
    "reasons": [],
    "sha256": [
     "980331d65cb00d965f911e5f7e3e058c22b5f72a98853160a6d000c79fcb5da6"
    ],
-   "tested": "2026-12-26",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
@@ -7190,14 +7244,14 @@
    "kind": "app",
    "name": "TrackMania Nations Forever (game)",
    "notes": [
-    "Checked in its menus only, without internet. No race was driven"
+    "Not tried on a new VMMate setup. The date is that of our last test on a development setup"
    ],
    "reasons": [],
    "sha256": [
     "2f659138ed4409da404970841e18f03d29921beaf6a424824c8312ddb20f6355"
    ],
    "tested": "2026-12-26",
-   "verdict": "works"
+   "verdict": "unknown"
   },
   {
    "api": null,
@@ -7214,19 +7268,21 @@
    "installer": "inno",
    "kind": "app",
    "name": "TreeSize Free 4.8.1",
-   "notes": [],
+   "notes": [
+    "Its menu text is very small"
+   ],
    "reasons": [],
    "sha256": [
     "d800f1765539194a088cd06b2b8a73c40c4a1001425f2a892f495a53db9da2de"
    ],
-   "tested": "2026-12-26",
+   "tested": "2026-12-29",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "education",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "tuxpaint.exe"
    ],
@@ -7246,14 +7302,14 @@
    "sha256": [
     "9d393d1c829ff9d74c1dff0c5726f47773a44c989bf0ce521d266f0a6fcf6c4c"
    ],
-   "tested": "2026-12-27",
+   "tested": "2026-12-30",
    "verdict": "works_with_notes"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "media",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "vlc.exe"
    ],
@@ -7265,14 +7321,16 @@
    "kind": "app",
    "name": "VLC 3.0.24",
    "notes": [
-    "When a film repeats, its end time can be partly covered"
+    "In full screen, keys such as Escape do nothing until you click the picture. After you open a video with Ctrl+O, the window can shrink to a narrow strip"
    ],
-   "reasons": [],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "fcf30850371ad10c9373cc4f0f4501e7dee49e3e9ae9f20c72fb2661a1ca6323"
    ],
-   "tested": "2026-12-25",
-   "verdict": "works"
+   "tested": "2026-12-30",
+   "verdict": "works_with_notes"
   },
   {
    "api": null,
@@ -7289,13 +7347,15 @@
    "installer": "zip",
    "kind": "app",
    "name": "VLC 2.2.8 (2017, 32-bit)",
-   "notes": [],
+   "notes": [
+    "Not tried on a new VMMate setup. The date is that of our last test on a development setup"
+   ],
    "reasons": [],
    "sha256": [
     "2fe7276ae7bf8362549fb4e812c30e080d254944e0da85d67ec2a96827bfb913"
    ],
    "tested": "2026-12-26",
-   "verdict": "works"
+   "verdict": "unknown"
   },
   {
    "api": null,
@@ -7321,7 +7381,7 @@
    "sha256": [
     "7cb4c13a1b20c8bba749604a28198585fc45c64a01e5c819c300a42079696519"
    ],
-   "tested": "2026-12-26",
+   "tested": "2026-12-30",
    "verdict": "works_with_notes"
   },
   {
@@ -7344,14 +7404,14 @@
    "sha256": [
     "0bec978f201238624bc9ad43966f5e201ed8afacc37d77035a822252d9c9c200"
    ],
-   "tested": "2026-12-26",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x86",
    "category": "media",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "winamp.exe"
    ],
@@ -7367,14 +7427,14 @@
    "sha256": [
     "d064eefc27c71fc8915e5cce8d20f635030f4654d917bc1c7ac3f7ad869181c0"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-29",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "utility",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "winmergeu.exe"
    ],
@@ -7390,14 +7450,14 @@
    "sha256": [
     "5732474add39283f44bd20c66e57503d26f435e695feabc4140ba2f91d2e7804"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-30",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x64",
    "category": "archiver",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "winrar.exe"
    ],
@@ -7413,14 +7473,14 @@
    "sha256": [
     "8ff0daf3ed564cc743c0e23ff2e253997ffc74460f9673f0b6dd037b2db4ce7b"
    ],
-   "tested": "2026-12-25",
+   "tested": "2026-12-29",
    "verdict": "works"
   },
   {
    "api": null,
    "arch": "x86",
    "category": "communication",
-   "engine": "wine-arm64x-wow-r147",
+   "engine": "wine-arm64x-wow-r148",
    "exe": [
     "winscp.exe"
    ],
@@ -7440,7 +7500,7 @@
    "sha256": [
     "c8e603088b608b6620ca8e06846486cfed48969b76b111f05a83a386a829207c"
    ],
-   "tested": "2026-12-29",
+   "tested": "2026-12-30",
    "verdict": "works_with_notes"
   },
   {
@@ -7710,7 +7770,7 @@
    "api": "D3D9",
    "arch": "x64",
    "category": "game",
-   "engine": null,
+   "engine": "wine-arm64x-wow-steam2",
    "exe": [
     "hl2mp_win64.exe"
    ],
@@ -8250,7 +8310,7 @@
    "tested": 29
   }
  },
- "newest_result": "2026-12-29",
+ "newest_result": "2026-12-30",
  "overrides": [
   {
    "exe": "epicgameslauncher.exe",
@@ -8410,5 +8470,5 @@
    "why": "VLC 3 compares its window's placement, which Windows gives relative to the work area, with its rectangle on the screen. Wine gives both in screen coordinates, so with the Mac's menu bar above the work area VLC takes its window for a tiled one and never makes room for the video: the window shrank to its menu and buttons with the video drawn over them"
   }
  ],
- "version": 2026122900
+ "version": 2026123000
 }

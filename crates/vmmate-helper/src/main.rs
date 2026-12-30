@@ -30,6 +30,7 @@ mod inputwire;
 mod keys;
 #[allow(dead_code, reason = "validate and wrap are the controller's half")]
 mod only;
+mod paste;
 mod pump;
 mod shared;
 mod wire;

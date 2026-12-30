@@ -953,6 +953,11 @@ PY
   # vmmate's Windows font set (crates/vmmate/src/winfonts.rs): fetched and verified
   # (sha256-pinned) by fetch-fonts.py, copied into every environment's C:\windows\Fonts
   python3 -I "$ROOT/scripts/fetch-fonts.py" --store "$C/Resources/fonts" >/dev/null || die "fetch-fonts.py failed"
+  # Windows-named ICU libraries and forwarders (crates/vmmate/src/icu.rs): fetched and verified
+  # (sha256-pinned) by fetch-icu.py, copied into every 64-bit environment's C:\windows\system32
+  python3 -I "$ROOT/scripts/fetch-icu.py" --store "$C/Resources/icu" >/dev/null || die "fetch-icu.py failed"
+  # Wine Mono's unchanged installer (crates/vmmate/src/monort.rs), sha256-pinned by fetch-mono.py
+  python3 -I "$ROOT/scripts/fetch-mono.py" --store "$C/Resources/mono" >/dev/null || die "fetch-mono.py failed"
   local t f
   for spec in "aarch64-pc-windows-gnullvm:$WIN_A64" "x86_64-pc-windows-gnu:$WIN_X64" "i686-pc-windows-gnu:$WIN_X86"; do
     t=${spec%%:*}; mkdir -p "$C/Resources/windows/$t"
@@ -1336,6 +1341,25 @@ PY
       echo "(a decoder subset for Windows Media files, loaded at run time from"
       echo "SharedSupport/engine/.../vmmate-ffmpeg); its source belongs to the corresponding engine source package."
     fi
+    if [ -d "$C/Resources/icu" ]; then
+      echo "Resources/icu holds ICU 78.3 (icudt78.dll, icuin78.dll, icuuc78.dll), the Unicode"
+      echo "project's official Windows build, unmodified, under Unicode-3.0 with the third-party"
+      echo "notices in Resources/licenses/icu4c-78.3/LICENSE. Its source is in the whole-app"
+      echo "source archive (upstream:"
+      echo "https://github.com/unicode-org/icu/releases/tag/release-78.3, icu4c-78.3-sources.tgz)."
+      echo "icu.dll, icuin.dll and icuuc.dll beside it are VMMate's own forwarders"
+      echo "(GPL-3.0-or-later), built by scripts/build-icu-shim.py, and only forward Windows'"
+      echo "names to it."
+    fi
+    if [ -d "$C/Resources/mono" ]; then
+      echo "Resources/mono holds the installer of Wine Mono 10.4.1, unmodified. It runs programs that"
+      echo "need .NET Framework. Its parts are under the LGPL, GPL with a linking exception, MIT, Ms-PL,"
+      echo "zlib and other licenses: see Resources/licenses/wine-mono-10.4.1. They are separate works,"
+      echo "not under VMMate's GPL. Their source is in the whole-app source archive (upstream:"
+      echo "https://dl.winehq.org/wine/wine-mono/10.4.1/, wine-mono-10.4.1-src.tar.xz). The C# compiler"
+      echo "in Wine Mono (Roslyn, MIT) is there as ready-made files; its source is at"
+      echo "https://github.com/dotnet/roslyn."
+    fi
     echo "Resources/windows/ D3D and upscaler forwarder DLLs (d3d11, dxgi, d3d9, d3d8, ddraw, d3d12; 64-bit"
     echo "also amd_fidelityfx_dx12, _nvngx, nvapi64) are VMMate-built forwarders (mingw/llvm-mingw tooling)"
     echo "routing to vmmate_d3d*.dll with Wine per-export fallback where used, not AMD or NVIDIA binaries."
@@ -1394,6 +1418,10 @@ $([ -s "$ROOT/assets/brand/Assets.car" ] && echo '<key>CFBundleIconName</key><st
 <key>LSRequiresNativeExecution</key><true/>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSDesktopFolderUsageDescription</key><string>VMMate reads the Windows program you choose here. It also looks at the files next to it, so it can ask whether to copy them too.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>VMMate reads the Windows program you choose here. It also looks at the files next to it, so it can ask whether to copy them too.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>VMMate reads the Windows program you choose here. It also looks at the files next to it, so it can ask whether to copy them too.</string>
+<key>NSRemovableVolumesUsageDescription</key><string>VMMate reads the Windows program you choose here. It also looks at the files next to it, so it can ask whether to copy them too.</string>
 <key>NSHumanReadableCopyright</key><string>© 2026 Oleg Kozynenko and the VMMate contributors. GPL-3.0-or-later. Licenses: About VMMate.</string>
 </dict></plist>
 EOF

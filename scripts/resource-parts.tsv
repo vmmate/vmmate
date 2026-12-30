@@ -1,0 +1,16 @@
+# Third-party parts packed below Contents/Resources/ in vmmate.app.
+# Checked by scripts/pkg-integrity.py (licence folder, notice text, packed directories)
+# and fetched into sources/ by scripts/app-source.py.
+# Columns (tab-separated):
+#   folder          relative path below Contents/Resources/
+#   licence_folder  relative path below licenses/
+#   notice          text that must stand in NOTICE and Contents/Resources/NOTICES ("-" = not checked)
+#   source_name     upstream source name, or "none: <reason>" with "-" in the last four columns
+#   version         upstream version (or "-")
+#   sha256          64-hex SHA-256 of the upstream source archive (or "-")
+#   size            archive size in bytes, positive integer (or "-")
+#   url             https URL of the upstream source archive (or "-")
+# folder	licence_folder	notice	source_name	version	sha256	size	url
+fonts	fonts	-	none: open fonts, unmodified	-	-	-	-
+icu	icu4c-78.3	ICU 78.3	icu4c	78.3	3a2e7a47604ba702f345878308e6fefeca612ee895cf4a5f222e7955fabfe0c0	27977255	https://github.com/unicode-org/icu/releases/download/release-78.3/icu4c-78.3-sources.tgz
+mono	wine-mono-10.4.1	Wine Mono 10.4.1	wine-mono	10.4.1	128e335396689e466dff5e1aa0770a714dbe3d16397fc4ddbb8a80999c67323b	373786652	https://dl.winehq.org/wine/wine-mono/10.4.1/wine-mono-10.4.1-src.tar.xz

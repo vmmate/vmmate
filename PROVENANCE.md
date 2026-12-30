@@ -7,6 +7,7 @@ VMMate is a mix of our own code and other people's. This page says which is whic
 - **Wine** gives Windows programs the functions they expect. We use version 11.0 from CodeWeavers' archive `crossover-sources-26.3.0`. It isn't stored here: the build downloads it. Wine belongs to its authors and is under the LGPL.
 - **Ports of Wine code.** Some Rust crates translate or closely follow Wine source files. They keep Wine's license and name Wine's authors in their LICENSE files. Each crate's label in `Cargo.toml` names the Wine files.
 - **Libraries** such as MoltenVK, FFmpeg, GnuTLS and FreeType, and Rust packages from crates.io.
+- **ICU and Wine Mono,** both unchanged. ICU gives Windows programs functions for text and languages. Wine Mono runs programs that need .NET Framework. They are in the finished app, not in this repository: the packaging script downloads them.
 - **Data:** the anti-cheat list comes from AreWeAntiCheatYet.
 
 ## VMMate's own work

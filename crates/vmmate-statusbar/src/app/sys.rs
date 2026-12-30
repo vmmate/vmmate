@@ -482,6 +482,46 @@ pub fn alert_click(
     (i < buttons.len()).then_some(i)
 }
 
+/// A modal alert whose default (Return) button is `default` and whose Escape button is `cancel`.
+/// None: the alert ended without a button.
+pub fn alert_default(
+    mtm: MainThreadMarker,
+    title: &str,
+    text: &str,
+    buttons: &[&str],
+    default: usize,
+    cancel: usize,
+) -> Option<usize> {
+    let a = NSAlert::new(mtm);
+    a.setMessageText(&ns(title));
+    a.setInformativeText(&ns(text));
+    for b in buttons {
+        a.addButtonWithTitle(&ns(b));
+    }
+    for (idx, btn) in a.buttons().iter().enumerate() {
+        if idx != default {
+            btn.setKeyEquivalent(&ns(""));
+        }
+    }
+    if let Some(def) = a.buttons().iter().nth(default) {
+        a.layout();
+        def.setKeyEquivalent(&ns("\r"));
+        if let Some(cell) = def.cell() {
+            // SAFETY: an NSButton's cell is an NSButtonCell.
+            let _: () = unsafe { msg_send![&*a.window(), setDefaultButtonCell: &*cell] };
+        }
+        a.window().setInitialFirstResponder(Some(&def));
+    }
+    let escape = escape_presses(&a, cancel);
+    activate(mtm);
+    let i = pressed(a.runModal());
+    if let Some(m) = escape {
+        // SAFETY: `m` is the monitor AppKit returned.
+        unsafe { NSEvent::removeMonitor(&m) };
+    }
+    (i < buttons.len()).then_some(i)
+}
+
 /// An alert with a "Details" disclosure, plus the views needed to open or close it.
 pub struct BuiltDetailsAlert {
     pub alert: Retained<NSAlert>,

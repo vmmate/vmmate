@@ -11,7 +11,7 @@ Subcommands:
       [--target-inputs FILE] [--sequence-floor N] [--written-carriers CSV]
       [--override ORIGIN=REL]... [--switch K=V]... --out FILE
   offer-check FILE
-  notices-check [app] [--table FILE] [--texts FILE] [--mode release|dev]
+  notices-check [app] [--table FILE] [--texts FILE] [--parts FILE] [--mode release|dev]
       [--check-table] [--root REPO]
   manifest <app> --out FILE [--header K=V]...
   manifest-check <app-or-zip> FILE
@@ -55,6 +55,8 @@ PLACEHOLDER_RE = re.compile(r"<[^<>\n]+>")
 HEX_COMMIT_RE = re.compile(r"^[0-9a-fA-F]{4,64}$")
 FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+POSITIVE_INT_RE = re.compile(r"^[1-9][0-9]*$")
+SAFE_URL_FNAME_RE = re.compile(r"^[A-Za-z0-9._+-]+$")
 U64_DECIMAL_RE = re.compile(r"^[0-9]+$")
 MAX_U64 = (1 << 64) - 1
 HEADER_KEY_RE = re.compile(r"^[a-z0-9_]+$")
@@ -102,6 +104,7 @@ TRANSFORMED_WINE_PRODUCT_KEYS = frozenset(
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_NOTICES_TABLE = os.path.join(REPO_ROOT, "engine", "notices.tsv")
 DEFAULT_NOTICE_TEXTS = os.path.join(REPO_ROOT, "engine", "notice-texts.tsv")
+DEFAULT_RESOURCE_PARTS = os.path.join(REPO_ROOT, "scripts", "resource-parts.tsv")
 
 # Notices rows whose globs match the native arm64 package layout must carry a
 # mapping in engine/notice-texts.tsv.
@@ -119,6 +122,10 @@ PACKAGE_GENERATED_LICENSE_TARGETS = frozenset(
         "Wine-LICENSE.txt",
     }
 )
+
+# Directories directly below Contents/Resources owned by VMMate itself ("*.lproj" also allowed).
+# Any other directory there must be the first component of a row in scripts/resource-parts.tsv.
+OWN_RESOURCE_DIRS = frozenset({"licenses", "recipes", "windows"})
 
 # Mach-O magic headers, matching scripts/engine-macho.py so notices-check inspects
 # the exact same files that engine-notices.sh covers.
@@ -779,7 +786,108 @@ def _license_target_ok(
     return False, "licence target {} is neither a regular file nor a directory".format(target)
 
 
-def cmd_notices_check_table(table_path: str, texts_path: str, repo_root: str) -> int:
+def _parse_resource_parts(path: str) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Parse scripts/resource-parts.tsv -> ([row_dict], errors)."""
+    rows: List[Dict[str, Any]] = []
+    errors: List[str] = []
+    seen_folders: Set[str] = set()
+    try:
+        lines = _read_text_nofollow(path, max_bytes=MAX_NOTICES_BYTES).splitlines()
+    except Exception as exc:
+        return rows, ["cannot read {}: {}".format(path, exc)]
+
+    for lineno, raw_line in enumerate(lines, 1):
+        if not raw_line.strip() or raw_line.lstrip().startswith("#"):
+            continue
+        cols = raw_line.rstrip("\r\n").split("\t")
+        if len(cols) != 8 or not all(c and c == c.strip() for c in cols):
+            errors.append("{}:{}: expected 8 non-empty tab-separated columns".format(path, lineno))
+            continue
+        folder, lic_dir, notice, src_name, version, sha256, size_str, url = cols
+        try:
+            _validate_rel_posix(folder)
+        except ValueError as exc:
+            errors.append("{}:{}: invalid folder {!r}: {}".format(path, lineno, folder, exc))
+            continue
+        if folder in seen_folders:
+            errors.append("{}:{}: duplicate folder {!r}".format(path, lineno, folder))
+            continue
+        seen_folders.add(folder)
+        try:
+            _validate_rel_posix(lic_dir)
+        except ValueError as exc:
+            errors.append("{}:{}: invalid licence folder {!r}: {}".format(path, lineno, lic_dir, exc))
+            continue
+        if os.path.basename(lic_dir) in NON_LICENSE_FILENAMES:
+            errors.append("{}:{}: invalid licence folder {!r}".format(path, lineno, lic_dir))
+            continue
+
+        if src_name.startswith("none:"):
+            if not src_name.startswith("none: ") or not src_name[6:].strip():
+                errors.append(
+                    "{}:{}: bad source pin {!r}: 'none:' requires a non-empty reason".format(
+                        path, lineno, src_name
+                    )
+                )
+                continue
+            if (version, sha256, size_str, url) != ("-", "-", "-", "-"):
+                errors.append(
+                    "{}:{}: 'none:' source pin requires '-' in version, sha256, size and url".format(
+                        path, lineno
+                    )
+                )
+                continue
+            has_pin = False
+            size_val: Optional[int] = None
+        else:
+            if src_name in ("-", "none") or any(c.isspace() for c in src_name):
+                errors.append("{}:{}: invalid source name {!r}".format(path, lineno, src_name))
+                continue
+            if version == "-" or any(c.isspace() for c in version):
+                errors.append("{}:{}: invalid source version {!r}".format(path, lineno, version))
+                continue
+            if not SHA256_HEX_RE.fullmatch(sha256):
+                errors.append("{}:{}: invalid source pin sha256 {!r}".format(path, lineno, sha256))
+                continue
+            if not POSITIVE_INT_RE.fullmatch(size_str):
+                errors.append("{}:{}: invalid source pin size {!r}".format(path, lineno, size_str))
+                continue
+            if not url.startswith("https://") or any(c.isspace() for c in url):
+                errors.append("{}:{}: invalid source pin url {!r}".format(path, lineno, url))
+                continue
+            url_parts = url.split("/")
+            fname = url_parts[-1] if len(url_parts) >= 4 and url_parts[2] else ""
+            if not fname or fname in (".", "..") or not SAFE_URL_FNAME_RE.fullmatch(fname):
+                errors.append("{}:{}: invalid source pin url filename {!r}".format(path, lineno, url))
+                continue
+            has_pin = True
+            size_val = int(size_str)
+
+        rows.append(
+            {
+                "folder": folder,
+                "licence_folder": lic_dir,
+                "notice": None if notice == "-" else notice,
+                "source_name": src_name,
+                "version": None if not has_pin else version,
+                "sha256": None if not has_pin else sha256,
+                "size": size_val,
+                "url": None if not has_pin else url,
+                "has_pin": has_pin,
+            }
+        )
+
+    if not rows and not errors:
+        errors.append("{}: contains no resource part rows".format(path))
+    return rows, errors
+
+
+def cmd_notices_check_table(
+    table_path: str,
+    texts_path: str,
+    repo_root: str,
+    parts_path: Optional[str] = None,
+) -> int:
     """Static check: every arm64/i386/bin notices.tsv row has a valid notice-texts.tsv target."""
     bad_count = 0
 
@@ -788,11 +896,17 @@ def cmd_notices_check_table(table_path: str, texts_path: str, repo_root: str) ->
         bad_count += 1
         print("BAD {}".format(msg))
 
+    if parts_path is None:
+        parts_path = os.path.join(repo_root, "scripts", "resource-parts.tsv")
+
     rows, row_errs = _parse_notices_table(table_path)
     for err in row_errs:
         bad(err)
     texts, text_errs = _parse_notice_texts(texts_path)
     for err in text_errs:
+        bad(err)
+    parts, part_errs = _parse_resource_parts(parts_path)
+    for err in part_errs:
         bad(err)
 
     table_globs = {g for g, _ in rows}
@@ -825,10 +939,23 @@ def cmd_notices_check_table(table_path: str, texts_path: str, repo_root: str) ->
         if not ok:
             bad("notice-texts.tsv target {!r} (for {!r}): {}".format(target, glob_pat, reason))
 
-    if os.path.lexists(os.path.join(licenses_dir, "fonts")):
-        ok, reason = _license_target_ok(licenses_dir, "fonts")
+    repo_notice_text: Optional[str] = None
+    if any(row["notice"] is not None for row in parts):
+        notice_path = os.path.join(repo_root, "NOTICE")
+        try:
+            repo_notice_text = _read_text_nofollow(notice_path, max_bytes=MAX_NOTICES_BYTES)
+        except Exception as exc:
+            bad("cannot read {}: {}".format(notice_path, exc))
+
+    for row in parts:
+        lic_dir = row["licence_folder"]
+        ok, reason = _license_target_ok(licenses_dir, lic_dir)
         if not ok:
-            bad("licenses/fonts: {}".format(reason))
+            bad("licenses/{}: {}".format(lic_dir, reason))
+        notice_text = row["notice"]
+        if notice_text is not None and repo_notice_text is not None:
+            if notice_text not in repo_notice_text:
+                bad("repo NOTICE missing {!r} for resource part {!r}".format(notice_text, row["folder"]))
 
     if bad_count == 0:
         print(
@@ -847,6 +974,7 @@ def cmd_notices_check_app(
     texts_path: str,
     mode: str,
     repo_root: str = REPO_ROOT,
+    parts_path: Optional[str] = None,
 ) -> int:
     """Verify every shipped Mach-O under the app's engine has its mapped licence text."""
     bad_count = 0
@@ -859,16 +987,22 @@ def cmd_notices_check_app(
         else:
             print("WARN {}".format(msg))
 
+    if parts_path is None:
+        parts_path = os.path.join(repo_root, "scripts", "resource-parts.tsv")
+
     rows, row_errs = _parse_notices_table(table_path)
     for err in row_errs:
         problem(err)
     texts, text_errs = _parse_notice_texts(texts_path)
     for err in text_errs:
         problem(err)
+    parts, part_errs = _parse_resource_parts(parts_path)
+    for err in part_errs:
+        problem(err)
 
     wine_dir = os.path.join(app_path, "Contents", "SharedSupport", "engine", "Contents", "Resources", "wine")
-    licenses_dir = os.path.join(app_path, "Contents", "Resources", "licenses")
-    fonts_dir = os.path.join(app_path, "Contents", "Resources", "fonts")
+    resources_dir = os.path.join(app_path, "Contents", "Resources")
+    licenses_dir = os.path.join(resources_dir, "licenses")
     repo_licenses_dir = os.path.join(repo_root, "licenses")
 
     if not os.path.isdir(wine_dir) or os.path.islink(wine_dir):
@@ -923,10 +1057,62 @@ def cmd_notices_check_app(
                 if not ok:
                     problem("{} (glob {!r}): {}".format(rel, matched_glob, reason))
 
-    if os.path.lexists(fonts_dir):
-        ok, reason = _license_target_ok(licenses_dir, "fonts", repo_licenses_dir=repo_licenses_dir)
-        if not ok:
-            problem("Contents/Resources/fonts present without valid licenses/fonts: {}".format(reason))
+    app_notices_text: Optional[str] = None
+    app_notices_checked = False
+    for row in parts:
+        res_dir = row["folder"]
+        lic_dir = row["licence_folder"]
+        res_path = os.path.join(resources_dir, *res_dir.split("/"))
+        if os.path.lexists(res_path):
+            ok, reason = _license_target_ok(licenses_dir, lic_dir, repo_licenses_dir=repo_licenses_dir)
+            if not ok:
+                problem(
+                    "Contents/Resources/{} present without valid licenses/{}: {}".format(
+                        res_dir, lic_dir, reason
+                    )
+                )
+            notice_text = row["notice"]
+            if notice_text is not None:
+                if not app_notices_checked:
+                    app_notices_checked = True
+                    notices_rel = "Contents/Resources/NOTICES"
+                    notices_path = os.path.join(app_path, notices_rel)
+                    try:
+                        _check_no_symlink_components(app_path, notices_rel)
+                        app_notices_text = _read_text_nofollow(notices_path, max_bytes=MAX_NOTICES_BYTES)
+                    except Exception as exc:
+                        problem("cannot read {}: {}".format(notices_rel, exc))
+                if app_notices_text is not None and notice_text not in app_notices_text:
+                    problem(
+                        "Contents/Resources/{} present without {!r} in Contents/Resources/NOTICES".format(
+                            res_dir, notice_text
+                        )
+                    )
+            if not row["has_pin"] and not (
+                row["source_name"].startswith("none: ") and row["source_name"][6:].strip()
+            ):
+                problem(
+                    "Contents/Resources/{} has neither a source pin nor a 'none: <reason>' entry".format(
+                        res_dir
+                    )
+                )
+
+    if not os.path.isdir(resources_dir) or os.path.islink(resources_dir):
+        problem("missing bundle Resources directory: {}".format(resources_dir))
+    else:
+        part_top_dirs = {row["folder"].split("/", 1)[0] for row in parts}
+        for entry in sorted(os.listdir(resources_dir)):
+            entry_path = os.path.join(resources_dir, entry)
+            est = os.lstat(entry_path)
+            if not stat.S_ISDIR(est.st_mode):
+                continue
+            if entry in OWN_RESOURCE_DIRS or entry in part_top_dirs:
+                continue
+            if len(entry) > len(".lproj") and entry.endswith(".lproj"):
+                continue
+            problem(
+                "Contents/Resources/{}: packed part without a row in resource-parts.tsv".format(entry)
+            )
 
     if bad_count == 0:
         print(
@@ -2887,7 +3073,12 @@ def run_self_test() -> int:
     def make_macho(tag: bytes) -> bytes:
         return es_mod._make_synthetic_macho64(tag, None)
 
-    def make_fixture_app(slot: str, include_fonts: bool = True, include_ft_lic: bool = True) -> str:
+    def make_fixture_app(
+        slot: str,
+        include_fonts: bool = True,
+        include_icu: bool = True,
+        include_ft_lic: bool = True,
+    ) -> str:
         app = os.path.join(tmp, slot, "vmmate.app")
         eng_res = os.path.join(app, "Contents", "SharedSupport", "engine", "Contents", "Resources")
         wine = os.path.join(eng_res, "wine")
@@ -2914,9 +3105,13 @@ def run_self_test() -> int:
             b"MZ_HELPER_X64",
             0o644,
         )
+        notices_text = "VMMate 0.1.0: licences\n" + sample_offer + "\n"
+        if include_icu:
+            notices_text += "Resources/icu holds ICU 78.3.\n"
+        notices_text += "Resources/mono holds the installer of Wine Mono 10.4.1.\n"
         write_text(
             os.path.join(app, "Contents", "Resources", "NOTICES"),
-            "VMMate 0.1.0: licences\n" + sample_offer + "\n",
+            notices_text,
         )
 
         write_bytes(os.path.join(wine, "bin", "wineserver"), make_macho(b"WINESERVER"), 0o755)
@@ -2995,6 +3190,11 @@ def run_self_test() -> int:
         if include_fonts:
             write_text(os.path.join(app, "Contents/Resources/fonts/sample.ttf"), "TTFDATA")
             shutil.copytree(os.path.join(repo_lics, "fonts"), os.path.join(lics, "fonts"))
+        if include_icu:
+            write_text(os.path.join(app, "Contents/Resources/icu/icudt78.dll"), "ICUDATA")
+            shutil.copytree(os.path.join(repo_lics, "icu4c-78.3"), os.path.join(lics, "icu4c-78.3"))
+        write_text(os.path.join(app, "Contents/Resources/mono/wine-mono-10.4.1-x86.msi"), "MSIDATA")
+        shutil.copytree(os.path.join(repo_lics, "wine-mono-10.4.1"), os.path.join(lics, "wine-mono-10.4.1"))
         return app
 
     try:
@@ -3266,6 +3466,158 @@ def run_self_test() -> int:
             "N16-fonts",
             r_n16_fonts.returncode == 1 and "licenses/fonts" in r_n16_fonts.stdout,
             r_n16_fonts.stdout,
+        )
+
+        shutil.copytree(
+            os.path.join(REPO_ROOT, "licenses/fonts"),
+            os.path.join(app_n16, "Contents/Resources/licenses/fonts"),
+        )
+        shutil.rmtree(os.path.join(app_n16, "Contents/Resources/licenses/icu4c-78.3"))
+        r_n16_icu = run_cli(
+            "notices-check", app_n16,
+            "--table", DEFAULT_NOTICES_TABLE,
+            "--texts", DEFAULT_NOTICE_TEXTS,
+            "--mode", "release",
+        )
+        check_case(
+            "N16-icu",
+            r_n16_icu.returncode == 1 and "licenses/icu4c-78.3" in r_n16_icu.stdout,
+            r_n16_icu.stdout,
+        )
+
+        shutil.copytree(
+            os.path.join(REPO_ROOT, "licenses/icu4c-78.3"),
+            os.path.join(app_n16, "Contents/Resources/licenses/icu4c-78.3"),
+        )
+        write_text(
+            os.path.join(app_n16, "Contents/Resources/NOTICES"),
+            "VMMate 0.1.0: licences\n" + sample_offer + "\n",
+        )
+        r_n16_icu_notice = run_cli(
+            "notices-check", app_n16,
+            "--table", DEFAULT_NOTICES_TABLE,
+            "--texts", DEFAULT_NOTICE_TEXTS,
+            "--mode", "release",
+        )
+        check_case(
+            "N16-icu-notice",
+            r_n16_icu_notice.returncode == 1
+            and "ICU 78.3" in r_n16_icu_notice.stdout
+            and "Contents/Resources/NOTICES" in r_n16_icu_notice.stdout,
+            r_n16_icu_notice.stdout,
+        )
+
+        parts_no_icu = os.path.join(tmp, "parts-no-icu.tsv")
+        write_text(
+            parts_no_icu,
+            "fonts\tfonts\t-\tnone: open fonts, unmodified\t-\t-\t-\t-\n",
+        )
+        r_n16_icu_no_row = run_cli(
+            "notices-check", app_base,
+            "--table", DEFAULT_NOTICES_TABLE,
+            "--texts", DEFAULT_NOTICE_TEXTS,
+            "--parts", parts_no_icu,
+            "--mode", "release",
+        )
+        check_case(
+            "N16-icu-no-row",
+            r_n16_icu_no_row.returncode == 1
+            and "Contents/Resources/icu" in r_n16_icu_no_row.stdout
+            and "resource-parts.tsv" in r_n16_icu_no_row.stdout,
+            r_n16_icu_no_row.stdout,
+        )
+
+        parts_bad_pin = os.path.join(tmp, "parts-bad-pin.tsv")
+        write_text(
+            parts_bad_pin,
+            "fonts\tfonts\t-\tnone: open fonts, unmodified\t-\t-\t-\t-\n"
+            "icu\ticu4c-78.3\tICU 78.3\ticu4c\t78.3\tnot-a-sha256\t27977255\t"
+            "https://github.com/unicode-org/icu/releases/download/release-78.3/icu4c-78.3-sources.tgz\n",
+        )
+        r_n16_icu_bad_pin = run_cli(
+            "notices-check", app_base,
+            "--table", DEFAULT_NOTICES_TABLE,
+            "--texts", DEFAULT_NOTICE_TEXTS,
+            "--parts", parts_bad_pin,
+            "--mode", "release",
+        )
+        parts_missing_pin = os.path.join(tmp, "parts-missing-pin.tsv")
+        write_text(
+            parts_missing_pin,
+            "fonts\tfonts\t-\tnone: open fonts, unmodified\t-\t-\t-\t-\n"
+            "icu\ticu4c-78.3\tICU 78.3\ticu4c\t78.3\t-\t-\t-\n",
+        )
+        r_n16_icu_missing_pin = run_cli(
+            "notices-check", app_base,
+            "--table", DEFAULT_NOTICES_TABLE,
+            "--texts", DEFAULT_NOTICE_TEXTS,
+            "--parts", parts_missing_pin,
+            "--mode", "release",
+        )
+        check_case(
+            "N16-icu-bad-pin",
+            r_n16_icu_bad_pin.returncode == 1
+            and "sha256" in r_n16_icu_bad_pin.stdout
+            and r_n16_icu_missing_pin.returncode == 1
+            and "sha256" in r_n16_icu_missing_pin.stdout,
+            r_n16_icu_bad_pin.stdout + r_n16_icu_missing_pin.stdout,
+        )
+
+        def mono_check(*more: str) -> subprocess.CompletedProcess:
+            return run_cli(
+                "notices-check", app_base,
+                "--table", DEFAULT_NOTICES_TABLE,
+                "--texts", DEFAULT_NOTICE_TEXTS,
+                *more,
+                "--mode", "release",
+            )
+
+        mono_lic = os.path.join(app_base, "Contents/Resources/licenses/wine-mono-10.4.1")
+        shutil.rmtree(mono_lic)
+        r_mono = mono_check()
+        check_case(
+            "N16-mono",
+            r_mono.returncode == 1 and "licenses/wine-mono-10.4.1" in r_mono.stdout,
+            r_mono.stdout,
+        )
+        shutil.copytree(os.path.join(REPO_ROOT, "licenses/wine-mono-10.4.1"), mono_lic)
+
+        notices = os.path.join(app_base, "Contents/Resources/NOTICES")
+        with open(notices, encoding="utf-8") as fh:
+            whole = fh.read()
+        write_text(notices, whole.replace("Wine Mono 10.4.1", "a runtime"))
+        r_mono = mono_check()
+        check_case(
+            "N16-mono-notice",
+            r_mono.returncode == 1 and "Wine Mono 10.4.1" in r_mono.stdout,
+            r_mono.stdout,
+        )
+        write_text(notices, whole)
+
+        with open(DEFAULT_RESOURCE_PARTS, encoding="utf-8") as fh:
+            rows = fh.readlines()
+        parts_no_mono = os.path.join(tmp, "parts-no-mono.tsv")
+        write_text(parts_no_mono, "".join(line for line in rows if not line.startswith("mono\t")))
+        r_mono = mono_check("--parts", parts_no_mono)
+        check_case(
+            "N16-mono-no-row",
+            r_mono.returncode == 1
+            and "Contents/Resources/mono" in r_mono.stdout
+            and "resource-parts.tsv" in r_mono.stdout,
+            r_mono.stdout,
+        )
+
+        r_p5_parts = run_cli(
+            "notices-check", app_base,
+            "--table", DEFAULT_NOTICES_TABLE,
+            "--texts", DEFAULT_NOTICE_TEXTS,
+            "--parts", DEFAULT_RESOURCE_PARTS,
+            "--mode", "release",
+        )
+        check_case(
+            "P5-resource-parts",
+            r_p5_parts.returncode == 0 and "notices-check: OK" in r_p5_parts.stdout,
+            r_p5_parts.stdout + r_p5_parts.stderr,
         )
 
         # N18: release provenance with --offer unresolved marks publishable=False.
@@ -4614,6 +4966,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_not.add_argument("app", nargs="?", default=None, help="Path to vmmate.app (omitted with --check-table).")
     p_not.add_argument("--table", default=None, metavar="FILE", help="Path to engine/notices.tsv.")
     p_not.add_argument("--texts", default=None, metavar="FILE", help="Path to engine/notice-texts.tsv.")
+    p_not.add_argument("--parts", default=None, metavar="FILE", help="Path to scripts/resource-parts.tsv.")
     p_not.add_argument("--mode", choices=("release", "dev"), default="release", help="Refusal mode.")
     p_not.add_argument(
         "--check-table",
@@ -4722,11 +5075,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         root = args.root
         table = args.table if args.table is not None else os.path.join(root, "engine", "notices.tsv")
         texts = args.texts if args.texts is not None else os.path.join(root, "engine", "notice-texts.tsv")
+        parts = args.parts if args.parts is not None else os.path.join(root, "scripts", "resource-parts.tsv")
         if args.check_table:
-            return cmd_notices_check_table(table, texts, root)
+            return cmd_notices_check_table(table, texts, root, parts_path=parts)
         if not args.app:
             parser.error("notices-check requires <app> unless --check-table is set")
-        return cmd_notices_check_app(args.app, table, texts, args.mode, repo_root=root)
+        return cmd_notices_check_app(args.app, table, texts, args.mode, repo_root=root, parts_path=parts)
 
     if args.command == "manifest":
         try:

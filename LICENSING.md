@@ -66,9 +66,10 @@ limit what you may do with the data.
 ## 4. Source code for a build
 
 Each public build has a source archive beside it, made by scripts/app-source.py from the exact
-commit: all of our code, the build scripts, the vendored Rust crates, and the source of Wine, FFmpeg,
-MoltenVK (engine/moltenvk-sources.tsv) and the libraries in engine/deps-sources.tsv. People who only
-want the LGPL engine can take the smaller archive that scripts/engine-source-drop.sh makes.
+commit: all of our code, the build scripts, the vendored Rust crates, and the source of Wine,
+FFmpeg, MoltenVK (engine/moltenvk-sources.tsv), the libraries in engine/deps-sources.tsv, and ICU
+and Wine Mono (scripts/resource-parts.tsv). People who only want the LGPL engine can take the smaller archive that
+scripts/engine-source-drop.sh makes.
 
 Our signing keys are not part of the source. You can sign an engine you built yourself ad hoc, but it
 then runs without one restricted Apple permission, the cross-architecture entitlement of the Wine

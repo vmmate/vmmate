@@ -1939,6 +1939,7 @@ dependencies = [
  "serde_json",
  "vmmate-brand",
  "vmmate-compatdb",
+ "vmmate-fscopy",
  "vmmate-key",
  "vmmate-macsteam",
  "vmmate-store",

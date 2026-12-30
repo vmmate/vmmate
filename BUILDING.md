@@ -17,7 +17,7 @@ You need an Apple silicon Mac with macOS 27 or later and [rustup](https://rustup
 ```sh
 git clone https://github.com/vmmate/vmmate && cd vmmate
 brew install mingw-w64 python
-rustup target add i686-pc-windows-gnu x86_64-pc-windows-gnu
+rustup target add i686-pc-windows-gnu x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm arm64ec-pc-windows-msvc
 scripts/check-public.sh
 ```
 
@@ -53,7 +53,7 @@ scripts/build-app.sh
 target/aarch64-apple-darwin/release/vmmate setup windows
 ```
 
-`build-app.sh` builds the `vmmate` command, not the menu bar app, whose source is in `crates/vmmate-statusbar`. It also builds what the command needs at run time: the Windows helper programs, Direct3D, our replacements of Windows modules, and the fonts, which it downloads and checks. `cargo build --release` alone doesn't build these, and then `setup` stops and names the missing helper. `setup` prepares Windows, checks the sandbox and ends with `"passed":true`.
+`build-app.sh` builds the `vmmate` command, not the menu bar app, whose source is in `crates/vmmate-statusbar`. It also builds what the command needs at run time: the Windows helper programs, Direct3D, our replacements of Windows modules, and the fonts and ICU, which it downloads and checks. It doesn't fetch Wine Mono, so programs that need .NET Framework don't start in an environment you set up with your own build. `cargo build --release` alone doesn't build these, and then `setup` stops and names the missing helper. `setup` prepares Windows, checks the sandbox and ends with `"passed":true`.
 
 Then start a Windows program. This one is built with the compiler you already installed:
 

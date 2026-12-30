@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use vmmate_store::consent::{Answer, Component};
 use vmmate_store::dlssask::Answer as DlssAnswer;
 
-use crate::apps::{OpenedFile, Source};
+use crate::apps::{Beside, FolderPick, OpenedFile, Source};
 use crate::backend::{
     AppFiles, AppRecord, BaseRefresh, DiagPreview, Failure, FailureKind, InstallError,
     InstallEvent, Installed, Issue, Preflight, SelfTest, SetupEvent, Stopped, UpdateCheck,
@@ -74,6 +74,8 @@ pub struct Install {
     pub store: Option<String>,
     /// "Add Steam" done: the client came up signed in already (no sign-in to ask for).
     pub signed_in: bool,
+    /// The folder beside a picked `.exe`, once the person chose "Copy Folder".
+    pub folder: Option<FolderPick>,
 }
 
 /// The verdict for a picked installer, as the install screen shows it.
@@ -678,6 +680,17 @@ pub enum Msg {
         path: PathBuf,
         will_run: Option<WillRun>,
     },
+    /// What [`Effect::LookBeside`] found beside a picked `.exe`.
+    BesideLooked {
+        pick: u64,
+        path: PathBuf,
+        beside: Beside,
+    },
+    /// The person's answer to [`Effect::AskFolder`].
+    FolderAnswer {
+        pick: u64,
+        answer: FolderAnswer,
+    },
     InstallDone(Result<Installed, InstallError>),
     /// The person confirmed removing this app (by id).
     RemoveAppConfirmed(String),
@@ -899,6 +912,16 @@ pub enum OpenedAnswer {
     Later,
 }
 
+/// The person's answer to [`Effect::AskFolder`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderAnswer {
+    Folder,
+    File,
+    Cancel,
+    /// Not asked yet: another modal alert is on screen.
+    Later,
+}
+
 /// What "Copy diagnostics" copies (the self-test verdicts).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Diag {
@@ -1006,6 +1029,17 @@ pub enum Effect {
     /// Stop the running "Will it run?" file check (its pick was cancelled): it stops reading and
     /// hashing at once instead of finishing up to 512 MiB for nothing.
     CancelWillRun,
+    /// Look at the folder beside a picked `.exe` (`Msg::BesideLooked` answers).
+    LookBeside {
+        pick: u64,
+        path: PathBuf,
+    },
+    /// Ask whether to copy the whole folder or only the file (`Msg::FolderAnswer` answers).
+    AskFolder {
+        pick: u64,
+        file: String,
+        beside: Beside,
+    },
     StartInstall(PathBuf),
     /// "Add Steam": `vmmate store add <store>` (block LS1).
     StartStore(String),
@@ -1183,6 +1217,8 @@ pub struct App {
     /// `VMMATE_STORE_MACSTEAM=1` at launch (block LS2): store games get launchers, and "Add
     /// Games to Mac Steam" is offered.
     pub store_on: bool,
+    /// Ask whether to copy the whole folder beside a `.exe` (`VMMATE_FOLDER_INSTALL`).
+    pub folder_question: bool,
     /// When the store clients are read next.
     pub store_scan_at_ms: Option<u64>,
     pub store_scanning: bool,
@@ -1272,6 +1308,12 @@ pub struct App {
     pub licence_ask: Option<LicenceAsk>,
     /// Files opened from the Finder wait behind the licence window: the trial has ended.
     pub opened_refused: bool,
+    /// Last pick whose "Will it run?" verdict has already moved past the verdict step.
+    verdict_done_pick: u64,
+    /// Active (or retrying) folder-copy question: `(pick, shown file name, beside)`.
+    folder_asking: Option<(u64, String, Beside)>,
+    /// When a deferred [`Effect::AskFolder`] (`FolderAnswer::Later`) is tried again.
+    folder_retry_at_ms: Option<u64>,
 }
 
 impl App {
@@ -1322,6 +1364,7 @@ impl App {
             removing_data: false,
             data_removed: None,
             store_on: false,
+            folder_question: false,
             store_scan_at_ms: None,
             store_scanning: false,
             mac_steam_added: false,
@@ -1364,6 +1407,9 @@ impl App {
             licence: None,
             licence_ask: None,
             opened_refused: false,
+            verdict_done_pick: 0,
+            folder_asking: None,
+            folder_retry_at_ms: None,
         }
     }
 
@@ -1997,6 +2043,9 @@ impl App {
         if let Some(t) = self.opened_retry_at_ms {
             at(t);
         }
+        if let Some(t) = self.folder_retry_at_ms {
+            at(t);
+        }
         if matches!(self.setup, Setup::Blocked(_))
             && let Some(t) = self.recheck_at_ms
         {
@@ -2217,6 +2266,30 @@ impl App {
                 if self.opened_retry_at_ms.is_some_and(|t| now >= t) {
                     self.opened_retry_at_ms = None;
                 }
+                if self.folder_retry_at_ms.is_some_and(|t| now >= t) {
+                    self.folder_retry_at_ms = None;
+                    if self.quit_pending || self.removing_data {
+                        self.folder_asking = None;
+                        if self
+                            .install
+                            .as_ref()
+                            .is_some_and(|i| i.step == InstallStep::Checking)
+                        {
+                            self.install = None;
+                            self.opened_agreed = None;
+                        }
+                    } else if let Some((pick, file, beside)) = self.folder_asking.clone() {
+                        if self
+                            .install
+                            .as_ref()
+                            .is_some_and(|i| i.pick == pick && i.step == InstallStep::Checking)
+                        {
+                            fx.push(Effect::AskFolder { pick, file, beside });
+                        } else {
+                            self.folder_asking = None;
+                        }
+                    }
+                }
                 if self.update_pending.is_some()
                     && !self.update_committing
                     && self.update_beat_at_ms.is_some_and(|t| now >= t)
@@ -2281,6 +2354,8 @@ impl App {
                         fx.push(Effect::CancelInstall);
                     } else {
                         // only checking or paused: nothing runs yet
+                        self.clear_folder_ask();
+                        self.opened_agreed = None;
                         if self
                             .install
                             .take()
@@ -2545,6 +2620,7 @@ impl App {
                         .unwrap_or_default();
                     self.install_pick += 1;
                     let pick = self.install_pick;
+                    self.clear_folder_ask();
                     self.install = Some(Install {
                         name,
                         path: p.clone(),
@@ -2554,6 +2630,7 @@ impl App {
                         will_run: None,
                         store: None,
                         signed_in: false,
+                        folder: None,
                     });
                     self.pane = Pane::Apps;
                     // "Will it run?" first: a "Problem found" pauses
@@ -2607,13 +2684,17 @@ impl App {
                 path,
                 will_run,
             } => {
-                // only for the pick it was checked for (a cancelled pick's late answer, even for
-                // the same file picked again, is not this one's)
+                // only for the pick it was checked for (a cancelled pick's late answer, or a
+                // duplicate verdict after moving on to the folder look, is dropped)
+                if self.verdict_done_pick == pick {
+                    return fx;
+                }
                 let Some(i) = self.install.as_mut().filter(|i| {
                     i.pick == pick && i.path == path && i.step == InstallStep::Checking
                 }) else {
                     return fx;
                 };
+                self.verdict_done_pick = pick;
                 let blocked = will_run
                     .as_ref()
                     .is_some_and(|w| w.verdict == vmmate_compatdb::Verdict::DoesntWorkYet);
@@ -2622,8 +2703,92 @@ impl App {
                     i.step = InstallStep::Paused;
                     fx.push(Effect::Announce(copy::paused_headline(&i.name)));
                 } else {
-                    i.step = InstallStep::Preparing;
-                    fx.push(Effect::StartInstall(path));
+                    self.after_verdict(&mut fx);
+                }
+            }
+            Msg::BesideLooked { pick, path, beside } => {
+                let matches = self.install.as_ref().is_some_and(|i| {
+                    i.pick == pick && i.path == path && i.step == InstallStep::Checking
+                });
+                if !matches
+                    || self
+                        .folder_asking
+                        .as_ref()
+                        .is_some_and(|(p, _, _)| *p == pick)
+                {
+                    return fx;
+                }
+                if self.quit_pending || self.removing_data {
+                    self.clear_folder_ask();
+                    self.install = None;
+                    self.opened_agreed = None;
+                    return fx;
+                }
+                match beside {
+                    Beside::Alone => {
+                        if let Some(i) = self.install.as_mut() {
+                            i.step = InstallStep::Preparing;
+                            fx.push(Effect::StartInstall(path));
+                        }
+                    }
+                    beside @ (Beside::Folder(_) | Beside::Refused { .. }) => {
+                        let file = shown_name(&path);
+                        self.folder_asking = Some((pick, file.clone(), beside.clone()));
+                        self.folder_retry_at_ms = None;
+                        fx.push(Effect::AskFolder { pick, file, beside });
+                    }
+                }
+            }
+            Msg::FolderAnswer { pick, answer } => {
+                let matches_install = self
+                    .install
+                    .as_ref()
+                    .is_some_and(|i| i.pick == pick && i.step == InstallStep::Checking);
+                let matches_ask = self
+                    .folder_asking
+                    .as_ref()
+                    .is_some_and(|(p, _, _)| *p == pick);
+                if !matches_install || !matches_ask {
+                    return fx;
+                }
+                if self.quit_pending || self.removing_data {
+                    self.clear_folder_ask();
+                    self.install = None;
+                    self.opened_agreed = None;
+                    return fx;
+                }
+                match answer {
+                    FolderAnswer::Folder => {
+                        let Some((_, _, Beside::Folder(folder_pick))) = self.folder_asking.take()
+                        else {
+                            self.clear_folder_ask();
+                            self.install = None;
+                            self.opened_agreed = None;
+                            return fx;
+                        };
+                        self.folder_retry_at_ms = None;
+                        if let Some(i) = self.install.as_mut() {
+                            i.folder = Some(folder_pick);
+                            i.step = InstallStep::Preparing;
+                            fx.push(Effect::StartInstall(i.path.clone()));
+                        }
+                    }
+                    FolderAnswer::File => {
+                        self.clear_folder_ask();
+                        if let Some(i) = self.install.as_mut() {
+                            i.folder = None;
+                            i.step = InstallStep::Preparing;
+                            fx.push(Effect::StartInstall(i.path.clone()));
+                        }
+                    }
+                    FolderAnswer::Cancel => {
+                        self.clear_folder_ask();
+                        self.install = None;
+                        self.opened_agreed = None;
+                    }
+                    FolderAnswer::Later => {
+                        self.folder_retry_at_ms = Some(self.now_ms + OPENED_RETRY_MS);
+                    }
                 }
             }
             Msg::Install(ev) => {
@@ -3547,6 +3712,42 @@ impl App {
         }
     }
 
+    /// Clear any active or retrying folder-copy question.
+    fn clear_folder_ask(&mut self) {
+        self.folder_asking = None;
+        self.folder_retry_at_ms = None;
+    }
+
+    /// Proceed after "Will it run?" passed (or the person chose Install Anyway): inspect the
+    /// folder beside a `.exe` when `folder_question` is enabled, else start the install directly.
+    fn after_verdict(&mut self, fx: &mut Vec<Effect>) {
+        if self.folder_question && (self.quit_pending || self.removing_data) {
+            self.clear_folder_ask();
+            self.install = None;
+            self.opened_agreed = None;
+            return;
+        }
+        let Some(i) = self.install.as_mut() else {
+            return;
+        };
+        self.verdict_done_pick = i.pick;
+        let is_exe = i
+            .path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+        if self.folder_question && is_exe {
+            i.step = InstallStep::Checking;
+            fx.push(Effect::LookBeside {
+                pick: i.pick,
+                path: i.path.clone(),
+            });
+        } else {
+            i.step = InstallStep::Preparing;
+            fx.push(Effect::StartInstall(i.path.clone()));
+        }
+    }
+
     /// The task window shows the licence, or a question about Microsoft's components or DLSS.
     fn question_in_window(&self) -> bool {
         self.licence_ask.is_some() || self.consent.is_some() || self.dlss_ask.is_some()
@@ -3571,6 +3772,7 @@ impl App {
         // one alert at a time: a notice first, then the question
         if self.opened_noticed.is_some()
             || self.opened_asking.is_some()
+            || self.folder_asking.is_some()
             || self.opened_retry_at_ms.is_some()
         {
             return;
@@ -3807,6 +4009,7 @@ impl App {
                 } else if self.store_steam && !self.has_steam() && !self.refuse_ended(fx) {
                     self.licence_ask = None;
                     self.install_pick += 1;
+                    self.clear_folder_ask();
                     self.install = Some(Install {
                         name: copy::STEAM.into(),
                         path: PathBuf::new(),
@@ -3816,6 +4019,7 @@ impl App {
                         will_run: None,
                         store: Some(vmmate_store::STEAM.id.into()),
                         signed_in: false,
+                        folder: None,
                     });
                     self.pane = Pane::Apps;
                     fx.push(Effect::StartStore(vmmate_store::STEAM.id.into()));
@@ -3851,10 +4055,11 @@ impl App {
                         i.cancelling = true;
                         fx.push(Effect::CancelInstall);
                     } else {
-                        // checking or paused: nothing was started (a late verdict is dropped)
+                        // checking or paused: nothing was started (a late verdict or look is dropped)
                         if i.step == InstallStep::Checking {
                             fx.push(Effect::CancelWillRun);
                         }
+                        self.clear_folder_ask();
                         self.install = None;
                         self.opened_agreed = None;
                     }
@@ -3866,10 +4071,8 @@ impl App {
                     .as_ref()
                     .is_some_and(|i| i.step == InstallStep::Paused)
                     && !self.refuse_ended(fx)
-                    && let Some(i) = self.install.as_mut()
                 {
-                    i.step = InstallStep::Preparing;
-                    fx.push(Effect::StartInstall(i.path.clone()));
+                    self.after_verdict(fx);
                 }
             }
             Action::CloseInstall => {

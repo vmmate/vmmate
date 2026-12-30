@@ -493,6 +493,39 @@ define_class!(
             let _ev = EventScope::new(e);
             sync_modifiers(e.modifierFlags());
         }
+        #[unsafe(method(paste:))]
+        fn paste(&self, _sender: Option<&AnyObject>) {
+            let ev = NSApplication::sharedApplication(self.mtm())
+                .currentEvent()
+                .filter(|e| {
+                    e.r#type() == NSEventType::KeyDown
+                        && e.modifierFlags().contains(NSEventModifierFlags::Command)
+                        && !crate::paste::MENU_KEYS.contains(&e.keyCode())
+                });
+            let act = crate::paste::action(paste_on(), ev.as_ref().map(|e| e.isARepeat()));
+            if act.read {
+                paste_clipboard();
+            }
+            match (act.key, ev) {
+                (false, _) => {}
+                (true, Some(e)) => key(&e, true),
+                (true, None) => {
+                    release_modifiers();
+                    for (vk, down) in [
+                        (map::VK_CONTROL, true),
+                        (0x56, true),
+                        (0x56, false),
+                        (map::VK_CONTROL, false),
+                    ] {
+                        send(Input::Key {
+                            vk,
+                            down,
+                            extended: false,
+                        });
+                    }
+                }
+            }
+        }
     }
 );
 
@@ -647,6 +680,7 @@ impl FrameView {
         let _ev = EventScope::new(e);
         let hwnd = self.ivars().hwnd.get();
         if down {
+            KEYBOARD.with(|k| k.borrow_mut().forget_accent());
             // a click into a window Windows does not have in front: activate it first, so
             // the click lands in it and not in whatever Windows has on top at that point
             activate_if_needed(hwnd);
@@ -693,72 +727,260 @@ unsafe extern "C" {
 }
 
 thread_local! {
-    /// The Windows modifier keys (Shift, Ctrl, Alt) this presenter holds down.
-    static HELD: Cell<[bool; 3]> = const { Cell::new([false; 3]) };
+    /// The keyboard as Windows sees it.
+    static KEYBOARD: RefCell<map::Keyboard> = RefCell::new(map::Keyboard::new(
+        on("VMMATE_PRESENT_OPTION_SIGNS"),
+        on("VMMATE_PRESENT_ACCENTS"),
+        on("VMMATE_PRESENT_KEY_LAYOUT"),
+        on("VMMATE_PRESENT_REAL_KEYS"),
+    ));
     /// Active mouse press anchor while a button is held.
     static PRESS: Cell<Option<map::Press>> = const { Cell::new(None) };
     /// When a mouse button was last seen held.
     static HELD_AT: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The Mac pasteboard `changeCount` last marked with [`Input::ClipMark`].
+    static CLIP_SEEN: RefCell<crate::paste::Seen> = RefCell::new(crate::paste::Seen::default());
 }
 
-/// Bring Windows' modifier keys to the Mac's flags: a down or up record for each that changed.
-fn sync_modifiers(flags: NSEventModifierFlags) {
-    let want = map::modifiers(
-        flags.contains(NSEventModifierFlags::Shift),
-        flags.contains(NSEventModifierFlags::Control),
-        flags.contains(NSEventModifierFlags::Command),
-        flags.contains(NSEventModifierFlags::Option),
-    );
-    let held = HELD.with(Cell::get);
-    let mut now = held;
-    for (i, (vk, down)) in want.into_iter().enumerate() {
-        if held[i] != down {
-            send(Input::Key {
-                vk,
-                down,
-                extended: false,
-            });
-            now[i] = down;
+/// Whether a switch that is on by default is on: `VMMATE_PRESENT_OPTION_SIGNS=0` (Option and a key
+/// is always Alt and the key), `VMMATE_PRESENT_ACCENTS=0` (accent keys do nothing),
+/// `VMMATE_PRESENT_KEY_LAYOUT=0` (a shortcut's letter goes by the key's US position),
+/// `VMMATE_PRESENT_REAL_KEYS=0` (every plain character as text, with no key behind it),
+/// `VMMATE_PRESENT_PASTE=0` (no Edit menu and no Mac clipboard access).
+fn on(name: &str) -> bool {
+    std::env::var_os(name).is_none_or(|v| v != "0")
+}
+
+/// Whether Mac-to-Windows paste (`VMMATE_PRESENT_PASTE`, on by default) is enabled.
+fn paste_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| on("VMMATE_PRESENT_PASTE"))
+}
+
+/// Note a changed Mac clipboard when a window takes the keyboard: only `changeCount` is read,
+/// never the contents.
+fn mark_clipboard() {
+    if !paste_on() {
+        return;
+    }
+    let Some(cls) = AnyClass::get(c"NSPasteboard") else {
+        return;
+    };
+    // SAFETY: NSPasteboard's generalPasteboard is documented on the main thread.
+    let pb: Option<Retained<AnyObject>> = unsafe { msg_send![cls, generalPasteboard] };
+    let Some(pb) = pb else {
+        return;
+    };
+    // SAFETY: `changeCount` is a documented NSInteger property on NSPasteboard and does not read
+    // the pasteboard's contents.
+    let count: isize = unsafe { msg_send![&*pb, changeCount] };
+    if CLIP_SEEN.with(|s| s.borrow_mut().changed(count)) {
+        send(Input::ClipMark);
+    }
+}
+
+/// Read plain text from the Mac clipboard and send it to the pump in one write.
+/// Called only inside [`FrameView::paste`] (Edit > Paste). Never logs or counts anything.
+fn paste_clipboard() {
+    let bytes = objc2::rc::autoreleasepool(|_| {
+        let cls = AnyClass::get(c"NSPasteboard")?;
+        // SAFETY: NSPasteboard's generalPasteboard is documented on the main thread.
+        let pb: Option<Retained<AnyObject>> = unsafe { msg_send![cls, generalPasteboard] };
+        let pb = pb?;
+        // SAFETY: `types` returns a nullable NSArray of pasteboard type NSStrings.
+        let types: Option<Retained<AnyObject>> = unsafe { msg_send![&*pb, types] };
+        let types = types?;
+        let file_url = NSString::from_str("public.file-url");
+        // SAFETY: `types` is an NSArray; `containsObject:` returns BOOL.
+        let is_file: bool = unsafe { msg_send![&*types, containsObject: &*file_url] };
+        if is_file {
+            return None;
+        }
+        let plain = NSString::from_str("public.utf8-plain-text");
+        // SAFETY: documented NSPasteboard method on the main thread; returns NSString or nil.
+        let s: Option<Retained<NSString>> = unsafe { msg_send![&*pb, stringForType: &*plain] };
+        let s = s?;
+        // SAFETY: documented NSString property returning the UTF-16 code-unit count (NSUInteger).
+        let len: usize = unsafe { msg_send![&*s, length] };
+        if len == 0 || len > crate::inputwire::PASTE_MAX {
+            return None;
+        }
+        let mut units = vec![0u16; len];
+        // SAFETY: an NSString is a CFString; the range is all of it and the buffer has its length.
+        unsafe {
+            CFStringGetCharacters(
+                (&raw const *s).cast(),
+                CFRange {
+                    location: 0,
+                    length: len as isize,
+                },
+                units.as_mut_ptr(),
+            )
+        };
+        let text = crate::paste::text(&units)?;
+        Some(crate::paste::records(&text))
+    });
+    if let Some(bytes) = bytes
+        && !bytes.is_empty()
+    {
+        send_bytes(&bytes);
+    }
+}
+
+// The keyboard layout and what its keys type (HIToolbox, Carbon's keyboard part).
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    static kTISPropertyUnicodeKeyLayoutData: *const c_void;
+    static kTISPropertyInputSourceID: *const c_void;
+    fn TISCopyCurrentKeyboardLayoutInputSource() -> *const c_void;
+    fn TISGetInputSourceProperty(source: *const c_void, key: *const c_void) -> *const c_void;
+    fn LMGetKbdType() -> u8;
+    #[allow(clippy::too_many_arguments, reason = "Apple's function")]
+    fn UCKeyTranslate(
+        layout: *const c_void,
+        key: u16,
+        action: u16,
+        modifiers: u32,
+        keyboard: u32,
+        options: u32,
+        dead: *mut u32,
+        max: usize,
+        len: *mut usize,
+        text: *mut u16,
+    ) -> i32;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFDataGetBytePtr(data: *const c_void) -> *const c_void;
+    fn CFHash(cf: *const c_void) -> usize;
+    fn CFRelease(cf: *const c_void);
+    fn CFStringGetCharacters(s: *const c_void, range: CFRange, buffer: *mut u16);
+}
+
+#[repr(C)]
+struct CFRange {
+    location: isize,
+    length: isize,
+}
+
+/// The Mac's keyboard layout at the first question about it, until dropped. Main thread only.
+#[derive(Default)]
+struct MacLayout(std::cell::OnceCell<*const c_void>);
+
+impl MacLayout {
+    /// A property of the layout, null when it has none.
+    fn property(&self, key: *const c_void) -> *const c_void {
+        let source = *self
+            .0
+            // SAFETY: no arguments; the reference is ours until `drop`.
+            .get_or_init(|| unsafe { TISCopyCurrentKeyboardLayoutInputSource() });
+        if source.is_null() {
+            return source;
+        }
+        // SAFETY: a live input source and one of its property names; the value lives with it.
+        unsafe { TISGetInputSourceProperty(source, key) }
+    }
+}
+
+impl Drop for MacLayout {
+    fn drop(&mut self) {
+        if let Some(source) = self.0.get().filter(|s| !s.is_null()) {
+            // SAFETY: the reference `property` copied, released once.
+            unsafe { CFRelease(*source) }
         }
     }
-    HELD.with(|h| h.set(now));
 }
 
-/// Release every modifier this presenter holds (its window lost the keyboard: the keys' up
-/// events go elsewhere, and Windows must not keep Ctrl down).
+impl map::Layout for MacLayout {
+    fn id(&self) -> usize {
+        // SAFETY: the name is a constant of the framework.
+        let id = self.property(unsafe { kTISPropertyInputSourceID });
+        if id.is_null() {
+            return 0;
+        }
+        // SAFETY: a live CFString.
+        unsafe { CFHash(id) }
+    }
+
+    fn press(&self, mac: u16, mods: map::Mods, accent: u32) -> (String, u32) {
+        // SAFETY: the name is a constant of the framework.
+        let data = self.property(unsafe { kTISPropertyUnicodeKeyLayoutData });
+        if data.is_null() {
+            return (String::new(), 0);
+        }
+        let modifiers = u32::from(mods.command)
+            | u32::from(mods.shift) << 1
+            | u32::from(mods.caps) << 2
+            | u32::from(mods.option) << 3;
+        let (mut dead, mut len, mut text) = (accent, 0usize, [0u16; 8]);
+        // SAFETY: `data` is a live CFData with a 'uchr' layout; the lengths match the buffers.
+        let status = unsafe {
+            UCKeyTranslate(
+                CFDataGetBytePtr(data),
+                mac,
+                0,
+                modifiers,
+                u32::from(LMGetKbdType()),
+                0,
+                &mut dead,
+                text.len(),
+                &mut len,
+                text.as_mut_ptr(),
+            )
+        };
+        if status != 0 {
+            return (String::new(), 0);
+        }
+        let typed = String::from_utf16_lossy(&text[..len.min(text.len())]);
+        // the upper half says what an accent was, the lower one that it still waits
+        (typed, if dead & 0xffff == 0 { 0 } else { dead })
+    }
+}
+
+fn mods(flags: NSEventModifierFlags) -> map::Mods {
+    map::Mods {
+        shift: flags.contains(NSEventModifierFlags::Shift),
+        control: flags.contains(NSEventModifierFlags::Control),
+        command: flags.contains(NSEventModifierFlags::Command),
+        option: flags.contains(NSEventModifierFlags::Option),
+        caps: flags.contains(NSEventModifierFlags::CapsLock),
+    }
+}
+
+/// Send the records `f` makes.
+fn keyboard(f: impl FnOnce(&mut map::Keyboard, &mut Vec<Input>)) {
+    let mut out = vec![];
+    KEYBOARD.with(|k| f(&mut k.borrow_mut(), &mut out));
+    for i in out {
+        send(i);
+    }
+}
+
+fn sync_modifiers(flags: NSEventModifierFlags) {
+    keyboard(|k, out| k.modifiers(mods(flags), out));
+}
+
 fn release_modifiers() {
-    sync_modifiers(NSEventModifierFlags::empty());
+    keyboard(|k, out| k.leave(out));
 }
 
-/// A key: navigation/editing keys as virtual keys; with Control, Command or Option held the key
-/// itself (Windows' shortcuts and accelerators, with the modifiers already down); everything
-/// else as the text it types (UTF-16 units: any layout, dead keys composed by the Mac).
+/// A key ([`map::Keyboard::key`]).
 fn key(e: &NSEvent, down: bool) {
     let _ev = EventScope::new(e);
-    let flags = e.modifierFlags();
-    sync_modifiers(flags);
-    if let Some((vk, extended)) = map::special_vk(e.keyCode()) {
-        send(Input::Key { vk, down, extended });
-        return;
-    }
-    let chord = flags.contains(NSEventModifierFlags::Control)
-        || flags.contains(NSEventModifierFlags::Command)
-        || flags.contains(NSEventModifierFlags::Option);
-    if chord && let Some(vk) = map::ansi_vk(e.keyCode()) {
-        send(Input::Key {
-            vk,
-            down,
-            extended: false,
-        });
-        return;
-    }
-    if !down {
-        return;
-    }
-    let text = e.characters().map(|s| s.to_string()).unwrap_or_default();
-    for unit in text.encode_utf16().filter(|u| *u >= 0x20 && *u != 0x7f) {
-        send(Input::Char { unit });
-    }
+    let text = if down {
+        e.characters().map(|s| s.to_string()).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let event = map::KeyEvent {
+        mac: e.keyCode(),
+        down,
+        repeat: down && e.isARepeat(),
+        mods: mods(e.modifierFlags()),
+        text: &text,
+    };
+    keyboard(|k, out| k.key(&event, &MacLayout::default(), out));
 }
 
 // ---------------- Mac windows: kinds, the person's moves, buttons and focus ----------------
@@ -914,6 +1136,7 @@ define_class!(
         }
         #[unsafe(method(windowDidBecomeKey:))]
         fn did_become_key(&self, n: &NSNotification) {
+            mark_clipboard();
             if with_state(|s| s.tray.busy(Instant::now())) == Some(true) {
                 return; // the tray's click comes first; `Tray::refocus` follows it
             }
@@ -3320,10 +3543,47 @@ fn watch(frames: PathBuf) {
 
 // ---------------- the app ----------------
 
+/// Keep AppKit from adding Dictation and Emoji items to the Edit menu (in-memory registration
+/// domain only, never written to disk).
+fn disable_edit_extras() {
+    let (Some(defaults_cls), Some(dict_cls), Some(num_cls)) = (
+        AnyClass::get(c"NSUserDefaults"),
+        AnyClass::get(c"NSMutableDictionary"),
+        AnyClass::get(c"NSNumber"),
+    ) else {
+        return;
+    };
+    // SAFETY: documented Foundation calls on the main thread; registerDefaults: populates only
+    // the in-memory registration domain and never writes to disk.
+    unsafe {
+        let yes: Retained<AnyObject> = msg_send![num_cls, numberWithBool: true];
+        let dict: Retained<AnyObject> = msg_send![dict_cls, dictionary];
+        let _: () = msg_send![
+            &*dict,
+            setObject: &*yes,
+            forKey: &*NSString::from_str("NSDisabledDictationMenuItem")
+        ];
+        let _: () = msg_send![
+            &*dict,
+            setObject: &*yes,
+            forKey: &*NSString::from_str("NSDisabledCharacterPaletteMenuItem")
+        ];
+        let defaults: Retained<AnyObject> = msg_send![defaults_cls, standardUserDefaults];
+        let _: () = msg_send![&*defaults, registerDefaults: &*dict];
+    }
+}
+
 /// The application's menu bar: the app menu (Hide, Hide Others, Show All, Quit closes the
-/// app's windows) and a Window menu (Minimize, Bring All to Front). Other Command-key
-/// combinations are not menu items, so they reach the app as its Ctrl shortcuts.
+/// app's windows), an Edit menu with Paste (unless `VMMATE_PRESENT_PASTE=0`), and a Window
+/// menu (Minimize, Bring All to Front). macOS 15.4 and later ask the person before a program
+/// reads the clipboard unless the access comes from the person through a paste element (Apple
+/// names Edit > Paste), so the Mac clipboard is read only inside `paste:`, before anything
+/// else waits. Other Command-key combinations are not menu items, so they reach the app as its
+/// Ctrl shortcuts.
 fn main_menu(mtm: MainThreadMarker, name: &str, delegate: &Delegate) {
+    if paste_on() {
+        disable_edit_extras();
+    }
     let item = |title: &str, action: Option<Sel>, key: &str| {
         // SAFETY: NSMenuItem's initializer with a selector AppKit (or our delegate) implements.
         unsafe {
@@ -3378,6 +3638,13 @@ fn main_menu(mtm: MainThreadMarker, name: &str, delegate: &Delegate) {
     let app_item = item(name, None, "");
     app_item.setSubmenu(Some(&app_menu));
     bar.addItem(&app_item);
+    if paste_on() {
+        let edit_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("Edit"));
+        edit_menu.addItem(&item("Paste", Some(sel!(paste:)), "v"));
+        let edit_item = item("Edit", None, "");
+        edit_item.setSubmenu(Some(&edit_menu));
+        bar.addItem(&edit_item);
+    }
     let win_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("Window"));
     win_menu.addItem(&item("Minimize", Some(sel!(performMiniaturize:)), "m"));
     win_menu.addItem(&NSMenuItem::separatorItem(mtm));

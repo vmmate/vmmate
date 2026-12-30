@@ -421,7 +421,8 @@ fn parse_program_rel(program: &str) -> Result<Vec<String>> {
 
 /// Refuse copying the person's home, Downloads, Desktop, or Documents folder itself.
 /// Fails closed when the person's home folder cannot be determined, matching `grants::check_rules`.
-fn check_not_wide_folder(dir: &Path, homes: &crate::grants::Homes) -> Result<()> {
+/// VMMate's data under `home` is refused too, except a folder below its hand-in folder.
+fn check_not_wide_folder(dir: &Path, home: &Path, homes: &crate::grants::Homes) -> Result<()> {
     if !homes.known {
         return Err(Error::PolicyViolation(format!(
             "{} cannot be copied as a folder: your home folder is unknown",
@@ -447,7 +448,37 @@ fn check_not_wide_folder(dir: &Path, homes: &crate::grants::Homes) -> Result<()>
             ));
         }
     }
+    let wide = |canon: &Path| {
+        let data: &[PathBuf] = if is_below_handin(home, canon) {
+            &[]
+        } else {
+            &homes.vmmate
+        };
+        vmmate_fscopy::folder::too_wide(canon, &homes.user, data)
+    };
+    match std::fs::canonicalize(dir) {
+        Ok(canon) if wide(&canon) => {
+            return Err(Error::PolicyViolation(
+                "that would copy everything in it: put the program in a folder of its own".into(),
+            ));
+        }
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(Error::PolicyViolation(
+                "that would copy everything in it: put the program in a folder of its own".into(),
+            ));
+        }
+        _ => {}
+    }
     Ok(())
+}
+
+/// Whether canonical `dir` is below `<home>/handin`, not that folder itself. A link in place of
+/// the hand-in folder is not followed.
+fn is_below_handin(home: &Path, dir: &Path) -> bool {
+    std::fs::canonicalize(home).is_ok_and(|h| {
+        dir.strip_prefix(handin_dir(&h))
+            .is_ok_and(|rest| rest.components().next().is_some())
+    })
 }
 
 fn compact_verdict(ans: &vmmate_compatdb::Answer) -> Value {
@@ -741,7 +772,7 @@ pub fn run_windows_program(rt: &Runtime, a: &Value) -> Result<Value> {
                         .into(),
                 )
             })?;
-            check_not_wide_folder(&checked.path, &homes)?;
+            check_not_wide_folder(&checked.path, rt.home(), &homes)?;
             if rt.serves_agent()
                 && let Some(hl) = crate::grants::find_hard_link(&opened_fd)?
             {
@@ -789,7 +820,7 @@ pub fn run_windows_program(rt: &Runtime, a: &Value) -> Result<Value> {
                 let parent = checked.path.parent().ok_or_else(|| {
                     Error::InvalidArgument("file has no parent folder to copy".into())
                 })?;
-                check_not_wide_folder(parent, &homes)?;
+                check_not_wide_folder(parent, rt.home(), &homes)?;
                 if rt.serves_agent() {
                     // Verify the parent folder itself is readable before preparing Windows.
                     let (dir_fd, dir_checked) =
@@ -1557,6 +1588,7 @@ mod tests {
             vmmate: vec![PathBuf::from("/Users/me/.vmmate")],
             known: true,
         };
+        let home = Path::new("/Users/me/.vmmate");
         for bad in [
             "/Users/me",
             "/Users/me/Downloads",
@@ -1565,7 +1597,7 @@ mod tests {
             "/Users/me/Documents",
             "/System/Volumes/Data/Users/me/Downloads",
         ] {
-            let err = check_not_wide_folder(Path::new(bad), &h).unwrap_err();
+            let err = check_not_wide_folder(Path::new(bad), home, &h).unwrap_err();
             assert!(
                 err.to_string().contains("copy everything in it"),
                 "{bad}: {err}"
@@ -1576,7 +1608,10 @@ mod tests {
             "/Users/me/Desktop/Game",
             "/Users/me/Projects/tool",
         ] {
-            assert!(check_not_wide_folder(Path::new(good), &h).is_ok(), "{good}");
+            assert!(
+                check_not_wide_folder(Path::new(good), home, &h).is_ok(),
+                "{good}"
+            );
         }
 
         // Unknown home fails closed with PolicyViolation, matching grants::check_rules.
@@ -1586,9 +1621,156 @@ mod tests {
             known: false,
         };
         assert!(matches!(
-            check_not_wide_folder(Path::new("/Users/me/Projects/tool"), &unknown),
+            check_not_wide_folder(Path::new("/Users/me/Projects/tool"), home, &unknown),
             Err(Error::PolicyViolation(_))
         ));
+    }
+
+    /// A folder handed in below `<home>/handin` is copied; the hand-in folder itself, the rest of
+    /// VMMate's data, and a link out of the hand-in folder are refused.
+    #[test]
+    fn only_a_folder_below_handin_is_copied_from_vmmate_data() {
+        let root = std::fs::canonicalize(tmpdir("handin-folder")).unwrap();
+        let home = root.join("data");
+        std::fs::create_dir_all(&home).unwrap();
+        let handin = ensure_handin(&home).unwrap();
+        for d in ["handin/app/bin", "envs/x", "handin2/app"] {
+            std::fs::create_dir_all(home.join(d)).unwrap();
+        }
+        std::os::unix::fs::symlink(home.join("envs/x"), handin.join("link")).unwrap();
+        let homes = crate::grants::Homes {
+            user: root.join("user"),
+            vmmate: vec![home.clone()],
+            known: true,
+        };
+        std::fs::create_dir_all(&homes.user).unwrap();
+
+        for good in ["handin/app", "handin/app/bin"] {
+            let r = check_not_wide_folder(&home.join(good), &home, &homes);
+            assert!(r.is_ok(), "{good}: {r:?}");
+        }
+        for bad in [
+            "",
+            "handin",
+            "handin/app/..",
+            "handin/../envs/x",
+            "handin/link",
+            "handin2/app",
+            "envs",
+            "envs/x",
+        ] {
+            let r = check_not_wide_folder(&home.join(bad), &home, &homes);
+            assert!(matches!(r, Err(Error::PolicyViolation(_))), "{bad}: {r:?}");
+        }
+
+        // a link in place of the hand-in folder itself opens nothing, nor does the hand-in
+        // folder of another data folder
+        let app_parent = home.join("handin2");
+        let other = root.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::os::unix::fs::symlink(&app_parent, other.join("handin")).unwrap();
+        let homes = crate::grants::Homes {
+            vmmate: vec![other.clone(), app_parent.clone()],
+            ..homes
+        };
+        let r = check_not_wide_folder(&other.join("handin/app"), &other, &homes);
+        assert!(matches!(r, Err(Error::PolicyViolation(_))), "{r:?}");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Both ways to name a program with its folder, as an agent calls them: a folder below the
+    /// hand-in folder is copied in without anything its links lead to outside. The files are no
+    /// programs, so each call ends after the copy and nothing starts.
+    #[test]
+    fn a_handed_in_folder_is_copied_in_without_what_its_links_lead_to() {
+        use crate::runtime::tests::{open_fake, orphan_home};
+
+        let (root, _) = orphan_home("handin-run");
+        let rt = open_fake(&root);
+        rt.serve_agent();
+        let made = crate::mcp::dispatch(&rt, "env_create", &json!({"base": "b", "network": "off"}))
+            .unwrap()
+            .json;
+        let env = made["env"].as_str().unwrap().to_string();
+        let install = rt.meta(&env).unwrap().dir.join("drive_c/vmmate/install");
+
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("private.exe"), b"private").unwrap();
+        let handin = ensure_handin(rt.home()).unwrap();
+        let app = handin.join("app");
+        std::fs::create_dir_all(app.join("bin")).unwrap();
+        for f in ["app.exe", "bin/tool.exe", "data.txt"] {
+            std::fs::write(app.join(f), b"no program").unwrap();
+        }
+        std::fs::write(handin.join("alone.exe"), b"no program").unwrap();
+        std::os::unix::fs::symlink(outside.join("private.exe"), app.join("file.exe")).unwrap();
+        std::os::unix::fs::symlink(&outside, app.join("dir")).unwrap();
+        // a file with a second name, which may be outside
+        let linked = handin.join("linked");
+        std::fs::create_dir_all(&linked).unwrap();
+        std::fs::write(linked.join("app.exe"), b"no program").unwrap();
+        std::fs::hard_link(outside.join("private.exe"), linked.join("data.txt")).unwrap();
+        let run = |path: &Path, more: Value| {
+            let mut a = json!({"env": env, "path": path.to_string_lossy(), "anyway": true});
+            for (k, v) in more.as_object().unwrap() {
+                a[k] = v.clone();
+            }
+            run_windows_program(&rt, &a).unwrap_err().to_string()
+        };
+
+        for (path, more, copied) in [
+            (app.clone(), json!({"program": "app.exe"}), "app/data.txt"),
+            (
+                app.clone(),
+                json!({"program": "bin/tool.exe"}),
+                "app/data.txt",
+            ),
+            (app.join("app.exe"), json!({"folder": true}), "app/data.txt"),
+            (
+                app.join("bin/tool.exe"),
+                json!({"folder": true}),
+                "bin/tool.exe",
+            ),
+        ] {
+            let e = run(&path, more.clone());
+            assert!(
+                e.contains("isn't a Windows program"),
+                "{path:?} {more}: {e}"
+            );
+            assert!(install.join(copied).is_file(), "{path:?} {more}");
+            for link in ["app/file.exe", "app/dir"] {
+                assert!(
+                    std::fs::symlink_metadata(install.join(link)).is_err(),
+                    "{link} was copied in"
+                );
+            }
+            std::fs::remove_dir_all(&install).unwrap();
+        }
+
+        // a link as the program, a folder with a hard link, a way out of the hand-in folder, and
+        // the hand-in folder as the program's folder
+        for (path, more) in [
+            (app.clone(), json!({"program": "file.exe"})),
+            (app.clone(), json!({"program": "dir/private.exe"})),
+            (app.join("file.exe"), json!({"folder": true})),
+            (linked.clone(), json!({"program": "app.exe"})),
+            (linked.join("app.exe"), json!({"folder": true})),
+            (handin.join("../envs"), json!({"program": "app.exe"})),
+            (handin.clone(), json!({"program": "alone.exe"})),
+            (handin.join("alone.exe"), json!({"folder": true})),
+        ] {
+            let e = run(&path, more.clone());
+            assert!(
+                !e.contains("isn't a Windows program"),
+                "{path:?} {more}: {e}"
+            );
+            assert!(!install.exists(), "{path:?} {more}: something was copied");
+        }
+
+        drop(rt);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

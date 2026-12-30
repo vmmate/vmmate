@@ -522,6 +522,42 @@ impl Headless {
                     c.cancel();
                 }
             }
+            Effect::LookBeside { pick, path } => {
+                let c = Cancel::new();
+                let c2 = c.clone();
+                if let Some(old) = self.will_run_cancel.replace(c) {
+                    old.cancel();
+                }
+                self.spawn(move |b, tx| {
+                    let user = crate::cli::user_home();
+                    let Some(beside) =
+                        crate::apps::beside(&b.home(), user.as_deref(), &path, &|| {
+                            c2.is_cancelled()
+                        })
+                    else {
+                        return;
+                    };
+                    if c2.is_cancelled() {
+                        return;
+                    }
+                    let _ = tx.send(Msg::BesideLooked { pick, path, beside });
+                });
+            }
+            Effect::AskFolder { pick, file, beside } => {
+                let title = match &beside {
+                    crate::apps::Beside::Folder(fp) => crate::copy::folder_title(&fp.name),
+                    crate::apps::Beside::Refused { name, .. } => {
+                        crate::copy::folder_refused_title(name)
+                    }
+                    crate::apps::Beside::Alone => crate::copy::folder_title(&file),
+                };
+                self.outside
+                    .push(Outside::Other(format!("ask_folder:{title}")));
+                return vec![Msg::FolderAnswer {
+                    pick,
+                    answer: crate::model::FolderAnswer::File,
+                }];
+            }
             Effect::StartInstall(file) => {
                 let c = Cancel::new();
                 let c2 = c.clone();
@@ -529,6 +565,7 @@ impl Headless {
                 self.spawn(move |b, tx| {
                     let r = b.install_app(
                         &file,
+                        false,
                         &|ev| {
                             let _ = tx.send(Msg::Install(ev));
                         },

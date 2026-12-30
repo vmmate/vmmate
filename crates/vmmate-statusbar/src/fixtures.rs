@@ -167,6 +167,7 @@ pub fn app_states() -> Vec<(&'static str, App)> {
         will_run: None,
         store: None,
         signed_in: false,
+        folder: None,
     };
     // "Add Steam" (block LS1)
     let steam = |step: InstallStep| Install {
@@ -178,6 +179,7 @@ pub fn app_states() -> Vec<(&'static str, App)> {
         will_run: None,
         store: Some("steam".into()),
         signed_in: false,
+        folder: None,
     };
     let steam_app = || AppRecord {
         id: "esteam-0".into(),

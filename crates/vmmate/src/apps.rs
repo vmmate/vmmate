@@ -155,7 +155,7 @@ pub fn classify(name: &str, head: &[u8]) -> std::result::Result<Kind, String> {
     }
     if !head.starts_with(b"MZ") {
         return Err(if lower.ends_with(".zip") {
-            "This is a .zip archive. Open it in Finder first, then choose the app's .exe file."
+            "This is a .zip archive. Double-click it in the Finder first, then choose the app's .exe file in the new folder."
                 .into()
         } else {
             "This isn't a Windows program. Choose an installer or an app (.exe or .msi).".into()
@@ -1085,6 +1085,8 @@ pub struct Options {
     pub home: PathBuf,
     /// Ask the controller's `install_silent` first (`VMMATE_INSTALLER_INTEL=1`, runtimes-auto).
     pub silent: bool,
+    /// Copy the file's whole folder into the environment instead of only the file.
+    pub folder: bool,
 }
 
 /// Options of `apps add-base`.
@@ -1381,6 +1383,29 @@ impl Run<'_> {
             .map_err(|e| Failure::new("not_found", format!("Couldn't read {name}: {e}")))?;
         let kind = classify(&name, &head).map_err(|m| Failure::new("not_supported", m))?;
         drop(head);
+        let mut name_inside = name.clone();
+        let install_path = if opts.folder {
+            // the file itself, not a link to it: its own folder is the one that is copied
+            let file = std::fs::canonicalize(&opts.file)
+                .map_err(|e| Failure::new("not_found", format!("Couldn't read {name}: {e}")))?;
+            if let Some(n) = file.file_name() {
+                name_inside = n.to_string_lossy().into_owned();
+            }
+            let folder = file.parent().unwrap_or(&file).to_path_buf();
+            let homes = crate::grants::Homes::current(&opts.home);
+            if !is_staged_folder(&opts.home, &folder)
+                && (!homes.known
+                    || vmmate_fscopy::folder::too_wide(&folder, &homes.user, &homes.vmmate))
+            {
+                return Err(Failure::new(
+                    "not_supported",
+                    "VMMate doesn't copy this folder as a whole. Put the program in a folder of its own.",
+                ));
+            }
+            folder
+        } else {
+            opts.file.clone()
+        };
         if !opts.home.join("bases").join(&opts.base).is_dir() {
             return Err(Failure::new(
                 "not_found",
@@ -1404,12 +1429,17 @@ impl Run<'_> {
         (self.say)(json!({"step": "copying", "file": name}));
         let inst = self.call(
             "install",
-            json!({"env": env, "path": opts.file.to_string_lossy()}),
+            json!({"env": env, "path": install_path.to_string_lossy()}),
         )?;
         let dos = inst["dos_path"]
             .as_str()
             .ok_or_else(|| Failure::new("io", "install returned no dos_path"))?
             .to_string();
+        let dos = if opts.folder {
+            format!("{}\\{name_inside}", dos.trim_end_matches('\\'))
+        } else {
+            dos
+        };
         let mut program = kind == Kind::Program;
         // installer intel's silent install, when it ran (VMMATE_INSTALLER_INTEL=1), or why it did not
         let mut silent: Option<Value> = None;
@@ -1820,9 +1850,10 @@ pub fn add_base(
 
 pub const CLI_USAGE: &str = "\
 USAGE:
-  vmmate apps install <file> [--base B] [--json]
+  vmmate apps install <file> [--folder] [--base B] [--json]
       Install a Windows app from an installer (.exe or .msi; its windows open on this Mac and
       you answer them) or set up a program (.exe) as it is, each in its own environment.
+      --folder copies the file's whole folder with it, for a program that needs the files beside it.
       Prints the environment and the programs found (name, C:\\ path, icon).
   vmmate apps add-base <base> [--json]
       List the programs of a base as installed apps in a new environment of it (never starts
@@ -1867,6 +1898,25 @@ pub(crate) fn read_own(p: &Path, cap: u64) -> std::io::Result<(std::fs::Metadata
     let mut v = Vec::new();
     f.take(cap).read_to_end(&mut v)?;
     Ok((m, v))
+}
+
+/// Whether canonical `folder` is directly below `<home>/tmp/picked-*/` (the menu-bar app's staged
+/// folder copy).
+fn is_staged_folder(home: &Path, folder: &Path) -> bool {
+    let Ok(tmp) = std::fs::canonicalize(home.join("tmp")) else {
+        return false;
+    };
+    let Ok(rel) = folder.strip_prefix(&tmp) else {
+        return false;
+    };
+    let comps: Vec<_> = rel.components().collect();
+    if comps.len() != 2 {
+        return false;
+    }
+    let Some(first) = comps[0].as_os_str().to_str() else {
+        return false;
+    };
+    first.starts_with("picked-") && first.len() > "picked-".len()
 }
 
 /// The `--home` of `apps open` arguments, else the default data folder.
@@ -2691,11 +2741,13 @@ pub fn cli(
         Some(o) => return usage(&format!("unknown command {o:?}")),
         None => return usage("missing command"),
     }
-    let (mut file, mut base, mut json_out) = (None::<PathBuf>, None::<String>, false);
+    let (mut file, mut base, mut json_out, mut folder) =
+        (None::<PathBuf>, None::<String>, false, false);
     let mut it = args[1..].iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => json_out = true,
+            "--folder" => folder = true,
             "--base" => match it.next() {
                 Some(b) => base = Some(b.clone()),
                 None => return usage("--base needs a value"),
@@ -2729,6 +2781,7 @@ pub fn cli(
             base: chosen,
             home: home.clone(),
             silent: vmmate_compatdb::intel::enabled(),
+            folder,
         };
         let tools = Forwarding { rt, home };
         install(&tools, &opts, &Cancel::with_sigint(), emit)

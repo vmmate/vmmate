@@ -8,9 +8,12 @@
 //! visible frame as a real Mac window of the right kind and sends what the person at the Mac
 //! does in it (mouse, keyboard, moving, resizing, closing, focus) as `inputwire` records on
 //! stdout, which the controller connects to the environment's input pump
-//! (`helper.exe NUL input`). It never reads anything else of the environment, writes nothing
-//! but those records, keeps nothing (a person may type a password), and exits when the pump
-//! goes (stdout closed) or the frames directory goes.
+//! (`helper.exe NUL input`). When `VMMATE_PRESENT_PASTE` is on (the default), it also notes
+//! `NSPasteboard.changeCount` on window focus (`ClipMark`) and, only inside Edit > Paste
+//! (Command-V), reads plain text from the Mac clipboard and sends it ahead of Ctrl+V. It never
+//! reads anything else of the environment or the Mac, writes nothing but those records, keeps
+//! nothing (a person may type or paste a password), and exits when the pump goes (stdout
+//! closed) or the frames directory goes.
 //!
 //! Usage (started by the controller):
 //!   vmmate-present --frames <dir> [--scale <pixels per point>] [--name <app name>] [--icon <file>]
@@ -28,6 +31,11 @@ mod host;
 #[path = "../../vmmate-helper/src/inputwire.rs"]
 mod inputwire;
 mod map;
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "used by app.rs on macOS")
+)]
+mod paste;
 mod quit;
 #[cfg(target_os = "macos")]
 mod surface;

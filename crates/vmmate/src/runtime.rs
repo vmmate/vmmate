@@ -2124,25 +2124,27 @@ impl Runtime {
         Ok(spawner)
     }
 
-    /// With `VMMATE_URL_BROKER=1` and the loopback namespace on: make sure the environment's URL
-    /// broker runs (or only join a running one under `NetStart::JoinOnly`) and name its port to
-    /// winebrowser (`VMMATE_URLBROKER`, urlbroker.rs). Off, or for a directory that is not an
-    /// environment: the spawner unchanged (no broker, no socket, no variable). A broker that
-    /// cannot start costs links only, as with the switch off.
+    /// With the loopback namespace on and the broker enabled (by `VMMATE_URL_BROKER=1`, or by
+    /// `web_links_ask` when `VMMATE_URL_BROKER` is unset): make sure the environment's URL broker
+    /// runs (or only join a running one under `NetStart::JoinOnly`) and name its port to
+    /// winebrowser (`VMMATE_URLBROKER`, urlbroker.rs). With `VMMATE_URL_BROKER=0`, when off for
+    /// this environment, or for a directory that is not an environment: the spawner unchanged (no
+    /// broker, no socket, no variable). A broker that cannot start costs links only, as when off.
     fn with_url_broker(
         &self,
         spawner: ConfinedSpawner,
         env_dir: &Path,
         net: NetStart,
     ) -> ConfinedSpawner {
-        if !crate::urlbroker::switch_on()
-            || std::env::var_os("VMMATE_NETNS").is_some_and(|v| v == "0")
-        {
+        if std::env::var_os("VMMATE_NETNS").is_some_and(|v| v == "0") {
             return spawner;
         }
         let Some(meta) = self.meta_of_dir(env_dir) else {
             return spawner;
         };
+        if !crate::urlbroker::switch_on_or(self.web_links_ask(&meta)) {
+            return spawner;
+        }
         if net == NetStart::JoinOnly {
             let port = wine_server_dir(&meta.dir)
                 .ok()
@@ -2316,8 +2318,10 @@ impl Runtime {
         let tmp = parent.join(format!(".{name}.tmp-{}", new_id()));
         std::fs::create_dir(&tmp).map_err(|e| Error::io_path("create", &tmp, e))?;
         let t0 = Instant::now();
-        let r = (|| -> Result<(Value, crate::env::HygieneReport)> {
-            let info = self.boot_base(&tmp, Some(&crate::hostid::env_host_name(&dest)))?;
+        let r = (|| -> Result<(Value, Value, crate::env::HygieneReport, Value)> {
+            let host_name = crate::hostid::env_host_name(&dest);
+            let info = self.boot_base(&tmp, Some(&host_name))?;
+            let mono = self.add_mono(&tmp, name, &host_name);
             // the boot's x64 code may have cached translations sealed for the build
             // directory: never carried into the base, nor its secret (x86-emulator.md 10.16)
             crate::env::safe_remove_under(&tmp, crate::policy::X86_TC_DIR)?;
@@ -2325,7 +2329,9 @@ impl Runtime {
             crate::policy::remove_x86_tc_secret(&self.home, &tmp);
             let hygiene = sanitize(&tmp, self.engine.z_drive().as_deref())?;
             // wineboot wrote the Mac's host name: a base never carries it
-            self.scrub_host(&tmp, &crate::hostid::env_host_name(&dest))?;
+            self.scrub_host(&tmp, &host_name)?;
+            // Windows' own ICU libraries (icu.rs)
+            let icu = crate::icu::apply(&tmp, crate::icu::store(&self.home).as_deref());
             // a new base has its own identity: a record left by an earlier base of this
             // name (removed by hand) never applies to it
             crate::hostid::write_identity(&root, name, None)?;
@@ -2343,9 +2349,9 @@ impl Runtime {
                 crate::baserefresh::write_stamp(&tmp, &self.engine_pe_id_of(&lib))?;
             }
             std::fs::rename(&tmp, &dest).map_err(|e| Error::io_path("rename base to", &dest, e))?;
-            Ok((info, hygiene))
+            Ok((info, mono, hygiene, icu))
         })();
-        let (info, hygiene) = match r {
+        let (info, mono, hygiene, icu) = match r {
             Ok(v) => v,
             Err(e) => {
                 discard_base_tmp(&self.home, &tmp);
@@ -2359,6 +2365,8 @@ impl Runtime {
             "init_ms": t0.elapsed().as_secs_f64() * 1000.0,
             "links_removed": hygiene.removed.len(),
             "wineboot": info,
+            "icu": icu,
+            "mono": mono,
         }))
     }
 
@@ -2520,6 +2528,7 @@ impl Runtime {
         let info = self.boot_base(tmp, Some(host_name))?;
         // guest code ran: its links go before the controller writes below (fonts, PE copies)
         sanitize(tmp, self.engine.z_drive().as_deref())?;
+        let mono = self.add_mono(tmp, base, host_name);
         // (as base_create: the boot's sealed cache and secret stay out of the base)
         crate::env::safe_remove_under(tmp, crate::policy::X86_TC_DIR)?;
         crate::env::safe_remove_under(tmp, crate::policy::XLATE_DIR)?;
@@ -2552,6 +2561,8 @@ impl Runtime {
             crate::winfonts::View::for_base(Some(root), base),
             crate::hostfonts::current(&self.home).as_deref(),
         )?;
+        // Windows' own ICU libraries (icu.rs)
+        let icu = crate::icu::apply(tmp, crate::icu::store(&self.home).as_deref());
         // wineboot renews the PE copies only in a prefix update (wine.inf changed); an
         // engine update that only rebuilt DLLs reaches the base here (pecopies).
         let pe = match self.engine_pe_lib() {
@@ -2582,8 +2593,10 @@ impl Runtime {
         self.scrub_host(tmp, host_name)?;
         Ok(RefreshedTree {
             info,
+            mono,
             fonts,
             win_fonts,
+            icu,
             pe,
         })
     }
@@ -2638,18 +2651,36 @@ impl Runtime {
         names
             .iter()
             .filter(|n| {
-                self.engine
-                    .base_dir(n)
-                    .is_ok_and(|d| crate::baserefresh::stamp(&d).as_deref() != Some(id.as_str()))
+                self.engine.base_dir(n).is_ok_and(|d| {
+                    crate::baserefresh::stamp(&d).as_deref() != Some(id.as_str())
+                        || self.mono_owed(n, &d)
+                })
             })
             .cloned()
             .collect()
     }
 
+    /// Whether base `name` at `dir` still needs the packed Wine Mono installed.
+    fn mono_owed(&self, name: &str, dir: &Path) -> bool {
+        self.mono_owed_in(name, dir, crate::monort::packed().is_some())
+    }
+
+    fn mono_owed_in(&self, name: &str, dir: &Path, has_packed: bool) -> bool {
+        has_packed
+            && crate::monort::ours(name)
+            && !crate::monort::installed(dir)
+            && !crate::monort::microsofts_own(dir)
+            && !crate::baserefresh::gave_up(
+                &self.home,
+                &format!("mono-{name}"),
+                crate::monort::SHA256,
+            )
+    }
+
     /// The bases in the bases folder whose PE copies are not this engine's (their stamp
-    /// differs, or they have none), the default Windows base first; none while the switch is
-    /// off. A base that failed [`crate::baserefresh::MAX_TRIES`] times on this engine is left
-    /// out.
+    /// differs, or they have none), or that still owe Wine Mono, the default Windows base first;
+    /// none while the switch is off. A base that failed [`crate::baserefresh::MAX_TRIES`] times on
+    /// this engine is left out for its stamp, without hiding a pending Mono install (or vice versa).
     pub fn stale_bases(&self) -> Vec<String> {
         let (Some(root), Some(lib)) = (self.engine.bases_root(), self.engine_pe_lib()) else {
             return vec![];
@@ -2669,11 +2700,14 @@ impl Runtime {
                     return None;
                 }
                 let dir = self.engine.base_dir(&name).ok()?;
-                (dir == e.path()
-                    && std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
-                    && crate::baserefresh::stamp(&dir).as_deref() != Some(id.as_str())
-                    && !crate::baserefresh::gave_up(&self.home, &format!("base-{name}"), &id))
-                .then_some(name)
+                if dir != e.path() || !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+                    return None;
+                }
+                let stamp_equal = crate::baserefresh::stamp(&dir).as_deref() == Some(id.as_str());
+                let gave_up_stamp =
+                    crate::baserefresh::gave_up(&self.home, &format!("base-{name}"), &id);
+                let owed = self.mono_owed(&name, &dir);
+                base_is_stale(stamp_equal, gave_up_stamp, owed).then_some(name)
             })
             .collect();
         out.sort_by_key(|n| (n != crate::setup::DEFAULT_WINDOWS_BASE, n.clone()));
@@ -2718,7 +2752,9 @@ impl Runtime {
         };
         let id = self.engine_pe_id_of(&lib);
         let src = self.engine.base_dir(base)?;
-        if crate::baserefresh::stamp(&src).as_deref() == Some(id.as_str()) {
+        let owed = self.mono_owed(base, &src);
+        let stamp_equal = crate::baserefresh::stamp(&src).as_deref() == Some(id.as_str());
+        if stamp_equal && !owed {
             return Ok(json!({"base": base, "current": true}));
         }
         if let Some(why) = self.base_in_use(base) {
@@ -2729,7 +2765,8 @@ impl Runtime {
         let inf = self.engine_wine_inf();
         // a base already this engine's (made by it before stamps existed, or an engine re-installed
         // unchanged): stamped, no boot
-        if !inf.as_deref().is_some_and(|i| base_needs_update(&src, i))
+        if !owed
+            && !inf.as_deref().is_some_and(|i| base_needs_update(&src, i))
             && crate::pecopies::pending(&src, &prefix_arch(&src), &lib)?.is_empty()
         {
             crate::baserefresh::write_stamp(&src, &id)?;
@@ -2747,6 +2784,7 @@ impl Runtime {
         let tmp = parent.join(format!(".{base}.tmp-{}", new_id()));
         let t0 = Instant::now();
         let mut win_fonts = Value::Null;
+        let mut mono_counted = false;
         let r = crate::baserefresh::refresh_swap(&src, &tmp, &lib, &id, |tmp| {
             let t = self.refresh_tree(
                 base,
@@ -2757,6 +2795,15 @@ impl Runtime {
                 inf.as_deref(),
                 None,
             )?;
+            mono_counted = t.mono["installed"] == false;
+            if stamp_equal && t.mono["installed"] != true {
+                let why = t.mono["error"]
+                    .as_str()
+                    .unwrap_or("Wine Mono was not installed");
+                return Err(Error::HelperFailed(format!(
+                    "base {base}: Wine Mono was not installed: {why}"
+                )));
+            }
             // (as base_refresh, before its rename)
             sanitize(tmp, self.engine.z_drive().as_deref())?;
             let kept = t.pe.as_ref().map(|o| o.kept.clone()).unwrap_or_default();
@@ -2766,9 +2813,13 @@ impl Runtime {
         // success: tmp holds the old base; failure: the half-made copy
         discard_base_tmp(&self.home, &tmp);
         let key = format!("base-{base}");
+        let mono_key = format!("mono-{base}");
         match r {
             Ok(v) => {
                 crate::baserefresh::clear_failures(&self.home, &key);
+                if v["report"]["mono"]["installed"] == true {
+                    crate::baserefresh::clear_failures(&self.home, &mono_key);
+                }
                 if let Err(e) = crate::winfonts::record_base_view(&root, base, &win_fonts) {
                     eprintln!("vmmate: base {base}: its font view record: {e}");
                 }
@@ -2780,7 +2831,14 @@ impl Runtime {
                 }))
             }
             Err(e) => {
-                crate::baserefresh::note_failure(&self.home, &key, &id, &e.to_string());
+                let (stamp, mono) = refresh_strikes(stamp_equal, owed, mono_counted);
+                if stamp {
+                    crate::baserefresh::note_failure(&self.home, &key, &id, &e.to_string());
+                }
+                if mono {
+                    let sha = crate::monort::SHA256;
+                    crate::baserefresh::note_failure(&self.home, &mono_key, sha, &e.to_string());
+                }
                 Err(e)
             }
         }
@@ -2872,6 +2930,19 @@ impl Runtime {
             .engine
             .init_cmd(tmp)
             .ok_or_else(|| Error::InvalidArgument("engine has no init command".into()))?;
+        self.base_run(tmp, host_name, cmd, "wineboot", 300)
+    }
+
+    /// Run one command against a base prefix (`tmp`) inside the sandbox, and wait until its
+    /// wineserver has written the registry and exited.
+    fn base_run(
+        &self,
+        tmp: &Path,
+        host_name: Option<&str>,
+        cmd: EngineCmd,
+        stage: &str,
+        secs: u64,
+    ) -> Result<Value> {
         let spawner = self.spawner(tmp, None, false)?;
         let spawner = match host_name {
             Some(n) => spawner.with_host_name(n.to_string()),
@@ -2881,7 +2952,7 @@ impl Runtime {
         let f = File::create(&log).map_err(|e| Error::io_path("create", &log, e))?;
         let f2 = f.try_clone().map_err(|e| Error::io("dup log fd", e))?;
         let mut child = spawn(&spawner, &cmd, Stdio::from(f), Stdio::from(f2))?;
-        let status = wait_timeout(&mut child, Duration::from_secs(300));
+        let status = wait_timeout(&mut child, Duration::from_secs(secs));
         // Let wineserver exit on its own so the registry is written (killing it
         // first loses system.reg); fall back to -k only if it does not stop.
         if let Some(w) = self.engine.wait_cmd(tmp) {
@@ -2914,11 +2985,78 @@ impl Runtime {
             }
             Some(s) => Err(Error::AppExitedEarly {
                 code: s.code().map(i64::from),
-                report: json!({"stage": "wineboot", "gaps": gap::analyze(&text), "log_tail": gap::tail(&text, 40)}),
+                report: json!({"stage": stage, "gaps": gap::analyze(&text), "log_tail": gap::tail(&text, 40)}),
             }),
-            None => Err(Error::AppUnresponsive(
-                "wineboot did not finish in 300 s".into(),
-            )),
+            None => Err(Error::AppUnresponsive(format!(
+                "{stage} did not finish in {secs} s"
+            ))),
+        }
+    }
+
+    /// Install the packed Wine Mono into a base build tree `tmp` on a cloned copy, swapping it in
+    /// only on success so a failure never leaves half an install. Never fails the caller.
+    fn add_mono(&self, tmp: &Path, name: &str, host_name: &str) -> Value {
+        if crate::monort::packed().is_none()
+            || !crate::monort::ours(name)
+            || crate::monort::installed(tmp)
+            || crate::monort::microsofts_own(tmp)
+        {
+            return Value::Null;
+        }
+        let t0 = Instant::now();
+        let key = format!("mono-{name}");
+        let Some(parent) = tmp.parent() else {
+            let text = format!("base tmp {} has no parent folder", tmp.display());
+            crate::baserefresh::note_failure(&self.home, &key, crate::monort::SHA256, &text);
+            eprintln!(
+                "vmmate: base {name}: Wine Mono install failed ({text}); base was made without it and the next start tries again"
+            );
+            return json!({"installed": false, "error": text});
+        };
+        let work = parent.join(format!(".{name}.tmp-{}", new_id()));
+        let r = (|| -> Result<()> {
+            let got = crate::monort::packed_file()?;
+            clone_unswapped(tmp, &work, clone_tree)?;
+            let slot = crate::fetch::stage_slot();
+            let staged = crate::fetch::stage(&got.path, &got.sha256, &work, &slot)?;
+            let ran = (|| -> Result<()> {
+                for (program, args) in crate::fetch::WINE_MONO.commands() {
+                    let (prog, sub_args) =
+                        crate::fetch::substitute(&program, &args, &staged.dos_path, None)?;
+                    let os_args: Vec<OsString> = sub_args.into_iter().map(OsString::from).collect();
+                    let cmd = self.engine.exec_cmd(&work, &prog, &os_args);
+                    self.base_run(&work, Some(host_name), cmd, "wine-mono", 600)?;
+                }
+                Ok(())
+            })();
+            let _ = crate::fetch::unstage_run(&work, &staged.slot);
+            let _ = crate::fetch::sweep_staging_root(&work);
+            ran?;
+            let drive_c = work.join("drive_c");
+            if crate::fetch::WINE_MONO.installed_at(&drive_c).is_none() {
+                let missing = crate::fetch::WINE_MONO.dlls_missing(&drive_c);
+                return Err(Error::NotFound(format!(
+                    "Wine Mono install proof missing (dlls_missing: {})",
+                    json!(missing)
+                )));
+            }
+            sanitize(&work, self.engine.z_drive().as_deref())?;
+            crate::baserefresh::swap(&work, tmp)?;
+            Ok(())
+        })();
+        discard_base_tmp(&self.home, &work);
+        match r {
+            Ok(()) => {
+                json!({"installed": true, "ms": t0.elapsed().as_secs_f64() * 1000.0})
+            }
+            Err(e) => {
+                let text = e.to_string();
+                crate::baserefresh::note_failure(&self.home, &key, crate::monort::SHA256, &text);
+                eprintln!(
+                    "vmmate: base {name}: Wine Mono install failed ({text}); base was made without it and the next start tries again"
+                );
+                json!({"installed": false, "error": text})
+            }
         }
     }
 
@@ -4238,6 +4376,9 @@ impl Runtime {
                 crate::hostfonts::current(&self.home).as_deref(),
             )?;
             steps.mark("win_fonts");
+            // Windows' own ICU libraries (icu.rs)
+            svc["icu"] = crate::icu::apply(&dir, crate::icu::store(&self.home).as_deref());
+            steps.mark("icu");
             // The host's fonts, listed here once instead of in every boot.
             svc["host_fonts_bytes"] = json!(crate::hostfonts::seed(&self.home, &dir));
             steps.mark("host_fonts_bytes");
@@ -5572,6 +5713,13 @@ impl Runtime {
         if let Some(why) = d.refused_in(&drive_c) {
             return Err(Error::NotFound(why.into()));
         }
+        let is_mono = d.pin.id == crate::fetch::WINE_MONO.pin.id;
+        if is_mono && crate::monort::microsofts_own(&meta.dir) {
+            return Err(Error::InvalidArgument(
+                "the environment has Microsoft's own .NET Framework; Wine Mono is not put on top"
+                    .into(),
+            ));
+        }
         self.runtime_plan_cancelled(id)?;
         if let Some(c) = vmmate_store::consent::of_dependency(d.pin.id)
             && !vmmate_store::consent::agreed(&self.home, c)
@@ -5582,12 +5730,20 @@ impl Runtime {
         self.warm_end_id(id, "install");
         self.ensure_space()?;
         self.update_recover(id, &meta)?;
-        let mut fetcher = crate::fetch::Fetcher::new(self.home.join("downloads"));
-        if let Some(plan) = self.runtime_plan_state(id) {
-            plan.started.store(false, Ordering::SeqCst);
-            fetcher = fetcher.with_cancel(plan.cancel.clone());
-        }
-        let got = fetcher.fetch(&d.pin)?;
+        let got = if is_mono {
+            if let Some(plan) = self.runtime_plan_state(id) {
+                plan.started.store(false, Ordering::SeqCst);
+            }
+            crate::monort::packed_file()
+                .inspect_err(|e| crate::monort::note_env(&self.home, id, e))?
+        } else {
+            let mut fetcher = crate::fetch::Fetcher::new(self.home.join("downloads"));
+            if let Some(plan) = self.runtime_plan_state(id) {
+                plan.started.store(false, Ordering::SeqCst);
+                fetcher = fetcher.with_cancel(plan.cancel.clone());
+            }
+            fetcher.fetch(&d.pin)?
+        };
         // A snapshot first (release-v1 R3): a failed install is rolled back to it, a finished one
         // keeps it for env_restore. No snapshot (another volume, no space): the install goes on
         // without one, and the result says so. The first start on a new engine: the same
@@ -5634,6 +5790,9 @@ impl Runtime {
             ..opts.clone()
         };
         let r = self.install_dependency_run(id, d, &meta, &drive_c, got, &slot, opts);
+        if is_mono {
+            crate::monort::count_env(&self.home, id, &r);
+        }
         if let Some(n) = note {
             self.set_update_note(id, &n);
         }
@@ -6791,6 +6950,18 @@ impl Runtime {
         }
     }
 
+    /// An environment made before VMMate shipped ICU gets it before its first program starts;
+    /// best effort.
+    fn refresh_icu(&self, meta: &EnvMeta, stopped: bool) {
+        if !stopped || !self.engine.configures_services() {
+            return;
+        }
+        let r = crate::icu::apply(&meta.dir, crate::icu::store(&self.home).as_deref());
+        if r["copied"].as_u64().unwrap_or(0) > 0 || r.get("failed").is_some() {
+            eprintln!("vmmate: environment {}: icu: {r}", meta.dir.display());
+        }
+    }
+
     /// Launch a Windows program and watch it for `ready_ms`. An early exit returns
     /// `AppExitedEarly` with gap reports so the agent can decide what to fix.
     pub fn launch(
@@ -7006,6 +7177,7 @@ impl Runtime {
         if cold {
             // stopped only when the server really went (wait_quiesced above is bounded)
             self.refresh_host_fonts(&meta, !prefix_is_running(&meta.dir));
+            self.refresh_icu(&meta, !prefix_is_running(&meta.dir));
             self.refresh_rustmods(id, &meta);
             self.refresh_registry_edits(id, &meta);
         }
@@ -9209,6 +9381,7 @@ impl Runtime {
         ph.mark("serial");
         if quiet_prep {
             self.refresh_host_fonts(&meta, !prefix_is_running(&meta.dir));
+            self.refresh_icu(&meta, !prefix_is_running(&meta.dir));
         }
         ph.mark("fonts");
         let imports = self.import_gaps(id, exe);
@@ -10871,10 +11044,14 @@ impl Runtime {
     }
 
     /// Fallback when the server could not be signalled directly (no lock owner found, e.g.
-    /// a CrossOver bottle): the engine's own stop command.
+    /// a CrossOver bottle): the engine's own stop command. An environment being destroyed
+    /// starts nothing (`spawner`), so there its server is ended directly and waited for.
     fn stop_server(&self, dir: &Path) -> Result<()> {
         if !prefix_is_running(dir) {
             return Ok(());
+        }
+        if self.doomed_at(dir).is_some() {
+            return self.force_stop_server_within(dir, DOOMED_SERVER_WAIT);
         }
         let spawner = self.spawner(dir, None, false)?;
         let cmd = self.engine.stop_cmd(dir);
@@ -10898,10 +11075,14 @@ impl Runtime {
     /// SIGKILL exactly this environment's wineserver (its registry changes since the last
     /// periodic save are lost: the last resort).
     fn force_stop_server(&self, dir: &Path) -> Result<()> {
+        self.force_stop_server_within(dir, Duration::from_secs(3))
+    }
+
+    fn force_stop_server_within(&self, dir: &Path, limit: Duration) -> Result<()> {
         let sd = crate::policy::real_path(&wine_server_dir(dir)?);
         let root = crate::policy::real_path(self.engine.install_root());
         crate::run::kill_servers_in(&sd, &root);
-        if !wait_quiesced(dir, Duration::from_secs(3)) {
+        if !wait_quiesced(dir, limit) {
             return Err(Error::AppUnresponsive(format!(
                 "wineserver for {} would not stop",
                 dir.display()
@@ -17278,6 +17459,10 @@ fn window_shown_by(
     })
 }
 
+/// How long a destroy waits for the lock of its environment's killed server: on a busy Mac a
+/// killed process can keep it for a while.
+const DOOMED_SERVER_WAIT: Duration = Duration::from_secs(10);
+
 fn wait_quiesced(dir: &Path, limit: Duration) -> bool {
     let deadline = Instant::now() + limit;
     while prefix_is_running(dir) {
@@ -17704,11 +17889,26 @@ fn early_exit_report(run_id: &str, log: &str) -> Value {
 /// longer than any base operation runs (wineboot is cut off at 300 s).
 const STALE_BASE_TMP: Duration = Duration::from_secs(6 * 3600);
 
+/// Whether a base is stale for automatic refresh: its engine stamp differs and was not given up
+/// on, or it still owes Wine Mono. Neither latch hides the other.
+fn base_is_stale(stamp_equal: bool, gave_up_stamp: bool, owed: bool) -> bool {
+    (!stamp_equal && !gave_up_stamp) || owed
+}
+
+/// What a failed automatic refresh counts against: the base's stamp, and its owed Wine Mono (not
+/// when `add_mono` counted it already). Every reason to try again has a strike, so no base is
+/// tried for ever.
+fn refresh_strikes(stamp_equal: bool, owed: bool, mono_counted: bool) -> (bool, bool) {
+    (!stamp_equal, owed && !mono_counted)
+}
+
 /// What [`Runtime::refresh_tree`] made.
 struct RefreshedTree {
     info: Value,
+    mono: Value,
     fonts: Value,
     win_fonts: Value,
+    icu: Value,
     pe: Option<crate::pecopies::Outcome>,
 }
 
@@ -17716,8 +17916,10 @@ impl RefreshedTree {
     fn json(&self) -> Value {
         json!({
             "wineboot": self.info,
+            "mono": self.mono,
             "font_paths": self.fonts,
             "win_fonts": self.win_fonts,
+            "icu": self.icu,
             "pe_copies": self.pe.as_ref().map_or(Value::Null, crate::pecopies::Outcome::json),
         })
     }
@@ -26084,6 +26286,74 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A doomed environment whose server lock is still held cannot spawn the stop command:
+    /// its server is stopped directly and waited for, failing if it will not stop and
+    /// succeeding once the lock clears.
+    #[test]
+    fn a_doomed_environment_whose_server_lock_is_still_held_is_stopped_without_a_start() {
+        use crate::env::ensure_server_dir;
+        use crate::srvdir::tests::{hold_lock, reap};
+
+        let (rt, id, dir, root) = test_runtime("destroy-lock");
+        let server_dir = ensure_server_dir(&dir).unwrap();
+        std::fs::write(server_dir.join("lock"), b"").unwrap();
+        rt.doom(&id);
+        let holder = hold_lock(&server_dir.join("lock"));
+        assert!(prefix_is_running(&dir));
+
+        let e = rt.stop_env(&id, &dir).unwrap_err();
+        assert!(matches!(e, Error::AppUnresponsive(_)), "{e}");
+        assert!(rt.meta_path(&id).exists() && dir.join("drive_c").is_dir());
+
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                std::thread::sleep(Duration::from_secs(1));
+                reap(holder);
+            });
+            let r = rt.stop_server(&dir);
+            assert!(r.is_ok(), "{r:?}");
+        });
+
+        let v = rt.env_destroy(&id).unwrap();
+        assert_eq!(v["destroyed"], json!(true), "{v}");
+        assert!(!rt.meta_path(&id).exists());
+        drop(rt);
+        let _ = std::fs::remove_dir_all(&server_dir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An environment that is not being destroyed keeps the engine's own stop command (which
+    /// takes its spawner first), also while another one is doomed.
+    #[test]
+    fn a_server_of_an_environment_that_is_not_doomed_gets_the_stop_command() {
+        use crate::srvdir::tests::{hold_lock, reap};
+
+        let root = std::env::temp_dir().join(format!("vmm-rt-stop-live-{}", new_id()));
+        let dir = root.join("env");
+        std::fs::create_dir_all(root.join("home/envs")).unwrap();
+        std::fs::create_dir_all(dir.join("drive_c")).unwrap();
+        let rt = Runtime::open(
+            root.join("home"),
+            Box::new(RefusingEngine(NoEngine(root.join("engine")))),
+            Helpers::default(),
+        )
+        .unwrap();
+        rt.doom("00112233445566dd");
+        let server_dir = crate::env::ensure_server_dir(&dir).unwrap();
+        std::fs::write(server_dir.join("lock"), b"").unwrap();
+        let holder = hold_lock(&server_dir.join("lock"));
+        let r = rt.stop_server(&dir);
+        reap(holder);
+        assert!(
+            r.as_ref()
+                .is_err_and(|e| e.to_string().contains("half-isolated")),
+            "{r:?}"
+        );
+        drop(rt);
+        let _ = std::fs::remove_dir_all(&server_dir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// hyg2: env_destroy of an environment without metadata never claims a destroy it did not
     /// do (doomed on arrival as `mcp::serve` does): before, it answered `destroyed` and left the
     /// directory and lock file. Here the leftover lies inside the test engine's install root,
@@ -27823,6 +28093,155 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    struct WebLinksEnv {
+        rt: Runtime,
+        id: String,
+        dir: PathBuf,
+        root: PathBuf,
+        server_dir: PathBuf,
+        base_meta: EnvMeta,
+        spec: ProfileSpec,
+    }
+
+    fn web_links_test_env(tag: &str) -> WebLinksEnv {
+        let (rt, id, old_dir, root) = test_runtime(tag);
+        let dir = root.join(&id);
+        std::fs::rename(&old_dir, &dir).unwrap();
+        let mut base_meta = rt.meta(&id).unwrap();
+        base_meta.dir = dir.clone();
+        base_meta.base = "test-base".into();
+        std::fs::write(rt.meta_path(&id), serde_json::to_vec(&base_meta).unwrap()).unwrap();
+        let server_dir = crate::env::ensure_server_dir(&dir).unwrap();
+        let spec = ProfileSpec {
+            engine_root: root.join("engine"),
+            env_root: dir.clone(),
+            server_dir: server_dir.clone(),
+            lock_dir: root.join("locks"),
+            guest_dir: None,
+            frames_dir: None,
+            metal_cache: false,
+            read_only: vec![],
+            exit_log: None,
+            host_exe: None,
+            devices: vec![],
+            capture: Default::default(),
+            grants: Default::default(),
+        };
+        WebLinksEnv {
+            rt,
+            id,
+            dir,
+            root,
+            server_dir,
+            base_meta,
+            spec,
+        }
+    }
+
+    #[test]
+    fn web_links_ask_only_in_the_persons_online_environments() {
+        use std::os::unix::fs::PermissionsExt;
+
+        if std::env::var_os(crate::urlbroker::SWITCH).is_some()
+            || std::env::var_os("VMMATE_NETNS").is_some_and(|v| v == "0")
+        {
+            eprintln!("skipped: VMMATE_URL_BROKER or VMMATE_NETNS=0 in the test's environment");
+            return;
+        }
+        let WebLinksEnv {
+            rt,
+            id,
+            dir,
+            root,
+            server_dir,
+            base_meta,
+            spec,
+        } = web_links_test_env("weblinks");
+        let running = crate::urlbroker::pretend_running(&rt.home, &id, &server_dir);
+        let joins = |edit: fn(&mut EnvMeta)| {
+            let mut meta = base_meta.clone();
+            edit(&mut meta);
+            std::fs::write(rt.meta_path(&id), serde_json::to_vec(&meta).unwrap()).unwrap();
+            let spawner = ConfinedSpawner::new(&spec).unwrap();
+            let out = rt.with_url_broker(spawner, &dir, NetStart::JoinOnly);
+            let envs = out.child_env(&[]);
+            let joined = envs.iter().any(|(k, _)| k == crate::urlbroker::GUEST_ENV);
+            assert_eq!(joined, rt.web_links_ask(&meta));
+            joined
+        };
+
+        assert!(joins(|m| m.egress = Some("internet".into())));
+        assert!(!joins(|_| {}));
+        assert!(!joins(|m| m.egress = Some("epic".into())));
+        assert!(!joins(|m| m.egress = Some("steam".into())));
+        assert!(!joins(|m| {
+            m.egress = Some("internet".into());
+            m.net.internet_off = true;
+        }));
+        assert!(!joins(|m| {
+            m.egress = Some("internet".into());
+            m.agent_created = true;
+        }));
+
+        let list = rt.home.join(crate::alwaysoffline::FILE);
+        std::fs::write(&list, br#"{"words":["test-base"]}"#).unwrap();
+        std::fs::set_permissions(&list, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(!crate::alwaysoffline::load(&rt.home).damaged());
+        assert!(!joins(|m| m.egress = Some("internet".into())));
+
+        drop(running);
+        drop(rt);
+        let _ = std::fs::remove_dir_all(&server_dir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_broker_that_cannot_start_costs_links_only() {
+        if std::env::var_os(crate::urlbroker::SWITCH).is_some()
+            || std::env::var_os("VMMATE_NETNS").is_some_and(|v| v == "0")
+        {
+            eprintln!("skipped: VMMATE_URL_BROKER or VMMATE_NETNS=0 in the test's environment");
+            return;
+        }
+        let WebLinksEnv {
+            rt,
+            id,
+            dir,
+            root,
+            server_dir,
+            mut base_meta,
+            spec,
+        } = web_links_test_env("weblinks-fail");
+        base_meta.egress = Some("internet".into());
+        std::fs::write(rt.meta_path(&id), serde_json::to_vec(&base_meta).unwrap()).unwrap();
+        assert!(rt.web_links_ask(&base_meta));
+
+        let check = || {
+            let plain = ConfinedSpawner::new(&spec).unwrap();
+            let profile = plain.profile().to_string();
+            let same = rt.with_url_broker(plain, &dir, NetStart::Start);
+            assert_eq!(same.profile(), profile);
+            let envs = same.child_env(&[]);
+            assert!(
+                !envs.iter().any(|(k, _)| k == crate::urlbroker::GUEST_ENV),
+                "{envs:?}"
+            );
+        };
+
+        // No wineserver in the engine: the broker cannot start.
+        check();
+
+        // With a wineserver file, unit tests still have no controller binary.
+        let bin = root.join("engine/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("wineserver"), b"").unwrap();
+        check();
+
+        drop(rt);
+        let _ = std::fs::remove_dir_all(&server_dir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn egress_is_only_for_the_environment_that_has_it() {
         let (rt, id, old_dir, root) = test_runtime("egress");
@@ -28317,6 +28736,150 @@ pub mod tests {
         drop(rt_gpu);
         drop(rt);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn refresh_icu_populates_stopped_environment_only() {
+        let root = crate::policy::real_path(&std::env::temp_dir())
+            .join(format!("vmm-icu-rt-{}", new_id()));
+        let home = root.join("home");
+        let store = home.join(crate::icu::HOME_STORE);
+        std::fs::create_dir_all(&store).unwrap();
+        for f in crate::icu::SET {
+            std::fs::write(store.join(f), format!("icu-{f}")).unwrap();
+        }
+        let dir = root.join("env");
+        let s32 = dir.join("drive_c/windows/system32");
+        std::fs::create_dir_all(&s32).unwrap();
+        std::fs::write(
+            dir.join("system.reg"),
+            b"WINE REGISTRY Version 2\n#arch=win64\n",
+        )
+        .unwrap();
+        let rt = Runtime::open(
+            home,
+            Box::new(InfEngine(root.join("engine"))),
+            Helpers::default(),
+        )
+        .unwrap();
+        let meta: EnvMeta = serde_json::from_value(json!({
+            "id": "e",
+            "engine": "none",
+            "base": "b",
+            "dir": dir,
+            "created_ms": 0,
+            "helper_sha256": null,
+        }))
+        .unwrap();
+
+        rt.refresh_icu(&meta, false);
+        for f in crate::icu::SET {
+            assert!(!s32.join(f).exists(), "{f} copied while running");
+        }
+
+        rt.refresh_icu(&meta, true);
+        for f in crate::icu::SET {
+            assert_eq!(
+                std::fs::read(s32.join(f)).unwrap(),
+                format!("icu-{f}").as_bytes()
+            );
+        }
+
+        drop(rt);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn base_stale_decision_combines_stamp_latch_and_mono_owed() {
+        let cases = [
+            // (stamp_equal, gave_up_stamp, owed) -> stale
+            (true, false, false, false),
+            (true, true, false, false),
+            (true, false, true, true),
+            (true, true, true, true),
+            (false, false, false, true),
+            (false, false, true, true),
+            (false, true, false, false),
+            (false, true, true, true),
+        ];
+        for (stamp_equal, gave_up_stamp, owed, expect) in cases {
+            assert_eq!(
+                base_is_stale(stamp_equal, gave_up_stamp, owed),
+                expect,
+                "stamp_equal={stamp_equal} gave_up_stamp={gave_up_stamp} owed={owed}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_refresh_strikes_every_reason_it_was_tried_for() {
+        for stamp_equal in [false, true] {
+            for owed in [false, true] {
+                if stamp_equal && !owed {
+                    continue; // current: never tried
+                }
+                let (stamp, mono) = refresh_strikes(stamp_equal, owed, false);
+                assert_eq!((stamp, mono), (!stamp_equal, owed));
+                assert!(stamp || mono);
+                assert_eq!(
+                    refresh_strikes(stamp_equal, owed, true),
+                    (!stamp_equal, false)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mono_owed_checks_packed_ours_installed_and_latch() {
+        let (rt, _id, dir, root) = test_runtime("mono-owed");
+        let base = crate::setup::DEFAULT_WINDOWS_BASE;
+        assert!(rt.mono_owed_in(base, &dir, true));
+        assert!(!rt.mono_owed_in(base, &dir, false));
+        assert!(!rt.mono_owed_in("custom-base", &dir, true));
+        assert!(!rt.mono_owed_in(crate::setup::SAMPLE.base, &dir, true));
+
+        // After MAX_TRIES failures for mono-<base>, mono_owed turns false.
+        let key = format!("mono-{base}");
+        for _ in 0..crate::baserefresh::MAX_TRIES {
+            crate::baserefresh::note_failure(&rt.home, &key, crate::monort::SHA256, "fail");
+        }
+        assert!(!rt.mono_owed_in(base, &dir, true));
+        crate::baserefresh::clear_failures(&rt.home, &key);
+        assert!(rt.mono_owed_in(base, &dir, true));
+
+        // Once both Mono DLLs and the last file are in place, mono_owed is false.
+        let last =
+            dir.join("drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/diasymreader.dll");
+        std::fs::create_dir_all(last.parent().unwrap()).unwrap();
+        std::fs::write(&last, b"MZ").unwrap();
+        assert!(rt.mono_owed_in(base, &dir, true));
+        let bin = dir.join("drive_c/windows/mono/mono-2.0/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let stub = |machine: u16| {
+            let mut v = vec![0u8; 0x80];
+            v[..2].copy_from_slice(b"MZ");
+            v[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+            let mark = b"Wine builtin DLL";
+            v[0x40..0x40 + mark.len()].copy_from_slice(mark);
+            v.extend_from_slice(b"PE\0\0");
+            v.extend_from_slice(&machine.to_le_bytes());
+            v.extend_from_slice(&[0u8; 64]);
+            v
+        };
+        std::fs::write(
+            bin.join("libmono-2.0-x86.dll"),
+            stub(crate::fetch::IMAGE_FILE_MACHINE_I386),
+        )
+        .unwrap();
+        std::fs::write(
+            bin.join("libmono-2.0-x86_64.dll"),
+            stub(crate::fetch::IMAGE_FILE_MACHINE_AMD64),
+        )
+        .unwrap();
+        assert!(!rt.mono_owed_in(base, &dir, true));
+
+        drop(rt);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

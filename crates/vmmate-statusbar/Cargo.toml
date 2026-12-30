@@ -20,6 +20,8 @@ vmmate-switches = { path = "../vmmate-switches" }
 # "Will it run?" for the picked installer (docs/designs/will-it-run.md): the offline compat
 # database and the static file check, run in this process on the file the person chose.
 vmmate-compatdb = { path = "../vmmate-compatdb" }
+# Safe folder inspection and copy when a picked program has companion files beside it.
+vmmate-fscopy = { path = "../vmmate-fscopy" }
 # Store games' Mac launchers and "Add to Mac Steam" (block LS2, VMMATE_STORE_MACSTEAM=1): the
 # install/uninstall plan and the scan's records; the file work is the controller's (vmmate macsteam)
 vmmate-macsteam = { path = "../vmmate-macsteam" }

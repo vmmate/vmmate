@@ -4,7 +4,6 @@
 Windows 10 1703+ ships ICU as system DLLs with *unversioned* exports (ucol_open, u_strToUpper,
 ...). Apps built against the Windows SDK's icu.h (Qt 6, .NET 5+, Chromium-based apps) import
 them, and Wine has no ICU at all (compat suite: qBittorrent -> "missing_dll: icuuc.dll").
-CrossOver doesn't ship it either.
 
 This tool reads the export tables of the ICU project's official Windows build (versioned
 exports, e.g. ucol_open_78 in icuuc78.dll), and emits pure forwarder DLLs with the Windows
@@ -23,8 +22,8 @@ import tempfile
 import zipfile
 
 
-def pe_exports(data):
-    """Exported names of a PE image (bytes)."""
+def _pe_export_dir(data):
+    """Return (exp_rva, exp_size, rva_to_offset) for a PE image's export directory."""
     pe = struct.unpack_from("<I", data, 0x3C)[0]
     assert data[pe:pe + 4] == b"PE\0\0"
     nsec = struct.unpack_from("<H", data, pe + 6)[0]
@@ -32,7 +31,7 @@ def pe_exports(data):
     opt = pe + 24
     magic = struct.unpack_from("<H", data, opt)[0]
     dd = opt + (96 if magic == 0x10B else 112)
-    exp_rva = struct.unpack_from("<I", data, dd)[0]
+    exp_rva, exp_size = struct.unpack_from("<II", data, dd)
     secs = []
     for i in range(nsec):
         s = opt + opt_size + 40 * i
@@ -45,13 +44,50 @@ def pe_exports(data):
                 return rva - va + raw
         raise ValueError(hex(rva))
 
+    return exp_rva, exp_size, off
+
+
+def _cstr(data, p):
+    return data[p:data.index(b"\0", p)].decode()
+
+
+def pe_exports(data):
+    """Exported names of a PE image (bytes)."""
+    exp_rva, _, off = _pe_export_dir(data)
+    if not exp_rva:
+        return []
     e = off(exp_rva)
     n_names = struct.unpack_from("<I", data, e + 24)[0]
-    names_rva = struct.unpack_from("<I", data, e + 32)[0]
+    names_off = off(struct.unpack_from("<I", data, e + 32)[0])
     out = []
     for i in range(n_names):
-        p = off(struct.unpack_from("<I", data, off(names_rva) + 4 * i)[0])
-        out.append(data[p:data.index(b"\0", p)].decode())
+        p = off(struct.unpack_from("<I", data, names_off + 4 * i)[0])
+        out.append(_cstr(data, p))
+    return out
+
+
+def forwards(data):
+    """{export name: forward string} for forwarded named exports of a PE image (bytes)."""
+    exp_rva, exp_size, off = _pe_export_dir(data)
+    if not exp_rva or not exp_size:
+        return {}
+    e = off(exp_rva)
+    n_funcs, n_names = struct.unpack_from("<II", data, e + 20)
+    funcs_rva, names_rva, ords_rva = struct.unpack_from("<III", data, e + 28)
+    if not n_names:
+        return {}
+    funcs_off = off(funcs_rva)
+    names_off = off(names_rva)
+    ords_off = off(ords_rva)
+    out = {}
+    for i in range(n_names):
+        ord_idx = struct.unpack_from("<H", data, ords_off + 2 * i)[0]
+        if ord_idx >= n_funcs:
+            raise ValueError(f"export ordinal index out of range: {ord_idx} >= {n_funcs}")
+        func_rva = struct.unpack_from("<I", data, funcs_off + 4 * ord_idx)[0]
+        if exp_rva <= func_rva < exp_rva + exp_size:
+            name = _cstr(data, off(struct.unpack_from("<I", data, names_off + 4 * i)[0]))
+            out[name] = _cstr(data, off(func_rva))
     return out
 
 
@@ -61,7 +97,8 @@ def build(arch_dir, zf, prefix, cc, ver, entry):
     for lib in ("icuuc", "icuin", "icudt"):
         name = f"{prefix}/{lib}{ver}.dll"
         data = zf.read(name)
-        open(os.path.join(arch_dir, f"{lib}{ver}.dll"), "wb").write(data)
+        with open(os.path.join(arch_dir, f"{lib}{ver}.dll"), "wb") as fh:
+            fh.write(data)
         if lib != "icudt":
             real[lib] = pe_exports(data)
     suffix = re.compile(rf"^(.*)_{ver}$")
@@ -74,7 +111,8 @@ def build(arch_dir, zf, prefix, cc, ver, entry):
                 fwd[lib].append((m.group(1), f"{lib}{ver}.{n}"))
     with tempfile.TemporaryDirectory() as t:
         stub = os.path.join(t, "stub.c")
-        open(stub, "w").write("int __stdcall DllMain(void *h, unsigned long r, void *p) { return 1; }\n")
+        with open(stub, "w") as fh:
+            fh.write("int __stdcall DllMain(void *h, unsigned long r, void *p) { return 1; }\n")
         for target, libs in (("icuuc", ["icuuc"]), ("icuin", ["icuin"]), ("icu", ["icuuc", "icuin"])):
             d = os.path.join(t, target + ".def")
             with open(d, "w") as f:
@@ -82,8 +120,13 @@ def build(arch_dir, zf, prefix, cc, ver, entry):
                 for lib in libs:
                     for name, to in fwd[lib]:
                         f.write(f"  {name}={to}\n")
-            subprocess.run([cc, "-shared", "-nostdlib", "-O2", f"-Wl,--entry,{entry}", "-o",
-                            os.path.join(arch_dir, target + ".dll"), stub, d], check=True)
+            subprocess.run(
+                [os.fspath(cc), "-shared", "-nostdlib", "-O2",
+                 "-Wl,--no-insert-timestamp", f"-Wl,--entry,{entry}",
+                 "-o", target + ".dll", stub, d],
+                check=True,
+                cwd=arch_dir,  # ld derives the image base from the -o name: no path in it
+            )
     return {k: len(v) for k, v in fwd.items()}
 
 

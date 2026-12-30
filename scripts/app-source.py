@@ -8,9 +8,10 @@ Produces the reproducible source tarball that accompanies each public build of V
     plus docs/licensing/, docs/designs/branding-v1/src/, and any docs/ file included at compile time
     by carried Rust code.
   - All Rust registry dependencies vendored offline (vendor/ + .cargo/config.toml).
-  - All pinned upstream C/Wine/FFmpeg/MoltenVK source tarballs and Homebrew bottle build recipes
-    (engine/deps-sources.tsv cross-checked against engine/arm64/deps.py, engine/moltenvk-sources.tsv
-    cross-checked against engine/notices.tsv and ExternalRevisions/, plus Wine and FFmpeg).
+  - All pinned upstream C/Wine/FFmpeg/MoltenVK source tarballs, Homebrew bottle build recipes, and
+    sources of packed resource parts (engine/deps-sources.tsv cross-checked against
+    engine/arm64/deps.py, engine/moltenvk-sources.tsv cross-checked against engine/notices.tsv and
+    ExternalRevisions/, scripts/resource-parts.tsv, plus Wine and FFmpeg).
   - Generated SOURCE, BUILDING.md, sources/SOURCES.tsv, and SHA256SUMS.
 
 Commands:
@@ -60,6 +61,7 @@ PROFILE_PKG_RE = re.compile(
     r'^\s*\[profile\.[^.\]\s]+\.package\.(?:"([^"]+)"|\'([^\']+)\'|([A-Za-z0-9_-]+))\]\s*(?:#.*)?$'
 )
 SAFE_FNAME_RE = re.compile(r"^[A-Za-z0-9._+-]+$")
+POSITIVE_INT_RE = re.compile(r"^[1-9][0-9]*$")
 VERSION_RE = re.compile(r"^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
 ARCHIVE_NAME_VERSION_RE = re.compile(
     r"^vmmate-((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))-source\.tar\.gz\Z"
@@ -378,9 +380,10 @@ class PinSet:
     ffmpeg_asc_name: str
     ffmpeg_asc_url: str
     ffmpeg_key_fpr: str
+    parts: tuple[SourcePin, ...] = ()
 
     def all_tarballs(self) -> tuple[SourcePin, ...]:
-        return (*self.deps, *self.moltenvk, self.wine, self.ffmpeg)
+        return (*self.deps, *self.moltenvk, self.wine, self.ffmpeg, *self.parts)
 
     def moltenvk_main(self) -> SourcePin:
         for pin in self.moltenvk:
@@ -587,8 +590,15 @@ def check_moltenvk_revisions(tarball_path: Path, moltenvk_pins: tuple[SourcePin,
         )
 
 
+def _safe_rel_posix(raw: str, label: str) -> str:
+    check(bool(raw) and "\x00" not in raw and "\\" not in raw, f"{label}: unsafe relative path {raw!r}")
+    check(not raw.startswith("/") and not raw.endswith("/"), f"{label}: unsafe relative path {raw!r}")
+    check(all(p not in ("", ".", "..") for p in raw.split("/")), f"{label}: unsafe relative path {raw!r}")
+    return raw
+
+
 def pins(root: Path) -> PinSet:
-    """Load and cross-check deps.py, deps-sources.tsv, moltenvk-sources.tsv, notices.tsv, Wine, and FFmpeg pins."""
+    """Load and cross-check deps.py, deps-sources.tsv, moltenvk-sources.tsv, notices.tsv, resource-parts.tsv, Wine, and FFmpeg pins."""
     deps_py = root / "engine/arm64/deps.py"
     tsv_path = root / "engine/deps-sources.tsv"
     mvk_tsv_path = root / "engine/moltenvk-sources.tsv"
@@ -596,7 +606,8 @@ def pins(root: Path) -> PinSet:
     notices_path = root / "engine/notices.tsv"
     wine_sh = root / "engine/build-v2.sh"
     ffmpeg_sh = root / "engine/media/ffmpeg/build.sh"
-    for p in (deps_py, tsv_path, mvk_tsv_path, deps_sha_path, notices_path, wine_sh, ffmpeg_sh):
+    parts_tsv_path = root / "scripts/resource-parts.tsv"
+    for p in (deps_py, tsv_path, mvk_tsv_path, deps_sha_path, notices_path, wine_sh, ffmpeg_sh, parts_tsv_path):
         check(p.is_file() and not p.is_symlink(), f"missing pinned source file: {p}")
 
     ns = runpy.run_path(str(deps_py), run_name="vmm_deps_pins")
@@ -749,6 +760,8 @@ def pins(root: Path) -> PinSet:
     src_url = _shell_var(wine_text, "SRC_URL", wine_sh)
     check(HEX64_RE.fullmatch(src_sha) is not None and src_url.startswith("https://"), f"{wine_sh}: bad SRC_SHA/SRC_URL")
     wine_file = safe_filename(src_url.rsplit("/", 1)[-1], str(wine_sh))
+    check(wine_file not in seen_files, f"{wine_sh}: duplicate file name {wine_file!r}")
+    seen_files.add(wine_file)
     m_ver = re.search(r"crossover-sources-([0-9][0-9A-Za-z._-]*)\.tar\.", wine_file)
     wine_ver = m_ver.group(1) if m_ver else "unknown"
     wine_pin = SourcePin("wine", wine_ver, src_sha, wine_file, src_url, None, "-")
@@ -759,8 +772,57 @@ def pins(root: Path) -> PinSet:
     ff_fpr = _shell_var(ff_text, "KEY_FPR", ffmpeg_sh)
     check(HEX64_RE.fullmatch(ff_sha) is not None, f"{ffmpeg_sh}: bad SHA256")
     ff_file = safe_filename(f"ffmpeg-{ff_ver}.tar.xz", str(ffmpeg_sh))
+    check(ff_file not in seen_files, f"{ffmpeg_sh}: duplicate file name {ff_file!r}")
+    seen_files.add(ff_file)
     ff_url = f"https://ffmpeg.org/releases/{ff_file}"
     ff_pin = SourcePin("ffmpeg", ff_ver, ff_sha, ff_file, ff_url, None, "-")
+
+    parts_pins_list: list[SourcePin] = []
+    seen_part_folders: set[str] = set()
+    part_rows = 0
+    for lineno, raw in enumerate(read_reg(parts_tsv_path).decode("utf-8").splitlines(), 1):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        part_rows += 1
+        cols = raw.split("\t")
+        check(
+            len(cols) == 8 and all(c and c == c.strip() for c in cols),
+            f"{parts_tsv_path}:{lineno}: expected 8 non-empty tab-separated columns",
+        )
+        folder, lic_dir, _notice, src_name, ver, sha, size_str, url = cols
+        _safe_rel_posix(folder, f"{parts_tsv_path}:{lineno} folder")
+        check(folder not in seen_part_folders, f"{parts_tsv_path}:{lineno}: duplicate folder {folder!r}")
+        seen_part_folders.add(folder)
+        _safe_rel_posix(lic_dir, f"{parts_tsv_path}:{lineno} licence folder")
+        if src_name.startswith("none:"):
+            check(
+                src_name.startswith("none: ") and bool(src_name[6:].strip()),
+                f"{parts_tsv_path}:{lineno}: 'none:' source requires a non-empty reason",
+            )
+            check(
+                (ver, sha, size_str, url) == ("-", "-", "-", "-"),
+                f"{parts_tsv_path}:{lineno}: 'none:' source requires '-' in version, sha256, size and url",
+            )
+            continue
+        check(
+            src_name not in ("-", "none") and not any(c.isspace() for c in src_name),
+            f"{parts_tsv_path}:{lineno}: bad source name {src_name!r}",
+        )
+        check(ver != "-" and not any(c.isspace() for c in ver), f"{parts_tsv_path}:{lineno}: bad version {ver!r}")
+        check(HEX64_RE.fullmatch(sha) is not None, f"{parts_tsv_path}:{lineno}: bad sha256 {sha!r}")
+        check(POSITIVE_INT_RE.fullmatch(size_str) is not None, f"{parts_tsv_path}:{lineno}: bad size {size_str!r}")
+        check(
+            url.startswith("https://") and not any(c.isspace() for c in url),
+            f"{parts_tsv_path}:{lineno}: url must be https: {url!r}",
+        )
+        url_parts = url.split("/")
+        check(len(url_parts) >= 4 and bool(url_parts[2]), f"{parts_tsv_path}:{lineno}: bad url {url!r}")
+        fname = safe_filename(url_parts[-1], f"{parts_tsv_path}:{lineno}")
+        check(fname not in seen_files, f"{parts_tsv_path}:{lineno}: duplicate file name {fname!r}")
+        seen_files.add(fname)
+        parts_pins_list.append(SourcePin(src_name, ver, sha, fname, url, None, "-"))
+    check(part_rows > 0, f"{parts_tsv_path}: contains no resource part rows")
 
     ordered_deps = tuple(rows[b[0]] for b in bottles) + (rows[ft_name],)
     return PinSet(
@@ -771,6 +833,7 @@ def pins(root: Path) -> PinSet:
         ffmpeg_asc_name=f"{ff_file}.asc",
         ffmpeg_asc_url=f"{ff_url}.asc",
         ffmpeg_key_fpr=ff_fpr,
+        parts=tuple(parts_pins_list),
     )
 
 
@@ -1010,6 +1073,8 @@ def cmd_fetch(cache_arg: str, from_args: list[str], root: Path = REPO_ROOT) -> i
     _fetch_pinned_file(pinset.wine, cache, from_dirs)
     _fetch_pinned_file(pinset.ffmpeg, cache, from_dirs)
     _fetch_ffmpeg_asc(pinset, root, cache, from_dirs)
+    for pin in pinset.parts:
+        _fetch_pinned_file(pin, cache, from_dirs)
     return 0
 
 
@@ -2085,6 +2150,8 @@ def render_building_md(
     mvk_dep_count = len(pinset.moltenvk) - 1
     bottle_count = sum(1 for p in pinset.deps if p.recipe == "bottle")
     total_tarballs = len(pinset.all_tarballs())
+    parts_names = ", ".join(f"`{p.filename}`" for p in pinset.parts)
+    parts_clause = f" ({parts_names})" if parts_names else ""
 
     if exclude_paths:
         excl_bullets = "\n".join(f"- `{p}`" for p in exclude_paths)
@@ -2113,9 +2180,10 @@ def render_building_md(
   compile time by Rust `include_str!`/`include_bytes!`.
 - `sources/`: all {total_tarballs} pinned upstream source tarballs (`{pinset.wine.filename}`,
   `{pinset.ffmpeg.filename}` with `{pinset.ffmpeg_asc_name}`, FreeType, the {bottle_count} Homebrew
-  bottle upstream tarballs, and `sources/moltenvk/` holding MoltenVK {mvk_ver} plus its
-  {mvk_dep_count} external dependency revisions), `sources/recipes/` (each bottle's `.rb` build
-  recipe), and `sources/SOURCES.tsv`.
+  bottle upstream tarballs, `sources/moltenvk/` holding MoltenVK {mvk_ver} plus its
+  {mvk_dep_count} external dependency revisions, and the sources of the parts packed in
+  `Contents/Resources` from `scripts/resource-parts.tsv`{parts_clause}),
+  `sources/recipes/` (each bottle's `.rb` build recipe), and `sources/SOURCES.tsv`.
 - `SOURCE` (commit identity) and `SHA256SUMS` (SHA-256 digest of every file in this archive).
 
 ## Toolchains required (Apple Silicon macOS)
@@ -2156,6 +2224,9 @@ For Windows PE targets, pass the appropriate `--target` (for example `aarch64-pc
   the FreeType tarball into its cache as `freetype.tar.xz`. Its `fetch` step downloads the {bottle_count} prebuilt
   Homebrew libraries, so that step needs the network. To build them yourself, use the tarballs in
   `sources/` with the recipes in `sources/recipes/`.
+- **Packed resource parts (ICU)**: `scripts/fetch-icu.py` takes ICU's official Windows build from
+  the network, or from `~/.vmmate/cache/addons` when the pinned zip is there; its source is in
+  `sources/`. `scripts/fetch-mono.py` does the same for Wine Mono's official installer.
 - **Generated files**: the icons (`assets/brand/`) are included as the app uses them, together with
   the vector drawings they are generated from (`docs/designs/branding-v1/src/`, rendered by
   `scripts/build-icons.sh`). The compatibility database (`crates/vmmate-compatdb/data/compatdb.json`)
@@ -3169,7 +3240,13 @@ def self_test(root: Path = REPO_ROOT) -> int:
     real_pins = pins(root)
     assert len(real_pins.deps) == 10, f"expected 10 dep pins, got {len(real_pins.deps)}"
     assert len(real_pins.moltenvk) == 8, f"expected 8 moltenvk pins, got {len(real_pins.moltenvk)}"
-    assert len(real_pins.all_tarballs()) == 20, f"expected 20 tarballs, got {len(real_pins.all_tarballs())}"
+    assert len(real_pins.parts) == 2, f"expected 2 resource-part pins, got {len(real_pins.parts)}"
+    assert len(real_pins.all_tarballs()) == 22, f"expected 22 tarballs, got {len(real_pins.all_tarballs())}"
+    icu_pin = real_pins.parts[0]
+    assert icu_pin.name == "icu4c" and icu_pin.version == "78.3"
+    assert icu_pin.filename == "icu4c-78.3-sources.tgz"
+    assert icu_pin.archive_rel == "sources/icu4c-78.3-sources.tgz"
+    assert icu_pin.sha256 == "3a2e7a47604ba702f345878308e6fefeca612ee895cf4a5f222e7955fabfe0c0"
     check_bottle_recipe("demo", real_pins.deps[0].sha256, f'sha256 "{real_pins.deps[0].sha256}"\n# patch comment\n')
     _expect_fail(
         lambda: check_bottle_recipe("demo", real_pins.deps[0].sha256, 'sha256 "0000"\n'),
@@ -3510,12 +3587,14 @@ def self_test(root: Path = REPO_ROOT) -> int:
             "engine/notices.tsv",
             "engine/build-v2.sh",
             "engine/media/ffmpeg/build.sh",
+            "scripts/resource-parts.tsv",
         ):
             dst = fake / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(read_reg(root / rel))
         assert len(pins(fake).deps) == 10
         assert len(pins(fake).moltenvk) == 8
+        assert len(pins(fake).parts) == 2
         deps_src = (fake / "engine/arm64/deps.py").read_text(encoding="utf-8")
         bumped = deps_src.replace('"3.8.14"', '"3.8.15"', 1)
         assert bumped != deps_src
@@ -3565,6 +3644,50 @@ def self_test(root: Path = REPO_ROOT) -> int:
         )
         _expect_fail(lambda: pins(fake), "must contain its commit", "moltenvk dep row url without commit")
         (fake / "engine/moltenvk-sources.tsv").write_text(mvk_tsv_src, encoding="utf-8")
+
+        # Broken scripts/resource-parts.tsv cases caught by pins().
+        parts_tsv_src = (fake / "scripts/resource-parts.tsv").read_text(encoding="utf-8")
+        (fake / "scripts/resource-parts.tsv").unlink()
+        _expect_fail(lambda: pins(fake), "missing pinned source file", "missing scripts/resource-parts.tsv")
+        for tag, body, expect_sub in (
+            ("empty", "# only comments\n", "contains no resource part rows"),
+            ("bad-cols", "fonts\tfonts\t-\tnone: open fonts\n", "expected 8 non-empty"),
+            (
+                "dup-folder",
+                "fonts\tfonts\t-\tnone: a\t-\t-\t-\t-\nfonts\tfonts\t-\tnone: b\t-\t-\t-\t-\n",
+                "duplicate folder",
+            ),
+            ("unsafe-folder", "../icu\ticu4c-78.3\tICU\tnone: x\t-\t-\t-\t-\n", "unsafe relative path"),
+            ("none-no-reason", "fonts\tfonts\t-\tnone:\t-\t-\t-\t-\n", "non-empty reason"),
+            (
+                "none-with-pin",
+                f"fonts\tfonts\t-\tnone: x\t1.0\t{'a' * 64}\t10\thttps://example.invalid/a.tgz\n",
+                "requires '-'",
+            ),
+            (
+                "bad-sha",
+                "icu\ticu4c-78.3\tICU 78.3\ticu4c\t78.3\tnot-hex\t27977255\thttps://example.invalid/icu.tgz\n",
+                "bad sha256",
+            ),
+            (
+                "bad-size",
+                f"icu\ticu4c-78.3\tICU 78.3\ticu4c\t78.3\t{'a' * 64}\t0\thttps://example.invalid/icu.tgz\n",
+                "bad size",
+            ),
+            (
+                "http-url",
+                f"icu\ticu4c-78.3\tICU 78.3\ticu4c\t78.3\t{'a' * 64}\t100\thttp://example.invalid/icu.tgz\n",
+                "url must be https",
+            ),
+            (
+                "collide-fname",
+                f"icu\ticu4c-78.3\tICU 78.3\ticu4c\t78.3\t{'a' * 64}\t100\thttps://example.invalid/freetype-2.15.0.tar.xz\n",
+                "duplicate file name",
+            ),
+        ):
+            (fake / "scripts/resource-parts.tsv").write_text(body, encoding="utf-8")
+            _expect_fail(lambda: pins(fake), expect_sub, f"broken resource-parts.tsv ({tag})")
+        (fake / "scripts/resource-parts.tsv").write_text(parts_tsv_src, encoding="utf-8")
 
         # 6b. MoltenVK ExternalRevisions/*_repo_revision cross-check (no extraction to disk).
         mvk_rev_names = {
@@ -3622,6 +3745,7 @@ def self_test(root: Path = REPO_ROOT) -> int:
         src_tsv = render_sources_tsv(real_pins)
         assert "moltenvk/MoltenVK-1.4.0.tar.gz" in src_tsv
         assert "moltenvk/Volk-43c29e65.tar.gz" in src_tsv
+        assert "icu4c-78.3-sources.tgz" in src_tsv
 
         src_full = render_source_file("0.1.0", "a" * 40, "b" * 40, "2026-12-23T00:00:00+00:00", [])
         assert src_full.endswith("paths left out: 0\n")
@@ -3634,6 +3758,10 @@ def self_test(root: Path = REPO_ROOT) -> int:
         assert "complete corresponding source" in bmd_full
         assert "Its source is not included" not in bmd_full
         assert "sources/moltenvk/" in bmd_full
+        assert "scripts/resource-parts.tsv" in bmd_full
+        assert "icu4c-78.3-sources.tgz" in bmd_full
+        assert "scripts/fetch-icu.py" in bmd_full
+        assert "~/.vmmate/cache/addons" in bmd_full
         assert "External/SPIRV-Tools/external/spirv-headers" in bmd_full
         assert "External/cereal" in bmd_full
         assert "External/Volk" in bmd_full
@@ -4023,6 +4151,7 @@ def self_test(root: Path = REPO_ROOT) -> int:
                 "engine/notices.tsv",
                 "engine/build-v2.sh",
                 "engine/media/ffmpeg/build.sh",
+                "scripts/resource-parts.tsv",
             ):
                 dst = mrepo / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -4127,6 +4256,7 @@ def self_test(root: Path = REPO_ROOT) -> int:
             "engine/notices.tsv",
             "engine/build-v2.sh",
             "engine/media/ffmpeg/build.sh",
+            "scripts/resource-parts.tsv",
         ):
             dst = mrepo_ex / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -4163,6 +4293,9 @@ def self_test(root: Path = REPO_ROOT) -> int:
         dummy_ff_tgz = tmp / "ffmpeg-1.0.tar.xz"
         dummy_ff_tgz.write_bytes(b"fake-ffmpeg")
         dummy_ff_sha = sha256_file(dummy_ff_tgz)
+        dummy_part_tgz = tmp / "icu4c-1.0-sources.tgz"
+        dummy_part_tgz.write_bytes(b"fake-icu")
+        dummy_part_sha = sha256_file(dummy_part_tgz)
         dummy_dep_tgz = tmp / "SPIRV-Cross-00000000.tar.gz"
         dummy_dep_tgz.write_bytes(b"fake-spirv-cross")
         dummy_dep_sha = sha256_file(dummy_dep_tgz)
@@ -4218,6 +4351,13 @@ def self_test(root: Path = REPO_ROOT) -> int:
             encoding="utf-8",
         )
         (v_checkout / "engine/media/ffmpeg/ffmpeg-release-key.asc").write_text("key\n", encoding="utf-8")
+        (v_checkout / "scripts").mkdir(parents=True)
+        (v_checkout / "scripts/resource-parts.tsv").write_text(
+            "fonts\tfonts\t-\tnone: open fonts, unmodified\t-\t-\t-\t-\n"
+            f"icu\ticu4c-1.0\tICU 1.0\ticu4c\t1.0\t{dummy_part_sha}\t{dummy_part_tgz.stat().st_size}\t"
+            "https://example.invalid/icu4c-1.0-sources.tgz\n",
+            encoding="utf-8",
+        )
         (v_checkout / ".cargo/config.toml").write_text('[target.aarch64-apple-darwin]\nlinker = "clang"\n', encoding="utf-8")
         (v_checkout / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.95.0"\n', encoding="utf-8")
 
@@ -4251,6 +4391,7 @@ def self_test(root: Path = REPO_ROOT) -> int:
             "sources/crossover-sources-1.0.tar.gz": (dummy_wine_tgz, False),
             "sources/ffmpeg-1.0.tar.xz": (dummy_ff_tgz, False),
             "sources/ffmpeg-1.0.tar.xz.asc": (b"-----BEGIN PGP SIGNATURE-----\nfake\n", False),
+            "sources/icu4c-1.0-sources.tgz": (dummy_part_tgz, False),
             "sources/recipes/libfoo.rb": (f'sha256 "{dummy_bottle_sha}"\n'.encode(), False),
             "sources/SOURCES.tsv": (render_sources_tsv(v_pins).encode(), False),
         }
@@ -4535,6 +4676,7 @@ def self_test(root: Path = REPO_ROOT) -> int:
             shutil.copyfile(dummy_wine_tgz, mv_cache / "crossover-sources-1.0.tar.gz")
             shutil.copyfile(dummy_ff_tgz, mv_cache / "ffmpeg-1.0.tar.xz")
             (mv_cache / "ffmpeg-1.0.tar.xz.asc").write_bytes(b"-----BEGIN PGP SIGNATURE-----\nfake\n")
+            shutil.copyfile(dummy_part_tgz, mv_cache / "icu4c-1.0-sources.tgz")
 
             mvk_dep_specs = (
                 ("cereal", "cereal_repo_revision", "cereal-11111111.tar.gz"),
@@ -4572,6 +4714,7 @@ def self_test(root: Path = REPO_ROOT) -> int:
                 "engine/build-v2.sh",
                 "engine/media/ffmpeg/build.sh",
                 "engine/media/ffmpeg/ffmpeg-release-key.asc",
+                "scripts/resource-parts.tsv",
                 ".cargo/config.toml",
                 "rust-toolchain.toml",
             ):
@@ -4758,7 +4901,7 @@ def self_test(root: Path = REPO_ROOT) -> int:
 
     print(
         f"self-test passed in {time.monotonic() - t0:.2f}s "
-        f"(pins={len(real_pins.deps)}+{len(real_pins.moltenvk)}+2, head_tops={len(head_tops)}, docs_includes={len(docs_found)})"
+        f"(pins={len(real_pins.deps)}+{len(real_pins.moltenvk)}+2+{len(real_pins.parts)}, head_tops={len(head_tops)}, docs_includes={len(docs_found)})"
     )
     return 0
 

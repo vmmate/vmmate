@@ -548,6 +548,7 @@ fn fake_backend_end_to_end() {
                 let evs = std::cell::RefCell::new(vec![]);
                 let r = b.install_app(
                     &p,
+                    false,
                     &|e| evs.borrow_mut().push(Msg::Install(e)),
                     &Cancel::new(),
                 );
@@ -2098,6 +2099,7 @@ fn report_a_problem_is_offered_where_something_failed() {
         will_run: None,
         store: None,
         signed_in: false,
+        folder: None,
     };
     a.install = Some(i.clone());
     let s = view::screen(&a);

@@ -1747,12 +1747,19 @@ pub fn intel_needs(rt: &crate::runtime::Runtime, env: &str, exe: &str) -> Vec<St
     let Ok(meta) = rt.meta(env) else {
         return vec![];
     };
-    let Ok(host) = crate::engine::dos_to_host(&meta.dir, exe) else {
+    read_intel_needs(&meta.dir, exe)
+}
+
+/// Read the redistributables installer intel says program `exe` in `dir` needs (ignoring
+/// `VMMATE_INSTALLER_INTEL`), cached per file version; none for an installer, an unreadable file
+/// or a path through a link.
+fn read_intel_needs(dir: &Path, exe: &str) -> Vec<String> {
+    let Ok(host) = crate::engine::dos_to_host(dir, exe) else {
         return vec![];
     };
     // opened by a walk that follows no link in any folder, then only that descriptor is used:
     // its metadata for the cache key, its bytes for intel
-    let Ok(f) = crate::guestfs::open_file(&meta.dir, &host) else {
+    let Ok(f) = crate::guestfs::open_file(dir, &host) else {
         return vec![];
     };
     // read once per file version (size, ctime, inode): a launch does not re-read up to 24 MiB
@@ -1790,6 +1797,22 @@ pub fn runtime_plan_with(
     check: &Value,
     needs: &[String],
     extra: bool,
+) -> (Vec<&'static str>, Vec<Value>) {
+    runtime_plan_with_mono(
+        profile_runtimes,
+        check,
+        needs,
+        extra,
+        crate::monort::packed().is_some(),
+    )
+}
+
+fn runtime_plan_with_mono(
+    profile_runtimes: &[String],
+    check: &Value,
+    needs: &[String],
+    extra: bool,
+    has_mono: bool,
 ) -> (Vec<&'static str>, Vec<Value>) {
     let mut want: Vec<&'static str> = vec![];
     let mut unavailable: Vec<Value> = vec![];
@@ -1846,7 +1869,7 @@ pub fn runtime_plan_with(
         }
     }
     for n in needs {
-        match crate::fetch::route_need(n, extra) {
+        match crate::fetch::route_need_in(n, extra, has_mono) {
             crate::fetch::NeedRoute::Install(id) => {
                 if !want.contains(&id) {
                     want.push(id);
@@ -1873,13 +1896,58 @@ fn full_runtime_plan(
     profile_runtimes: &[String],
     skip_directx_scan: bool,
 ) -> (Vec<&'static str>, Vec<Value>, bool) {
+    full_runtime_plan_in(
+        rt,
+        env,
+        dir,
+        exe,
+        profile_runtimes,
+        skip_directx_scan,
+        crate::monort::packed().is_some(),
+    )
+}
+
+fn full_runtime_plan_in(
+    rt: &crate::runtime::Runtime,
+    env: &str,
+    dir: &Path,
+    exe: &str,
+    profile_runtimes: &[String],
+    skip_directx_scan: bool,
+    has_mono: bool,
+) -> (Vec<&'static str>, Vec<Value>, bool) {
     let check = rt.check_imports(env, exe).unwrap_or(Value::Null);
-    let (mut want, unavailable) = runtime_plan_with(
+    let mut needs = intel_needs(rt, env, exe);
+    let microsofts = has_mono && crate::monort::microsofts_own(dir);
+    let mono_owed = has_mono && !microsofts && !crate::monort::installed(dir);
+    if mono_owed
+        && !needs.iter().any(|n| n == "dotnetfx")
+        && read_intel_needs(dir, exe).iter().any(|n| n == "dotnetfx")
+    {
+        needs.push("dotnetfx".into());
+    }
+    let mono_failed = mono_owed
+        && needs.iter().any(|n| n == "dotnetfx")
+        && crate::baserefresh::gave_up(
+            rt.home(),
+            &crate::monort::env_key(env),
+            crate::monort::SHA256,
+        );
+    if microsofts || mono_failed {
+        needs.retain(|n| n != "dotnetfx");
+    }
+    let (mut want, mut unavailable) = runtime_plan_with_mono(
         profile_runtimes,
         &check,
-        &intel_needs(rt, env, exe),
+        &needs,
         crate::layers::extra_runtimes_enabled(),
+        has_mono,
     );
+    if mono_failed {
+        let d = &crate::fetch::WINE_MONO.pin;
+        unavailable.push(json!({"runtime": d.id, "app": d.app,
+            "why": "its install failed three times in this environment"}));
+    }
     let mut incomplete = false;
     let drive_c = dir.join("drive_c");
     let dx32 = crate::fetch::DIRECTX_JUN2010.pin.id;
@@ -2469,7 +2537,12 @@ pub fn explain(rt: &crate::runtime::Runtime, env: &str, exe: &str) -> Result<Val
             .filter_map(crate::fetch::dependency)
             .filter(|d| d.installed_at(&drive_c).is_none())
             .map(|d| {
-                let mut row = json!({"runtime": d.pin.id, "app": d.pin.app, "bytes": d.pin.size});
+                // the size is what a person waits to download; Wine Mono comes with VMMate
+                let bytes = d
+                    .pin
+                    .size
+                    .filter(|_| d.pin.id != crate::fetch::WINE_MONO.pin.id);
+                let mut row = json!({"runtime": d.pin.id, "app": d.pin.app, "bytes": bytes});
                 if let Some(state) = pending_runtime_consent(rt.home(), env, exe, d.pin.id) {
                     row["consent"] = json!(state);
                 }

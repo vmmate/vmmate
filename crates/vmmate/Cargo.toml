@@ -39,7 +39,7 @@ vmmate-dockicon = { path = "../vmmate-dockicon" }
 # comreg::front_value only (module sets' InprocServer32 repair, rustmods.rs); the crate is
 # LGPL-2.1-or-later (own-shared, which own GPL crates may link) and has no dependencies
 vmmate-modrt = { path = "../vmmate-modrt" }
-# The URL broker's core (urlbroker.rs, docs/designs/url-broker.md; behind VMMATE_URL_BROKER=1).
+# The URL broker's core (urlbroker.rs, docs/designs/url-broker.md).
 vmmate-urlbroker = { path = "../vmmate-urlbroker" }
 # Store games' Mac launchers and "Add to Mac Steam" (macsteam.rs; VMMATE_STORE_MACSTEAM=1, block LS2)
 vmmate-macsteam = { path = "../vmmate-macsteam" }

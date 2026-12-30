@@ -1,0 +1,2 @@
+# ICU 78.3 official Windows build (scripts/fetch-icu.py, crates/vmmate/src/icu.rs; Unicode-3.0 with third-party notices, unmodified). Columns: name, file, sha256, source.
+icu4c-78.3	LICENSE	93679f4389d53b6835d89843f251844fb9bc455b35bab036d3c8e7abe497a47a	icu4c-78.3-Win64-MSVC2022.zip (github.com/unicode-org/icu release-78.3), member LICENSE

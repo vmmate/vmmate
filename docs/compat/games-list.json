@@ -1069,7 +1069,7 @@
     "first_run": null,
     "cached_run": null,
     "tested": "2026-10-21",
-    "engine": null,
+    "engine": "wine-arm64x-wow-steam2",
     "engine_build": null,
     "source": null
    }

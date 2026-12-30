@@ -456,12 +456,14 @@ pub trait Backend: Send + Sync {
     fn set_network_default(&self, on: bool) -> Result<(), String>;
     /// The person's "Offer DLSS in games" setting (`nvidia_set`).
     fn set_nvidia_ident(&self, mode: crate::prefs::NvidiaIdent) -> Result<(), String>;
-    /// "Install Windows App…": a new environment from the default base, the file copied in,
-    /// an installer run with its windows on the Mac, the installed programs found. `file` is a
-    /// copy in vmmate's data folder (the person's pick, staged by the app).
+    /// "Install Windows App…": a new environment from the default base, the file (or its whole
+    /// folder when `folder` is true) copied in, an installer run with its windows on the Mac, the
+    /// installed programs found. `file` is a copy in vmmate's data folder (the person's pick,
+    /// staged by the app).
     fn install_app(
         &self,
         file: &Path,
+        folder: bool,
         sink: &dyn Fn(InstallEvent),
         cancel: &Cancel,
     ) -> Result<Installed, InstallError>;

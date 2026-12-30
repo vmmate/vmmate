@@ -366,8 +366,7 @@ pub const APPS_EMPTY: &str =
     "Install one from its .exe or .msi file. You can also drop the file here.";
 pub const APPS_HINT: &str = "Open an app from the VMMate menu, or add it to your Applications folder to open it from the Dock.";
 pub const INSTALL_BUTTON: &str = "Install Windows App…";
-pub const PICK_INSTALLER: &str =
-    "Choose a Windows installer or program that is one file (.exe or .msi)";
+pub const PICK_INSTALLER: &str = "Choose a Windows installer or program (.exe or .msi)";
 pub const APP_OPEN: &str = "Open";
 pub const APP_STOP: &str = "Quit";
 /// The confirm alert's button (and the alert's question names the app).
@@ -463,6 +462,155 @@ pub fn opened_text(folder: &str, downloaded: bool, more: usize) -> String {
     format!(
         "It’s in {folder}.{mark} Open it only if you trust where it came from.\n\nAn installer opens its own windows next. A program is added to your Windows apps and opened. VMMate takes only this file. If it needs others from its folder, look for its installer.{wait}"
     )
+}
+/// [`opened_text`] when the folder-copy question is enabled.
+pub fn opened_text_folder(folder: &str, downloaded: bool, more: usize) -> String {
+    let mark = if downloaded {
+        " macOS marked it as downloaded."
+    } else {
+        ""
+    };
+    let wait = match more {
+        0 => String::new(),
+        1 => "\n\n1 more file is waiting.".into(),
+        n => format!("\n\n{n} more files are waiting."),
+    };
+    format!(
+        "It’s in {folder}.{mark} Open it only if you trust where it came from.\n\nAn installer opens its own windows next. A program is added to your Windows apps and opened. VMMate asks before it copies anything else from the folder.{wait}"
+    )
+}
+
+pub const FOLDER_COPY: &str = "Copy Folder";
+pub const FOLDER_ONLY_FILE: &str = "Only This File";
+
+/// Decimal byte size as shown in the folder-copy question ("850 KB", "12 MB", "1.2 GB").
+pub fn folder_size(bytes: u64) -> String {
+    if bytes >= 1_000_000_000 {
+        let tenths = (bytes + 50_000_000) / 100_000_000;
+        format!("{}.{} GB", tenths / 10, tenths % 10)
+    } else if bytes >= 1_000_000 {
+        let mb = (bytes + 500_000) / 1_000_000;
+        if mb >= 1000 {
+            "1.0 GB".into()
+        } else {
+            format!("{mb} MB")
+        }
+    } else if bytes == 0 {
+        "0 KB".into()
+    } else {
+        let kb = bytes.div_ceil(1_000);
+        if kb >= 1000 {
+            "1 MB".into()
+        } else {
+            format!("{kb} KB")
+        }
+    }
+}
+
+/// "12,345".
+fn thousands(n: u64) -> String {
+    match n / 1000 {
+        0 => n.to_string(),
+        k => format!("{},{:03}", thousands(k), n % 1000),
+    }
+}
+
+pub fn folder_title(folder: &str) -> String {
+    let folder = crate::apps::shown_file(folder);
+    format!("Copy the whole folder “{folder}”?")
+}
+
+pub fn folder_text(file: &str, look: &vmmate_fscopy::folder::Look) -> String {
+    let file = crate::apps::shown_file(file);
+    let files_word = if look.files == 1 {
+        "1 file".to_string()
+    } else {
+        format!("{} files", thousands(look.files))
+    };
+    let size = folder_size(look.bytes);
+    let mut out = format!(
+        "“{file}” has other files beside it. If the program needs them, copy the folder. The folder has {files_word} ({size}). VMMate copies it. The program can read everything in the copy. Your folder stays as it is."
+    );
+    if look.skipped_n == 1 {
+        out.push_str("\n\n");
+        if let Some(name) = look.skipped.first() {
+            out.push_str(&format!(
+                "1 link isn’t copied: {}",
+                crate::apps::shown_file(name)
+            ));
+        } else {
+            out.push_str("1 link isn’t copied");
+        }
+    } else if look.skipped_n > 1 {
+        out.push_str("\n\n");
+        let shown: Vec<String> = look
+            .skipped
+            .iter()
+            .take(3)
+            .map(|s| crate::apps::shown_file(s))
+            .collect();
+        out.push_str(&format!(
+            "{} links and special files aren’t copied: {}",
+            look.skipped_n,
+            shown.join(", ")
+        ));
+        let more = look.skipped_n.saturating_sub(shown.len() as u64);
+        if more > 0 {
+            out.push_str(&format!(" and {more} more"));
+        }
+    }
+    out
+}
+
+pub fn folder_refused_title(folder: &str) -> String {
+    let folder = crate::apps::shown_file(folder);
+    format!("The folder “{folder}” can’t be copied")
+}
+
+pub fn folder_refusal_reason(why: &vmmate_fscopy::folder::Refusal) -> String {
+    use vmmate_fscopy::folder::Refusal::*;
+    match why {
+        TooManyFiles => "It has more than 100,000 files.".into(),
+        TooLarge => "It’s larger than 16 GB.".into(),
+        TooDeep => "Its folders are nested too deeply.".into(),
+        NotDownloaded => {
+            "Some of its files are still in the cloud. Download the folder in the Finder, then try again."
+                .into()
+        }
+        BadName(x) => format!("Windows can’t use the name “{}”.", crate::apps::shown_file(x)),
+        SameName(x) => format!(
+            "It has two files whose names differ only in capital letters: “{}”.",
+            crate::apps::shown_file(x)
+        ),
+        Unreadable(x) => format!(
+            "VMMate isn’t allowed to read “{}”. You can allow it in System Settings > Privacy & Security > Files & Folders.",
+            crate::apps::shown_file(x)
+        ),
+        Changed | NoSpace(_) | Failed(_) => "It couldn’t be read.".into(),
+    }
+}
+
+pub fn folder_refused_text(file: &str, why: &vmmate_fscopy::folder::Refusal) -> String {
+    let file = crate::apps::shown_file(file);
+    format!(
+        "{} VMMate can take only “{file}”. That’s enough if the program doesn’t need the other files.",
+        folder_refusal_reason(why)
+    )
+}
+
+pub fn folder_copy_error(why: &vmmate_fscopy::folder::Refusal) -> String {
+    use vmmate_fscopy::folder::Refusal::*;
+    match why {
+        Changed => {
+            "The folder changed while it was being copied. Nothing was installed. Try again.".into()
+        }
+        NoSpace(needed) => format!(
+            "There isn’t enough free space to copy the folder ({} needed).",
+            folder_size(*needed)
+        ),
+        Failed(_) => "The folder couldn’t be copied. Nothing was installed.".into(),
+        other => folder_refusal_reason(other),
+    }
 }
 pub const INSTALL_PREPARING: &str = "Getting ready…";
 pub const INSTALL_CHECKING: &str = "Checking the file…";
@@ -793,7 +941,7 @@ pub fn remove_app_body(name: &str, also: &[String]) -> String {
 }
 pub fn app_open_failed(name: &str) -> String {
     format!(
-        "{name} couldn’t open\nTry again. If it still doesn’t open, check that your Mac has free disk space. If it came from a ZIP, it may need the other files from its folder, and VMMate can only take one file. If there’s an installer for it, use that."
+        "{name} couldn’t open\nTry again. If it still doesn’t open, check that your Mac has free disk space. If it came from a ZIP or a folder, it may need the files beside it. Choose Install Windows App… again, pick the program in its folder, then choose Copy Folder if VMMate asks. If there’s an installer for it, use that."
     )
 }
 /// The controller's own plain words when an Open failed on the update of the app's Windows files

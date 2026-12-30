@@ -1091,6 +1091,7 @@ impl Delegate {
                 .and_then(|v| v.into_string().ok())
                 .as_deref(),
         );
+        app.folder_question = crate::apps::folder_switch();
         app.store_steam = vmmate_store::steam1_enabled();
 
         let status =
@@ -1509,10 +1510,16 @@ impl Delegate {
                 let folder =
                     crate::model::shown_folder(&file.path, crate::cli::user_home().as_deref());
                 let buttons = [copy::OPENED_OPEN, copy::CANCEL, copy::OPENED_CANCEL_ALL];
+                let folder_on = self.with(|s| s.app.folder_question);
+                let text = if folder_on {
+                    copy::opened_text_folder(&folder, file.downloaded, more)
+                } else {
+                    copy::opened_text(&folder, file.downloaded, more)
+                };
                 let answer = sys::alert_click(
                     mtm,
                     &copy::opened_title(&crate::model::shown_name(&file.path)),
-                    &copy::opened_text(&folder, file.downloaded, more),
+                    &text,
                     if more > 0 { &buttons } else { &buttons[..2] },
                 );
                 let answer = match answer {
@@ -1557,12 +1564,99 @@ impl Delegate {
                     c.cancel();
                 }
             }
+            Effect::LookBeside { pick, path } => {
+                let c = Cancel::new();
+                let c2 = c.clone();
+                if let Some(old) = self.with(|s| s.will_run_cancel.replace(c)) {
+                    old.cancel();
+                }
+                self.spawn(move |b, p| {
+                    let user = crate::cli::user_home();
+                    let Some(beside) =
+                        crate::apps::beside(&b.home(), user.as_deref(), &path, &|| {
+                            c2.is_cancelled()
+                        })
+                    else {
+                        return;
+                    };
+                    if c2.is_cancelled() {
+                        return;
+                    }
+                    p.model(Msg::BesideLooked { pick, path, beside });
+                });
+            }
+            Effect::AskFolder { pick, file, beside } if self.drive_mode() => {
+                let title = match &beside {
+                    crate::apps::Beside::Folder(fp) => copy::folder_title(&fp.name),
+                    crate::apps::Beside::Refused { name, .. } => copy::folder_refused_title(name),
+                    crate::apps::Beside::Alone => copy::folder_title(&file),
+                };
+                self.drive_note("confirm", &title);
+                return vec![Msg::FolderAnswer {
+                    pick,
+                    answer: crate::model::FolderAnswer::File,
+                }];
+            }
+            Effect::AskFolder { pick, file, beside } => {
+                // Never on top of another question: that one comes to the front first.
+                if NSApplication::sharedApplication(mtm)
+                    .modalWindow()
+                    .is_some()
+                {
+                    sys::activate(mtm);
+                    return vec![Msg::FolderAnswer {
+                        pick,
+                        answer: crate::model::FolderAnswer::Later,
+                    }];
+                }
+                let answer = match &beside {
+                    crate::apps::Beside::Folder(fp) => {
+                        let buttons = [copy::FOLDER_COPY, copy::FOLDER_ONLY_FILE, copy::CANCEL];
+                        let default = if fp.look.own { 0 } else { 1 };
+                        match sys::alert_default(
+                            mtm,
+                            &copy::folder_title(&fp.name),
+                            &copy::folder_text(&file, &fp.look),
+                            &buttons,
+                            default,
+                            2,
+                        ) {
+                            Some(0) => crate::model::FolderAnswer::Folder,
+                            Some(1) => crate::model::FolderAnswer::File,
+                            _ => crate::model::FolderAnswer::Cancel,
+                        }
+                    }
+                    crate::apps::Beside::Refused { name, why } => {
+                        let buttons = [copy::FOLDER_ONLY_FILE, copy::CANCEL];
+                        match sys::alert_default(
+                            mtm,
+                            &copy::folder_refused_title(name),
+                            &copy::folder_refused_text(&file, why),
+                            &buttons,
+                            1,
+                            1,
+                        ) {
+                            Some(0) => crate::model::FolderAnswer::File,
+                            _ => crate::model::FolderAnswer::Cancel,
+                        }
+                    }
+                    crate::apps::Beside::Alone => crate::model::FolderAnswer::File,
+                };
+                return vec![Msg::FolderAnswer { pick, answer }];
+            }
             Effect::StartInstall(file) => {
                 let c = Cancel::new();
                 let c2 = c.clone();
-                let agreed = self
-                    .with(|s| s.app.opened_agreed.take())
-                    .filter(|f| f.path == file);
+                let (agreed, folder_pick) = self.with(|s| {
+                    let agreed = s.app.opened_agreed.take().filter(|f| f.path == file);
+                    let folder_pick = s
+                        .app
+                        .install
+                        .as_ref()
+                        .filter(|i| i.path == file)
+                        .and_then(|i| i.folder.clone());
+                    (agreed, folder_pick)
+                });
                 let h = self.spawn(move |b, p| {
                     // The person's pick is copied by this app (the one they picked it in), so
                     // the controller reads only vmmate's own folder: no privacy prompt.
@@ -1570,9 +1664,31 @@ impl Delegate {
                     // said Open; a changed one is asked about again.
                     use crate::apps::NotStaged;
                     use crate::backend::InstallError;
-                    let r = match crate::apps::stage_agreed(&b.home(), &file, agreed.as_ref()) {
+                    let staged = if let Some(fp) = folder_pick.as_ref() {
+                        match crate::apps::stage_agreed_folder(
+                            &b.home(),
+                            &file,
+                            agreed.as_ref(),
+                            fp,
+                            &|| c2.is_cancelled(),
+                        ) {
+                            Ok(Some(v)) => Ok(v),
+                            Ok(None) => {
+                                return p.model(Msg::InstallDone(Err(InstallError::Cancelled)));
+                            }
+                            Err(e) => Err(e),
+                        }
+                    } else {
+                        crate::apps::stage_agreed(&b.home(), &file, agreed.as_ref())
+                    };
+                    let r = match staged {
                         Ok((staged, from)) => {
-                            let r = b.install_app(&staged, &|ev| p.model(Msg::Install(ev)), &c2);
+                            let r = b.install_app(
+                                &staged,
+                                folder_pick.is_some(),
+                                &|ev| p.model(Msg::Install(ev)),
+                                &c2,
+                            );
                             crate::apps::unstage(&staged);
                             if let Some(f) = from {
                                 p.model(Msg::InstalledFrom(f));

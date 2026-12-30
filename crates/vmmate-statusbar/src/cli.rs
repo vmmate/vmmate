@@ -25,7 +25,7 @@ use crate::backend::*;
 /// Info.plists and its verify step fails on any Mach-O whose minos is newer.
 pub const MACOS_FLOOR: &str = "27.0";
 /// Engine + one base, with the install-time peak (tarball and extracted tree).
-pub const DISK_FIRST_RUN: u64 = 2_100_000_000;
+pub const DISK_FIRST_RUN: u64 = 2_500_000_000;
 /// Room for a run once installed.
 pub const DISK_RUN: u64 = 500_000_000;
 const ROSETTA: &str = "/Library/Apple/usr/libexec/oah/libRosettaRuntime";
@@ -841,14 +841,17 @@ impl Backend for CliBackend {
     fn install_app(
         &self,
         file: &Path,
+        folder: bool,
         sink: &dyn Fn(InstallEvent),
         cancel: &Cancel,
     ) -> Result<Installed, InstallError> {
         sink(InstallEvent::Preparing);
-        let mut child = self
-            .cmd()
-            .args(["apps", "install"])
-            .arg(file)
+        let mut cmd = self.cmd();
+        cmd.args(["apps", "install"]).arg(file);
+        if folder {
+            cmd.arg("--folder");
+        }
+        let mut child = cmd
             .args(["--json", "--base", &self.cfg.windows_base])
             .stdout(Stdio::piped())
             .spawn()

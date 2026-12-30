@@ -25,6 +25,8 @@ use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+pub mod folder;
+
 /// Deepest folder nesting copied (each level holds two descriptors).
 pub const MAX_DEPTH: usize = 64;
 
@@ -269,11 +271,76 @@ fn copy_file(
             w = &w[k as usize..];
         }
     }
+    copy_quarantine(src, &out)?;
     // SAFETY: out open.
     cvt(unsafe { libc::fchmod(out.as_raw_fd(), perm(st)) })?;
     set_times(&out, st)?;
     // SAFETY: out open.
     cvt(unsafe { libc::fsync(out.as_raw_fd()) })
+}
+
+/// Copy `com.apple.quarantine` from `src` to `dst` when the source has it.
+/// Missing xattr support on the destination fails only when the source carried the mark.
+#[cfg(target_vendor = "apple")]
+fn copy_quarantine(src: BorrowedFd<'_>, dst: &OwnedFd) -> io::Result<()> {
+    let attr = c"com.apple.quarantine";
+    for _ in 0..4 {
+        // SAFETY: src is open, attr is NUL-terminated.
+        let len = unsafe {
+            libc::fgetxattr(
+                src.as_raw_fd(),
+                attr.as_ptr(),
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+            )
+        };
+        if len < 0 {
+            let e = io::Error::last_os_error();
+            if matches!(
+                e.raw_os_error(),
+                Some(c) if c == libc::ENOATTR || c == libc::ENOTSUP || c == libc::EOPNOTSUPP
+            ) {
+                return Ok(());
+            }
+            return Err(e);
+        }
+        let len = len as usize;
+        let mut buf = vec![0u8; len];
+        let ptr = if len == 0 {
+            std::ptr::null_mut()
+        } else {
+            buf.as_mut_ptr().cast()
+        };
+        // SAFETY: src is open, attr is NUL-terminated, ptr is valid for len bytes.
+        let got = unsafe { libc::fgetxattr(src.as_raw_fd(), attr.as_ptr(), ptr, len, 0, 0) };
+        if got < 0 {
+            let e = io::Error::last_os_error();
+            if e.raw_os_error() == Some(libc::ERANGE) {
+                continue;
+            }
+            if e.raw_os_error() == Some(libc::ENOATTR) {
+                return Ok(());
+            }
+            return Err(e);
+        }
+        let got = got as usize;
+        let wptr = if got == 0 {
+            std::ptr::null()
+        } else {
+            buf.as_ptr().cast()
+        };
+        // SAFETY: dst is open, attr is NUL-terminated, wptr is valid for got bytes.
+        let rc = unsafe { libc::fsetxattr(dst.as_raw_fd(), attr.as_ptr(), wptr, got, 0, 0) };
+        return cvt(rc);
+    }
+    Err(io::Error::from_raw_os_error(libc::ERANGE))
+}
+
+#[cfg(not(target_vendor = "apple"))]
+fn copy_quarantine(_src: BorrowedFd<'_>, _dst: &OwnedFd) -> io::Result<()> {
+    Ok(())
 }
 
 /// A new folder `name` in `dir` with the entries of the folder open as `src`.

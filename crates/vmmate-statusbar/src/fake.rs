@@ -315,6 +315,7 @@ impl Backend for FakeBackend {
     fn install_app(
         &self,
         file: &Path,
+        _folder: bool,
         sink: &dyn Fn(InstallEvent),
         cancel: &Cancel,
     ) -> Result<Installed, InstallError> {

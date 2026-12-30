@@ -79,7 +79,10 @@ fn classify_installers_programs_and_others() {
     let tool = b"MZ..<assemblyIdentity name=\"Acme.Tool\"/><description>Acme Tool</description><requestedExecutionLevel level=\"requireAdministrator\"/>";
     assert_eq!(classify("tool.exe", tool), Ok(Kind::MaybeInstaller));
     let zip = classify("vlc.zip", b"PK\x03\x04").unwrap_err();
-    assert!(zip.contains("Open it in Finder"), "{zip}");
+    assert!(
+        zip.contains("Double-click it in the Finder first") && zip.contains("in the new folder"),
+        "{zip}"
+    );
     let other = classify("notes.txt", b"hello").unwrap_err();
     assert!(other.contains(".exe or .msi"), "{other}");
 }
@@ -275,6 +278,8 @@ fn names_and_hand_overs() {
 struct Fake {
     dir: PathBuf,
     calls: Mutex<Vec<String>>,
+    /// Arguments passed to each tool call, in order.
+    call_args: Mutex<Vec<(String, Value)>>,
     /// What the "installer" does when launched: write these (dos path, bytes).
     installs: Vec<(String, Vec<u8>)>,
     /// `launch` fails "app exited early with code N".
@@ -287,13 +292,27 @@ struct Fake {
 impl Tools for Fake {
     fn call(&self, tool: &str, args: Value) -> crate::error::Result<Value> {
         self.calls.lock().unwrap().push(tool.to_string());
+        self.call_args
+            .lock()
+            .unwrap()
+            .push((tool.to_string(), args.clone()));
         Ok(match tool {
             "env_create" => json!({"env": "e1", "dir": self.dir}),
             "install" => {
                 let src = PathBuf::from(args["path"].as_str().unwrap());
                 let name = src.file_name().unwrap().to_string_lossy().into_owned();
                 let dos = format!("C:\\vmmate\\install\\{name}");
-                put(&self.dir, &dos, &std::fs::read(&src).unwrap());
+                if src.is_dir() {
+                    for e in std::fs::read_dir(&src).unwrap() {
+                        let e = e.unwrap();
+                        if e.file_type().unwrap().is_file() {
+                            let child = format!("{dos}\\{}", e.file_name().to_string_lossy());
+                            put(&self.dir, &child, &std::fs::read(e.path()).unwrap());
+                        }
+                    }
+                } else {
+                    put(&self.dir, &dos, &std::fs::read(&src).unwrap());
+                }
                 json!({"env": "e1", "dos_path": dos})
             }
             "launch" => {
@@ -350,6 +369,7 @@ fn fake(tag: &str, installs: Vec<(String, Vec<u8>)>) -> (Fake, PathBuf) {
         Fake {
             dir: tmp(tag),
             calls: Mutex::new(vec![]),
+            call_args: Mutex::new(vec![]),
             installs,
             launch_error: None,
             silent: None,
@@ -364,6 +384,7 @@ fn opts(home: &Path, file: &Path) -> Options {
         base: "b".into(),
         home: home.to_path_buf(),
         silent: false,
+        folder: false,
     }
 }
 
@@ -2037,4 +2058,136 @@ fn what_the_wait_has_seen_counts_when_the_environment_cannot_be_stopped() {
     );
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&live.dir);
+}
+
+#[test]
+fn folder_install_passes_folder_and_joins_program_dos_path() {
+    let (f, home) = fake("folder-prog", vec![]);
+    let app_dir = std::fs::canonicalize(tmp("folder-prog-src"))
+        .unwrap()
+        .join("MyApp");
+    std::fs::create_dir_all(&app_dir).unwrap();
+    let exe = app_dir.join("game.exe");
+    std::fs::write(&exe, b"MZ plain").unwrap();
+    std::fs::write(app_dir.join("helper.dll"), b"MZ dll").unwrap();
+
+    let o = Options {
+        folder: true,
+        ..opts(&home, &exe)
+    };
+    let v = install(&f, &o, &Cancel::new(), &|_| {}).unwrap();
+    assert_eq!(v["kind"], "program");
+    assert_eq!(v["apps"][0]["exe"], "C:\\vmmate\\install\\MyApp\\game.exe");
+
+    let args = f.call_args.lock().unwrap();
+    let inst_args = args
+        .iter()
+        .find(|(t, _)| t == "install")
+        .map(|(_, a)| a)
+        .unwrap();
+    assert_eq!(
+        inst_args["path"].as_str().unwrap(),
+        app_dir.to_string_lossy()
+    );
+}
+
+#[test]
+fn folder_install_for_installer_launches_program_inside_installed_folder() {
+    let sm = "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Demo.lnk";
+    let (f, home) = fake(
+        "folder-inst",
+        vec![
+            ("C:\\Program Files\\Demo\\demo.exe".into(), b"MZ".to_vec()),
+            (
+                sm.into(),
+                lnk(Some("C:\\Program Files\\Demo\\demo.exe"), false, None),
+            ),
+        ],
+    );
+    let pkg = std::fs::canonicalize(tmp("folder-inst-src"))
+        .unwrap()
+        .join("SetupPkg");
+    std::fs::create_dir_all(&pkg).unwrap();
+    let exe = pkg.join("setup.exe");
+    std::fs::write(&exe, b"MZ Nullsoft.NSIS").unwrap();
+    std::fs::write(pkg.join("data.bin"), b"payload").unwrap();
+
+    let o = Options {
+        folder: true,
+        ..opts(&home, &exe)
+    };
+    let v = install(&f, &o, &Cancel::new(), &|_| {}).unwrap();
+    assert_eq!(v["kind"], "installer");
+    assert_eq!(v["apps"][0]["exe"], "C:\\Program Files\\Demo\\demo.exe");
+
+    let args = f.call_args.lock().unwrap();
+    let inst_args = args
+        .iter()
+        .find(|(t, _)| t == "install")
+        .map(|(_, a)| a)
+        .unwrap();
+    assert_eq!(inst_args["path"].as_str().unwrap(), pkg.to_string_lossy());
+    let launch_args = args
+        .iter()
+        .find(|(t, _)| t == "launch")
+        .map(|(_, a)| a)
+        .unwrap();
+    assert_eq!(
+        launch_args["exe"].as_str().unwrap(),
+        "C:\\vmmate\\install\\SetupPkg\\setup.exe"
+    );
+}
+
+#[test]
+fn folder_install_refuses_wide_folder_before_env_create_and_allows_staged_copy() {
+    let (f, home) = fake("folder-wide", vec![]);
+    // Directly inside `home` (a vmmate data folder) is always too wide.
+    let exe = home.join("app.exe");
+    std::fs::write(&exe, b"MZ plain").unwrap();
+    let o = Options {
+        folder: true,
+        ..opts(&home, &exe)
+    };
+    let err = install(&f, &o, &Cancel::new(), &|_| {}).unwrap_err();
+    assert_eq!(err.kind, "not_supported");
+    assert!(
+        err.message
+            .contains("VMMate doesn't copy this folder as a whole"),
+        "{}",
+        err.message
+    );
+    assert!(
+        !f.calls.lock().unwrap().contains(&"env_create".to_string()),
+        "wide folder must be refused before env_create"
+    );
+
+    // A staged folder directly under <home>/tmp/picked-*/ is exempt and accepted.
+    let staged_dir = home.join("tmp/picked-42/MyApp");
+    std::fs::create_dir_all(&staged_dir).unwrap();
+    let staged_exe = staged_dir.join("app.exe");
+    std::fs::write(&staged_exe, b"MZ plain").unwrap();
+    let o2 = Options {
+        folder: true,
+        ..opts(&home, &staged_exe)
+    };
+    let v = install(&f, &o2, &Cancel::new(), &|_| {}).unwrap();
+    assert_eq!(v["apps"][0]["exe"], "C:\\vmmate\\install\\MyApp\\app.exe");
+}
+
+#[test]
+fn without_folder_flag_install_passes_file_path_only() {
+    let (f, home) = fake("folder-off", vec![]);
+    let app_dir = tmp("folder-off-src").join("MyApp");
+    std::fs::create_dir_all(&app_dir).unwrap();
+    let exe = app_dir.join("app.exe");
+    std::fs::write(&exe, b"MZ plain").unwrap();
+    let v = install(&f, &opts(&home, &exe), &Cancel::new(), &|_| {}).unwrap();
+    assert_eq!(v["apps"][0]["exe"], "C:\\vmmate\\install\\app.exe");
+    let args = f.call_args.lock().unwrap();
+    let inst_args = args
+        .iter()
+        .find(|(t, _)| t == "install")
+        .map(|(_, a)| a)
+        .unwrap();
+    assert_eq!(inst_args["path"].as_str().unwrap(), exe.to_string_lossy());
 }

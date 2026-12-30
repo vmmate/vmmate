@@ -269,15 +269,125 @@ pub fn opened_file(p: &Path) -> Option<OpenedFile> {
     })
 }
 
+fn file_identity(m: &std::fs::Metadata) -> (u64, u64, u64, i64) {
+    use std::os::unix::fs::MetadataExt as _;
+    let modified = m
+        .mtime()
+        .saturating_mul(1_000_000_000)
+        .saturating_add(m.mtime_nsec());
+    (m.dev(), m.ino(), m.size(), modified)
+}
+
 impl OpenedFile {
     /// `m`, of a file held open, is this file, unchanged.
     fn same(&self, m: &std::fs::Metadata) -> bool {
-        use std::os::unix::fs::MetadataExt as _;
-        let modified = m
-            .mtime()
-            .saturating_mul(1_000_000_000)
-            .saturating_add(m.mtime_nsec());
-        (self.dev, self.ino, self.size, self.modified) == (m.dev(), m.ino(), m.size(), modified)
+        (self.dev, self.ino, self.size, self.modified) == file_identity(m)
+    }
+
+    fn same_file(&self, other: &OpenedFile) -> bool {
+        (self.dev, self.ino, self.size, self.modified)
+            == (other.dev, other.ino, other.size, other.modified)
+    }
+}
+
+/// Whether VMMate asks to copy a program's folder when it has other files beside it.
+/// Off only when `VMMATE_FOLDER_INSTALL` is `"0"` or `"off"` (trimmed, any case).
+pub fn folder_switch() -> bool {
+    folder_switch_value(
+        vmmate_brand::var_os("VMMATE_FOLDER_INSTALL")
+            .and_then(|v| v.into_string().ok())
+            .as_deref(),
+    )
+}
+
+/// Pure parser for `VMMATE_FOLDER_INSTALL`.
+pub fn folder_switch_value(v: Option<&str>) -> bool {
+    !matches!(
+        v.map(str::trim).map(str::to_ascii_lowercase).as_deref(),
+        Some("0" | "off")
+    )
+}
+
+/// A folder beside a picked `.exe` that can be copied as a whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderPick {
+    pub dir: PathBuf,
+    pub name: String,
+    pub look: vmmate_fscopy::folder::Look,
+}
+
+/// What [`beside`] found next to a picked file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Beside {
+    /// Copy only the file (not an `.exe`, a wide/hidden folder, unknown user, or nothing needed).
+    Alone,
+    Folder(FolderPick),
+    Refused {
+        name: String,
+        why: vmmate_fscopy::folder::Refusal,
+    },
+}
+
+/// Look at the folder beside `file` when `file` is a `.exe`. Returns `None` when stopped.
+pub fn beside(
+    home: &Path,
+    user: Option<&Path>,
+    file: &Path,
+    stop: &dyn Fn() -> bool,
+) -> Option<Beside> {
+    if stop() {
+        return None;
+    }
+    let is_exe = file
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    if !is_exe {
+        return Some(Beside::Alone);
+    }
+    let Some(user) = user else {
+        return Some(Beside::Alone);
+    };
+    let Ok(canon_file) = std::fs::canonicalize(file) else {
+        return Some(Beside::Alone);
+    };
+    let Some(dir) = canon_file.parent() else {
+        return Some(Beside::Alone);
+    };
+    let Some(program) = canon_file.file_name() else {
+        return Some(Beside::Alone);
+    };
+    let user_canon = std::fs::canonicalize(user).unwrap_or_else(|_| user.to_path_buf());
+    let mut vmmate = vec![
+        std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf()),
+        std::fs::canonicalize(user_canon.join(vmmate_brand::HOME_DIR))
+            .unwrap_or_else(|_| user_canon.join(vmmate_brand::HOME_DIR)),
+    ];
+    if let Some(v) = vmmate_brand::home_override() {
+        vmmate.push(std::fs::canonicalize(&v).unwrap_or(v));
+    }
+    if vmmate_fscopy::folder::too_wide(dir, &user_canon, &vmmate) {
+        return Some(Beside::Alone);
+    }
+    let Some(folder_os) = dir.file_name() else {
+        return Some(Beside::Alone);
+    };
+    let folder_name = folder_os.to_string_lossy().into_owned();
+    if folder_name.starts_with('.') {
+        return Some(Beside::Alone);
+    }
+    match vmmate_fscopy::folder::look(dir, program, &vmmate_fscopy::folder::LIMITS, stop) {
+        Ok(None) => None,
+        Ok(Some(look)) if !look.needs => Some(Beside::Alone),
+        Ok(Some(look)) => Some(Beside::Folder(FolderPick {
+            dir: dir.to_path_buf(),
+            name: folder_name,
+            look,
+        })),
+        Err(why) => Some(Beside::Refused {
+            name: folder_name,
+            why,
+        }),
     }
 }
 
@@ -304,6 +414,126 @@ pub fn stage_agreed(
         return Err(NotStaged::Changed(now));
     }
     Ok((staged, now.filter(|f| f.same(&copied))))
+}
+
+/// Like [`stage_agreed`], but copies `pick.dir` into `<home>/tmp/picked-<n>/<pick.name>/`.
+/// Returns `Ok(None)` when stopped. Refuses if the program inside changed compared to `agreed`
+/// (before or after the copy) or if the folder changed during copy.
+pub fn stage_agreed_folder(
+    home: &Path,
+    src: &Path,
+    agreed: Option<&OpenedFile>,
+    pick: &FolderPick,
+    stop: &dyn Fn() -> bool,
+) -> Result<Option<(PathBuf, Option<OpenedFile>)>, NotStaged> {
+    if stop() {
+        return Ok(None);
+    }
+    let canon_src = match std::fs::canonicalize(src) {
+        Ok(p) => p,
+        Err(e) => {
+            if agreed.is_some() {
+                return Err(NotStaged::Changed(opened_file(src)));
+            }
+            return Err(NotStaged::Failed(format!(
+                "couldn't read {}: {e}",
+                src.display()
+            )));
+        }
+    };
+    let Some(prog_name) = canon_src.file_name() else {
+        return Err(NotStaged::Failed(format!(
+            "{} has no file name",
+            src.display()
+        )));
+    };
+    if canon_src.parent() != Some(pick.dir.as_path()) {
+        if agreed.is_some() {
+            return Err(NotStaged::Changed(opened_file(src)));
+        }
+        return Err(NotStaged::Failed(crate::copy::folder_copy_error(
+            &vmmate_fscopy::folder::Refusal::Changed,
+        )));
+    }
+    let before = match std::fs::symlink_metadata(&canon_src) {
+        Ok(m) if m.is_file() => m,
+        _ => {
+            if agreed.is_some() {
+                return Err(NotStaged::Changed(opened_file(src)));
+            }
+            return Err(NotStaged::Failed(format!(
+                "{} isn't a file VMMate can install.",
+                src.display()
+            )));
+        }
+    };
+    if agreed.is_some_and(|a| !a.same(&before)) {
+        return Err(NotStaged::Changed(opened_file(src)));
+    }
+
+    let tmp = home.join("tmp");
+    std::fs::create_dir_all(&tmp)
+        .map_err(|e| NotStaged::Failed(format!("{}: {e}", tmp.display())))?;
+    let n = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let picked = tmp.join(format!("picked-{n}"));
+    std::fs::create_dir(&picked)
+        .map_err(|e| NotStaged::Failed(format!("{}: {e}", picked.display())))?;
+    let dst_dir = picked.join(&pick.name);
+
+    match vmmate_fscopy::folder::copy_folder(
+        &pick.dir,
+        &dst_dir,
+        &pick.look,
+        &vmmate_fscopy::folder::LIMITS,
+        STAGE_MARGIN,
+        stop,
+    ) {
+        Ok(false) => {
+            let _ = std::fs::remove_dir_all(&picked);
+            return Ok(None);
+        }
+        Err(why) => {
+            let _ = std::fs::remove_dir_all(&picked);
+            if why == vmmate_fscopy::folder::Refusal::Changed
+                && let Some(a) = agreed
+            {
+                let now = opened_file(src);
+                if now.as_ref().is_none_or(|f| !a.same_file(f)) {
+                    return Err(NotStaged::Changed(now));
+                }
+            }
+            return Err(NotStaged::Failed(crate::copy::folder_copy_error(&why)));
+        }
+        Ok(true) => {}
+    }
+
+    let after = std::fs::symlink_metadata(&canon_src);
+    let now = opened_file(src);
+    let staged = dst_dir.join(prog_name);
+    let after_ok = after.is_ok_and(|m| m.is_file() && file_identity(&m) == file_identity(&before));
+    let agreed_now_ok = match agreed {
+        Some(a) => now.as_ref().is_some_and(|f| a.same_file(f)),
+        None => true,
+    };
+    if !after_ok || !agreed_now_ok {
+        let _ = std::fs::remove_dir_all(&picked);
+        if agreed.is_some() {
+            return Err(NotStaged::Changed(now));
+        }
+        return Err(NotStaged::Failed(crate::copy::folder_copy_error(
+            &vmmate_fscopy::folder::Refusal::Changed,
+        )));
+    }
+    if !std::fs::symlink_metadata(&staged).is_ok_and(|m| m.is_file()) {
+        let _ = std::fs::remove_dir_all(&picked);
+        return Err(NotStaged::Failed(crate::copy::folder_copy_error(
+            &vmmate_fscopy::folder::Refusal::Changed,
+        )));
+    }
+    Ok(Some((staged, now.filter(|f| f.same(&before)))))
 }
 
 /// The program file an app was added from: opening that file again opens the app.
@@ -600,11 +830,24 @@ fn stage_with(home: &Path, src: &Path) -> Result<(PathBuf, std::fs::Metadata), S
     }
 }
 
-/// Remove a staged copy and its folder.
+/// Remove a staged copy and its `tmp/picked-<n>` folder (for a single staged file or one
+/// inside a staged folder). Never removes anything outside a `tmp/picked-*` directory.
 pub fn unstage(staged: &Path) {
-    if let Some(d) = staged.parent()
-        && d.file_name()
+    let is_picked = |d: &Path| {
+        d.file_name()
             .is_some_and(|n| n.to_string_lossy().starts_with("picked-"))
+            && d.parent()
+                .and_then(|p| p.file_name())
+                .is_some_and(|n| n == "tmp")
+    };
+    let dir = staged.parent().filter(|d| is_picked(d)).or_else(|| {
+        staged
+            .parent()
+            .and_then(Path::parent)
+            .filter(|d| is_picked(d))
+    });
+    if let Some(d) = dir
+        && std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir())
     {
         let _ = std::fs::remove_dir_all(d);
     }
@@ -3333,6 +3576,108 @@ mod tests {
         assert!(installable(Path::new("/x/Setup.EXE")));
         assert!(installable(Path::new("/x/a.msi")));
         assert!(!installable(Path::new("/x/a.dat")));
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn folder_switch_and_beside_rules() {
+        assert!(folder_switch_value(None));
+        assert!(folder_switch_value(Some("1")));
+        assert!(folder_switch_value(Some("on")));
+        assert!(!folder_switch_value(Some("0")));
+        assert!(!folder_switch_value(Some(" 0 ")));
+        assert!(!folder_switch_value(Some("off")));
+        assert!(!folder_switch_value(Some(" OFF ")));
+
+        let h = std::fs::canonicalize(tmp("beside")).unwrap();
+        let home = h.join(".vmmate");
+        let user = h.join("User");
+        let app = user.join("MyApp");
+        let hidden = user.join(".hidden");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(&hidden).unwrap();
+        let exe = app.join("app.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        std::fs::write(app.join("data.dll"), b"dll").unwrap();
+        let msi = app.join("setup.msi");
+        std::fs::write(&msi, b"msi").unwrap();
+        let hidden_exe = hidden.join("a.exe");
+        std::fs::write(&hidden_exe, b"MZ").unwrap();
+        std::fs::write(hidden.join("b.dll"), b"dll").unwrap();
+
+        let never = || false;
+        assert_eq!(
+            beside(&home, Some(&user), &msi, &never),
+            Some(Beside::Alone)
+        );
+        assert_eq!(beside(&home, None, &exe, &never), Some(Beside::Alone));
+        assert_eq!(
+            beside(&home, Some(&user), &hidden_exe, &never),
+            Some(Beside::Alone)
+        );
+        match beside(&home, Some(&user), &exe, &never) {
+            Some(Beside::Folder(fp)) => {
+                assert_eq!(fp.name, "MyApp");
+                assert!(fp.look.needs && fp.look.own);
+            }
+            other => panic!("expected Folder, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn stage_agreed_folder_stages_unstages_and_catches_replaced_agreed_file() {
+        let h = std::fs::canonicalize(tmp("stage-folder")).unwrap();
+        let home = h.join(".vmmate");
+        let user = h.join("User");
+        let app = user.join("Game");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(app.join("sub")).unwrap();
+        let exe = app.join("game.exe");
+        std::fs::write(&exe, b"MZ original").unwrap();
+        std::fs::write(app.join("sub/data.pak"), b"pak").unwrap();
+
+        let never = || false;
+        let pick = match beside(&home, Some(&user), &exe, &never) {
+            Some(Beside::Folder(fp)) => fp,
+            other => panic!("expected Folder, got {other:?}"),
+        };
+        let agreed = opened_file(&exe).unwrap();
+
+        // Successful staging + unstaging removes the whole picked-<n> directory.
+        let (staged, from) = stage_agreed_folder(&home, &exe, Some(&agreed), &pick, &never)
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read(&staged).unwrap(), b"MZ original");
+        assert!(staged.parent().unwrap().join("sub/data.pak").is_file());
+        assert_eq!(from, Some(agreed.clone()));
+        let picked_dir = staged.parent().unwrap().parent().unwrap().to_path_buf();
+        assert!(picked_dir.is_dir());
+        unstage(&staged);
+        assert!(!picked_dir.exists());
+
+        // unstage refuses paths outside tmp/picked-*.
+        let outside = h.join("picked-99/game.exe");
+        std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+        std::fs::write(&outside, b"keep").unwrap();
+        unstage(&outside);
+        assert!(outside.is_file());
+
+        // Replacing the agreed file (even with same size) during staging is caught as Changed.
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let exe_swap = exe.clone();
+        let tmp_f = h.join("swap.tmp");
+        let swap_stop = || {
+            if calls.fetch_add(1, Ordering::SeqCst) == 2 {
+                std::fs::write(&tmp_f, b"MZ replaced").unwrap();
+                std::fs::rename(&tmp_f, &exe_swap).unwrap();
+            }
+            false
+        };
+        let err = stage_agreed_folder(&home, &exe, Some(&agreed), &pick, &swap_stop).unwrap_err();
+        assert!(matches!(err, NotStaged::Changed(Some(_))), "{err:?}");
+        assert_eq!(std::fs::read_dir(home.join("tmp")).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&h);
     }
 }

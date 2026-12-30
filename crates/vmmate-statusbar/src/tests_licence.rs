@@ -173,6 +173,7 @@ fn ended_gates_every_start_while_running_quit_and_remove_work() {
         will_run: None,
         store: None,
         signed_in: false,
+        folder: None,
     });
     let fx = a.update(Msg::Act(Action::InstallAnyway));
     assert_eq!(fx, vec![Effect::OpenWindow]);
@@ -228,6 +229,7 @@ fn an_install_refused_by_the_controller_leads_to_the_offer() {
         will_run: None,
         store: None,
         signed_in: false,
+        folder: None,
     });
     let fx = a.update(Msg::InstallDone(Err(InstallError::NeedsLicence)));
     assert_eq!(fx, vec![Effect::OpenWindow, Effect::ReadLicence]);
@@ -246,6 +248,7 @@ fn what_the_person_asks_for_replaces_the_licence_window() {
         will_run: None,
         store: None,
         signed_in: false,
+        folder: None,
     };
     let open = || {
         let mut a = ready();

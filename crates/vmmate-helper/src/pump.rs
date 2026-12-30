@@ -1,7 +1,9 @@
 //! `helper.exe NUL input [end]`: the input pump of an on-screen presented environment. Reads
 //! `inputwire` records from stdin and replays them with `SendInput`, as hardware input of the
 //! environment's desktop (the focused window gets them the way a Windows keyboard and mouse
-//! would deliver them). Exits when stdin closes (the presenter went away). Nothing is logged.
+//! would deliver them). Also notes `ClipMark` and puts pasted UTF-16 text on the Windows
+//! clipboard when Windows has not copied since the mark. Exits when stdin closes (the
+//! presenter went away). Nothing is logged.
 
 #[cfg(windows)]
 pub(crate) mod sys {
@@ -80,6 +82,27 @@ pub(crate) mod sys {
         pub fn SetProcessDpiAwarenessContext(context: isize) -> i32;
         pub fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
         pub fn GetClassNameW(hwnd: isize, buf: *mut u16, n: i32) -> i32;
+        pub fn GetClipboardSequenceNumber() -> u32;
+        pub fn OpenClipboard(hwnd: isize) -> i32;
+        pub fn CloseClipboard() -> i32;
+        pub fn EmptyClipboard() -> i32;
+        pub fn SetClipboardData(format: u32, mem: isize) -> isize;
+        #[allow(clippy::too_many_arguments, reason = "Win32 CreateWindowExW")]
+        pub fn CreateWindowExW(
+            ex_style: u32,
+            class: *const u16,
+            name: *const u16,
+            style: u32,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            parent: isize,
+            menu: isize,
+            instance: isize,
+            param: *mut c_void,
+        ) -> isize;
+        pub fn DestroyWindow(hwnd: isize) -> i32;
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -87,7 +110,14 @@ pub(crate) mod sys {
         pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
         pub fn TerminateProcess(process: isize, code: u32) -> i32;
         pub fn CloseHandle(h: isize) -> i32;
+        pub fn GlobalAlloc(flags: u32, bytes: usize) -> isize;
+        pub fn GlobalLock(mem: isize) -> *mut c_void;
+        pub fn GlobalUnlock(mem: isize) -> i32;
+        pub fn GlobalFree(mem: isize) -> isize;
     }
+    pub const HWND_MESSAGE: isize = -3;
+    pub const CF_UNICODETEXT: u32 = 13;
+    pub const GMEM_MOVEABLE: u32 = 0x0002;
     pub const PROCESS_TERMINATE: u32 = 0x0001;
     pub const GA_ROOT: u32 = 2;
     pub const SWP_NOSIZE: u32 = 0x0001;
@@ -149,6 +179,102 @@ pub fn absolute(x: i32, y: i32, origin: (i32, i32), size: (i32, i32)) -> (i32, i
         ((p * 65535 + (s as i64 - 1) / 2) / (s as i64 - 1)) as i32
     };
     (norm(x, origin.0, size.0), norm(y, origin.1, size.1))
+}
+
+/// Put UTF-16 `text` on the Windows clipboard as `CF_UNICODETEXT` while `paste.may_set` still
+/// holds. Returns true only when `SetClipboardData` succeeds.
+#[cfg(windows)]
+fn set_clipboard(text: &[u16], paste: &crate::paste::Paste) -> bool {
+    use sys::*;
+    const STATIC: [u16; 7] = [
+        b'S' as u16,
+        b'T' as u16,
+        b'A' as u16,
+        b'T' as u16,
+        b'I' as u16,
+        b'C' as u16,
+        0,
+    ];
+    // SAFETY: STATIC is NUL-terminated; HWND_MESSAGE creates a message-only window.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            STATIC.as_ptr(),
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            0,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    if hwnd == 0 {
+        return false;
+    }
+    let mut opened = false;
+    for i in 0..20 {
+        // SAFETY: `hwnd` is a live window created above.
+        if unsafe { OpenClipboard(hwnd) } != 0 {
+            opened = true;
+            break;
+        }
+        if i + 1 < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    if !opened {
+        // SAFETY: `hwnd` was created above; the pump runs no message loop so it must not stay.
+        unsafe { DestroyWindow(hwnd) };
+        return false;
+    }
+    let mut ok = false;
+    // SAFETY: GetClipboardSequenceNumber has no preconditions.
+    if paste.may_set(unsafe { GetClipboardSequenceNumber() })
+        && let Some(bytes) = text.len().checked_add(1).and_then(|n| n.checked_mul(2))
+    {
+        // Allocate before EmptyClipboard so an allocation failure leaves the clipboard as it was.
+        // SAFETY: plain GMEM_MOVEABLE allocation of `bytes` bytes; freed below unless
+        // ownership passes to SetClipboardData.
+        let mem = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes) };
+        if mem != 0 {
+            // SAFETY: `mem` is a live GMEM_MOVEABLE handle of `bytes` bytes.
+            let ptr = unsafe { GlobalLock(mem) }.cast::<u16>();
+            if !ptr.is_null() {
+                // SAFETY: `ptr` points to `text.len() + 1` writable `u16`s while locked.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(text.as_ptr(), ptr, text.len());
+                    *ptr.add(text.len()) = 0;
+                    GlobalUnlock(mem);
+                }
+                // SAFETY: the clipboard is open and owned by `hwnd`.
+                if unsafe { EmptyClipboard() } != 0 {
+                    // SAFETY: the clipboard is open and empty; `mem` is an unlocked
+                    // GMEM_MOVEABLE block with NUL-terminated UTF-16 text.
+                    if unsafe { SetClipboardData(CF_UNICODETEXT, mem) } != 0 {
+                        ok = true;
+                    } else {
+                        // SAFETY: SetClipboardData failed, so this process still owns `mem`.
+                        unsafe { GlobalFree(mem) };
+                    }
+                } else {
+                    // SAFETY: EmptyClipboard failed, so `mem` was never given to the system.
+                    unsafe { GlobalFree(mem) };
+                }
+            } else {
+                // SAFETY: GlobalLock failed; `mem` was never given to the system.
+                unsafe { GlobalFree(mem) };
+            }
+        }
+    }
+    // SAFETY: the clipboard was opened above.
+    unsafe { CloseClipboard() };
+    // SAFETY: `hwnd` was created above; destroyed always because the pump runs no message loop.
+    unsafe { DestroyWindow(hwnd) };
+    ok
 }
 
 #[cfg(windows)]
@@ -235,6 +361,7 @@ pub fn run(end: bool) -> ! {
     if end {
         end_with_last_program();
     }
+    let mut paste = crate::paste::Paste::default();
     let mut looked: Option<std::time::Instant> = None;
     let mut stdin = std::io::stdin().lock();
     let mut r = [0u8; RECORD];
@@ -245,9 +372,28 @@ pub fn run(end: bool) -> ! {
             crate::desktop::rejoin();
             looked = Some(std::time::Instant::now());
         }
-        match Rec::decode(&r) {
-            Some(Rec::Move { x, y }) => send(&[at(x, y)]),
-            Some(Rec::Button { x, y, button, down }) => {
+        let Some(rec) = Rec::decode(&r) else {
+            continue;
+        };
+        match paste.take(&rec) {
+            crate::paste::Step::None => {}
+            crate::paste::Step::Mark => {
+                // SAFETY: GetClipboardSequenceNumber has no preconditions.
+                paste.marked(unsafe { GetClipboardSequenceNumber() });
+            }
+            crate::paste::Step::Set(text) => {
+                // SAFETY: GetClipboardSequenceNumber has no preconditions.
+                if paste.may_set(unsafe { GetClipboardSequenceNumber() })
+                    && set_clipboard(&text, &paste)
+                {
+                    // SAFETY: GetClipboardSequenceNumber has no preconditions.
+                    paste.marked(unsafe { GetClipboardSequenceNumber() });
+                }
+            }
+        }
+        match rec {
+            Rec::Move { x, y } => send(&[at(x, y)]),
+            Rec::Button { x, y, button, down } => {
                 let f = match (button, down) {
                     (0, true) => MOUSEEVENTF_LEFTDOWN,
                     (0, false) => MOUSEEVENTF_LEFTUP,
@@ -258,12 +404,12 @@ pub fn run(end: bool) -> ! {
                 };
                 send(&[at(x, y), mouse(0, 0, 0, f)]);
             }
-            Some(Rec::Wheel {
+            Rec::Wheel {
                 x,
                 y,
                 delta,
                 horizontal,
-            }) => {
+            } => {
                 let f = if horizontal {
                     MOUSEEVENTF_HWHEEL
                 } else {
@@ -271,7 +417,7 @@ pub fn run(end: bool) -> ! {
                 };
                 send(&[at(x, y), mouse(0, 0, delta as u32, f)]);
             }
-            Some(Rec::Key { vk, down, extended }) => {
+            Rec::Key { vk, down, extended } => {
                 // SAFETY: MapVirtualKeyW has no preconditions (MAPVK_VK_TO_VSC = 0).
                 let scan = unsafe { MapVirtualKeyW(vk as u32, 0) } as u16;
                 let mut f = if down { 0 } else { KEYEVENTF_KEYUP };
@@ -280,26 +426,26 @@ pub fn run(end: bool) -> ! {
                 }
                 send(&[key(vk, scan, f)]);
             }
-            Some(Rec::Char { unit }) => {
+            Rec::Char { unit } => {
                 send(&[
                     key(0, unit, KEYEVENTF_UNICODE),
                     key(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
                 ]);
             }
-            Some(Rec::Activate { hwnd }) => {
+            Rec::Activate { hwnd } => {
                 if let Some(h) = top(hwnd) {
                     // SAFETY: an existing window.
                     unsafe { SetForegroundWindow(h) };
                 }
             }
-            Some(Rec::Place {
+            Rec::Place {
                 hwnd,
                 x,
                 y,
                 w,
                 h,
                 size,
-            }) => {
+            } => {
                 if let Some(hw) = top(hwnd) {
                     // Posted to the window's thread: a hung app never stalls the pump.
                     let mut f =
@@ -321,15 +467,15 @@ pub fn run(end: bool) -> ! {
                     };
                 }
             }
-            Some(Rec::SysCommand {
+            Rec::SysCommand {
                 hwnd,
                 cmd: crate::inputwire::SysCmd::Terminate,
-            }) => {
+            } => {
                 if let Some(h) = top(hwnd) {
                     terminate_owner(h);
                 }
             }
-            Some(Rec::SysCommand { hwnd, cmd }) => {
+            Rec::SysCommand { hwnd, cmd } => {
                 use crate::inputwire::SysCmd;
                 if let Some(h) = top(hwnd) {
                     let sc = match cmd {
@@ -343,7 +489,10 @@ pub fn run(end: bool) -> ! {
                     unsafe { PostMessageW(h, WM_SYSCOMMAND, sc, 0) };
                 }
             }
-            None => {}
+            Rec::ClipMark
+            | Rec::PasteBegin { .. }
+            | Rec::PasteText { .. }
+            | Rec::PasteEnd { .. } => {}
         }
     }
     std::process::exit(0)

@@ -162,7 +162,8 @@ pub struct Dependency {
     pub installed: &'static [&'static str],
     /// Runtime DLLs the install must leave in the environment (release-v1d): folder under
     /// `drive_c`, file name, and the PE machine they must be built for. Each must be a real PE file
-    /// (not Wine's placeholder for its builtin) with that machine; checked with `installed`.
+    /// (not Wine's placeholder for its builtin; [`Self::dlls_missing`] names Wine Mono's
+    /// exception) with that machine; checked with `installed`.
     pub dlls: &'static [(&'static str, &'static str, u16)],
     /// The install's commands in order (runtimes-auto); empty: the installer itself with `args`.
     #[serde(skip_serializing_if = "<[Cmd]>::is_empty")]
@@ -231,20 +232,27 @@ pub const IMAGE_FILE_MACHINE_I386: u16 = 0x014c;
 pub const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 pub const IMAGE_FILE_MACHINE_ARM64: u16 = 0xaa64;
 
-/// A PE file's machine and whether it is one of Wine's placeholder DLLs (the stand-in for a
-/// builtin). None: not a PE file (or a link, or unreadable). Reads 4 KiB at most.
-pub fn pe_machine(p: &Path) -> Option<(u16, bool)> {
+fn open_pe(p: &Path) -> Option<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt as _;
-    let f = std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(p)
-        .ok()?;
-    pe_machine_of(f)
+        .ok()
+}
+
+/// A PE file's machine and whether it is one of Wine's placeholder DLLs (the stand-in for a
+/// builtin). None: not a PE file (or a link, or unreadable). Reads 4 KiB at most.
+pub fn pe_machine(p: &Path) -> Option<(u16, bool)> {
+    pe_machine_of(open_pe(p)?)
 }
 
 /// [`pe_machine`] of an open file (None unless it is a regular file).
-pub fn pe_machine_of(mut f: std::fs::File) -> Option<(u16, bool)> {
+pub fn pe_machine_of(f: std::fs::File) -> Option<(u16, bool)> {
+    pe_marks(f).map(|(m, placeholder, builtin)| (m, placeholder || builtin))
+}
+
+fn pe_marks(mut f: std::fs::File) -> Option<(u16, bool, bool)> {
     use std::io::Read as _;
     if !f.metadata().ok()?.is_file() {
         return None;
@@ -271,7 +279,8 @@ pub fn pe_machine_of(mut f: std::fs::File) -> Option<(u16, bool)> {
     let has = |needle: &[u8]| stub.windows(needle.len()).any(|w| w == needle);
     Some((
         machine,
-        has(b"Wine placeholder DLL") || has(b"Wine builtin DLL"),
+        has(b"Wine placeholder DLL"),
+        has(b"Wine builtin DLL"),
     ))
 }
 
@@ -719,6 +728,64 @@ pub const PHYSX_LEGACY_X64: Dependency = Dependency {
     ..PHYSX_LEGACY
 };
 
+/// Wine Mono 10.4.1 (.NET Framework support): packed with VMMate (never fetched at run time;
+/// `monort`). Runs the MSI silently, then Mono's 64-bit stand-in installer (`scripts/base-full.sh`).
+pub const WINE_MONO: Dependency = Dependency {
+    pin: Pin {
+        id: "wine-mono",
+        app: ".NET Framework support",
+        publisher: "The Wine Project",
+        url: "https://dl.winehq.org/wine/wine-mono/10.4.1/wine-mono-10.4.1-x86.msi",
+        sha256: crate::monort::SHA256,
+        size: Some(crate::monort::BYTES),
+        max_bytes: 128 << 20,
+        file_name: crate::monort::FILE,
+        status: PinStatus::Approved,
+        signer: None,
+        provenance: "same bytes Wine's own dlls/appwiz.cpl/addons.c pins and \
+                     scripts/base-full.sh installs (packed with VMMate, never fetched at run time)",
+    },
+    args: &[],
+    timeout_ms: 600_000,
+    // the last file of the last step (the end of `dotnetfakedlls.inf`): an install stopped halfway
+    // never counts as done
+    installed: &[
+        "windows",
+        "Microsoft.NET",
+        "Framework64",
+        "v4.0.30319",
+        "diasymreader.dll",
+    ],
+    dlls: &[
+        (
+            "windows/mono/mono-2.0/bin",
+            "libmono-2.0-x86.dll",
+            IMAGE_FILE_MACHINE_I386,
+        ),
+        (
+            "windows/mono/mono-2.0/bin",
+            "libmono-2.0-x86_64.dll",
+            IMAGE_FILE_MACHINE_AMD64,
+        ),
+    ],
+    steps: &[
+        Cmd {
+            program: "msiexec",
+            args: &["/i", "{file}", "/qn"],
+        },
+        Cmd {
+            program: crate::monort::FAKES_INSTALLER,
+            args: &[crate::monort::FAKES_INF],
+        },
+    ],
+    member: None,
+    extra: false,
+    requires: None,
+    on_path: None,
+    low_image: false,
+    licence: None,
+};
+
 const DEPENDENCIES: [&Dependency; 11] = [
     &WEBVIEW2,
     &VCREDIST_X64,
@@ -741,6 +808,9 @@ pub fn dependency(id: &str) -> Option<&'static Dependency> {
 
 /// [`dependency`] with the extra runtimes offered or not.
 pub fn dependency_in(id: &str, extra: bool) -> Option<&'static Dependency> {
+    if id == WINE_MONO.pin.id {
+        return crate::monort::packed().is_some().then_some(&WINE_MONO);
+    }
     DEPENDENCIES
         .into_iter()
         .find(|d| d.pin.id == id && (extra || !d.extra))
@@ -831,7 +901,13 @@ pub const DOTNET_ROUTE: &str = "needs the .NET Framework: VMMate installs it onl
 
 /// The route for need `id` with the extra runtimes offered or not.
 pub fn route_need(id: &str, extra: bool) -> NeedRoute {
+    route_need_in(id, extra, crate::monort::packed().is_some())
+}
+
+/// [`route_need`] with whether the packed Wine Mono installer is present given explicitly.
+pub(crate) fn route_need_in(id: &str, extra: bool, has_mono: bool) -> NeedRoute {
     match id {
+        "dotnetfx" if has_mono => NeedRoute::Install(WINE_MONO.pin.id),
         "dotnetfx" | "dotnet-desktop-runtime" => NeedRoute::Unavailable(DOTNET_ROUTE.into()),
         "dotnet-runtime" => NeedRoute::Unavailable(
             "needs the .NET runtime (Core); not installable by this build".into(),
@@ -926,15 +1002,19 @@ impl Dependency {
     }
 
     /// The runtime DLLs (`dlls`) that are not in place: missing, not a PE file, Wine's
-    /// placeholder, or built for another machine. Each with what was found.
+    /// placeholder, or built for another machine. Each with what was found. Wine Mono's own DLLs
+    /// carry Wine's builtin mark, so for it only the placeholder mark counts.
     pub fn dlls_missing(&self, drive_c: &Path) -> Vec<serde_json::Value> {
         let mut out = vec![];
+        let ignore_builtin = self.pin.id == WINE_MONO.pin.id;
         for (dir, file, want) in self.dlls {
             let p = drive_c.join(dir).join(file);
-            let found = match crate::env::no_symlinks_in_parents(drive_c, &p) {
-                Ok(()) if real_folder(drive_c) => pe_machine(&p),
+            let marks = match crate::env::no_symlinks_in_parents(drive_c, &p) {
+                Ok(()) if real_folder(drive_c) => open_pe(&p).and_then(pe_marks),
                 _ => None,
             };
+            let found = marks
+                .map(|(m, placeholder, builtin)| (m, placeholder || (builtin && !ignore_builtin)));
             // an x64 slot also takes an ARM64X hybrid (its ARM64EC view is machine AMD64): what
             // the redistributable installs on ARM64 Windows and our arm64 engines
             let ok = match found {
@@ -1078,6 +1158,7 @@ pub fn substitute(
     let prog = match program {
         "{file}" => file.to_string(),
         "msiexec" => MSIEXEC.to_string(),
+        p if p == crate::monort::FAKES_INSTALLER => p.to_string(),
         p => match p.strip_prefix("{dir}\\") {
             Some(rest)
                 if dir_relative_ok(rest)
@@ -2880,6 +2961,15 @@ mod tests {
         }
         assert_eq!(d.dlls_missing(&c).len(), 3);
         assert!(d.installed_at(&c).is_none());
+        for f in ["vcruntime140.dll", "msvcp140.dll", "vcruntime140_1.dll"] {
+            std::fs::write(
+                s32.join(f),
+                pe(IMAGE_FILE_MACHINE_AMD64, b"Wine builtin DLL"),
+            )
+            .unwrap();
+        }
+        assert_eq!(d.dlls_missing(&c).len(), 3);
+        assert!(d.installed_at(&c).is_none());
         // Microsoft's, as an ARM64 Windows gets them: ARM64X vcruntime140/msvcp140 (ARM64
         // header), ARM64EC vcruntime140_1 (x64 header); one for the wrong machine first
         let real = |m| pe(m, b"This program cannot be run in DOS mode");
@@ -3644,5 +3734,103 @@ mod tests {
             let url = d.licence.expect("DirectX has a licence").url;
             assert_eq!(Component::DirectX.terms_url(), url, "{}", d.pin.id);
         }
+    }
+
+    #[test]
+    fn substitute_accepts_mono_fakes_installer_and_refuses_other_absolute_paths() {
+        let f =
+            "C:\\vmmate\\staged\\run-0123456789abcdef0123456789abcdef\\wine-mono-10.4.1-x86.msi";
+        let args = vec![crate::monort::FAKES_INF.to_string()];
+        let (prog, out) = substitute(crate::monort::FAKES_INSTALLER, &args, f, None).unwrap();
+        assert_eq!(prog, crate::monort::FAKES_INSTALLER);
+        assert_eq!(out, args);
+
+        let prefix_ext = format!("{}x", crate::monort::FAKES_INSTALLER);
+        let prefix_sub = format!("{}\\extra.exe", crate::monort::FAKES_INSTALLER);
+        for bad in [
+            "C:\\windows\\system32\\cmd.exe",
+            prefix_ext.as_str(),
+            prefix_sub.as_str(),
+        ] {
+            let e = substitute(bad, &[], f, None).unwrap_err();
+            assert_eq!(e.kind(), "policy_violation", "{bad}");
+        }
+
+        Fetcher::check_pin(&WINE_MONO.pin).unwrap();
+        for (p, a) in WINE_MONO.commands() {
+            let (prog, _) = substitute(&p, &a, f, None).unwrap();
+            crate::engine::dos_to_host(Path::new("/env"), &prog).unwrap();
+        }
+    }
+
+    #[test]
+    fn route_need_uses_wine_mono_for_dotnetfx_only_when_packed() {
+        use NeedRoute::*;
+        for extra in [false, true] {
+            assert_eq!(
+                route_need_in("dotnetfx", extra, true),
+                Install(WINE_MONO.pin.id)
+            );
+            assert_eq!(
+                route_need_in("dotnetfx", extra, false),
+                Unavailable(DOTNET_ROUTE.into())
+            );
+            assert_eq!(
+                route_need_in("dotnet-desktop-runtime", extra, true),
+                Unavailable(DOTNET_ROUTE.into())
+            );
+            assert_eq!(
+                route_need_in("dotnet-desktop-runtime", extra, false),
+                Unavailable(DOTNET_ROUTE.into())
+            );
+        }
+    }
+
+    #[test]
+    fn wine_mono_installed_at_requires_both_dlls_and_the_last_file() {
+        let root = tmp("mono-proof");
+        let c = root.join("drive_c");
+        let bin = c.join("windows/mono/mono-2.0/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        assert!(WINE_MONO.installed_at(&c).is_none());
+        assert_eq!(WINE_MONO.dlls_missing(&c).len(), 2);
+
+        // Only 64-bit DLL: still missing the 32-bit one.
+        let dll64 = bin.join("libmono-2.0-x86_64.dll");
+        let dll32 = bin.join("libmono-2.0-x86.dll");
+        std::fs::write(&dll64, pe(IMAGE_FILE_MACHINE_AMD64, b"Wine builtin DLL")).unwrap();
+        assert!(WINE_MONO.installed_at(&c).is_none());
+        assert_eq!(WINE_MONO.dlls_missing(&c).len(), 1);
+
+        // Both DLLs present with matching machines, the last step not done: stopped halfway.
+        std::fs::write(&dll32, pe(IMAGE_FILE_MACHINE_I386, b"Wine builtin DLL")).unwrap();
+        assert!(WINE_MONO.dlls_missing(&c).is_empty());
+        assert!(WINE_MONO.installed_at(&c).is_none());
+        let last = c.join("windows/Microsoft.NET/Framework64/v4.0.30319/diasymreader.dll");
+        std::fs::create_dir_all(last.parent().unwrap()).unwrap();
+        std::fs::write(&last, b"MZ").unwrap();
+        assert_eq!(WINE_MONO.installed_at(&c), Some(last));
+
+        // Only the 32-bit DLL: the 64-bit one is missing.
+        std::fs::remove_file(&dll64).unwrap();
+        assert!(WINE_MONO.installed_at(&c).is_none());
+        assert_eq!(WINE_MONO.dlls_missing(&c).len(), 1);
+
+        std::fs::write(&dll64, pe(IMAGE_FILE_MACHINE_AMD64, b"Wine builtin DLL")).unwrap();
+        assert!(WINE_MONO.installed_at(&c).is_some());
+
+        std::fs::write(
+            &dll64,
+            pe(IMAGE_FILE_MACHINE_AMD64, b"Wine placeholder DLL"),
+        )
+        .unwrap();
+        assert!(WINE_MONO.installed_at(&c).is_none());
+        assert_eq!(WINE_MONO.dlls_missing(&c).len(), 1);
+
+        std::fs::write(&dll64, pe(IMAGE_FILE_MACHINE_I386, b"Wine builtin DLL")).unwrap();
+        assert!(WINE_MONO.installed_at(&c).is_none());
+        assert_eq!(WINE_MONO.dlls_missing(&c).len(), 1);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
