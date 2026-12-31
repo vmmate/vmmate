@@ -75,7 +75,7 @@ VMMate has its own x86 translator and its own Direct3D code for Metal, both writ
 
 ## Before you install
 
-- **You need** an Apple silicon Mac with macOS 27 or later, up to 2.5 GB free for setup, and more for your apps.
+- **You need** an Apple silicon Mac with macOS 27 or later, about 2.5 GB free for setup, and more for your apps.
 - **Tested on an Apple silicon Mac.** Intel Macs aren't supported. Other chips and memory sizes can give other results. Please [tell us how VMMate runs on yours](https://github.com/vmmate/vmmate/issues/new/choose).
 - **Not supported:** online games with anti-cheat, and programs that need their own Windows driver.
 - **Keep a copy of files that matter.** Removing a Windows app can delete work saved inside it.
@@ -121,7 +121,7 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 - Some shortcuts with Alt don't work on keyboards where Option and that key make a common sign or a Polish letter: for example Alt+E on Spanish and German keyboards, and Alt+N on German and French ones.
 - In programs made with GTK 3 or GTK 4, such as Inkscape, GIMP and GnuCash, keyboard shortcuts with letters don't work. Ctrl+S doesn't save there: save from the menu or with the icon.
 - In Firefox, an address typed right after a page change can get lost. If that happens, type it again.
-- In VLC 3, leftover video can cover the play and volume buttons after you maximize and restore the window or leave fullscreen. To bring them back, minimize the window to the Dock and open it again.
+- In VLC 3, leftover video can cover the play and volume buttons after you maximize and restore the window or leave fullscreen. To bring them back, change the size of the window.
 - SuperTux keeps its large window after you leave fullscreen.
 - Install Windows App… takes one .exe or .msi file. If an .exe has other program files or folders beside it, VMMate asks whether to copy its whole folder. Keep such a program in a folder of its own, for example inside Downloads: if it lies directly in Downloads or on the Desktop, or its folder is in an unusual place, VMMate takes only the file without asking. An .msi that needs other files beside it can't be added. Unpack ZIP files in the Finder first.
 - The [release page](https://github.com/vmmate/vmmate/releases) lists more known issues.
