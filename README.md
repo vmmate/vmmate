@@ -1,18 +1,21 @@
 # VMMate
 
-**Run Windows programs and games on your Apple silicon Mac, without Rosetta.**
+**The Windows games and apps you miss. On your Mac.**
 
 **[vmmate.com](https://vmmate.com)** · **[Buy VMMate](https://vmmate.com/buy)**
 
-![A Mac desktop with two Windows programs open: an old 7-Zip file window and Inkscape showing a drawing of a lake at sunset.](docs/images/readme.png)
+![A Mac desktop with two Windows programs in front: a horned monster attacking in the 3D shooter vkQuake, and Notepad++ showing code. Part of Audacity is behind them.](docs/images/readme.png)
 
-*7-Zip from 2010 and Inkscape for Windows, running on a Mac with VMMate.*
+*vkQuake and Notepad++, the Windows versions, on a Mac with VMMate. In the corner: Audacity. We set up the game scene with free art from [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), BSD 3-Clause license.*
+
+**Yes, that's the Windows version of Notepad++ on a Mac.** You install an app or game made for Windows. If it runs in VMMate, it opens in its own window, next to your Mac apps. You don't need a copy of Windows, a virtual machine or Rosetta.
 
 VMMate isn't limited to a list of titles. Install any Windows game or app you own.
 
-- **Open Windows programs and games** without a copy of Windows or a virtual machine.
-- **Let your AI agent use a Windows program.** It opens the program, clicks and types, and brings back the result.
-- **See what we tested.** The [list](docs/compatibility.md) shows our results for 78 programs and 23 games, failed ones included.
+- **Play Windows games.** The Windows versions of vkQuake and OpenTTD work in our tests.
+- **Open the app you left on your PC.** Notepad++ and WinMerge have no official Mac version. Both work in our tests.
+- **Give your AI agent a Windows app.** Claude Code installed Inkscape for Windows, exported a drawing and [brought the picture back](#for-ai-agents).
+- **Check before you download.** [Our list](docs/compatibility.md) shows the results for 78 programs and 23 games, failed ones included.
 
 VMMate is built to run Windows apps and games. **Something not working? [Report it](https://github.com/vmmate/vmmate/issues/new?template=problem.yml)**, and we look into it. Tested on an Apple silicon Mac. Intel Macs aren't supported.
 
@@ -30,7 +33,9 @@ Your agent must be able to run commands on your Mac. It downloads VMMate, checks
 
 **Can an AI agent run Windows programs on a Mac without a virtual machine?** Yes. VMMate has a built-in MCP server. Your agent gives it a Windows program, sees the window, clicks and types, and brings back the result. [The list](docs/compatibility.md) shows the programs we tested.
 
-In our tests on 29 December 2026, before the release, Claude Code ran a command-line tool (jq), wrote and saved a file in Notepad++, and installed and opened 7-Zip. We had allowed it to copy files into VMMate's hand-in folder.
+**One recorded job:** Claude Code installed Inkscape for Windows, exported a drawing and brought the picture back, all in a little over two minutes. That was on 16 November 2026, with a development version of VMMate. We had given it [written steps](docs/agents/recipe-v1.md), shared one folder and allowed its tools. It used Inkscape's command line, not its window.
+
+In our tests on 29 December, before the release, it also wrote and saved a file in Notepad++. We had allowed it to copy files into VMMate's hand-in folder.
 
 Already installed? Connect your agent: paste this command in Terminal, press Return, then start a new session in your agent:
 
@@ -40,7 +45,8 @@ Already installed? Connect your agent: paste this command in Terminal, press Ret
 
 You can put `codex`, `antigravity`, `cursor` or `claude-desktop` in the same place. VS Code has its own command in the [agent guide](docs/agents/guide.md#connect). We ran Windows programs with Claude Code. For the other agents, VMMate offers the setup. Then ask, for example:
 
-> Run ~/Downloads/tool.exe and tell me what it prints.
+> There is a zip with a Windows desktop app on this Mac: ~/Downloads/npp.8.9.8.1.portable.x64.zip
+> Start the app, type the line "hello from an agent" into its editor, save it as C:\note.txt, and get me that file's contents back. Take a screenshot of the window and tell me what you see in it. Clean up afterwards.
 
 - **Your agent can't read your home folder through VMMate** unless you share a folder. It copies a program in, or asks you to share one.
 - **Programs your agent starts through MCP:** VMMate blocks a program's internet connections until you allow them.
