@@ -6,7 +6,7 @@ use super::objects::D12Device;
 use super::*;
 use crate::com::composition::IVmmCompositionSwapChain;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WINDOW_STYLE,
+    CreateWindowExW, DestroyWindow, GetClientRect, WINDOW_EX_STYLE, WINDOW_STYLE,
 };
 use windows::core::w;
 
@@ -135,11 +135,39 @@ fn d3d12_composition_swap_chain_lifecycle() {
     unsafe {
         assert_eq!(comp.SetCompositionTarget(win.0, &r, &r), S_OK);
         assert_eq!(sc1.Present(0, DXGI_PRESENT(0)), S_OK);
+    }
+    // Only a picture over the whole client area marks its window as drawn directly.
+    let marked = || {
+        sc1.cast_object_ref::<SwapChain>()
+            .expect("our swap chain")
+            .test_marked()
+    };
+    let mut client = RECT::default();
+    // SAFETY: valid out pointer and window.
+    unsafe { GetClientRect(win.0, &mut client) }.expect("GetClientRect");
+    let covers =
+        client.right > 0 && client.right <= 160 && client.bottom > 0 && client.bottom <= 120;
+    assert!(covers, "the picture covers the test window");
+    if !crate::com::desktop_display() {
+        assert_eq!(marked(), Some(win.0));
+        // the same place again keeps the mark, a place inside the window drops it
+        // SAFETY: valid window and rectangles.
+        assert_eq!(unsafe { comp.SetCompositionTarget(win.0, &r, &r) }, S_OK);
+        assert_eq!(marked(), Some(win.0));
+        let inside = RECT { left: 8, ..r };
+        // SAFETY: as above.
+        let hr = unsafe { comp.SetCompositionTarget(win.0, &r, &inside) };
+        assert_eq!(hr, S_OK);
+        assert_eq!(marked(), None);
+    }
+    // SAFETY: a null window detaches.
+    unsafe {
         assert_eq!(
             comp.SetCompositionTarget(HWND::default(), std::ptr::null(), std::ptr::null()),
             S_OK
         );
     }
+    assert_eq!(marked(), None);
 }
 
 /// A Commit inside ID3D11Multithread::Enter on the device's own D3D11 context (D3D11On12) must

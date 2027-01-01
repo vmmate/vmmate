@@ -5543,7 +5543,9 @@
    "installer": "msi",
    "kind": "app",
    "name": "7-Zip 9.20 (2010, 32-bit)",
-   "notes": [],
+   "notes": [
+    "Tested by a script on a hidden screen, not opened from VMMate's menu"
+   ],
    "reasons": [],
    "sha256": [
     "fe4807b4698ec89f82de7d85d32deaa4c772fc871537e31fb0fccf4473455cb8"
@@ -5639,7 +5641,9 @@
    "installer": "zip",
    "kind": "app",
    "name": "AutoHotkey 2.0.30",
-   "notes": [],
+   "notes": [
+    "Tested by a script on a hidden screen, not opened from VMMate's menu"
+   ],
    "reasons": [],
    "sha256": [
     "1e0ece7ecb2d5646e55758150472677996a57f9db5c83d2996d8b47b9e2f31a4"
@@ -5688,16 +5692,14 @@
    "kind": "app",
    "name": "BleachBit 6.0.6",
    "notes": [
-    "Keyboard shortcuts with letters, such as Ctrl+Q, don't work. Use the menus or icons"
+    "Its Preview listed the right files. Cleaning wasn't tried"
    ],
-   "reasons": [
-    "gaps"
-   ],
+   "reasons": [],
    "sha256": [
     "a8d27535cdc53e89c21090eabca6026d32c4d385863f8dfc6fc8814bda7881c4"
    ],
-   "tested": "2026-12-29",
-   "verdict": "works_with_notes"
+   "tested": "2026-12-31",
+   "verdict": "works"
   },
   {
    "api": null,
@@ -5715,7 +5717,7 @@
    "kind": "app",
    "name": "Blender 5.2.3 LTS",
    "notes": [
-    "Opens and shows its scene, but a test render wrote no picture within 3 minutes"
+    "Opens and shows its scene, but a test render wrote no picture within 3 minutes. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [
     "gaps"
@@ -5800,14 +5802,16 @@
    "kind": "app",
    "name": "Google Chrome 157.0.8103.39",
    "notes": [
-    "Starts and shows pages. In an earlier ten-minute test one of Chrome's page processes crashed; the browser stayed open and kept working"
+    "Opened a web page. The picture can flash black for a moment while you resize the window. In an earlier ten-minute test, one of Chrome's page processes crashed; the browser stayed open and kept working"
    ],
-   "reasons": [],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "55edacd348b4c1c9b291dab19e4665929c7a127c013d9625970be924f893273f"
    ],
-   "tested": "2026-12-30",
-   "verdict": "works"
+   "tested": "2027-01-01",
+   "verdict": "works_with_notes"
   },
   {
    "api": null,
@@ -5825,7 +5829,7 @@
    "kind": "app",
    "name": "CPU-Z 3.01",
    "notes": [
-    "Closes with an error when it starts, before its window opens"
+    "Closes with an error when it starts, before its window opens. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [
     "fails"
@@ -5852,7 +5856,7 @@
    "kind": "app",
    "name": "CrystalDiskInfo 9.9.3",
    "notes": [
-    "Opens, but says \"Disk Not Found\" and shows no disk"
+    "Opens, but says \"Disk Not Found\" and shows no disk. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [
     "gaps"
@@ -5929,13 +5933,13 @@
    "kind": "app",
    "name": "Microsoft Edge 156.0.4314.50",
    "notes": [
-    "Starts and shows pages. In an earlier test it stayed open for ten minutes"
+    "Opened a web page"
    ],
    "reasons": [],
    "sha256": [
     "f7bc427c4d26aefe12bd492a24959cc6ca328aea2851614637d7133cae329071"
    ],
-   "tested": "2026-12-30",
+   "tested": "2027-01-01",
    "verdict": "works"
   },
   {
@@ -5964,7 +5968,7 @@
    "kind": "app",
    "name": "Endless Sky 0.11.2 (game)",
    "notes": [
-    "Checked up to its main menu"
+    "Checked up to its main menu. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [],
    "sha256": [
@@ -6113,17 +6117,13 @@
    "installer": "inno",
    "kind": "app",
    "name": "GIMP 3.2.6",
-   "notes": [
-    "Keyboard shortcuts with letters, such as Ctrl+S or Ctrl+C, don't work. Use the menus or icons"
-   ],
-   "reasons": [
-    "gaps"
-   ],
+   "notes": [],
+   "reasons": [],
    "sha256": [
     "9337cccbc01d4098ee7a3dab215b3afbe6ece99c5287c92441d6f12cf541ebca"
    ],
-   "tested": "2026-12-29",
-   "verdict": "works_with_notes"
+   "tested": "2026-12-31",
+   "verdict": "works"
   },
   {
    "api": null,
@@ -6166,16 +6166,14 @@
    "kind": "app",
    "name": "GnuCash 5.17",
    "notes": [
-    "Keyboard shortcuts with letters, such as Ctrl+S or Ctrl+C, don't work. Use the menus or icons"
+    "Its Save window starts in a hidden folder. Choose Desktop or Documents before you save"
    ],
-   "reasons": [
-    "gaps"
-   ],
+   "reasons": [],
    "sha256": [
     "a3e8049755e536f647640762a483ebe1b6c79cc50cc81a746fa64a404e98d271"
    ],
-   "tested": "2026-12-29",
-   "verdict": "works_with_notes"
+   "tested": "2026-12-31",
+   "verdict": "works"
   },
   {
    "api": null,
@@ -6220,7 +6218,7 @@
    "kind": "app",
    "name": "HandBrake 1.11.2",
    "notes": [
-    "Doesn't open its window: it asks for the .NET Desktop Runtime, which VMMate doesn't install"
+    "Doesn't open its window: it asks for the .NET Desktop Runtime, which VMMate doesn't install. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [
     "fails"
@@ -6247,7 +6245,7 @@
    "kind": "app",
    "name": "HeidiSQL 12.21",
    "notes": [
-    "Checked up to its connection window; no database was connected"
+    "Checked up to its connection window; no database was connected. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [],
    "sha256": [
@@ -6271,17 +6269,13 @@
    "installer": "inno",
    "kind": "app",
    "name": "HomeBank 5.10.3",
-   "notes": [
-    "Keyboard shortcuts with letters, such as Ctrl+S or Ctrl+C, don't work. Use the menus or icons"
-   ],
-   "reasons": [
-    "gaps"
-   ],
+   "notes": [],
+   "reasons": [],
    "sha256": [
     "43c7983e04f0e862c6864a486ff7c3563c1959147ce8adf9ade74ffa8bd3d7b2"
    ],
-   "tested": "2026-12-29",
-   "verdict": "works_with_notes"
+   "tested": "2026-12-31",
+   "verdict": "works"
   },
   {
    "api": null,
@@ -6299,7 +6293,7 @@
    "kind": "app",
    "name": "ImageGlass 10.0.6.906",
    "notes": [
-    "Checked up to its first settings window"
+    "Checked up to its first settings window. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [],
    "sha256": [
@@ -6324,7 +6318,7 @@
    "kind": "app",
    "name": "Inkscape 1.4.4",
    "notes": [
-    "Keyboard shortcuts with letters, such as Ctrl+S, don't work. Use the menus or icons. The New Document button in the welcome window doesn't react to clicks; press Return"
+    "The New Document button in the welcome window doesn't react to clicks; press Return"
    ],
    "reasons": [
     "gaps"
@@ -6332,7 +6326,7 @@
    "sha256": [
     "2fa033e95113ae83d6430b2479e7e63e4266d0632a5b03f99ee3db9360e3b8b8"
    ],
-   "tested": "2026-12-30",
+   "tested": "2026-12-31",
    "verdict": "works_with_notes"
   },
   {
@@ -6376,7 +6370,7 @@
    "kind": "app",
    "name": "KeePassXC 2.7.12",
    "notes": [
-    "A red bar warns that KeePassXC could not hide its window from screenshots; everything else shows normally"
+    "A red bar warns that KeePassXC could not hide its window from screenshots; everything else shows normally. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [
     "gaps"
@@ -6402,7 +6396,9 @@
    "installer": "nsis",
    "kind": "app",
    "name": "Krita 5.3.4.1",
-   "notes": [],
+   "notes": [
+    "Tested by a script on a hidden screen, not opened from VMMate's menu"
+   ],
    "reasons": [],
    "sha256": [
     "025523cf1751ff209faf7ecfe1cff851f2cdab64acb8c555b307b349ad56ce8f"
@@ -6486,7 +6482,7 @@
    "kind": "app",
    "name": "Luanti 5.17.0 (game)",
    "notes": [
-    "Checked up to its main menu; no game was installed. Its menu is drawn too low, so most of it can't be seen"
+    "Checked up to its main menu; no game was installed. Its menu is drawn too low, so most of it can't be seen. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [
     "gaps"
@@ -6538,7 +6534,7 @@
    "kind": "app",
    "name": "MPC-HC 2.8.3",
    "notes": [
-    "Its window opens, then it says that its video renderer failed to load and offers a basic one. Playing a film wasn't tried on a new VMMate setup. Its window and text are very small on Retina displays"
+    "Its window opens, then it says that its video renderer failed to load and offers a basic one. Playing a film wasn't tried on a new VMMate setup. Its window and text are very small on Retina displays. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [
     "gaps"
@@ -6589,7 +6585,9 @@
    "installer": "inno",
    "kind": "app",
    "name": "Notepad3 7.26.602.1",
-   "notes": [],
+   "notes": [
+    "Tested by a script on a hidden screen, not opened from VMMate's menu"
+   ],
    "reasons": [],
    "sha256": [
     "9cf68b38bcc1aa679050b9069174ab222383ba004c37bdd47056cafc71626be9"
@@ -6617,7 +6615,7 @@
    "sha256": [
     "beddf5548e75c97930d1575ba1c7d113e6e2b33d0a200310e734ca08e225f414"
    ],
-   "tested": "2026-12-30",
+   "tested": "2026-12-31",
    "verdict": "works"
   },
   {
@@ -6635,7 +6633,9 @@
    "installer": "zip",
    "kind": "app",
    "name": "Notepad++ 7.9.5 (2021, 32-bit)",
-   "notes": [],
+   "notes": [
+    "Tested by a script on a hidden screen, not opened from VMMate's menu"
+   ],
    "reasons": [],
    "sha256": [
     "65830c1ee6b91d91aa4f11d885261b29ee7cc8959b9df07947970220eaa8a66a"
@@ -6686,13 +6686,13 @@
    "kind": "app",
    "name": "Obsidian 1.14.5",
    "notes": [
-    "Checked up to its start screen, where you create or open a vault"
+    "Made a vault and wrote a note in it"
    ],
    "reasons": [],
    "sha256": [
     "4b95aa855062fb253439c392a32b536c3f9f22ac7fad04f1a6cbf176ecbcfa2a"
    ],
-   "tested": "2026-12-30",
+   "tested": "2026-12-31",
    "verdict": "works"
   },
   {
@@ -6736,14 +6736,16 @@
    "kind": "app",
    "name": "Paint.NET 5.1.12 (portable)",
    "notes": [
-    "Not tried on a new VMMate setup. In our last test on a development setup: The opened picture often disappears from the canvas after a few seconds, and the colour wheel too. Minimize the window to the Dock and open it again to bring them back. Paint.NET may show a crash message when you close it"
+    "Opens, but stops responding when you draw with the brush. It then uses more and more memory, which can slow down your Mac. Its canvas can be empty at times; in our tests, the picture came back when Paint.NET's window came to the front"
    ],
-   "reasons": [],
+   "reasons": [
+    "fails"
+   ],
    "sha256": [
     "d5ae7043f2fb9d365b48dfe243a2aca1c74924de99b04b6445916c95354aefa3"
    ],
-   "tested": "2026-12-27",
-   "verdict": "unknown"
+   "tested": "2026-12-31",
+   "verdict": "doesnt_work_yet"
   },
   {
    "api": null,
@@ -6760,7 +6762,9 @@
    "installer": "inno",
    "kind": "app",
    "name": "PeaZip 11.4.0",
-   "notes": [],
+   "notes": [
+    "Tested by a script on a hidden screen, not opened from VMMate's menu"
+   ],
    "reasons": [],
    "sha256": [
     "7c7e70f4bb64b0f8e6f088c33bb14d7791d9a7c1a762d062f3bfec1bbb8ac9d3"
@@ -6809,16 +6813,14 @@
    "kind": "app",
    "name": "Pinta 3.1.2",
    "notes": [
-    "Keyboard shortcuts with letters, such as Ctrl+S, don't work. Use the menus or icons"
+    "A wide black frame can surround its windows"
    ],
-   "reasons": [
-    "gaps"
-   ],
+   "reasons": [],
    "sha256": [
     "6c5c9252716a0a6860a25b3184a171045e8d4fca7b15ff3beb635bbe48bb16f6"
    ],
-   "tested": "2026-12-30",
-   "verdict": "works_with_notes"
+   "tested": "2026-12-31",
+   "verdict": "works"
   },
   {
    "api": null,
@@ -6863,7 +6865,7 @@
    "kind": "app",
    "name": "Process Explorer 17.21",
    "notes": [
-    "Lists the running programs, but shows 0 K of memory for each of them"
+    "Lists the running programs, but shows 0 K of memory for each of them. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [
     "gaps"
@@ -6890,7 +6892,7 @@
    "kind": "app",
    "name": "PuTTY 0.85",
    "notes": [
-    "Checked up to its settings window; no connection was made. Its window and text are very small on Retina displays"
+    "Checked up to its settings window; no connection was made. Its window and text are very small on Retina displays. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [
     "gaps"
@@ -6967,7 +6969,7 @@
    "kind": "app",
    "name": "Rufus 4.15",
    "notes": [
-    "Opens normally, but no USB stick was connected, so writing one wasn't checked"
+    "No USB stick was connected, so writing one wasn't checked. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [],
    "sha256": [
@@ -6992,7 +6994,7 @@
    "kind": "app",
    "name": "ShareX 21.0.0 (portable)",
    "notes": [
-    "Tested with the maker's installer, not the portable version"
+    "Tested with the maker's installer, not the portable version. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [],
    "sha256": [
@@ -7016,7 +7018,9 @@
    "installer": "zip",
    "kind": "app",
    "name": "Shotcut 26.9.27",
-   "notes": [],
+   "notes": [
+    "Tested by a script on a hidden screen, not opened from VMMate's menu"
+   ],
    "reasons": [],
    "sha256": [
     "1f8c50ce7b125a2f0dcb60777b358e86baf03b8515982612b6adae10a83d93a5"
@@ -7040,14 +7044,14 @@
    "kind": "app",
    "name": "Signal Desktop 8.32.0",
    "notes": [
-    "Checked up to its first screen. Without internet it could not connect"
+    "Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [],
    "sha256": [
     "bea901eb59049f5566740f963103589215ddee4af5a85c157e679a081e644de5"
    ],
    "tested": "2026-12-30",
-   "verdict": "works"
+   "verdict": "unknown"
   },
   {
    "api": null,
@@ -7064,7 +7068,9 @@
    "installer": "inno",
    "kind": "app",
    "name": "Stellarium 26.3",
-   "notes": [],
+   "notes": [
+    "Tested by a script on a hidden screen, not opened from VMMate's menu"
+   ],
    "reasons": [],
    "sha256": [
     "06d0444e02bca3ad9703e08a641270576c1df581088eb3e7549870887e039cd8"
@@ -7110,7 +7116,9 @@
    "installer": "own",
    "kind": "app",
    "name": "SumatraPDF 3.6.1",
-   "notes": [],
+   "notes": [
+    "Tested by a script on a hidden screen, not opened from VMMate's menu"
+   ],
    "reasons": [],
    "sha256": [
     "1eee71cccd2ea6e94d5bcea54ee2f759844da3e1a0ee2f6045035b1d17b94381"
@@ -7169,7 +7177,7 @@
    "kind": "app",
    "name": "Telegram Desktop 7.3.3",
    "notes": [
-    "Checked up to its welcome page"
+    "Checked up to its welcome page. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [],
    "sha256": [
@@ -7294,16 +7302,14 @@
    "kind": "app",
    "name": "Tux Paint 0.9.35",
    "notes": [
-    "Its tool buttons and help line are often missing at the start. Minimize the window and open it again to make them appear"
+    "Its installer ends with two error messages, because it can't open its help pages. Choose OK in both; Tux Paint is installed"
    ],
-   "reasons": [
-    "gaps"
-   ],
+   "reasons": [],
    "sha256": [
     "9d393d1c829ff9d74c1dff0c5726f47773a44c989bf0ce521d266f0a6fcf6c4c"
    ],
-   "tested": "2026-12-30",
-   "verdict": "works_with_notes"
+   "tested": "2026-12-31",
+   "verdict": "works"
   },
   {
    "api": null,
@@ -7373,7 +7379,7 @@
    "kind": "app",
    "name": "Visual Studio Code 1.143.1",
    "notes": [
-    "Checked up to its welcome screen, which offers to sign in or to continue without signing in. Its window stays empty for about 10 seconds, longer on a busy Mac"
+    "Checked up to its welcome screen, which offers to sign in or to continue without signing in. Its window stays empty for about 10 seconds, longer on a busy Mac. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [
     "gaps"
@@ -7399,13 +7405,17 @@
    "installer": "zip",
    "kind": "app",
    "name": "VSCodium 1.135",
-   "notes": [],
-   "reasons": [],
+   "notes": [
+    "Typed a line and saved it as a file. The window can flash black or disappear for a moment while you resize it"
+   ],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "0bec978f201238624bc9ad43966f5e201ed8afacc37d77035a822252d9c9c200"
    ],
-   "tested": "2026-12-30",
-   "verdict": "works"
+   "tested": "2027-01-01",
+   "verdict": "works_with_notes"
   },
   {
    "api": null,
@@ -7445,12 +7455,14 @@
    "installer": "zip",
    "kind": "app",
    "name": "WinMerge 2.16.58.2",
-   "notes": [],
+   "notes": [
+    "Compared two text files. Comparing folders and saving changes weren't tried"
+   ],
    "reasons": [],
    "sha256": [
     "5732474add39283f44bd20c66e57503d26f435e695feabc4140ba2f91d2e7804"
    ],
-   "tested": "2026-12-30",
+   "tested": "2027-01-01",
    "verdict": "works"
   },
   {
@@ -7492,7 +7504,7 @@
    "kind": "app",
    "name": "WinSCP 6.7",
    "notes": [
-    "The first start after installing shows no window. If VMMate still shows Installing, choose Cancel. Then quit WinSCP and open it again"
+    "The first start after installing shows no window. If VMMate still shows Installing, choose Cancel. Then quit WinSCP and open it again. Tested by a script on a hidden screen, not opened from VMMate's menu"
    ],
    "reasons": [
     "gaps"
@@ -7790,18 +7802,8 @@
   {
    "api": "Direct3D 8",
    "arch": "x86",
-   "card": {
-    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
-    "first_run": {
-     "runs": 1
-    },
-    "fps_median": 13.2,
-    "fps_slowest_second": 12.56,
-    "label": "Runs with gaps",
-    "settings": "defaults (the game's own window and pace)"
-   },
    "category": "game",
-   "engine": "wine-arm64x-wow-ref1",
+   "engine": "engine 148",
    "exe": [
     "iji.exe"
    ],
@@ -7811,9 +7813,9 @@
    "id": "iji",
    "installer": null,
    "kind": "game",
-   "name": "Iji 1.7 (32-bit)",
+   "name": "Iji 1.8 (32-bit)",
    "notes": [
-    "runs at about half its pace. In fullscreen the desktop shows at both sides"
+    "in fullscreen the desktop shows at both sides"
    ],
    "reasons": [
     "gaps"
@@ -7821,7 +7823,7 @@
    "sha256": [
     "f536a16239993543b3b73c14bb7da26cedf6046e00995835ecfc7db8313fbe8f"
    ],
-   "tested": "2026-10-29",
+   "tested": "2026-12-28",
    "verdict": "works_with_notes"
   },
   {
@@ -7955,14 +7957,8 @@
   {
    "api": "D3D9",
    "arch": "x86",
-   "card": {
-    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
-    "game_failure": "no window",
-    "label": "Doesn't run yet",
-    "settings": "default window, defaults"
-   },
    "category": "game",
-   "engine": "wine-arm64x-wow-ref1",
+   "engine": "engine 148",
    "exe": [
     "steamworksexample.exe"
    ],
@@ -7972,31 +7968,20 @@
    "kind": "game",
    "name": "Spacewar (Steamworks example, 32-bit)",
    "notes": [
-    "no window"
+    "we saw only its menu, started through Steam, and didn't play it. The first time, Steam asks you to accept its license"
    ],
    "reasons": [
-    "fails",
     "steam"
    ],
    "sha256": [],
-   "tested": "2026-10-29",
-   "verdict": "doesnt_work_yet"
+   "tested": "2026-12-27",
+   "verdict": "unknown"
   },
   {
    "api": "Direct3D 8",
    "arch": "x86",
-   "card": {
-    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
-    "first_run": {
-     "runs": 1
-    },
-    "fps_median": 17.7,
-    "fps_slowest_second": 15.2,
-    "label": "Runs with gaps",
-    "settings": "defaults (the game's own window and pace)"
-   },
    "category": "game",
-   "engine": "wine-arm64x-wow-ref1",
+   "engine": "engine 148",
    "exe": [
     "spelunky.exe"
    ],
@@ -8008,7 +7993,7 @@
    "kind": "game",
    "name": "Spelunky Classic 1.1 (32-bit)",
    "notes": [
-    "runs at about half its pace. In fullscreen the picture stays small in the upper left corner"
+    "in fullscreen the picture stays small in the upper left corner"
    ],
    "reasons": [
     "gaps"
@@ -8016,7 +8001,7 @@
    "sha256": [
     "572f0a1976e76ebbd295daae651b8b6f00c6b9cf960d3e1c2cc57128d6437727"
    ],
-   "tested": "2026-10-29",
+   "tested": "2026-12-28",
    "verdict": "works_with_notes"
   },
   {
@@ -8123,18 +8108,8 @@
   {
    "api": "Vulkan",
    "arch": "x64",
-   "card": {
-    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
-    "first_run": {
-     "runs": 1
-    },
-    "fps_median": 186.71,
-    "fps_slowest_second": 127.31,
-    "label": "Runs",
-    "settings": "1280x720 window, vsync off, defaults"
-   },
    "category": "game",
-   "engine": "wine-arm64x-wow-ref1",
+   "engine": "engine 148",
    "exe": [
     "vkquake.exe"
    ],
@@ -8152,7 +8127,7 @@
     "428e736b2f01d953e09a08c60bee975bdc4a0ac2219e97fa095c8af41754da83",
     "c2f9a6c591c119681ada626aed029719871790bd8208bbae08b58185b62a7d83"
    ],
-   "tested": "2026-10-28",
+   "tested": "2026-12-31",
    "verdict": "works"
   },
   {
@@ -8310,7 +8285,7 @@
    "tested": 29
   }
  },
- "newest_result": "2026-12-30",
+ "newest_result": "2027-01-01",
  "overrides": [
   {
    "exe": "epicgameslauncher.exe",
@@ -8470,5 +8445,5 @@
    "why": "VLC 3 compares its window's placement, which Windows gives relative to the work area, with its rectangle on the screen. Wine gives both in screen coordinates, so with the Mac's menu bar above the work area VLC takes its window for a tiled one and never makes room for the video: the window shrank to its menu and buttons with the video drawn over them"
   }
  ],
- "version": 2026123000
+ "version": 2027010100
 }

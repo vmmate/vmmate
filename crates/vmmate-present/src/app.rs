@@ -280,6 +280,7 @@ fn follow_later(mtm: MainThreadMarker, s: &mut State) {
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
     static DELEGATE: RefCell<Option<Retained<Delegate>>> = const { RefCell::new(None) };
+    static LAST_RESTORE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// Run `f` with the presenter's AppKit delegate as an `AnyObject` target.
@@ -1275,6 +1276,44 @@ define_class!(
         #[unsafe(method(themeChanged:))]
         fn theme_changed(&self, _n: Option<&AnyObject>) {
             APPEARANCE_DIRTY.store(true, Ordering::Release);
+        }
+        /// [`RESTORE_WINDOWS`]: restore minimized windows when none of ours is on screen.
+        #[unsafe(method(restoreWindows:))]
+        fn restore_windows(&self, n: &NSNotification) {
+            let mine = n
+                .object()
+                .and_then(|o| o.downcast::<NSString>().ok())
+                .is_some_and(|s| s.to_string() == std::process::id().to_string());
+            if !mine {
+                return;
+            }
+            let now = Instant::now();
+            if LAST_RESTORE.with(|t| {
+                t.get()
+                    .is_some_and(|last| now.saturating_duration_since(last) < Duration::from_secs(2))
+            }) {
+                return;
+            }
+            let hwnds = with_state(|s| {
+                to_restore(
+                    s.wins
+                        .iter()
+                        // a menu or a tip is no window to come back to
+                        .filter(|(_, w)| w.kind != Kind::Popup)
+                        .map(|(h, w)| (*h, w.shown, w.tucked || w.window.isMiniaturized())),
+                )
+            })
+            .unwrap_or_default();
+            if hwnds.is_empty() {
+                return;
+            }
+            LAST_RESTORE.with(|t| t.set(Some(now)));
+            for h in hwnds {
+                send(Input::SysCommand {
+                    hwnd: h as u32,
+                    cmd: SysCmd::Restore,
+                });
+            }
         }
         // Quit in the app menu (Cmd-Q): close the app's windows the way Windows would (Alt-F4
         // on each); the app decides (it may ask to save, the person may cancel). Nothing ever
@@ -3925,6 +3964,25 @@ const MAX_OPEN_FILES: usize = 50;
 const OPEN_REQUEST: &str = "app.vmmate.open";
 /// Its receipt (`app::OPEN_TAKEN` there); the object is the message's token.
 const OPEN_TAKEN_NAME: &str = "app.vmmate.open-taken";
+/// Posted after activating this presenter (crates/vmmate `apps::RESTORE_WINDOWS`,
+/// crates/vmmate-statusbar `app::RESTORE_WINDOWS`; object: this process's pid as decimal text).
+pub const RESTORE_WINDOWS: &str = "app.vmmate.restore-windows";
+
+/// Windows to restore on [`RESTORE_WINDOWS`]: none while any shown window is on screen, else the
+/// shown minimized ones.
+fn to_restore(wins: impl Iterator<Item = (u64, bool, bool)>) -> Vec<u64> {
+    let mut out = Vec::new();
+    for (hwnd, shown, minimized) in wins {
+        if !shown {
+            continue;
+        }
+        if !minimized {
+            return Vec::new();
+        }
+        out.push(hwnd);
+    }
+    out
+}
 /// How long one event waits for VMMate, and how often it looks.
 const OPEN_WAIT: Duration = Duration::from_secs(20);
 const OPEN_LOOK: Duration = Duration::from_millis(250);
@@ -4336,12 +4394,14 @@ pub fn run(o: Options) -> i32 {
         DELEGATE.with(|d| {
             if let Some(d) = d.borrow().as_ref() {
                 let name = NSString::from_str("AppleInterfaceThemeChangedNotification");
+                let restore = NSString::from_str(RESTORE_WINDOWS);
                 // SAFETY: NSDistributedNotificationCenter's documented defaultCenter and
                 // addObserver:selector:name:object: with the app's delegate (alive for the
-                // process) and a method it implements.
+                // process) and methods it implements.
                 unsafe {
                     let c: Retained<AnyObject> = msg_send![cls, defaultCenter];
                     let _: () = msg_send![&*c, addObserver: &**d, selector: sel!(themeChanged:), name: &*name, object: std::ptr::null::<AnyObject>()];
+                    let _: () = msg_send![&*c, addObserver: &**d, selector: sel!(restoreWindows:), name: &*restore, object: std::ptr::null::<AnyObject>()];
                 }
             }
         });
@@ -4791,5 +4851,26 @@ mod tests {
         );
         assert_eq!(b("/A/target/release"), None);
         assert_eq!(b("/A/VMMate/Contents/MacOS"), None);
+    }
+
+    #[test]
+    fn restore_picks_minimized_windows_only_when_none_is_on_screen() {
+        assert_eq!(to_restore([(1, true, true)].into_iter()), vec![1]);
+        assert_eq!(
+            to_restore([(1, true, true), (2, true, false)].into_iter()),
+            Vec::<u64>::new()
+        );
+        assert_eq!(
+            to_restore([(1, false, false), (2, true, true)].into_iter()),
+            vec![2]
+        );
+        assert_eq!(
+            to_restore([(1, false, true)].into_iter()),
+            Vec::<u64>::new()
+        );
+        assert_eq!(
+            to_restore([(1, true, true), (2, true, true)].into_iter()),
+            vec![1, 2]
+        );
     }
 }

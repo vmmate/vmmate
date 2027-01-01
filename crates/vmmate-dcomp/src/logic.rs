@@ -197,6 +197,18 @@ pub struct Shown {
     pub at: Placement,
 }
 
+/// The order a commit applies its changes in: what shows now first, then what goes. A window
+/// whose picture moves to another swap chain (Paint.NET, every picture) is then never without
+/// one, which would make win32u repaint it (docs/designs/composition.md section 10).
+pub fn apply_order<K>(
+    set: Vec<(K, Shown)>,
+    detach: Vec<K>,
+) -> impl Iterator<Item = (K, Option<Shown>)> {
+    set.into_iter()
+        .map(|(k, s)| (k, Some(s)))
+        .chain(detach.into_iter().map(|k| (k, None)))
+}
+
 /// A commit's result: (shown now, to set, to detach).
 pub type Diff<K> = (HashMap<K, Shown>, Vec<(K, Shown)>, Vec<K>);
 
@@ -564,6 +576,11 @@ mod tests {
         det.sort();
         assert_eq!(set, vec![(3, s(5, 0)), (2, s(5, 30))]);
         assert_eq!(det, vec![1]);
+        // the window's new picture is attached before the one it replaces goes
+        assert_eq!(
+            apply_order(set, det).collect::<Vec<_>>(),
+            vec![(3, Some(s(5, 0))), (2, Some(s(5, 30))), (1, None)]
+        );
         // painted twice: the last wins, once
         let (_, set, _) = diff(&m3, &[(3, s(5, 0)), (3, s(6, 40))]);
         assert_eq!(set, vec![(3, s(6, 40))]);

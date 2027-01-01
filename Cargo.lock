@@ -1676,6 +1676,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vmmate-kbdus"
+version = "0.1.0"
+dependencies = [
+ "vmmate-modrt",
+]
+
+[[package]]
 name = "vmmate-key"
 version = "0.1.0"
 dependencies = [

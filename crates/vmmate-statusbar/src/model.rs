@@ -41,6 +41,10 @@ pub fn update_retry_s(failures: u32) -> u64 {
 pub const UPDATE_BEAT_MS: u64 = 5_000;
 /// While an app runs (or was just opened or stopped), its running state is read this often.
 pub const POLL_MS: u64 = 5_000;
+/// How long an Open waits for the window of an app that runs, or for its end, and how often it
+/// looks meanwhile (above `apps::FORWARD_EVERY`).
+pub const REOPEN_MS: u64 = 8_000;
+const REOPEN_LOOK_MS: u64 = 1_100;
 /// How often the background base refresh's progress is read while it runs.
 pub const BASE_REFRESH_POLL_MS: u64 = 2_000;
 /// How long a Cancel that found no runtime install running waits before it asks again.
@@ -55,6 +59,42 @@ pub enum Pane {
 
 /// Note `vmmate_compatdb` adds for untested files; `copy.rs` leaves it out.
 pub(crate) const UNTESTED_NOTE: &str = "VMMate has not tested this yet";
+
+/// What a look for an app's window found.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Shown {
+    OnScreen,
+    /// Only one that is not on screen (minimized, in another space or never shown), and this look
+    /// asked it to come forward.
+    Hidden,
+    /// None on screen, and none was asked to come forward.
+    Nothing,
+}
+
+impl Shown {
+    /// What a look found, and the process to bring forward. The `first` look of an Open asks any
+    /// window; a later one takes the focus only for a window on screen, and only with `forward`.
+    pub fn seen(w: Option<(i32, bool)>, first: bool, forward: bool) -> (Shown, Option<i32>) {
+        match w {
+            Some((pid, true)) => (Shown::OnScreen, (first || forward).then_some(pid)),
+            Some((pid, false)) if first => (Shown::Hidden, Some(pid)),
+            _ => (Shown::Nothing, None),
+        }
+    }
+}
+
+/// An Open whose app runs, until its window is in front.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reopen {
+    /// The app's id.
+    pub id: String,
+    pub until_ms: u64,
+    /// The last look found no window on screen.
+    pub no_window: bool,
+    /// A window that is not on screen (minimized, in another space) was brought forward already:
+    /// later looks leave the focus alone.
+    pub forward: bool,
+}
 
 /// One "Install Windows App…" in progress or just ended.
 #[derive(Debug, Clone, PartialEq)]
@@ -852,12 +892,16 @@ pub enum Msg {
     },
     /// Entering a licence key finished.
     LicenceEntered(Result<vmmate_key::Key, LicenceProblem>),
+    /// `Effect::ShowApp` or `FindApp` ended for this app.
+    AppShown(String, Shown),
     /// The task window was closed by the person.
     WindowClosed,
     /// The person opened VMMate again while it runs.
     Reopened,
     /// The person chose VMMate for .exe and .msi files in Settings, and it opens both now.
     OpensWindowsFiles,
+    /// The person chose "Use VMMate" while macOS's earlier question is still open.
+    OpenWithAsking,
 }
 
 /// What is asked of Mac Steam (block LS2, `vmmate macsteam`).
@@ -1060,6 +1104,12 @@ pub enum Effect {
     LaunchApp(AppRecord),
     /// Bring a running app's window to the front.
     ShowApp(AppRecord),
+    /// Look for the app's window again after [`Effect::ShowApp`] found none on screen, and with
+    /// `forward` bring it forward once it is there.
+    FindApp {
+        app: AppRecord,
+        forward: bool,
+    },
     /// Cancel the runtime install this app's Open is doing.
     CancelOpen(AppRecord),
     StopApp {
@@ -1203,6 +1253,8 @@ pub struct App {
     pub install_pick: u64,
     /// When the running state is read next.
     pub poll_at_ms: Option<u64>,
+    /// The Open that found its app running and waits for the app's window, or its end.
+    pub reopen: Option<Reopen>,
     pub polling: bool,
     /// The Windows bases being refreshed for a new engine, in the background (the status line
     /// says so); read again at `base_refresh_at_ms`.
@@ -1367,6 +1419,7 @@ impl App {
             install: None,
             install_pick: 0,
             poll_at_ms: None,
+            reopen: None,
             polling: false,
             base_refresh: None,
             base_refresh_at_ms: None,
@@ -2018,11 +2071,66 @@ impl App {
         }
     }
 
+    /// An Open found its app running: its window comes forward. The running state may be some
+    /// seconds old, or the app may be starting or ending: without a window it is looked at again
+    /// ([`Msg::AppShown`]), and an app that has ended opens after all (finding 178).
+    fn show_opened(&mut self, a: AppRecord, fx: &mut Vec<Effect>) {
+        if self.reopen.as_ref().is_none_or(|r| r.id != a.id) {
+            self.reopen = Some(Reopen {
+                id: a.id.clone(),
+                until_ms: self.now_ms + REOPEN_MS,
+                no_window: false,
+                forward: false,
+            });
+        }
+        fx.push(Effect::ShowApp(a));
+        self.reopen_poll();
+    }
+
+    fn reopen_poll(&mut self) {
+        let at = self.now_ms + REOPEN_LOOK_MS;
+        self.poll_at_ms = Some(self.poll_at_ms.map_or(at, |t| t.min(at)));
+    }
+
+    /// The running state was read: go on with an Open that waits.
+    fn reopen_next(&mut self, fx: &mut Vec<Effect>) {
+        let Some(r) = &mut self.reopen else {
+            return;
+        };
+        let Some(a) = self.apps.iter().find(|a| a.id == r.id).cloned() else {
+            self.reopen = None;
+            return;
+        };
+        let leaving = self.quit_pending || self.removing_data || self.updating.is_some();
+        if self.busy.contains_key(&a.id) {
+            // its Open is on its way, and a refusal must not start a new wait
+        } else if leaving || self.now_ms >= r.until_ms {
+            self.reopen = None;
+        } else if r.no_window && !self.running.contains(&a.env) {
+            // refused while the old run still ends: the wait goes on, until `until_ms`
+            r.no_window = false;
+            self.open_app(a, fx);
+        } else {
+            let forward = !r.forward;
+            fx.push(Effect::FindApp { app: a, forward });
+            self.reopen_poll();
+        }
+    }
+
     fn poll_now(&mut self, fx: &mut Vec<Effect>) {
-        if !self.polling && !self.apps.is_empty() {
+        // `vmmate call status` starts the controller that an update waits for ([`Self::update_ended`])
+        if !self.polling && !self.apps.is_empty() && self.updating.is_none() {
             self.polling = true;
             fx.push(Effect::PollRunning);
         }
+    }
+
+    /// The update stopped without replacing this app: the running state is read again.
+    fn update_ended(&mut self, fx: &mut Vec<Effect>) {
+        self.updating = None;
+        // a check that is still under way was refused
+        self.polling = false;
+        self.poll_now(fx);
     }
 
     /// When the shell must wake the app next (ms from now). None = sleep until an event:
@@ -2200,11 +2308,11 @@ impl App {
             Msg::UpdateDone(r) => match r {
                 Ok(()) => fx.push(Effect::Relaunch),
                 Err(UpdateError::AppsOpen) => {
-                    self.updating = None;
+                    self.update_ended(&mut fx);
                     fx.push(Effect::ConfirmStopForUpdate);
                 }
                 Err(UpdateError::NeedsRenewal) => {
-                    self.updating = None;
+                    self.update_ended(&mut fx);
                     if let Some((offer, Some(last))) = self.update_choice() {
                         fx.push(Effect::OfferRenewal(copy::update_renewal(offer, last)));
                     } else {
@@ -2213,7 +2321,7 @@ impl App {
                     }
                 }
                 Err(UpdateError::Failed(e)) => {
-                    self.updating = None;
+                    self.update_ended(&mut fx);
                     fx.push(Effect::Alert(copy::update_failed(&e)));
                 }
             },
@@ -2339,8 +2447,8 @@ impl App {
                     fx.push(Effect::PollBaseRefresh);
                 }
                 if self.store_scan_at_ms.is_some_and(|t| now >= t) {
-                    if self.installing() {
-                        // not during an install: the next minute
+                    if self.installing() || self.updating.is_some() {
+                        // not during an install or an update: the next minute
                         self.store_scan_at_ms = Some(now + STORE_SCAN_MS);
                     } else {
                         self.scan_store(&mut fx);
@@ -2933,6 +3041,12 @@ impl App {
                     }
                     return fx;
                 };
+                // only an Open refused by a run that still ends goes on waiting
+                if op == AppOp::Open
+                    && !matches!(&result, Err(e) if e == crate::backend::OPEN_ALREADY)
+                {
+                    self.reopen = None;
+                }
                 match result {
                     Ok(AppOpDone::Opened(notices)) => {
                         self.running.insert(a.env.clone());
@@ -3035,7 +3149,7 @@ impl App {
                     Err(e) if op == AppOp::Open && e == crate::backend::OPEN_ALREADY => {
                         self.running.insert(a.env.clone());
                         self.background.remove(&a.env);
-                        fx.push(Effect::ShowApp(a.clone()));
+                        self.show_opened(a.clone(), &mut fx);
                         self.poll_now(&mut fx);
                         self.plan_poll();
                     }
@@ -3050,7 +3164,10 @@ impl App {
                         }
                         fx.push(Effect::AlertDetails {
                             text: match op {
-                                AppOp::Open => match copy::windows_update_failed(&e) {
+                                AppOp::Open => match copy::windows_update_failed(&e).or_else(|| {
+                                    copy::no_space(&e)
+                                        .map(|t| format!("{}\n{t}", copy::NO_SPACE_TITLE))
+                                }) {
                                     Some(t) => t,
                                     None => match self.lacking.get(&id).copied() {
                                         Some(c) => copy::app_lacks(&a.name, c),
@@ -3111,6 +3228,9 @@ impl App {
                 }
                 if got && !self.dlss_deferred.is_empty() {
                     self.check_dlss_deferred(&mut fx);
+                }
+                if got {
+                    self.reopen_next(&mut fx);
                 }
                 if !self.running.is_empty()
                     || !self.background.is_empty()
@@ -3195,6 +3315,7 @@ impl App {
                 }
             }
             Msg::ForceQuitConfirmed(id) => {
+                self.reopen = None;
                 if let Some(a) = self.apps.iter().find(|a| a.id == id).cloned()
                     && !self.busy.contains_key(&id)
                 {
@@ -3625,6 +3746,18 @@ impl App {
                     }
                 }
             },
+            Msg::AppShown(id, Shown::OnScreen) => {
+                self.reopen = self.reopen.take().filter(|r| r.id != id);
+            }
+            Msg::AppShown(id, shown) => {
+                if let Some(r) = self.reopen.as_mut().filter(|r| r.id == id) {
+                    r.forward |= shown == Shown::Hidden;
+                    // the first look of an Open reads the state at once, later ones at their time
+                    if !std::mem::replace(&mut r.no_window, true) {
+                        self.poll_now(&mut fx);
+                    }
+                }
+            }
             Msg::WindowClosed => {
                 if self.licence_ask.take().is_some() {
                     // The question under it still waits for its answer.
@@ -3652,6 +3785,7 @@ impl App {
                 }
             }
             Msg::Reopened => fx.push(Effect::OpenWindow),
+            Msg::OpenWithAsking => fx.push(Effect::Alert(copy::OPEN_WITH_ASKING.into())),
             Msg::OpensWindowsFiles => fx.push(Effect::Alert(copy::OPEN_WITH_DONE.into())),
         }
         self.update_outcome(&mut fx);
@@ -3953,6 +4087,24 @@ impl App {
         }
     }
 
+    fn open_app(&mut self, a: AppRecord, fx: &mut Vec<Effect>) {
+        if self.waiting_on_consent(&a.id) || self.waiting_on_dlss(&a.id) {
+            self.licence_ask = None;
+            if self.dlss_ask.is_none() {
+                let pos = self.dlss_queue.iter().position(|d| d.id == a.id);
+                if let Some(next) = pos.and_then(|p| self.dlss_queue.remove(p)) {
+                    self.dlss_ask = Some(next);
+                }
+            }
+            fx.push(Effect::OpenWindow);
+        } else if self.app_running(&a) {
+            self.show_opened(a, fx);
+        } else if !self.refuse_ended(fx) {
+            self.busy.insert(a.id.clone(), AppBusy::Opening);
+            fx.push(Effect::OpenApp(a));
+        }
+    }
+
     fn app_act(&mut self, i: u16, op: AppOp, fx: &mut Vec<Effect>) {
         let Some(a) = self.apps.get(i as usize).cloned() else {
             return;
@@ -3975,25 +4127,13 @@ impl App {
         match op {
             AppOp::CancelSetup | AppOp::ShowFiles => {}
             AppOp::Open => {
-                if self.waiting_on_consent(&a.id) || self.waiting_on_dlss(&a.id) {
-                    self.licence_ask = None;
-                    if self.dlss_ask.is_none() {
-                        let pos = self.dlss_queue.iter().position(|d| d.id == a.id);
-                        if let Some(next) = pos.and_then(|p| self.dlss_queue.remove(p)) {
-                            self.dlss_ask = Some(next);
-                        }
-                    }
-                    fx.push(Effect::OpenWindow);
-                } else if self.app_running(&a) {
-                    fx.push(Effect::ShowApp(a));
-                } else if !self.refuse_ended(fx) {
-                    self.busy.insert(a.id.clone(), AppBusy::Opening);
-                    fx.push(Effect::OpenApp(a));
-                }
+                self.reopen = None;
+                self.open_app(a, fx);
             }
             // Quit is graceful only: no timer ever kills the app (a "Save changes?" question
             // may be open). Force Quit asks first.
             AppOp::Stop => {
+                self.reopen = None;
                 self.asking.remove(&a.id);
                 self.asking_bg.remove(&a.id);
                 self.busy.insert(a.id.clone(), AppBusy::Stopping);

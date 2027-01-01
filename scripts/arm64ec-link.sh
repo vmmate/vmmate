@@ -14,7 +14,9 @@
 #    code uses none) and a null `type_info` vftable (std's MSVC unwind tables name it; never read
 #    with panic=abort);
 #  - 64K section alignment like Wine's own modules (a 16K host page cannot be W and X), and
-#    16K file alignment like theirs, so ntdll maps each section from the file.
+#    16K file alignment like theirs, so ntdll maps each section from the file;
+#  - exit thunks for the C runtime calls LLVM makes on its own (memset, memmove ...), which the
+#    compiler leaves out: scripts/arm64ec-bridges.py checks the image and links it again with them.
 # The compat directory is built once per llvm-mingw version under ~/.vmmate/toolchains.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -46,6 +48,7 @@ if [ ! -f "$COMPAT/.done" ]; then
 fi
 CLANG_RT=$(ls "$TC"/lib/clang/*/lib/windows/libclang_rt.builtins-aarch64.a | head -1)
 # lld-link warns "/align specified without /driver" for every DLL (Wine's builds see the same)
-exec "$BIN/lld-link" -lldmingw "/libpath:$COMPAT" /entry:DllMainCRTStartup /align:0x10000 /filealign:0x4000 \
+exec python3 -I "$ROOT/scripts/arm64ec-bridges.py" link "$BIN/arm64ec-w64-mingw32-clang" -- \
+  "$BIN/lld-link" -lldmingw "/libpath:$COMPAT" /entry:DllMainCRTStartup /align:0x10000 /filealign:0x4000 \
   "$@" /debug:nodwarf "$SYS/dllcrt2.o" "$SYS/crtbegin.o" "$COMPAT/shim.o" \
   "$SYS/libmingw32.a" "$SYS/libmingwex.a" "$SYS/libmsvcrt.a" "$CLANG_RT" "$SYS/libkernel32.a" "$SYS/crtend.o"

@@ -7,7 +7,7 @@ use vmmate_key::{Key, Licence, SavedKey, Versions};
 use crate::backend::{Preflight, SelfTest, UpdateCheck, UpdateError, UpdateOffer, UpdateStep};
 use crate::copy;
 use crate::fixtures;
-use crate::model::{Action, App, Effect, Msg};
+use crate::model::{Action, App, Effect, Msg, POLL_MS};
 use crate::prefs::Prefs;
 use crate::view::{self, El, Icon, MenuId};
 
@@ -358,6 +358,40 @@ fn update_done_needs_renewal_handles_known_and_stale_licence() {
         ]
     );
     assert_eq!(b.updating, None);
+}
+
+#[test]
+fn an_update_pauses_the_check_for_running_apps() {
+    let mut a = ready();
+    a.apps = vec![fixtures::sample_apps().remove(0)];
+    a.update(Msg::UpdateChecked {
+        manual: false,
+        result: UpdateCheck::Available(fixtures::offer()),
+    });
+    a.update(Msg::MenuOpened);
+    a.update(Msg::Running(Some(vec![a.apps[0].env.clone()])));
+    let polls = |fx: &[Effect]| fx.contains(&Effect::PollRunning);
+    let now = a.now_ms + POLL_MS;
+    assert!(polls(&a.update(Msg::Tick(now))), "every 5 s without one");
+    a.update(Msg::Act(Action::InstallUpdate));
+    assert_eq!(a.updating, Some(UpdateStep::Starting));
+    // the check that was under way answers and plans the next one
+    let env = a.apps[0].env.clone();
+    a.update(Msg::Running(Some(vec![env])));
+    for i in 1..=3 {
+        assert!(!polls(&a.update(Msg::Tick(now + i * POLL_MS))));
+    }
+    assert!(!polls(&a.update(Msg::MenuOpened)));
+
+    for end in [
+        Msg::UpdateDone(Err(UpdateError::Failed("x".into()))),
+        Msg::UpdateDone(Err(UpdateError::AppsOpen)),
+        Msg::UpdateDone(Err(UpdateError::NeedsRenewal)),
+    ] {
+        a.updating = Some(UpdateStep::Stopping);
+        a.polling = true;
+        assert!(polls(&a.update(end.clone())), "{end:?}: checked again");
+    }
 }
 
 #[test]

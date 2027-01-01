@@ -522,7 +522,7 @@ impl Backend for FakeBackend {
         Ok(vec![])
     }
 
-    fn app_window_pid(&self, _app: &AppRecord) -> Option<i32> {
+    fn app_window(&self, _app: &AppRecord) -> Option<(i32, bool)> {
         None
     }
 

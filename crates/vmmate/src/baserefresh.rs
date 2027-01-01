@@ -2097,6 +2097,17 @@ mod tests {
     }
 
     #[test]
+    fn a_full_disk_is_said_in_plain_words() {
+        let reserve = crate::runtime::DISK_RESERVE;
+        assert!(crate::runtime::check_space(reserve).is_ok());
+        let e = crate::runtime::check_space(reserve - 1).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "disk quota: Not enough free space: VMMate needs 1.1 GB, and this Mac has 1.0 GB. Free some space and try again."
+        );
+    }
+
+    #[test]
     fn update_space_check_needs_reserve_plus_engine_bytes() {
         let reserve = crate::runtime::DISK_RESERVE;
         assert!(crate::runtime::check_update_space(reserve, 0).is_ok());

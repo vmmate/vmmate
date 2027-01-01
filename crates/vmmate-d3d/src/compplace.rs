@@ -2,6 +2,9 @@
 //! `com/composition.rs`): the compositor's source rectangle (buffer pixels) and destination
 //! rectangle (target client pixels), clamped, Stretch None.
 
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+
 /// left, top, right, bottom.
 pub type Rect = (i32, i32, i32, i32);
 
@@ -20,6 +23,48 @@ impl Place {
     /// The buffer itself can be presented (it is exactly the visible part, at the origin).
     pub fn whole(&self, bw: u32, bh: u32) -> bool {
         (self.sx, self.sy, self.dx, self.dy, self.w, self.h) == (0, 0, 0, 0, bw, bh)
+    }
+
+    /// The placement covers the whole `cw` x `ch` client area with no offset or uncovered strip.
+    pub fn covers(&self, cw: u32, ch: u32) -> bool {
+        cw > 0 && ch > 0 && self.dx == 0 && self.dy == 0 && self.w >= cw && self.h >= ch
+    }
+}
+
+/// Per-window use count of composition swap chains directly covering a window's client area.
+/// Prevents an old swap chain's unmark from clearing a replacement chain's mark on the same HWND.
+#[derive(Default)]
+pub struct Marks {
+    counts: BTreeMap<isize, u32>,
+}
+
+impl Marks {
+    pub const fn new() -> Self {
+        Self {
+            counts: BTreeMap::new(),
+        }
+    }
+
+    /// Count one marking swap chain on `h`; returns true when the count goes 0 -> 1.
+    pub fn add(&mut self, h: isize) -> bool {
+        let n = self.counts.entry(h).or_insert(0);
+        let first = *n == 0;
+        *n = n.saturating_add(1);
+        first
+    }
+
+    /// Drop one marking swap chain on `h`; returns true when the count goes 1 -> 0.
+    pub fn remove(&mut self, h: isize) -> bool {
+        let Entry::Occupied(mut e) = self.counts.entry(h) else {
+            return false;
+        };
+        if *e.get() <= 1 {
+            e.remove();
+            true
+        } else {
+            *e.get_mut() -= 1;
+            false
+        }
     }
 }
 
@@ -125,5 +170,54 @@ mod tests {
         assert!(!direct(1024, 1024, r(0, 0, 640, 480), r(0, 0, 640, 480)));
         assert!(!direct(640, 480, r(0, 0, 640, 480), r(0, 0, 320, 240)));
         assert!(!direct(u32::MAX, 480, r(0, 0, -1, 480), r(0, 0, -1, 480)));
+    }
+
+    #[test]
+    fn covers_requires_origin_and_full_client() {
+        let p = place(1024, 1024, 640, 480, r(0, 0, 640, 480), r(0, 0, 640, 480)).unwrap();
+        assert!(p.covers(640, 480));
+        assert!(p.covers(320, 240));
+        assert!(!p.covers(641, 480));
+        assert!(!p.covers(640, 481));
+        assert!(!p.covers(0, 480));
+        assert!(!p.covers(640, 0));
+
+        // Offset placement does not cover even when dst extends past the client.
+        let off_x = place(640, 480, 640, 480, r(0, 0, 640, 480), r(1, 0, 641, 480)).unwrap();
+        assert!(!off_x.covers(640, 480));
+        let off_y = place(640, 480, 640, 480, r(0, 0, 640, 480), r(0, 1, 640, 481)).unwrap();
+        assert!(!off_y.covers(640, 480));
+        let off_raw = Place {
+            sx: 0,
+            sy: 0,
+            w: 640,
+            h: 480,
+            dx: 1,
+            dy: 0,
+        };
+        assert!(!off_raw.covers(640, 480));
+
+        // Smaller buffer than the client does not cover.
+        let small = place(320, 480, 640, 480, r(0, 0, 320, 480), r(0, 0, 640, 480)).unwrap();
+        assert!(!small.covers(640, 480));
+    }
+
+    #[test]
+    fn marks_counts_overlapping_swap_chains() {
+        let mut m = Marks::default();
+        assert!(!m.remove(0x100), "removing an unknown handle is a no-op");
+
+        // Old chain and new chain on the same window: removing the old keeps it marked.
+        assert!(m.add(0x100));
+        assert!(!m.add(0x100));
+        assert!(!m.remove(0x100));
+        assert!(m.remove(0x100));
+        assert!(!m.remove(0x100), "entry was dropped at zero");
+
+        // Re-marking after zero transitions 0 -> 1 again; separate windows are independent.
+        assert!(m.add(0x100));
+        assert!(m.add(0x200));
+        assert!(m.remove(0x100));
+        assert!(m.remove(0x200));
     }
 }

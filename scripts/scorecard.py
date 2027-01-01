@@ -57,7 +57,8 @@ _spec.loader.exec_module(build_compatdb)
 # card label key -> the words the public list shows
 LABELS = {"runs": "Runs", "runs_with_gaps": "Runs with gaps", "fails": "Doesn't run yet",
           "not_tested": "Not tested", "steam_only": "Not tested: Steam failed before the game started",
-          "test_only": "Not tested: the test did not finish"}
+          "test_only": "Not tested: the test did not finish",
+          "not_known": "Not known"}
 # the harness's failure labels (games-v1.py FAILURES, one per record) -> plain words
 FAILURE_WORDS = {
     "steam_start": "Steam did not start",
@@ -167,7 +168,9 @@ def game_failures(fails):
 
 def classify(s, grade, g):
     """(status line, LABELS key): games-v1.py status_of() plus the failure labels. A grade decides by its first word
-    (runs, fails, anything else not tested); a title whose runs failed only in Steam or in the test is not tested."""
+    (runs, fails, not known, anything else not tested); a title whose runs failed only in Steam or in the test is not tested."""
+    if grade and grade.startswith("not known"):
+        return grade, "not_known"
     if grade:
         return grade, "runs" if grade.startswith("runs") else "fails" if grade.startswith("fails") else "not_tested"
     if not s:
@@ -518,6 +521,8 @@ def selftest():
     # a grade overrides and its reason shows; an ungated pass (GV1_GATE=none) is marked with its load
     c = card(None, [], "fails (no window in 120 s)", None, g)
     assert c["label"] == "Doesn't run yet" and c["game_failure"] == "no window in 120 s" and c["source"] is None, c
+    c = card(None, [], "not known (only its menu was seen)", None, g)
+    assert c["label"] == "Not known" and c["game_failure"] is None and c["source"] is None, c
     c = card(s, [run(0, 7.0, 0.0, [20.0, 20.0], load_gate="none", load_start=6.5)], None, "no sound", g, "r.json")
     assert c["label"] == "Runs with gaps" and c["fps_ungated"] and c["load_median"] == 6.5, c
 

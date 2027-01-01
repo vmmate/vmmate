@@ -810,11 +810,8 @@ fn commit_once(o: &Obj<Compositor>) {
         set.len(),
         detach.len()
     );
-    for c in &detach {
-        set_target(c, None);
-    }
-    for (c, s) in &set {
-        set_target(c, Some(*s));
+    for (c, at) in logic::apply_order(set, detach) {
+        set_target(&c, at);
     }
 }
 

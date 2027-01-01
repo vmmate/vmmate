@@ -69,6 +69,7 @@ TABLE = [
     ("vmmate-cosec", {X64: 11, X86: 11}),
     ("vmmate-inputpane", {X64: 9, X86: 9}),
     ("vmmate-speech", {X64: 14, X86: 14}),
+    ("vmmate-kbdus", {X64: 5, X86: 5}),
     # face.rs's cfg(all(test, windows)) loader-lock test runs only here (13 Nov 2026, FLK2 coverage audit)
     ("vmmate-cabinet", {X64: 23, X86: 23}),
     # x86_64 only: not shipped i386 (package.sh WIN_X86 and RUST_MODULES), and their i686 builds do

@@ -318,6 +318,10 @@ def game_entries(sources):
             notes = [plain_note(why.group(1)) if why else "it does not run yet"]
             if why and re.search(r"anti-?cheat", why.group(1), re.IGNORECASE):
                 reasons.append("anti_cheat")
+        elif st.startswith("not known"):
+            verdict, reasons = "unknown", []
+            why = re.match(r"not known \((.*)\)$", st)
+            notes = [plain_note(why.group(1))] if why else []
         else:
             continue
         srcs = m.get("sources") or []

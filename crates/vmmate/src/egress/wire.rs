@@ -12,6 +12,7 @@
 //!   refuses the two-field form (patch 0038's, which never says when the socket goes: the
 //!   broker could keep no duplicate, so the kill switch could not cut it).
 //! - `X <id>`: the guest closed the TCP connection `id` (only its requester may say so).
+//! - `L`: look at the policy file now (the controller, after a change; harmless from anyone).
 //! - `U 4|6 <port> [<app>]` + a descriptor: a UDP association for the guest socket bound to
 //!   namespace port `port`; the descriptor is a datagram socket the guest connected to that
 //!   socket's namespace name, on which the broker delivers replies. The reply is
@@ -46,6 +47,7 @@ pub enum Request {
         notifies: bool,
     },
     Closed(u64),
+    Reload,
     Udp {
         v6: bool,
         port: u16,
@@ -126,6 +128,7 @@ pub fn parse(line: &[u8]) -> Option<Request> {
             app: app(3),
             notifies: f.len() >= 3,
         }),
+        ("L", 0) => Some(Request::Reload),
         ("X", 1) => Some(Request::Closed(f[0].parse().ok()?)),
         ("U", 2 | 3) => Some(Request::Udp {
             v6: family(f[0])?,

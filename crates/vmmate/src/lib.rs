@@ -104,6 +104,7 @@ pub mod hostroots;
 pub mod icu;
 pub mod importcheck;
 pub mod inno;
+pub mod kbdlayout;
 pub mod layers;
 pub mod leader;
 mod leader_proc;

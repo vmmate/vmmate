@@ -131,7 +131,7 @@ declare -A PORTABLE_MIN=(
   [vmmate-d2dgeom]=34 [vmmate-d3dcompiler]=54 [vmmate-dcomp]=7 [vmmate-difffuzz]=4 [vmmate-dnsapi]=26
   [vmmate-dockicon]=25 [vmmate-dsmix]=18 [vmmate-faudio]=1 [vmmate-dsound]=12 [vmmate-envscrub]=5 [vmmate-filepanel]=0
   [vmmate-filewire]=12 [vmmate-fontidx]=40 [vmmate-fontmetrics]=20 [vmmate-fscopy]=9 [vmmate-gamemode]=14 [vmmate-gdi]=27 [vmmate-gdi32]=19 [vmmate-gpuclear]=7 [vmmate-gpulock]=1 [vmmate-gpuso]=36 [vmmate-gpuwait]=14 [vmmate-hostcaps]=3
-  [vmmate-iccvid]=0 [vmmate-iconsheet]=9 [vmmate-input]=1 [vmmate-inputpane]=3 [vmmate-key]=14 [vmmate-lz32]=0 [vmmate-macsteam]=45
+  [vmmate-iccvid]=0 [vmmate-iconsheet]=9 [vmmate-input]=1 [vmmate-inputpane]=3 [vmmate-kbdus]=4 [vmmate-key]=14 [vmmate-lz32]=0 [vmmate-macsteam]=45
   [vmmate-marta]=1 [vmmate-mci]=34 [vmmate-mcplaunch]=15 [vmmate-modrt]=8 [vmmate-msiref]=20 [vmmate-msvcr1x0]=1
   [vmmate-msvcrt]=0 [vmmate-ndrtl]=5 [vmmate-ntlm]=24 [vmmate-offreg]=11 [vmmate-omaha]=9
   [vmmate-padtable]=8 [vmmate-peimage]=6 [vmmate-perfmode]=2 [vmmate-playinput]=9 [vmmate-presentlink]=21
@@ -542,6 +542,7 @@ stream_win() {
     g "clippy text+gdi32 $t" cargo clippy -p vmmate-text -p vmmate-gdi32 --target "$t" "${R[@]}" -- -D warnings
     g "clippy marta+ndrtl+msiref+cosec $t" cargo clippy -p vmmate-marta -p vmmate-ndrtl -p vmmate-msiref -p vmmate-cosec --target "$t" "${R[@]}" -- -D warnings
     g "clippy inputpane+speech $t" cargo clippy -p vmmate-inputpane -p vmmate-speech --target "$t" "${R[@]}" -- -D warnings
+    g "clippy kbdus $t" cargo clippy -p vmmate-kbdus --target "$t" "${R[@]}" -- -D warnings
     g "clippy faudio $t" cargo clippy -p vmmate-faudio --target "$t" "${R[@]}" -- -D warnings
   done
   # check.sh's other module clippy gates, as it runs them (the stamp proves them; Mac only: the module links)

@@ -268,6 +268,9 @@ fn write_policy_from_meta(home: &Path, meta: &EnvMeta) -> Result<()> {
     Ok(())
 }
 
+/// How long `network_set` waits for the broker to confirm the change.
+const IN_FORCE_WAIT: Duration = Duration::from_secs(3);
+
 /// How long the controller waits for a network broker to exit after asking it to stop (5 s).
 pub(crate) fn broker_stop_wait() -> Duration {
     #[cfg(test)]
@@ -815,8 +818,8 @@ impl Runtime {
     ///
     /// - Turning the internet on for an environment created offline makes it an `internet`
     ///   environment; its apps get the broker at their next start (`restart_needed`).
-    /// - Turning it off is always allowed and takes effect at once: the broker cuts live
-    ///   connections.
+    /// - Turning it off is always allowed: the broker cuts live connections, and the call
+    ///   answers once it has (finding 177; `in_force: false` if that took over 3 s).
     /// - An agent may switch only environments it created (`EnvMeta::agent_created`), never
     ///   turn back on what the person turned off (`NetSwitches::person_off`,
     ///   `person_apps_off`), and never turn the internet on (whole environment or one app)
@@ -1108,6 +1111,14 @@ impl Runtime {
                 if meta.agent_created && self.agent_internet_test() && internet {
                     v["allowed_by"] = json!("test setting");
                 }
+                // outside the lock: a grant that changes meanwhile must not wait for the broker;
+                // before the next check, so a broker that dies meanwhile is seen there
+                if !crate::egress::policy_in_force(&self.egress_dir(id), IN_FORCE_WAIT) {
+                    v["in_force"] = json!(false);
+                    v["note"] = json!(
+                        "saved, but the environment's network helper has not confirmed the change yet; it normally does within a second. `stop` ends the environment's connections for certain"
+                    );
+                }
                 // a broker that died cannot apply the switch to what it handed over: the
                 // environment stops instead (security review 1)
                 if self.broker_died_stop(id).is_some() {
@@ -1250,6 +1261,44 @@ mod tests {
         std::fs::write(d.join(STATE_NAME), "running").unwrap();
         rt.stop_if_broker_died(&id).unwrap();
         assert_eq!(broker_state(&d), BrokerState::Stopped);
+    }
+
+    /// Finding 177: `network_set` answers once the running broker has the new switch in force,
+    /// not up to a second later.
+    #[test]
+    fn the_switch_is_in_force_before_the_answer() {
+        let (rt, id, _dir, root) = test_runtime("net-now");
+        let mut meta = rt.meta(&id).unwrap();
+        meta.egress = Some("internet".into());
+        std::fs::write(rt.meta_path(&id), serde_json::to_vec(&meta).unwrap()).unwrap();
+        rt.write_net_policy(&meta).unwrap();
+        // a socket path is short
+        let server = PathBuf::from(format!("/tmp/vmm-now-{}", std::process::id()));
+        std::fs::create_dir_all(&server).unwrap();
+        let d = rt.egress_dir(&id);
+        assert!(crate::egress::serve_for_test(&d, &server, &root));
+        let ask = || {
+            use std::io::{Read, Write};
+            let sock = server.join(crate::egress::SOCKET_NAME);
+            let mut s = std::os::unix::net::UnixStream::connect(sock).unwrap();
+            s.write_all(b"U 4 5000 a.exe\n").unwrap();
+            let mut r = String::new();
+            s.read_to_string(&mut r).unwrap();
+            r
+        };
+        let policies = || {
+            let log = std::fs::read_to_string(d.join("egress.jsonl")).unwrap();
+            log.matches("\"event\":\"policy\"").count()
+        };
+        for (n, on) in [false, true, false].into_iter().enumerate() {
+            let v = rt.network_set(Some(&id), on, None).unwrap();
+            assert!(v.get("in_force").is_none(), "{v}");
+            assert_eq!(policies(), n + 1, "answered before the broker had it");
+            assert_eq!(ask().contains("internet off"), !on);
+        }
+        assert!(crate::egress::stop_broker(&d, Duration::from_secs(5)));
+        let _ = std::fs::remove_dir_all(&server);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Review finding 3 + person-approval rule: an agent switches only environments it created,

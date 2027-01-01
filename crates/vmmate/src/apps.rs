@@ -2161,6 +2161,11 @@ pub fn host_window_pid(v: &Value) -> Option<i32> {
 /// (crates/vmmate-statusbar `app::BRING_FORWARD`).
 pub const BRING_FORWARD: &str = "app.vmmate.bring-forward";
 
+/// The distributed notification posted after activating an open app (its object is the presenter's
+/// pid as decimal text): the presenter (crates/vmmate-present `app::RESTORE_WINDOWS`) brings back
+/// what is minimized when none of its windows is on screen.
+pub const RESTORE_WINDOWS: &str = "app.vmmate.restore-windows";
+
 /// The distributed notification the controller posts when a launch's crash notice is decided
 /// (crashnotice.rs, `VMMATE_CRASH_NOTICE=1`; its object is the environment id): a wake-up only,
 /// the menu-bar app reads the notice itself through `status`
@@ -2186,6 +2191,12 @@ pub const DLSS_OFFER: &str = "app.vmmate.dlss-offer";
 /// Ask the menu-bar app to bring app `id` forward ([`BRING_FORWARD`]).
 pub fn post_bring_forward(id: &str) -> bool {
     post_distributed(BRING_FORWARD, id)
+}
+
+/// Ask presenter `pid` to bring back minimized windows when none is on screen
+/// ([`RESTORE_WINDOWS`]).
+pub fn post_restore_windows(pid: i32) -> bool {
+    post_distributed(RESTORE_WINDOWS, &pid.to_string())
 }
 
 /// Tell the menu-bar app that environment `env`'s launch has a crash notice ([`CRASH_NOTICE`]).
@@ -2419,6 +2430,7 @@ fn open_cli(
         && let Some(pid) = host_window_pid(&w)
     {
         let ok = activate_pid(pid);
+        let _ = post_restore_windows(pid);
         let asked = post_bring_forward(&id);
         println!(
             "{}",

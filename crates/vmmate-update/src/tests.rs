@@ -9,6 +9,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 
@@ -1813,6 +1814,90 @@ fn same_build_start_prefers_new_candidate() {
         }
     );
     assert_eq!(Journal::read(&journal).unwrap().state, State::Confirmed);
+}
+
+const STAND_IN: &str = "VMMATE_UPDATE_TEST_STAND_IN";
+
+/// Only a wait, and only in a child of [`a_waiting_rollback_ends_the_idle_controller`].
+#[test]
+fn stand_in() {
+    if std::env::var_os(STAND_IN).is_some() {
+        std::thread::sleep(Duration::from_secs(60));
+    }
+}
+
+/// The resident controller stays 300 s after the last call: a rollback asks it to end instead of
+/// waiting for that. A copy of this program stands in for it ([`stand_in`]), and killing our own
+/// child for its stop.
+#[test]
+fn a_waiting_rollback_ends_the_idle_controller() {
+    let t = Tmp::new("idlectl");
+    // not named `.app`: macOS lets nobody change an app that has run
+    let app = t.0.join("installed");
+    let macos = app.join("Contents/MacOS");
+    std::fs::create_dir_all(&macos).unwrap();
+    for name in [install::CONTROLLER_EXE, install::MAIN_EXE] {
+        std::fs::copy(std::env::current_exe().unwrap(), macos.join(name)).unwrap();
+    }
+    let start = |name: &str| {
+        let child = Command::new(macos.join(name))
+            .args(["--exact", "tests::stand_in"])
+            .env(STAND_IN, "1")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        while install::bundle_processes(&app)
+            .iter()
+            .all(|(p, _)| *p != child.id() as i32)
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        child
+    };
+    let end = |c: &mut std::process::Child| c.kill().and_then(|()| c.wait()).is_ok();
+    let every = Duration::from_secs(1);
+    let no_child = || std::io::Error::other("no child");
+    let busy = |asks: &mut install::ControllerAsk, n: &mut u32| {
+        let ask = || {
+            *n += 1;
+            Err(no_child())
+        };
+        asks.busy(&app, (0, 0), every, ask).unwrap().is_some()
+    };
+
+    // asked at once, and after that only every `every`
+    let mut ctl = start(install::CONTROLLER_EXE);
+    let (mut asks, mut n) = (install::ControllerAsk::default(), 0);
+    assert!(busy(&mut asks, &mut n) && busy(&mut asks, &mut n));
+    assert_eq!(n, 1);
+    std::thread::sleep(every);
+    assert!(busy(&mut asks, &mut n));
+    assert_eq!(n, 2);
+    // a request that hangs is not waited for, and is ended when the next one is due
+    let (mut asks, t0) = (install::ControllerAsk::default(), Instant::now());
+    let hang = || Command::new("/bin/sleep").arg("60").spawn();
+    let r = asks.busy(&app, (0, 0), Duration::from_secs(50), hang);
+    assert!(r.unwrap().is_some());
+    std::thread::sleep(every);
+    assert!(busy(&mut asks, &mut n));
+    assert!(t0.elapsed() < Duration::from_secs(30));
+    assert_eq!(n, 3);
+    // a refusal (a Windows program is open) is not waited for
+    let t0 = Instant::now();
+    install::end_idle_controller_with(&app, Duration::from_secs(30), || false);
+    assert!(t0.elapsed() < Duration::from_secs(10));
+    assert!(ctl.try_wait().unwrap().is_none());
+
+    // while the app itself runs nothing is asked: it would start the controller again
+    let mut main = start(install::MAIN_EXE);
+    assert!(busy(&mut Default::default(), &mut n));
+    assert_eq!(n, 3);
+    install::end_idle_controller_with(&app, every, || panic!("asked"));
+    assert!(end(&mut main));
+
+    install::end_idle_controller_with(&app, Duration::from_secs(30), || end(&mut ctl));
+    assert!(!busy(&mut Default::default(), &mut n));
+    assert_eq!(n, 3);
 }
 
 #[test]

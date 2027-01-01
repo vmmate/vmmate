@@ -420,6 +420,21 @@ const HANDOVER_WAIT: Duration = Duration::from_secs(5);
 /// and framing), so empty datagrams are not free (review finding 7).
 const UDP_OVERHEAD: f64 = 64.0;
 
+/// Beside the policy file: the policy the broker has in force, its cuts done
+/// ([`super::policy_in_force`]). Never there while a change is being applied.
+pub const LOADED_NAME: &str = "policy.loaded";
+
+/// How [`Net::look`] reads the policy file.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    /// When it changed, looking at most every 250 ms (every datagram asks).
+    Often,
+    /// When it changed.
+    Changed,
+    /// Always.
+    Full,
+}
+
 /// The broker's state.
 pub struct Net {
     policy_path: PathBuf,
@@ -778,12 +793,17 @@ fn is_unix_dgram_connected(fd: RawFd) -> bool {
 
 impl Net {
     pub fn new(policy_path: &Path, log: Log) -> io::Result<Arc<Net>> {
+        let loaded = policy_path.with_file_name(LOADED_NAME);
+        let _ = std::fs::remove_file(&loaded);
+        // before the read: a change between the two is seen at the next look
+        let stamp = stamp_of(policy_path);
         let policy = Policy::load(policy_path);
+        write_loaded(&loaded, &policy);
         let l = policy.limits.clone();
         let net = Arc::new(Net {
             policy_path: policy_path.to_path_buf(),
             policy: RwLock::new(policy),
-            stamp: Mutex::new((stamp_of(policy_path), Instant::now())),
+            stamp: Mutex::new((stamp, Instant::now())),
             host: HostAddrs::new(),
             log,
             next_id: AtomicU64::new(1),
@@ -825,8 +845,9 @@ impl Net {
         Ok(net)
     }
 
+    /// The policy, a change of its file included.
     pub fn policy(&self) -> Policy {
-        self.reload(false);
+        self.look(Look::Changed);
         self.policy_now()
     }
 
@@ -845,33 +866,38 @@ impl Net {
         p.allows(app) && dst.is_none_or(|d| self.dest_ok(d, p.reach()).is_ok())
     }
 
-    /// Re-read the policy file when it changed (at most every 250 ms unless `force`); a change
-    /// that takes access away cuts the live connections it covers.
-    pub fn reload(&self, force: bool) {
-        let changed = {
-            let Ok(mut s) = self.stamp.lock() else {
-                return;
-            };
-            if !force && s.1.elapsed() < Duration::from_millis(250) {
-                return;
-            }
-            s.1 = Instant::now();
-            let now = stamp_of(&self.policy_path);
-            let c = now != s.0;
-            s.0 = now;
-            c
+    /// Re-read the policy file now.
+    pub fn reload(&self) {
+        self.look(Look::Full);
+    }
+
+    /// Re-read the policy file as `look` says; a change that takes access away cuts the live
+    /// connections it covers. The lock is held until the change is in force: a request at the
+    /// same moment waits for it instead of going on under the old policy (finding 177).
+    fn look(&self, look: Look) {
+        let Ok(mut s) = self.stamp.lock() else {
+            return;
         };
-        if !changed && !force {
+        if look == Look::Often && s.1.elapsed() < Duration::from_millis(250) {
+            return;
+        }
+        s.1 = Instant::now();
+        let now = stamp_of(&self.policy_path);
+        let changed = now != s.0;
+        s.0 = now;
+        if !changed && look != Look::Full {
             return;
         }
         let new = Policy::load(&self.policy_path);
+        if self.policy_now() == new {
+            return;
+        }
+        let loaded = self.policy_path.with_file_name(LOADED_NAME);
+        let _ = std::fs::remove_file(&loaded);
         let old = match self.policy.write() {
             Ok(mut p) => std::mem::replace(&mut *p, new.clone()),
             Err(_) => return,
         };
-        if old == new {
-            return;
-        }
         // before the cuts: whoever set up a connection meanwhile sees the change (connect)
         self.policy_gen.fetch_add(1, Ordering::SeqCst);
         let l = &new.limits;
@@ -899,6 +925,7 @@ impl Net {
         if old.lan && !new.lan {
             self.cut_unreachable(Reach::default(), "LAN grant revoked");
         }
+        write_loaded(&loaded, &new);
     }
 
     /// Cut the connections, and forget the UDP flows and peers, whose destination the policy
@@ -1130,6 +1157,10 @@ impl Net {
                 notifies,
             } => self.connect(SocketAddr::new(ip, port), v6_socket, &app, notifies, sock),
             Request::Closed(id) => Some(self.closed(id, peer_pid(sock))),
+            Request::Reload => {
+                self.look(Look::Changed);
+                Some("OK\n".into())
+            }
             Request::Udp { v6, port, app } => self.udp_register(v6, port, &app, fd, sock),
             Request::Peer { v6, port, peer } => {
                 let peer = peer.map(|p| SocketAddr::new(addr::canonical(p.ip()), p.port()));
@@ -1177,6 +1208,21 @@ impl Net {
     // ---------- names ----------
 
     fn resolve(&self, name: &str, app: &str, v4_only: bool) -> String {
+        self.resolve_with(name, app, v4_only, |n| {
+            (n, 0u16)
+                .to_socket_addrs()
+                .map(|it| it.map(|a| a.ip()).collect())
+                .unwrap_or_default()
+        })
+    }
+
+    fn resolve_with(
+        &self,
+        name: &str,
+        app: &str,
+        v4_only: bool,
+        lookup: impl FnOnce(&str) -> Vec<IpAddr>,
+    ) -> String {
         let p = self.policy();
         let t = Instant::now();
         let refuse = |why: &str| {
@@ -1200,17 +1246,21 @@ impl Net {
         if !self.dns.lock().map(|mut b| b.take(1.0)).unwrap_or(false) {
             return refuse("lookup rate limit");
         }
+        let found = lookup(name);
+        // the policy may have changed while the lookup ran (finding 177)
+        let p = self.policy();
+        if !p.allows(app) {
+            return refuse("switched off");
+        }
         let mut ips: Vec<IpAddr> = Vec::new();
         let v4_only = v4_only || !self.host.has_public_v6();
-        if let Ok(it) = (name, 0u16).to_socket_addrs() {
-            for a in it {
-                let ip = addr::canonical(a.ip());
-                if (v4_only && !ip.is_ipv4()) || ips.contains(&ip) {
-                    continue;
-                }
-                if addr::check(ip, 1, p.reach(), &self.host).is_ok() && ips.len() < 16 {
-                    ips.push(ip);
-                }
+        for ip in found {
+            let ip = addr::canonical(ip);
+            if (v4_only && !ip.is_ipv4()) || ips.contains(&ip) {
+                continue;
+            }
+            if addr::check(ip, 1, p.reach(), &self.host).is_ok() && ips.len() < 16 {
+                ips.push(ip);
             }
         }
         self.log.write(json!({"event": "dns", "app": app, "name": name, "answers": ips.len(), "ms": t.elapsed().as_millis() as u64, "via": "resolver"}));
@@ -1293,9 +1343,10 @@ impl Net {
             None => None,
         };
         let counters = relay.then(|| Arc::new((AtomicU64::new(0), AtomicU64::new(0))));
+        let (ss, len) = to_raw(dst, fam_v6);
         // in the table before the connect starts: the limit counts connections still
         // connecting, and the kill switch reaches it from now on
-        {
+        let failed = {
             let Ok(mut t) = self.tcp.lock() else {
                 return refuse("no socket");
             };
@@ -1308,6 +1359,12 @@ impl Net {
             if t.len() >= p.limits.max_tcp {
                 drop(t);
                 return refuse("connection limit");
+            }
+            // a change whose cut ran before the insert: not one packet leaves (finding 177)
+            if self.policy_gen.load(Ordering::SeqCst) != gen0 && !self.still_allowed(app, Some(dst))
+            {
+                drop(t);
+                return refuse("switched off");
             }
             t.insert(
                 id,
@@ -1322,7 +1379,13 @@ impl Net {
                     relay: counters.clone(),
                 },
             );
-        }
+            // SAFETY: a valid sockaddr of `len` bytes. It never blocks, and under the lock the
+            // cut finds a socket that is connecting, which it can end.
+            let r = unsafe { libc::connect(s.as_raw_fd(), (&raw const ss).cast(), len) };
+            (r != 0)
+                .then(io::Error::last_os_error)
+                .filter(|e| e.raw_os_error() != Some(libc::EINPROGRESS))
+        };
         let forget = |why: &str| {
             let c = self.tcp.lock().ok().and_then(|mut t| t.remove(&id));
             if let Some(c) = &c {
@@ -1334,14 +1397,12 @@ impl Net {
             drop(c);
             refuse(why)
         };
-        let (ss, len) = to_raw(dst, fam_v6);
-        // SAFETY: a valid sockaddr of `len` bytes.
-        let r = unsafe { libc::connect(s.as_raw_fd(), (&raw const ss).cast(), len) };
-        if r != 0 && errno() != libc::EINPROGRESS {
-            let e = io::Error::last_os_error();
+        if let Some(e) = failed {
             let _ = forget(&format!("connect: {e}"));
             return Some(format!("NO connect {}\n", e.raw_os_error().unwrap_or(0)));
         }
+        // a change of the file nobody has read yet counts too (finding 177)
+        self.look(Look::Changed);
         // a policy change since the check: the cut took the entry out, or it came before the
         // insert and the generation says so; either way the connection never reaches the guest
         let present = self
@@ -1577,10 +1638,15 @@ impl Net {
             },
         );
         drop(u);
+        self.look(Look::Changed);
         // a policy change since the check (its cut may have run before the insert)
         if self.policy_gen.load(Ordering::SeqCst) != gen0 && !self.still_allowed(app, None) {
             self.drop_assoc((v6, port), "switched off");
             return refuse("internet off");
+        }
+        // cut by a change that is undone already: its channel is gone
+        if !(self.udp.lock()).is_ok_and(|u| u.get(&(v6, port)).is_some_and(|a| a.id == id)) {
+            return refuse("switched off");
         }
         self.kick();
         let Some(gd) = gd else {
@@ -1705,7 +1771,7 @@ impl Net {
                 continue;
             };
             let payload = &buf[HDR_LEN..n];
-            self.reload(false);
+            self.look(Look::Often);
             let (allowed, reach, max_flows) = match self.policy.read() {
                 Ok(p) => (p.allows(&app), p.reach(), p.limits.udp_max_flows),
                 Err(_) => return,
@@ -1912,6 +1978,17 @@ impl Net {
 
     /// The response to one DNS query (None: no reply at all, for input that is not DNS).
     pub fn dns_answer(&self, q: &[u8], app: &str) -> Option<Vec<u8>> {
+        self.dns_answer_with(q, app, |name, qtype| {
+            super::dnssd::query(name, qtype, Duration::from_secs(5))
+        })
+    }
+
+    fn dns_answer_with(
+        &self,
+        q: &[u8],
+        app: &str,
+        lookup: impl FnOnce(&str, u16) -> super::dnssd::Found,
+    ) -> Option<Vec<u8>> {
         let t = Instant::now();
         let Some(qn) = wire::parse_query(q) else {
             return wire::build_error(q, wire::RCODE_FORMERR);
@@ -1947,7 +2024,12 @@ impl Net {
         if qn.qtype == wire::QTYPE_ANY {
             return respond(wire::RCODE_NOTIMP, &[], "ANY");
         }
-        let found = super::dnssd::query(&qn.name, qn.qtype, Duration::from_secs(5));
+        let found = lookup(&qn.name, qn.qtype);
+        // the policy may have changed while the lookup ran (finding 177)
+        let p = self.policy();
+        if !p.allows(app) {
+            return respond(wire::RCODE_REFUSED, &[], "switched off");
+        }
         if found.failed && found.records.is_empty() {
             return respond(wire::RCODE_SERVFAIL, &[], "resolver");
         }
@@ -2057,7 +2139,7 @@ impl Net {
     }
 
     pub fn tick(&self) {
-        self.reload(true);
+        self.reload();
         self.recheck_after_network_change();
         let dead: Vec<(u64, TcpConn)> = match self.tcp.lock() {
             Ok(mut t) => {
@@ -2132,6 +2214,16 @@ pub fn raise_nofile() {
                 libc::setrlimit(libc::RLIMIT_NOFILE, &r);
             }
         }
+    }
+}
+
+/// Record the policy in force (`p` whole or not at all; without it a controller waits in vain).
+fn write_loaded(p: &Path, policy: &Policy) {
+    let tmp = p.with_extension("loaded.tmp");
+    if let Ok(b) = serde_json::to_vec(policy)
+        && std::fs::write(&tmp, b).is_ok()
+    {
+        let _ = std::fs::rename(&tmp, p);
     }
 }
 
@@ -2413,7 +2505,81 @@ mod tests {
     fn set_policy(e: &Env, p: &Policy) {
         std::thread::sleep(Duration::from_millis(20));
         std::fs::write(&e.policy, serde_json::to_vec_pretty(p).unwrap()).unwrap();
-        e.net.reload(true);
+        e.net.reload();
+    }
+
+    /// Finding 177: while one request reads a new policy, another one waits for it and never
+    /// goes on under the old one. (The policy file is a pipe here, so the read lasts.)
+    #[test]
+    fn a_second_request_waits_for_the_new_policy() {
+        let e = env("reload-race", &Policy::default());
+        let c = std::ffi::CString::new(e.policy.to_str().unwrap()).unwrap();
+        std::fs::remove_file(&e.policy).unwrap();
+        // SAFETY: a valid path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let first = e.net.clone();
+        let first = std::thread::spawn(move || first.reload());
+        // opens once the first request reads
+        let mut pipe = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&e.policy)
+            .unwrap();
+        let second = e.net.clone();
+        let second = std::thread::spawn(move || second.policy().internet);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!second.is_finished(), "went on under the old policy");
+        let off = serde_json::to_vec(&Policy::off()).unwrap();
+        let next = e.dir.join("next.json");
+        std::fs::write(&next, &off).unwrap();
+        std::fs::rename(&next, &e.policy).unwrap();
+        pipe.write_all(&off).unwrap();
+        drop(pipe);
+        first.join().unwrap();
+        assert!(!second.join().unwrap());
+    }
+
+    /// Finding 177: a lookup that runs while the internet is switched off is not answered,
+    /// by either way to look a name up.
+    #[test]
+    fn a_lookup_the_switch_overtakes_is_refused() {
+        let e = env("lookup-race", &Policy::default());
+        let public: IpAddr = "93.184.216.34".parse().unwrap();
+        let off = || {
+            let bytes = serde_json::to_vec(&Policy::off()).unwrap();
+            std::fs::write(&e.policy, bytes).unwrap();
+        };
+        let on = || {
+            let bytes = serde_json::to_vec(&Policy::default()).unwrap();
+            std::fs::write(&e.policy, bytes).unwrap();
+        };
+        let r = e
+            .net
+            .resolve_with("example.com", "a.exe", true, |_| vec![public]);
+        assert_eq!(r, format!("OK {public}\n"));
+        let r = e.net.resolve_with("example.com", "a.exe", true, |_| {
+            off();
+            vec![public]
+        });
+        assert_eq!(r, "NO\n");
+        on();
+        let mut q = vec![0, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        q.extend_from_slice(b"\x07example\x03com\x00\x00\x01\x00\x01");
+        let answer = || super::super::dnssd::Found {
+            records: vec![Rr {
+                rtype: wire::QTYPE_A,
+                ttl: 60,
+                rdata: vec![93, 184, 216, 34],
+            }],
+            ..Default::default()
+        };
+        let r = e.net.dns_answer_with(&q, "a.exe", |_, _| answer()).unwrap();
+        assert_eq!((r[3] & 15, r[7]), (0, 1));
+        let r = e.net.dns_answer_with(&q, "a.exe", |_, _| {
+            off();
+            answer()
+        });
+        let r = r.unwrap();
+        assert_eq!((u16::from(r[3] & 15), r[7]), (wire::RCODE_REFUSED, 0));
     }
 
     /// The guest's socket once its connect finished (Winsock waits for writability too).

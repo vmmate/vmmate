@@ -103,7 +103,7 @@ SELF_REACHING = {"kernelbase": ("kernel32.dll",)}
 CRATES = {"vmmate_marta": "vmmate-marta", "vmmate_ndrtl": "vmmate-ndrtl",
           "vmmate_msiref": "vmmate-msiref",
           "vmmate_cosec": "vmmate-cosec", "vmmate_inputpane": "vmmate-inputpane", "vmmate_speech": "vmmate-speech",
-          "vmmate_faudio": "vmmate-faudio"}
+          "vmmate_faudio": "vmmate-faudio", "vmmate_kbdus": "vmmate-kbdus"}
 
 
 def impl_name(module, suffix):

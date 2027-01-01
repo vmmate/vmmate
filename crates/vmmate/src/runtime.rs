@@ -70,7 +70,7 @@ pub use storeguard::{store_guard_due_in, store_guard_on};
 use warm_session::{AdoptGuard, Plan, SessionNote, WarmState};
 
 /// Keep at least this much free space for run records and the recovery journal (D20).
-pub const DISK_RESERVE: u64 = 1 << 30;
+pub const DISK_RESERVE: u64 = vmmate_brand::DISK_RESERVE;
 /// Cap on any single file read back from the guest (screenshots, helper output) (D20).
 pub const GUEST_FILE_CAP: u64 = 64 << 20;
 /// Cap on files copied out by collect_artifacts or in by install (D20).
@@ -1599,13 +1599,7 @@ impl Runtime {
     }
 
     fn ensure_space(&self) -> Result<()> {
-        let free = run::free_bytes(&self.home)?;
-        if free < DISK_RESERVE {
-            return Err(Error::DiskQuota(format!(
-                "{free} bytes free, reserve is {DISK_RESERVE}"
-            )));
-        }
-        Ok(())
+        check_space(run::free_bytes(&self.home)?)
     }
 
     /// Check that the volume holding `dir` has [`DISK_RESERVE`] plus the engine's builtin PE
@@ -4483,6 +4477,16 @@ impl Runtime {
                 |f, t| copy_into(&dir, f, t),
             )?;
             steps.mark("winclasses");
+            // the keyboard layout file GTK programs read their shortcuts' letters from
+            // (crates/vmmate-kbdus, VMMATE_KBDLAYOUT=0 off)
+            svc["kbdlayout"] = crate::kbdlayout::install(
+                &dir,
+                &arch,
+                self.engine.native_arm64(),
+                &comcompat,
+                |f, t| copy_into(&dir, f, t),
+            )?;
+            steps.mark("kbdlayout");
             // display modes stay virtual on winemac too (never the Mac's real mode)
             // (an unreadable or odd user.reg is logged, never a failed env creation: Wine's
             // headless and winemagic displays emulate modes without it)
@@ -6837,7 +6841,8 @@ impl Runtime {
     /// switch flip follows it without a reset (CF1R L5): the desktop
     /// profile's `explorer.exe` load order (services.rs) and the winclasses modules
     /// (`VMMATE_INPUTPANE`, `VMMATE_SPEECH`; also after a prefix update put Wine's class
-    /// registration back). Both write only on a change. Best effort like the WoW64 migration.
+    /// registration back), and the keyboard layout file with its entry for the environment's
+    /// language (kbdlayout.rs, `VMMATE_KBDLAYOUT`). All write only on a change. Best effort like the WoW64 migration.
     fn refresh_registry_edits(&self, id: &str, meta: &EnvMeta) {
         if !self.engine.configures_services() {
             return;
@@ -6862,6 +6867,15 @@ impl Runtime {
             |f, t| copy_changed(dir, f, t),
         ) {
             eprintln!("vmmate: environment {id}: winclasses refresh failed: {e}");
+        }
+        if let Err(e) = crate::kbdlayout::install(
+            dir,
+            &meta.arch,
+            self.engine.native_arm64(),
+            &self.comcompat_sources(),
+            |f, t| copy_changed(dir, f, t),
+        ) {
+            eprintln!("vmmate: environment {id}: keyboard layout file refresh failed: {e}");
         }
     }
 
@@ -11290,7 +11304,14 @@ impl Runtime {
                             .is_some_and(|l| l.starter_unclear);
                     if unclear {
                         let unclear_pids = match unclear_succ {
-                            Some(s) if !s.is_empty() => s.unclear,
+                            Some(s) if !s.is_empty() => {
+                                let mut pids = s.unclear;
+                                if let Some(m) = &meta {
+                                    let since = launched_since(leader_start, created_ms);
+                                    pids.extend(self.msi_at_work(&m.dir, &pids, since));
+                                }
+                                pids
+                            }
                             _ => same_handoff
                                 .map(|h| h.pids.clone())
                                 .or_else(|| meta.as_ref().map(|m| self.leftover_pids(&m.dir)))
@@ -12386,6 +12407,17 @@ impl Runtime {
             .collect()
     }
 
+    /// The msiexec.exe processes of `dir` that install something and are not in `known`:
+    /// [`Self::successors`] drops them all, because Windows Installer's service has the same file.
+    fn msi_at_work(&self, dir: &Path, known: &[i32], since: Option<(u64, u64)>) -> Vec<i32> {
+        self.leftover_pids(dir)
+            .into_iter()
+            .filter(|p| !known.contains(p))
+            .filter(|&p| since.is_none_or(|s| process_start(p).is_some_and(|st| st >= s)))
+            .filter(|&p| crate::run::process_args(p, 32).is_some_and(|a| is_msi_work(&a)))
+            .collect()
+    }
+
     /// Surviving processes of `dir` after `starter_exe` (started at `since`) exited, split into
     /// those from the starter's own folder (`shown`) and unrelated ones (`unclear`). Crash tools,
     /// spare loaders, processes started before `since` (or already gone), and registered services
@@ -13149,6 +13181,16 @@ fn is_msiexec(argv0: &str) -> bool {
     a.rsplit(['\\', '/'])
         .next()
         .is_some_and(|n| n.eq_ignore_ascii_case("msiexec.exe"))
+}
+
+/// Whether a process with these arguments is msiexec.exe at work, not its service (`/V`).
+fn is_msi_work(args: &[String]) -> bool {
+    args.split_first().is_some_and(|(exe, rest)| {
+        is_msiexec(exe)
+            && !rest
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case("/v") || a.eq_ignore_ascii_case("-v"))
+    })
 }
 
 /// Whether `pid` descends from an msiexec.exe (its parent chain, at most 32 steps, by `argv0` and
@@ -15507,6 +15549,8 @@ const D3D_DIGIT_SWITCHES: &[&str] = &[
     // present feedback (displayed-frame counters and the feed thread's QoS; default on, 0 off)
     "VMMATE_FEED_DRAWABLES",
     "VMMATE_PRESENT_FEEDBACK",
+    // the last image of a hosted layer once more when macOS did not show it (default on, 0 off)
+    "VMMATE_PRESENT_REPEAT",
     // GP2 zero-blit GL presents into winemac window layers (docs/designs/gl-zeroblit.md, default on
     // since FL1, 0 off)
     "VMMATE_GL_ZEROBLIT",
@@ -15544,6 +15588,7 @@ const D3D_DIGIT_SWITCHES: &[&str] = &[
     // D3D12 composition swap chains and DirectComposition v1 DCompositionCreateDevice
     // (docs/designs/composition.md): default on, `0` off
     "VMMATE_D3D12_COMPOSITION",
+    "VMMATE_COMP_AREA",
     "VMMATE_DCOMP_DEVICE",
     "VMMATE_GPU_RECORDS",
     // D3D11 indirect draws read by the GPU (default on since GI2's flip, 0 off; 2: the executor
@@ -16587,6 +16632,19 @@ fn base_needs_update(prefix: &Path, wine_inf: &Path) -> bool {
 fn stale_stamp(stamp: &str, inf_mtime: u64) -> bool {
     let first = stamp.split_whitespace().next().unwrap_or("");
     first != "disable" && first.parse::<u64>().ok() != Some(inf_mtime)
+}
+
+/// Pure check that [`DISK_RESERVE`] is free. The menu-bar app shows this text to the person.
+pub(crate) fn check_space(free: u64) -> Result<()> {
+    if free < DISK_RESERVE {
+        return Err(Error::DiskQuota(format!(
+            "{}VMMate needs {:.1} GB, and this Mac has {:.1} GB. Free some space and try again.",
+            vmmate_brand::NO_SPACE,
+            (DISK_RESERVE as f64 / 1e8).ceil() / 10.0,
+            (free as f64 / 1e8).floor() / 10.0,
+        )));
+    }
+    Ok(())
 }
 
 /// Pure free-space check for a Windows prefix update: requires [`DISK_RESERVE`] plus the bytes
@@ -27585,6 +27643,100 @@ pub mod tests {
             "expected svc.exe (pid {svc_pid}) in starter.unclear: {st}"
         );
         assert!(kept, "reap_finished must keep the run while service runs");
+    }
+
+    #[test]
+    fn msiexec_at_work_is_told_from_its_service() {
+        let work = |a: &[&str]| is_msi_work(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let exe = "C:\\windows\\system32\\msiexec.exe";
+        assert!(work(&[exe, "/i", "C:\\a.msi", "/qn"]));
+        assert!(work(&[exe, "-Embedding", "123"]));
+        assert!(work(&[exe]));
+        assert!(!work(&[exe, "/V"]) && !work(&[exe, "-v"]));
+        assert!(!work(&["C:\\App\\app.exe", "/i"]) && !work(&[]));
+    }
+
+    /// The installer has ended, a program it installed is open and msiexec still works: `status`
+    /// names msiexec although Windows Installer's service has the same file, so the install waits
+    /// (`apps::app_open`). A registered service of another program stays out.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "stand-ins for the ended installer, the open app, msiexec and a service"
+    )]
+    fn status_names_msiexec_at_work_beside_an_open_app() {
+        use std::os::unix::process::CommandExt;
+
+        let id = "00112233445566b7".to_string();
+        let (rt, dir, root) = sleep_runtime("msi-work", &id);
+        std::fs::write(
+            dir.join("system.reg"),
+            "WINE REGISTRY Version 2\n\n\
+             [System\\\\CurrentControlSet\\\\Services\\\\MSIServer] 1\n\
+             \"ImagePath\"=\"C:\\\\windows\\\\system32\\\\msiexec.exe /V\"\n\n\
+             [System\\\\CurrentControlSet\\\\Services\\\\Svc] 1\n\
+             \"ImagePath\"=\"C:\\\\Svc\\\\svc.exe\"\n",
+        )
+        .unwrap();
+        let mut starter = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let _ = starter.wait();
+        let exe = "C:\\vmmate\\install\\setup.exe";
+        let mut run = Run::create(&rt.runs_root(), &id, "none", exe, &[]).unwrap();
+        run.transition(RunState::Running, json!({})).unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+        let app = "C:\\Program Files\\Editor\\editor.exe";
+        let msi = "C:\\windows\\system32\\msiexec.exe";
+        let mut left: Vec<_> = [app, msi, "C:\\Svc\\svc.exe"]
+            .iter()
+            .map(|p| {
+                std::process::Command::new("/bin/sleep")
+                    .arg0(p)
+                    .arg("30")
+                    .current_dir(&dir)
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        let mut windowless = crate::starter::Windowless::default();
+        windowless.handed_over(Instant::now());
+        lk(&rt.live).insert(
+            id.clone(),
+            Live {
+                run,
+                child: Proc::Direct(Confined::from_child(starter)),
+                handed_off: true,
+                starter_code: Some(0),
+                starter_unclear: true,
+                exited_seen: None,
+                windowless,
+                hosted: false,
+                display: Display::Headless,
+                perfmode: None,
+                traced: false,
+                started_ms: 0,
+                steam_ok: false,
+                children_d3d12: false,
+                log_pump: engine_log_pipe(&root.join("msi-engine.log")).unwrap().1,
+                adopted: None,
+                exit_mark: None,
+                beside: Vec::new(),
+            },
+        );
+        let st = rt.status(Some(&id), None).unwrap();
+        for p in &mut left {
+            let _ = p.kill();
+            let _ = p.wait();
+        }
+        drop(rt);
+        let _ = std::fs::remove_dir_all(root);
+        let mut names: Vec<&str> = st["status"][0]["starter"]["unclear"]
+            .as_array()
+            .expect("starter.unclear")
+            .iter()
+            .filter_map(|p| p["program"].as_str())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, [app, msi], "{st}");
     }
 
     #[test]

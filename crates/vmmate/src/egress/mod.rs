@@ -1944,6 +1944,65 @@ pub fn stop_broker(dir: &Path, wait: Duration) -> bool {
     }
 }
 
+/// Whether the policy file in `dir` is in force, waiting up to `wait` for the running broker to
+/// load it and cut what it takes away (finding 177). True without a running broker: the next one
+/// reads the file before it serves, and one that died is for `Runtime::broker_died_stop`. The nudge goes over the socket, which the guest may have
+/// replaced; the answer is read from the broker's directory, which no guest can write, and a
+/// broker that got no nudge looks by itself within a second.
+pub fn policy_in_force(dir: &Path, wait: Duration) -> bool {
+    let t = Instant::now();
+    let policy = dir.join("policy.json");
+    let mut nudged = false;
+    loop {
+        if broker_state(dir) != BrokerState::Running {
+            return true;
+        }
+        // read each time: a later change replaces the one we wait for
+        let loaded = std::fs::read(dir.join(net::LOADED_NAME))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<net::Policy>(&b).ok());
+        if loaded.is_some_and(|l| l == net::Policy::load(&policy)) {
+            return true;
+        }
+        if t.elapsed() >= wait {
+            return false;
+        }
+        if !nudged {
+            nudged = true;
+            if let Some(mut s) = broker_socket(dir).and_then(|p| UnixStream::connect(p).ok()) {
+                let _ = s.set_write_timeout(Some(Duration::from_millis(100)));
+                let _ = s.write_all(b"L\n");
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Run the internet broker of `dir` in this process (tests); true once it answers.
+#[cfg(test)]
+pub(crate) fn serve_for_test(dir: &Path, server: &Path, env: &Path) -> bool {
+    let o = Opts {
+        socket: server.join(SOCKET_NAME),
+        log: dir.join("egress.jsonl"),
+        env_dir: env.to_path_buf(),
+        mode: Mode::Internet,
+        policy: Some(dir.join("policy.json")),
+        test_title: None,
+        blizzard_game: false,
+        revocation: true,
+    };
+    let sock = o.socket.clone();
+    std::thread::spawn(move || serve_internet(&o));
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(5) {
+        if proxy_alive(&sock) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
 /// An accept error the broker waits out instead of ending on: out of descriptors or buffers
 /// (a guest opening connections faster than they end), or a connection gone before accept.
 fn accept_error_is_transient(e: &io::Error) -> bool {

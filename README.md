@@ -74,14 +74,14 @@ VMMate has its own x86 translator and its own Direct3D code for Metal, both writ
 
 | | Tested | Works | Works with a problem | Problem found | Not known |
 |---|---|---|---|---|---|
-| 78 Windows programs | December 2026 | 39 | 21 | 2 | 16 |
-| 23 games, started and watched | October to December 2026 | 17 | 3 | 3 | 0 |
+| 78 Windows programs | December 2026 to January 2027 | 42 | 17 | 3 | 16 |
+| 23 games, started and watched | October to December 2026 | 17 | 3 | 2 | 1 |
 
-"Works" means what we checked on our Mac was right, not that every feature works. We started each program and looked at its window, or at its output for command-line programs, unless its row in the full list says otherwise. In many we also opened a test file. "Works with a problem" means it ran, but something went wrong. "Problem found" means it failed: it didn't install, didn't start or gave a wrong result. "Not known" means we haven't tried it on a new VMMate setup, or couldn't check it fully. The game results are from the dates in the list, on earlier versions of VMMate. The [full list](docs/compatibility.md) names all of them.
+"Works" means what we checked on our Mac was right, not that every feature works. We started each program and looked at its window, or at its output for command-line programs, unless its row in the full list says otherwise. In many we also opened a test file. "Works with a problem" means it ran, but something went wrong. "Problem found" means it failed: it didn't install, didn't start, stopped responding, closed by itself or gave a wrong result. "Not known" means we haven't tried it on a new VMMate setup, or couldn't check it fully. The game results are from the dates in the list, most of them on earlier versions of VMMate. The [full list](docs/compatibility.md) names all of them.
 
 ## Before you install
 
-- **You need** an Apple silicon Mac with macOS 27 or later, about 2.5 GB free for setup, and more for your apps.
+- **You need** an Apple silicon Mac with macOS 27 or later, about 2.6 GB free for setup, and more for your apps.
 - **Tested on an Apple silicon Mac.** Intel Macs aren't supported. Other chips and memory sizes can give other results. Please [tell us how VMMate runs on yours](https://github.com/vmmate/vmmate/issues/new/choose).
 - **Not supported:** online games with anti-cheat, and programs that need their own Windows driver.
 - **Keep a copy of files that matter.** Removing a Windows app can delete work saved inside it.
@@ -125,10 +125,15 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 - Chinese, Japanese and Korean input isn't supported.
 - Web links in the programs you add open in your Mac's browser after you choose Open, if the program's internet is on. In that question, Return and Escape do nothing: click Open or Cancel. Links that start with http:// and email links don't open. Type the address into your browser or mail app yourself.
 - Some shortcuts with Alt don't work on keyboards where Option and that key make a common sign or a Polish letter: for example Alt+E on Spanish and German keyboards, and Alt+N on German and French ones.
-- In programs made with GTK 3 or GTK 4, such as Inkscape, GIMP and GnuCash, keyboard shortcuts with letters don't work. Ctrl+S doesn't save there: save from the menu or with the icon.
 - In Firefox, an address typed right after a page change can get lost. If that happens, type it again.
 - In VLC 3, leftover video can cover the play and volume buttons after you maximize and restore the window or leave fullscreen. To bring them back, change the size of the window.
+- In some programs, such as Google Chrome and VSCodium, the window can flash black or disappear for a moment while you resize it.
+- Paint.NET stops responding when you draw with the brush. It then uses more and more memory, which can slow down your Mac.
+- In Paint.NET, the canvas can be empty at times. In our tests, the picture came back when Paint.NET's window came to the front.
+- Tux Paint's installer ends with two error messages, because it can't open its help pages. Choose OK in both; Tux Paint is installed.
+- Pinta can show a wide black frame around its windows. Drawing and saving still work.
 - SuperTux keeps its large window after you leave fullscreen.
+- In some fullscreen programs, keys work only after you click in the picture once.
 - Install Windows App… takes one .exe or .msi file. If an .exe has other program files or folders beside it, VMMate asks whether to copy its whole folder. Keep such a program in a folder of its own, for example inside Downloads: if it lies directly in Downloads or on the Desktop, or its folder is in an unusual place, VMMate takes only the file without asking. An .msi that needs other files beside it can't be added. Unpack ZIP files in the Finder first.
 - The [release page](https://github.com/vmmate/vmmate/releases) lists more known issues.
 

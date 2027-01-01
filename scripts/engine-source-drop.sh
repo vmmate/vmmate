@@ -58,7 +58,8 @@
 #                                    no crate labelled own is in the drop.
 #   scripts/build-module.py ...      the build scripts of those crates' modules (LGPL-2.1-or-later;
 #   .cargo/config.toml               VMM_DROP_BUILD_SCRIPTS): build-module.py with its table
-#                                    rust-modules.tsv, arm64ec-link.sh, build-engine-services.sh
+#                                    rust-modules.tsv, arm64ec-link.sh, arm64ec-bridges.py,
+#                                    build-engine-services.sh
 #                                    (svchost, desktop), build-audio.sh; and the release's linkers
 #                                    and rustflags after the vendoring config (vmm_drop_cargo_ok)
 #   WHOLE-FILES                      directories carried whole when this checkout has them:
@@ -175,7 +176,7 @@ vmm_drop_cargo_ok() {
 # The scripts that build the engine crates' LGPL modules: the module-set builder
 # and its table, the ARM64EC linker, the service host's and desktop's build, the audio engine's
 # build (LGPL-2.1-or-later: the SPDX line in each). --verify fails when one is missing.
-VMM_DROP_BUILD_SCRIPTS="scripts/build-module.py scripts/rust-modules.tsv scripts/arm64ec-link.sh scripts/build-engine-services.sh scripts/build-audio.sh"
+VMM_DROP_BUILD_SCRIPTS="scripts/build-module.py scripts/rust-modules.tsv scripts/arm64ec-link.sh scripts/arm64ec-bridges.py scripts/build-engine-services.sh scripts/build-audio.sh"
 VMM_DROP_LGPL_SPDX="SPDX-License-Identifier: LGPL-2.1-or-later"
 # vmm_drop_build_scripts_missing <root-or-empty> <drop-dir>: prints each build script missing from
 # the drop, not a plain file or without the exact LGPL-2.1-or-later SPDX line in its first five

@@ -15,6 +15,11 @@ pub const NAME: &str = "VMMate";
 pub const ENV_PREFIX: &str = "VMMATE_";
 /// The data home's directory name under the user's home folder.
 pub const HOME_DIR: &str = ".vmmate";
+/// Free space kept for run records and the recovery journal (D20): below it the controller opens,
+/// installs and creates nothing, and the menu-bar app says so instead of looking ready.
+pub const DISK_RESERVE: u64 = 1 << 30;
+/// The start of the controller's message about it, which the menu-bar app shows as it is.
+pub const NO_SPACE: &str = "Not enough free space: ";
 /// The variable that overrides the data home.
 pub const HOME_VAR: &str = "VMMATE_HOME";
 

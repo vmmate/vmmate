@@ -32,10 +32,10 @@
 )]
 
 use super::*;
-use crate::compplace::place;
+use crate::compplace::{Marks, place};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GA_ROOT, GetAncestor, GetWindowThreadProcessId, IsIconic, IsWindow,
+    GA_ROOT, GetAncestor, GetWindowThreadProcessId, IsIconic, IsWindow, PostMessageW,
 };
 
 /// vmmate's private interface on composition swap chains (see the module docs).
@@ -75,12 +75,70 @@ pub(super) struct CompState {
     layer: Option<(HWND, bool)>,
     /// ResizeBuffers so far: a buffer fetched before one is not shown after it.
     resizes: u32,
+    /// Window this swap chain currently counts as marked in win32u's direct-drawn area.
+    marked: Option<HWND>,
 }
 
 // SAFETY: a queued Present carries it to the D3D12 queue thread. Window handles are plain
 // values valid on any thread, and `shown` is a texture this DLL created (free-threaded, as
 // for SendCom).
 unsafe impl Send for CompState {}
+
+/// Wine's internal message to mark (wParam -2) or unmark (-3) a window's client area as
+/// drawn directly (lParam 1), so win32u's enlarged window copy leaves it out (engine patch
+/// 0287, `DIRECT_AREA_MARK` and `DIRECT_AREA_UNMARK`, which also asserts the number).
+const WM_WINE_SETPIXELFORMAT: u32 = 0x8000_000D;
+
+/// `VMMATE_COMP_AREA=0`: stop posting direct-drawn client marks to win32u. Read once per process.
+fn comp_area_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::allon::on("VMMATE_COMP_AREA"))
+}
+
+/// Post a direct-drawn client mark (or unmark) to `hwnd` if this process still owns it.
+fn post_mark(hwnd: HWND, direct: bool) {
+    if !own_window(hwnd) {
+        return;
+    }
+    let format: isize = if direct { -2 } else { -3 };
+    let wp = WPARAM(format as usize);
+    // SAFETY: PostMessageW takes any window handle; `own_window` checked it is ours.
+    let _ = unsafe { PostMessageW(Some(hwnd), WM_WINE_SETPIXELFORMAT, wp, LPARAM(1)) };
+}
+
+/// Keep win32u's per-window direct-drawn mark in step with this swap chain's state.
+fn mark(st: &mut CompState, want: Option<HWND>) {
+    if !comp_area_on() || st.marked == want {
+        return;
+    }
+    // Leaf lock: held across PostMessageW so posted messages keep the order of the counts.
+    static MARKS: Mutex<Marks> = Mutex::new(Marks::new());
+    let Ok(mut marks) = MARKS.lock() else {
+        return;
+    };
+    if let Some(old) = st.marked.take()
+        && marks.remove(old.0 as isize)
+    {
+        post_mark(old, false);
+    }
+    if let Some(new) = want {
+        st.marked = Some(new);
+        if marks.add(new.0 as isize) {
+            post_mark(new, true);
+        }
+    }
+}
+
+/// Whether a `bw` x `bh` buffer at the state's placement covers its target's client area.
+fn covers_client(st: &CompState, bw: u32, bh: u32) -> bool {
+    let mut client = RECT::default();
+    // SAFETY: valid out pointer; any handle is accepted.
+    if unsafe { GetClientRect(st.target, &mut client) }.is_err() {
+        return false;
+    }
+    let (cw, ch) = (client.right.max(0) as u32, client.bottom.max(0) as u32);
+    place(bw, bh, cw, ch, rect(st.src), rect(st.dst)).is_some_and(|p| p.covers(cw, ch))
+}
 
 /// Gives back one use of a window's Metal layer.
 fn layer_off(layer: Option<(HWND, bool)>) {
@@ -92,9 +150,12 @@ fn layer_off(layer: Option<(HWND, bool)>) {
     }
 }
 
-/// The swap chain goes away: its use of the target's Metal layer ends.
+/// The swap chain goes away: its use of the target's Metal layer and direct-drawn mark end.
 pub(super) fn release_layer(comp: &Mutex<CompState>) {
-    let layer = comp.lock().ok().and_then(|mut st| st.layer.take());
+    let layer = comp.lock().ok().and_then(|mut st| {
+        mark(&mut st, None);
+        st.layer.take()
+    });
     layer_off(layer);
 }
 
@@ -230,6 +291,8 @@ impl SwapChain_Impl {
                 return None;
             }
         }
+        let want = (!desktop_display() && covers_client(&st, bw, bh)).then_some(target);
+        mark(&mut st, want);
         st.pending = None;
         Some(target)
     }
@@ -317,6 +380,14 @@ impl SwapChain_Impl {
             .is_some_and(|c| c.lock().is_ok_and(|st| st.pending.is_some()))
     }
 
+    /// Tests: the window this swap chain counts as marked.
+    #[cfg(test)]
+    pub(crate) fn test_marked(&self) -> Option<HWND> {
+        self.comp
+            .as_ref()
+            .and_then(|c| c.lock().ok().and_then(|st| st.marked))
+    }
+
     /// Shows `tex` in the attached target (under `comp`). False: nothing was shown (empty
     /// rectangles, no executor), the Present stays held.
     fn comp_show(
@@ -337,6 +408,7 @@ impl SwapChain_Impl {
         // The target was a window of this process when attached; a handle destroyed and
         // reused since then (by another process's window) gets no frames.
         if !own_window(st.target) {
+            mark(st, None);
             return false;
         }
         let mut client = RECT::default();
@@ -345,14 +417,9 @@ impl SwapChain_Impl {
             return false;
         }
         let (bw, bh) = (t.desc.Width, t.desc.Height);
-        let Some(p) = place(
-            bw,
-            bh,
-            client.right.max(0) as u32,
-            client.bottom.max(0) as u32,
-            rect(st.src),
-            rect(st.dst),
-        ) else {
+        let (cw, ch) = (client.right.max(0) as u32, client.bottom.max(0) as u32);
+        let Some(p) = place(bw, bh, cw, ch, rect(st.src), rect(st.dst)) else {
+            mark(st, None);
             return false;
         };
         // A visible desktop (winemac): drawn into the target with GDI, as window swap
@@ -360,9 +427,11 @@ impl SwapChain_Impl {
         if desktop_display() {
             // a layer left from direct Presents would cover what GDI draws
             layer_off(st.layer.take());
+            mark(st, None);
             return self.gdi_present_at(tex, t.desc, st.target, Some(p));
         }
         if !executor {
+            mark(st, None);
             log_once("composition swap chain without the GPU executor: not shown");
             return false;
         }
@@ -371,10 +440,13 @@ impl SwapChain_Impl {
         // rather than covering the window's pixels above and left of it. Visuals at (0, 0) of
         // their control never take this path.
         if p.dx != 0 || p.dy != 0 {
+            mark(st, None);
             return self.gdi_present_at(tex, t.desc, st.target, Some(p));
         }
         let target = st.target.0 as u64;
+        let want = p.covers(cw, ch).then_some(st.target);
         if p.whole(bw, bh) {
+            mark(st, want);
             rec(&t.gpu, |r| {
                 r.set_frames_in_flight(latency);
                 r.present_region(t.id, target, sync, flags, None);
@@ -414,6 +486,8 @@ impl SwapChain_Impl {
         let Ok(so) = s.cast_object_ref::<Texture2D>() else {
             return false;
         };
+        let so_id = so.id;
+        mark(st, want);
         let src_box = gc::Box3 {
             left: p.sx,
             top: p.sy,
@@ -423,9 +497,9 @@ impl SwapChain_Impl {
             back: 1,
         };
         rec(&t.gpu, |r| {
-            r.copy_subresource_region(so.id, 0, [0, 0, 0], t.id, 0, Some(src_box));
+            r.copy_subresource_region(so_id, 0, [0, 0, 0], t.id, 0, Some(src_box));
             r.set_frames_in_flight(latency);
-            r.present_region(so.id, target, sync, flags, None);
+            r.present_region(so_id, target, sync, flags, None);
             super::vsync::note(r);
         });
         true
@@ -473,6 +547,8 @@ impl IVmmCompositionSwapChain_Impl for SwapChain_Impl {
         // The caller may hold the device's multithread lock (ID3D11Multithread::Enter), which the
         // queue thread needs for the lists queued so far: nothing here waits for that thread or
         // for the queue order lock. `comp` is only held by threads that need neither.
+        // `desc` is released before `comp` is taken, as in `comp_direct`.
+        let size = self.desc.lock().ok().map(|d| (d.Width, d.Height));
         let layer = {
             let Ok(mut st) = comp.lock() else {
                 return E_FAIL;
@@ -487,6 +563,15 @@ impl IVmmCompositionSwapChain_Impl for SwapChain_Impl {
                 // SAFETY: both checked non-null; the caller's rectangles.
                 (st.src, st.dst) = unsafe { (*src, *dst) };
             }
+            // Marked here already when a held Present is about to show (a D3D12 one later, on
+            // the queue thread): the swap chain it replaces is detached next, and the window
+            // must not lose its mark in between. A picture that only moved keeps its mark while
+            // it still covers the window.
+            let shows = attach
+                && !desktop_display()
+                && ((st.pending.is_some() && visible(target)) || st.marked == Some(target))
+                && size.is_some_and(|(w, h)| covers_client(&st, w, h));
+            mark(&mut st, shows.then_some(target));
             layer
         };
         layer_off(layer);

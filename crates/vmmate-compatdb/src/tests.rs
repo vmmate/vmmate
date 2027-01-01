@@ -845,12 +845,14 @@ fn bundled_db_knows_steam_and_the_published_steam_titles() {
         );
     }
     let a = title(db, "Spacewar");
-    assert_eq!(a.verdict, Verdict::DoesntWorkYet, "{a:?}");
-    assert!(
-        a.reasons.iter().any(|r| r == "steam_refund"),
-        "{:?}",
-        a.reasons
+    assert_eq!(
+        a.matched.as_ref().map(|m| m.id.as_str()),
+        Some("spacewar"),
+        "{a:?}"
     );
+    assert_eq!(a.verdict, Verdict::Unknown, "{a:?}");
+    assert!(a.reasons.iter().any(|r| r == "steam"), "{:?}", a.reasons);
+    assert!(!a.notes.is_empty(), "{a:?}");
     for t in ["Resident Evil 6 Benchmark Tool", "Unigine Heaven"] {
         assert!(title(db, t).matched.is_none(), "{t} stays internal");
     }

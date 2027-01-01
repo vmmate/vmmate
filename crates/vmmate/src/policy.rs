@@ -2086,6 +2086,9 @@ fn passes_through(k: &str) -> bool {
         // the desktop process's per-icon tray windows for presented environments
         // (VMMATE_DESKTOP_TRAY=0 turns it off, crates/vmmate-desktop win.rs; default on)
         || k == "VMMATE_DESKTOP_TRAY"
+        // SC_MAXIMIZE leaves a hidden window that is already maximized alone (engine patch 0290,
+        // win32u, every program; default on, =0 off)
+        || k == "VMMATE_SYSMAX"
         // file dialogs (crates/vmmate-comdlg32): the set switch the module reads
         // in its process (VMMATE_FILE_DIALOGS=1, exactly that name: the broker's script variable
         // is the controller's) and the module harness's kill switch and verify mode
@@ -7421,6 +7424,15 @@ mod tests {
         assert_eq!(X86_TC_DIR, ".vmmate-x86tc");
         // vmmate-gpu shader.rs disk_cache opens the same name
         assert_eq!(XLATE_DIR, ".vmmate-xlate");
+    }
+
+    /// Patch 0290's kill switch reaches every engine process; a near miss stays out.
+    #[test]
+    fn sysmax_switch_passes_through() {
+        assert!(passes_through("VMMATE_SYSMAX"));
+        for k in ["SYSMAX", "VMMATE_SYSMAX_X"] {
+            assert!(!passes_through(k), "{k} stays out");
+        }
     }
 
     #[test]

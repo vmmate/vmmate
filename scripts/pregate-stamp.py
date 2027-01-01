@@ -98,6 +98,8 @@ STATIC_MAC = {
                                                                    "mktemp",
     "build flags (LTO crate types, arm64 Windows target features)": "BLD1, not yet shown equal on Linux",
     "build flags self-test": "BLD1, not yet shown equal on Linux",
+    "arm64ec bridges self-test (exit thunks of compiler-made C runtime calls)": "not yet shown equal on Linux",
+    "private C runtime probe self-test": "not yet shown equal on Linux",
     "macho_insn self-test (crypto instruction counter for the bundled GnuTLS/nettle)":
         "BLD1, not yet shown equal on Linux",
     "public export selftest (list, scans, strip)":

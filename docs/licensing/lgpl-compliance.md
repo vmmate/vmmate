@@ -47,8 +47,9 @@ scripts/check-licences.py enforces that no own-class crate is linked statically 
    the labels (every engine crate present, none labelled own) and --self-test checks that rule on a
    scratch tree. The drop also carries the scripts that build those crates' modules (LIC3 review
    M3): scripts/build-module.py with its table scripts/rust-modules.tsv (which scripts/package.sh
-   reads too), scripts/arm64ec-link.sh, scripts/build-engine-services.sh (vmmate-svchost and
-   vmmate-desktop, called by scripts/package.sh) and scripts/build-audio.sh, each ours
+   reads too), scripts/arm64ec-link.sh, scripts/arm64ec-bridges.py,
+   scripts/build-engine-services.sh (vmmate-svchost and vmmate-desktop, called by
+   scripts/package.sh) and scripts/build-audio.sh, each ours
    (an SPDX line "LGPL-2.1-or-later"), and .cargo/config.toml
    with the release's linkers and rustflags after the vendoring config. --verify fails when one of
    them is missing. Two test targets include files outside the engine set (vmmate-server's hivefile
@@ -98,8 +99,8 @@ we read it as not applying to the app.
 Section 0 of the LGPL 2.1 counts "the scripts used to control compilation and installation of the
 library" as part of its complete source code. The engine source drop carries our module build
 scripts (`scripts/build-module.py`, `scripts/rust-modules.tsv`, `scripts/arm64ec-link.sh`,
-`scripts/build-engine-services.sh`, `scripts/build-audio.sh`) under `LGPL-2.1-or-later` (item 2
-above). The controller's module installer (`crates/vmmate/src/rustmods.rs` and `comcompat.rs`,
+`scripts/arm64ec-bridges.py`, `scripts/build-engine-services.sh`, `scripts/build-audio.sh`) under
+`LGPL-2.1-or-later` (item 2 above). The controller's module installer (`crates/vmmate/src/rustmods.rs` and `comcompat.rs`,
 which copy the module sets into an environment's `system32` and `syswow64`) is published under
 `GPL-3.0-or-later` in the whole-app source archive (`scripts/app-source.py`).
 

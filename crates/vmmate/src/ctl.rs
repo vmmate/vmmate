@@ -1537,6 +1537,9 @@ mod tests {
         assert!(!hashed_var("VMMATE_CALL_FORWARD"));
         assert!(!hashed_var("VMMATE_CONTROLLER_IDLE_S"));
         assert!(hashed_var("VMMATE_WINE_APP"));
+        // off for web links and for paste: from the menu-bar app and from a launcher alike
+        assert!(is_controller_var(crate::urlbroker::SWITCH));
+        assert!(is_controller_var("VMMATE_PRESENT_PASTE"));
         // the store guard's switch is the controller's own: kept and part of its identity
         assert!(is_controller_var(vmmate_storeguard::SWITCH));
         assert!(hashed_var("VMMATE_WARM_SESSION_S"));

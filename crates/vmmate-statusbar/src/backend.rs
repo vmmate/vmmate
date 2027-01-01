@@ -506,8 +506,9 @@ pub trait Backend: Send + Sync {
     fn cancel_open(&self, _app: &AppRecord) -> bool {
         true
     }
-    /// The process showing one of the app's windows, to bring it to the front.
-    fn app_window_pid(&self, app: &AppRecord) -> Option<i32>;
+    /// The process showing one of the app's windows, to bring it to the front, and whether that
+    /// window is on screen.
+    fn app_window(&self, app: &AppRecord) -> Option<(i32, bool)>;
     /// Quit the app gracefully: WM_CLOSE to its windows, end-session to its hidden ones; if it
     /// is still open after a few seconds, `Asking` (never killed by a timer: a "Save changes?"
     /// question may be up). With `force` (Force Quit, confirmed by the person), stop it now.

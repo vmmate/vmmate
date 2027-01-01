@@ -6,6 +6,7 @@
 //! account's own data folder may make it, never a test, a copy elsewhere or a changed `HOME`.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The files, in the order macOS is asked about them.
 pub const EXTENSIONS: [&str; 2] = ["exe", "msi"];
@@ -44,6 +45,40 @@ pub fn is_installed(
 /// Whether VMMate may still ask by itself.
 pub fn is_due(s: &dyn System) -> bool {
     s.allowed() && !s.asked()
+}
+
+/// One question of macOS's at a time: the call that asks returns only once it is answered.
+#[derive(Default)]
+pub struct Asking(AtomicBool);
+
+/// What [`Asking::make_default`] did.
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    /// macOS's earlier question is still open: nothing was asked.
+    StillAsking,
+    /// See [`make_default`].
+    Done(Option<bool>),
+}
+
+impl Asking {
+    pub const fn new() -> Asking {
+        Asking(AtomicBool::new(false))
+    }
+
+    /// [`make_default`], unless an earlier call still waits for the person.
+    pub fn make_default(&self, s: &dyn System, by_person: bool) -> Outcome {
+        struct End<'a>(&'a AtomicBool);
+        impl Drop for End<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        if self.0.swap(true, Ordering::SeqCst) {
+            return Outcome::StillAsking;
+        }
+        let _end = End(&self.0);
+        Outcome::Done(make_default(s, by_person))
+    }
 }
 
 /// Make VMMate the app for the files it does not open yet. `by_person`: from the button in
@@ -130,6 +165,39 @@ mod tests {
         f.ours.borrow_mut().push("msi".into());
         assert_eq!(make_default(&f, true), Some(true));
         assert_eq!(log(&f), ["mark", "exe"]);
+    }
+
+    /// The button while macOS's question is open: it is said, and nothing is asked twice.
+    #[test]
+    fn a_question_that_is_still_open_is_reported() {
+        struct Open<'a>(&'a Asking, Fake, Cell<u32>);
+        impl System for Open<'_> {
+            fn allowed(&self) -> bool {
+                true
+            }
+            fn asked(&self) -> bool {
+                self.1.asked()
+            }
+            fn set_asked(&self) -> bool {
+                self.1.set_asked()
+            }
+            fn is_ours(&self, e: &str) -> bool {
+                self.1.is_ours(e)
+            }
+            fn ask(&self, e: &str) {
+                // while macOS waits for the person's answer
+                assert_eq!(self.0.make_default(&self.1, true), Outcome::StillAsking);
+                self.2.set(self.2.get() + 1);
+                self.1.ask(e);
+            }
+        }
+        let gate = Asking::new();
+        let s = Open(&gate, Fake::default(), Cell::new(0));
+        assert_eq!(gate.make_default(&s, false), Outcome::Done(Some(true)));
+        assert_eq!(s.2.get(), 2);
+        assert_eq!(log(&s.1), ["mark", "exe", "msi"]);
+        // answered: the button works again
+        assert_eq!(gate.make_default(&s.1, true), Outcome::Done(Some(true)));
     }
 
     #[test]

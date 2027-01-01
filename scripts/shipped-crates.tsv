@@ -49,6 +49,7 @@ aarch64-pc-windows-gnullvm	vmmate-cosec	-	Resources/windows/aarch64-pc-windows-g
 aarch64-pc-windows-gnullvm	vmmate-inputpane	-	Resources/windows/aarch64-pc-windows-gnullvm/vmmate_inputpane_arm64.dll (scripts/package.sh GLUE_MODULES)
 aarch64-pc-windows-gnullvm	vmmate-speech	-	Resources/windows/aarch64-pc-windows-gnullvm/vmmate_speech_arm64.dll (scripts/package.sh GLUE_MODULES)
 aarch64-pc-windows-gnullvm	vmmate-faudio	-	Resources/windows/aarch64-pc-windows-gnullvm/vmmate_faudio_arm64.dll (scripts/package.sh GLUE_MODULES)
+aarch64-pc-windows-gnullvm	vmmate-kbdus	-	Resources/windows/aarch64-pc-windows-gnullvm/vmmate_kbdus_arm64.dll (scripts/package.sh GLUE_MODULES)
 
 # Windows ARM64EC (arm64ec-pc-windows-msvc): D3D, engine staticlibs, module sets, glue modules
 arm64ec-pc-windows-msvc	vmmate-d3d	-	Resources/windows/aarch64-pc-windows-gnullvm/vmmate_d3d_arm64ec.dll (scripts/build-d3d.sh)
@@ -70,6 +71,7 @@ arm64ec-pc-windows-msvc	vmmate-cosec	-	Resources/windows/aarch64-pc-windows-gnul
 arm64ec-pc-windows-msvc	vmmate-inputpane	-	Resources/windows/aarch64-pc-windows-gnullvm/vmmate_inputpane_ec.dll (scripts/package.sh GLUE_MODULES)
 arm64ec-pc-windows-msvc	vmmate-speech	-	Resources/windows/aarch64-pc-windows-gnullvm/vmmate_speech_ec.dll (scripts/package.sh GLUE_MODULES)
 arm64ec-pc-windows-msvc	vmmate-faudio	-	Resources/windows/aarch64-pc-windows-gnullvm/vmmate_faudio_ec.dll (scripts/package.sh GLUE_MODULES)
+arm64ec-pc-windows-msvc	vmmate-kbdus	-	Resources/windows/aarch64-pc-windows-gnullvm/vmmate_kbdus_ec.dll (scripts/package.sh GLUE_MODULES)
 
 # Windows x86-64 (x86_64-pc-windows-gnu): helpers, D3D, media, MCI, WinRT/COM DLLs
 x86_64-pc-windows-gnu	vmmate-helper	-	Resources/windows/x86_64-pc-windows-gnu/vmmate-helper.exe (scripts/package.sh)
@@ -101,3 +103,4 @@ i686-pc-windows-gnu	vmmate-cosec	-	Resources/windows/i686-pc-windows-gnu/vmmate_
 i686-pc-windows-gnu	vmmate-inputpane	-	Resources/windows/i686-pc-windows-gnu/vmmate_inputpane_x86.dll (scripts/package.sh GLUE_MODULES)
 i686-pc-windows-gnu	vmmate-speech	-	Resources/windows/i686-pc-windows-gnu/vmmate_speech_x86.dll (scripts/package.sh GLUE_MODULES)
 i686-pc-windows-gnu	vmmate-faudio	-	Resources/windows/i686-pc-windows-gnu/vmmate_faudio_x86.dll (scripts/package.sh GLUE_MODULES)
+i686-pc-windows-gnu	vmmate-kbdus	-	Resources/windows/i686-pc-windows-gnu/vmmate_kbdus_x86.dll (scripts/package.sh GLUE_MODULES)

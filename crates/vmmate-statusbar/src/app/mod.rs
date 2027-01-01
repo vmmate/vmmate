@@ -46,13 +46,16 @@ use objc2_foundation::{
 use crate::backend::{Backend, Cancel};
 use crate::copy;
 use crate::fake::{FakeBackend, Scenario};
-use crate::model::{Action, App, AppOp, AppOpDone, Diag, Effect, Msg, OpenedAnswer};
+use crate::model::{Action, App, AppOp, AppOpDone, Diag, Effect, Msg, OpenedAnswer, Shown};
 use crate::view::{self, Icon, MenuId};
 
 const DEV_TAG: isize = 1000;
 /// What `vmmate apps open` posts for an app that is open already (crates/vmmate
 /// `apps::BRING_FORWARD`).
 pub const BRING_FORWARD: &str = "app.vmmate.bring-forward";
+/// What is posted after an open app was brought forward (crates/vmmate `apps::RESTORE_WINDOWS`,
+/// crates/vmmate-present `app::RESTORE_WINDOWS`; object: the presenter's pid as decimal text).
+pub const RESTORE_WINDOWS: &str = "app.vmmate.restore-windows";
 /// What a Windows app's window process posts when macOS brought it an "open again" or files meant
 /// for VMMate: it is in the same bundle (crates/vmmate-present `app::OPEN_REQUEST`; the object is
 /// read by [`open_request`]).
@@ -776,7 +779,19 @@ define_class!(
             while let Ok(e) = self.ivars().rx.try_recv() {
                 match e {
                     Event::Model(m) => self.dispatch(m),
-                    Event::Activate(pid) => sys::activate_pid(pid),
+                    Event::Activate(pid) => {
+                        sys::activate_pid(pid);
+                        // SAFETY: NSDistributedNotificationCenter's documented call; no user info.
+                        unsafe {
+                            objc2_foundation::NSDistributedNotificationCenter::defaultCenter()
+                                .postNotificationName_object_userInfo_deliverImmediately(
+                                    &ns(RESTORE_WINDOWS),
+                                    Some(&ns(&pid.to_string())),
+                                    None,
+                                    true,
+                                );
+                        }
+                    }
                     Event::ConfirmRemove(_) if self.with(|s| s.app.removing_data) => {}
                     Event::ConfirmRemove(size) if self.drive_mode() => {
                         let home = self.ivars().backend.home();
@@ -1369,16 +1384,15 @@ impl Delegate {
                 }
                 // macOS answers when the person has: beside everything else
                 self.spawn(move |b, p| {
-                    static ASKING: AtomicBool = AtomicBool::new(false);
-                    if ASKING.swap(true, Ordering::SeqCst) {
-                        return;
-                    }
-                    let ours = objc2::rc::autoreleasepool(|_| {
-                        crate::open_with::make_default(&sys::OpenWith::new(&b.home()), by_person)
+                    use crate::open_with::{Asking, Outcome};
+                    static ASKING: Asking = Asking::new();
+                    let r = objc2::rc::autoreleasepool(|_| {
+                        ASKING.make_default(&sys::OpenWith::new(&b.home()), by_person)
                     });
-                    ASKING.store(false, Ordering::SeqCst);
-                    if by_person && ours == Some(true) {
-                        p.model(Msg::OpensWindowsFiles);
+                    match r {
+                        Outcome::StillAsking if by_person => p.model(Msg::OpenWithAsking),
+                        Outcome::Done(Some(true)) if by_person => p.model(Msg::OpensWindowsFiles),
+                        _ => {}
                     }
                 });
             }
@@ -1846,12 +1860,19 @@ impl Delegate {
                     });
                 });
             }
-            Effect::ShowApp(a) => {
+            Effect::ShowApp(ref a) | Effect::FindApp { app: ref a, .. } => {
+                let first = matches!(e, Effect::ShowApp(_));
+                let later = matches!(e, Effect::FindApp { forward: true, .. });
+                let a = a.clone();
                 // one call per app at a time, about one a second (notifications coalesce)
                 let gate = crate::apps::forward_gate();
-                let go = gate
-                    .lock()
-                    .is_ok_and(|mut g| g.begin(&a.id, std::time::Instant::now()));
+                let go = gate.lock().is_ok_and(|mut g| {
+                    if first {
+                        g.begin(&a.id, std::time::Instant::now())
+                    } else {
+                        g.look(&a.id)
+                    }
+                });
                 if go {
                     self.spawn(move |b, p| {
                         struct End<'a>(&'a str);
@@ -1863,9 +1884,11 @@ impl Delegate {
                             }
                         }
                         let _end = End(&a.id);
-                        if let Some(pid) = b.app_window_pid(&a) {
+                        let (shown, front) = Shown::seen(b.app_window(&a), first, later);
+                        if let Some(pid) = front {
                             p.send(Event::Activate(pid));
                         }
+                        p.model(Msg::AppShown(a.id.clone(), shown));
                     });
                 }
             }

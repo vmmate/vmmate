@@ -404,25 +404,25 @@ fast_ok() {
   for a in "$@"; do [ "$a" = cargo ] && c=1; done
   if [ "$c" = 0 ]; then
     case $name in  # script gates that build or test crates: their crates
-      "build d3d"*) fast_any vmmate-d3d vmmate-d3d-ndll vmmate-d3d-w64abi vmmate-dxbc vmmate-dxil vmmate-metal vmmate-gpu || fast_path scripts/build-d3d.sh scripts/arm64ec-link.sh scripts/d3d-native-fs-test.py ;;
+      "build d3d"*) fast_any vmmate-d3d vmmate-d3d-ndll vmmate-d3d-w64abi vmmate-dxbc vmmate-dxil vmmate-metal vmmate-gpu || fast_path scripts/build-d3d.sh scripts/arm64ec-link.sh scripts/arm64ec-bridges.py scripts/d3d-native-fs-test.py ;;
       "tests d3d under wine"|"tests d3d i686 under wine") fast_any vmmate-d3d vmmate-dxbc vmmate-dxil vmmate-metal vmmate-gpu || fast_path scripts/d3d-wine-tests.py scripts/compat.py scripts/winetest.py scripts/jobs.py ;;
       "tests d3d native fullscreen") fast_any vmmate-d3d vmmate-d3d-ndll vmmate-d3d-w64abi vmmate-fixture vmmate-dxbc vmmate-dxil vmmate-metal vmmate-gpu || fast_path scripts/d3d-native-fs-test.py scripts/compat.py scripts/winetest.py scripts/jobs.py ;;
-      "build module version"*) fast_any vmmate-modrt vmmate-version || fast_path scripts/build-module.py scripts/arm64ec-link.sh ;;
-      "build module gdi32"*) fast_any vmmate-modrt vmmate-gdi32 vmmate-text || fast_path scripts/build-module.py scripts/arm64ec-link.sh ;;
-      "build module ucrtbase"*|"build module msvcrt"*) fast_any vmmate-modrt vmmate-crt vmmate-ucrtbase vmmate-msvcrt || fast_path scripts/build-module.py scripts/arm64ec-link.sh ;;
-      "build module dsound"*) fast_any vmmate-modrt vmmate-dsound vmmate-dsmix || fast_path scripts/build-module.py scripts/arm64ec-link.sh ;;
-      "build module offreg"*) fast_any vmmate-modrt vmmate-offreg vmmate-regf || fast_path scripts/build-module.py scripts/arm64ec-link.sh ;;
-      "build module sppc"*|"clippy sppc"*) fast_any vmmate-modrt vmmate-sppc || fast_path scripts/build-module.py scripts/arm64ec-link.sh ;;
-      "build module appx"*|"clippy appx"*) fast_any vmmate-modrt vmmate-appx || fast_path scripts/build-module.py scripts/arm64ec-link.sh ;;
-      "build module vmmate_"*|"clippy marta+ndrtl+msiref+cosec"*|"clippy inputpane+speech"*|"clippy faudio"*) fast_any vmmate-modrt vmmate-marta vmmate-ndrtl vmmate-msiref vmmate-cosec vmmate-inputpane vmmate-speech vmmate-faudio vmmate-dsmix || fast_path scripts/build-module.py scripts/arm64ec-link.sh ;;
+      "build module version"*) fast_any vmmate-modrt vmmate-version || fast_path scripts/build-module.py scripts/arm64ec-link.sh scripts/arm64ec-bridges.py ;;
+      "build module gdi32"*) fast_any vmmate-modrt vmmate-gdi32 vmmate-text || fast_path scripts/build-module.py scripts/arm64ec-link.sh scripts/arm64ec-bridges.py ;;
+      "build module ucrtbase"*|"build module msvcrt"*) fast_any vmmate-modrt vmmate-crt vmmate-ucrtbase vmmate-msvcrt || fast_path scripts/build-module.py scripts/arm64ec-link.sh scripts/arm64ec-bridges.py ;;
+      "build module dsound"*) fast_any vmmate-modrt vmmate-dsound vmmate-dsmix || fast_path scripts/build-module.py scripts/arm64ec-link.sh scripts/arm64ec-bridges.py ;;
+      "build module offreg"*) fast_any vmmate-modrt vmmate-offreg vmmate-regf || fast_path scripts/build-module.py scripts/arm64ec-link.sh scripts/arm64ec-bridges.py ;;
+      "build module sppc"*|"clippy sppc"*) fast_any vmmate-modrt vmmate-sppc || fast_path scripts/build-module.py scripts/arm64ec-link.sh scripts/arm64ec-bridges.py ;;
+      "build module appx"*|"clippy appx"*) fast_any vmmate-modrt vmmate-appx || fast_path scripts/build-module.py scripts/arm64ec-link.sh scripts/arm64ec-bridges.py ;;
+      "build module vmmate_"*|"clippy marta+ndrtl+msiref+cosec"*|"clippy inputpane+speech"*|"clippy kbdus"*|"clippy faudio"*) fast_any vmmate-modrt vmmate-marta vmmate-ndrtl vmmate-msiref vmmate-cosec vmmate-inputpane vmmate-speech vmmate-kbdus vmmate-faudio vmmate-dsmix || fast_path scripts/build-module.py scripts/arm64ec-link.sh scripts/arm64ec-bridges.py ;;
       "ndll perf"*) fast_any vmmate-x86 || fast_path engine/ scripts/ndll-perf-gate.sh ;;
       "source drop") fast_any $(python3 -I scripts/check-licences.py --crate-classes | awk -F'\t' '$3 == "engine" {print $1}') \
                        || fast_path engine/ tests/fuzz32/ scripts/engine-source-drop.sh scripts/check-licences.py \
-                            .cargo/config.toml scripts/build-module.py scripts/rust-modules.tsv scripts/arm64ec-link.sh \
+                            .cargo/config.toml scripts/build-module.py scripts/rust-modules.tsv scripts/arm64ec-link.sh scripts/arm64ec-bridges.py \
                             scripts/build-engine-services.sh scripts/build-audio.sh ;;
       "updater e2e"*) fast_any vmmate-update || fast_path scripts/test-updater.sh ;;
       "d3d export tables"*) fast_any vmmate-d3d || fast_path scripts/build-d3d.sh scripts/check-d3d-exports.py ;;
-      "arm64 atomics"*) fast_path .cargo/ scripts/check-build-flags.py scripts/arm64ec-link.sh ;;
+      "arm64 atomics"*) fast_path .cargo/ scripts/check-build-flags.py scripts/arm64ec-link.sh scripts/arm64ec-bridges.py ;;
       "PE import tables (GNU ld builds)") fast_any vmmate-helper vmmate-fixture vmmate-capture vmmate-gpucmd vmmate-svchost vmmate-desktop vmmate-d3d vmmate-playinput vmmate-mci vmmate-coremsg vmmate-uianimation || fast_path scripts/check-pe-imports.py ;;
       "namespace self-test"*|*loader|"media forwarder imports") fast_path engine/ scripts/engine-probes.py ;;
       "FFmpeg subset decoder gate") fast_path engine/media/ffmpeg/ engine/macos-floor.sh ;;
@@ -1075,6 +1075,12 @@ if LLVM_MINGW=$(engine/install-llvm-mingw.sh --verify 2>/dev/null); then
   done
   gate "build module vmmate_inputpane (aarch64, arm64ec, i386; no fallback, beside the helpers)" python3 -I scripts/build-module.py vmmate_inputpane --beside-helpers
   gate "build module vmmate_speech (aarch64, arm64ec, i386; no fallback, beside the helpers)" python3 -I scripts/build-module.py vmmate_speech --beside-helpers
+  # the keyboard layout file (docs/designs/keyboard-layout-file.md): vmmate_kbdus.dll, installed and registered by the
+  # controller (crates/vmmate/src/kbdlayout.rs, VMMATE_KBDLAYOUT)
+  for t in aarch64-pc-windows-gnullvm arm64ec-pc-windows-msvc i686-pc-windows-gnu; do
+    gate "clippy kbdus $t" env PATH="$LLVM_MINGW:$PATH" cargo clippy -p vmmate-kbdus --target "$t" --release -- -D warnings
+  done
+  gate "build module vmmate_kbdus (aarch64, arm64ec, i386; no fallback, beside the helpers)" python3 -I scripts/build-module.py vmmate_kbdus --beside-helpers
   # OPT-PLAT-RT item 7 (docs/designs/faudio-native-i386.md): vmmate_faudio.dll, loaded by name by i386 FAudio's glue
   # (VMMATE_FAUDIO_NATIVE); the emulator binds its kernel export natively
   for t in aarch64-pc-windows-gnullvm arm64ec-pc-windows-msvc i686-pc-windows-gnu; do
@@ -1263,6 +1269,8 @@ sgate "licence texts" python3 -I scripts/check-licences.py
 # One crate type per shipped library (fat LTO), release lto = "fat", the M1 features on the arm64
 # Windows faces (scripts/check-build-flags.py)
 sgate "build flags self-test" python3 -I scripts/check-build-flags.py --self-test
+sgate "arm64ec bridges self-test (exit thunks of compiler-made C runtime calls)" python3 -I scripts/arm64ec-bridges.py --selftest
+sgate "private C runtime probe self-test" python3 -I scripts/private-crt-probe.py --selftest
 sgate "macho_insn self-test (crypto instruction counter for the bundled GnuTLS/nettle)" python3 -I scripts/macho_insn.py --self-test
 sgate "build flags (LTO crate types, arm64 Windows target features)" python3 -I scripts/check-build-flags.py
 # The Wine patch series applies to a fresh crossover-sources-26.3.0 in both build scripts' orders

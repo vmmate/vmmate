@@ -106,10 +106,12 @@ pub fn issue_text(i: &crate::backend::Issue) -> String {
             )
         }
         Disk { need, have } => {
+            // rounded up and down: the two never read the same
+            const TENTH: u64 = 100_000_000;
             format!(
                 "Free up space: VMMate needs {}, and {} is available.",
-                gb(*need),
-                gb(*have)
+                gb(need.div_ceil(TENTH) * TENTH),
+                gb(have / TENTH * TENTH)
             )
         }
     }
@@ -171,6 +173,7 @@ pub const SET_OPEN_WITH: &str = "Open .exe and .msi files with VMMate";
 pub const SET_OPEN_WITH_DETAIL: &str =
     "When you double-click one in the Finder. macOS may ask you to confirm.";
 pub const SET_OPEN_WITH_BTN: &str = "Use VMMate";
+pub const OPEN_WITH_ASKING: &str = "macOS is still asking\nAnswer its question about .exe or .msi files first. If you can’t see it, move your other windows aside.";
 pub const OPEN_WITH_DONE: &str =
     "VMMate opens .exe and .msi files\nDouble-click one in the Finder to install or open it.";
 pub const SET_TERMINAL: &str = "Use VMMate in Terminal";
@@ -908,6 +911,7 @@ pub fn installed_headline(names: &[String]) -> String {
 pub fn open_app_button(name: &str) -> String {
     format!("Open {name}")
 }
+pub const NO_SPACE_TITLE: &str = "Free up space";
 /// Headline and explanation of an install that ended without an app.
 pub fn install_failed(e: &crate::backend::InstallError) -> (String, String) {
     use crate::backend::InstallError as E;
@@ -923,6 +927,10 @@ pub fn install_failed(e: &crate::backend::InstallError) -> (String, String) {
         ),
         E::Cancelled => ("Installation cancelled".into(), "Nothing was kept.".into()),
         E::NeedsLicence => (LICENCE_ENDED_TITLE.into(), LICENCE_ENDED_BODY.into()),
+        E::Other(m) if no_space(m).is_some() => (
+            NO_SPACE_TITLE.into(),
+            no_space(m).unwrap_or_default(),
+        ),
         E::Other(_) => (
             "VMMate couldn’t install this app".into(),
             "Nothing was kept.".into(),
@@ -962,6 +970,12 @@ pub fn windows_update_failed(details: &str) -> Option<String> {
     let at = STARTS.iter().find_map(|s| details.find(s))?;
     let text = details[at..].split(" Cause: ").next()?;
     Some(text.chars().filter(|c| !c.is_control()).take(500).collect())
+}
+/// The controller's own words when the Mac is too full to open or install anything.
+pub fn no_space(details: &str) -> Option<String> {
+    let at = details.find(vmmate_brand::NO_SPACE)?;
+    let text = &details[at + vmmate_brand::NO_SPACE.len()..];
+    Some(text.chars().filter(|c| !c.is_control()).take(300).collect())
 }
 pub fn app_stop_failed(name: &str) -> String {
     format!("{name} couldn’t quit\nTry again, or choose Force Quit.")
@@ -1289,6 +1303,23 @@ mod tests {
             t,
             "Free up space: VMMate needs 2.1 GB, and 0.8 GB is available."
         );
+    }
+
+    #[test]
+    fn a_full_disk_is_named_not_guessed() {
+        let issue = |need, have| issue_text(&crate::backend::Issue::Disk { need, have });
+        assert_eq!(
+            issue(1 << 30, (1 << 30) - 1),
+            "Free up space: VMMate needs 1.1 GB, and 1.0 GB is available."
+        );
+        let e = "disk quota: Not enough free space: VMMate needs 1.1 GB, and this Mac has 0.6 GB. Free some space and try again.";
+        let plain = "VMMate needs 1.1 GB, and this Mac has 0.6 GB. Free some space and try again.";
+        assert_eq!(no_space(e).as_deref(), Some(plain));
+        assert_eq!(no_space("disk quota: other"), None);
+        let (title, body) = install_failed(&crate::backend::InstallError::Other(format!(
+            "disk_quota: {e}"
+        )));
+        assert_eq!((title.as_str(), body.as_str()), (NO_SPACE_TITLE, plain));
     }
 
     #[test]

@@ -1,0 +1,46 @@
+VMMate engine patch: the system command "maximize" does nothing for a window that is hidden and already maximized.
+Licence: LGPL-2.1-or-later, as Wine.
+Source: Wine merge request 11501 by Xinyuanchen Chen, "win32u: Do not activate an already maximized
+hidden window" (28 July 2026, commit e9b34739606ea6fb96cd34c505e1088a6842bc1f, dlls/win32u/defwnd.c, not in Wine yet),
+https://gitlab.winehq.org/wine/wine/-/merge_requests/11501. Its author measured the behaviour on Windows 11.
+Chromium creates its window hidden and already maximized when it was last closed maximized, and sends it WM_SYSCOMMAND
+with SC_MAXIMIZE while it still builds the browser around it. Wine showed and activated the window inside that call, and
+Chrome and Edge crashed at every such start. Chromium shows the window itself a moment later. ShowWindow is unchanged.
+Changed by VMMate on 1 January 2027: a window that is marked minimized as well (WS_MINIMIZE) is left as it was, because
+nobody measured what Windows does then, and there is an off switch, VMMATE_SYSMAX=0 in the program's environment: as Wine.
+Test: tests/engine/sysmax.c. Rust successor: vmmate's own user32/win32u code.
+
+diff -ruN a/dlls/win32u/defwnd.c b/dlls/win32u/defwnd.c
+--- a/dlls/win32u/defwnd.c	2027-01-01 01:15:00
++++ b/dlls/win32u/defwnd.c	2027-01-01 01:15:00
+@@ -964,6 +964,22 @@
+     track_scroll_bar( hwnd, scrollbar, pt );
+ }
+ 
++/* VMMate: on Windows SC_MAXIMIZE does nothing for a window that is already maximized but still hidden; it neither
++ * shows nor activates it, unlike ShowWindow( SW_SHOWMAXIMIZED ). Chromium sends it while it builds its window, and
++ * crashed when that activated the window. VMMATE_SYSMAX=0: as Wine. */
++static BOOL is_hidden_maximized( HWND hwnd )
++{
++    static int enabled = -1;
++
++    if (enabled == -1)
++    {
++        const char *env = getenv( "VMMATE_SYSMAX" );
++        enabled = !env || strcmp( env, "0" );
++    }
++    if (!enabled) return FALSE;
++    return (get_window_long( hwnd, GWL_STYLE ) & (WS_MAXIMIZE | WS_MINIMIZE | WS_VISIBLE)) == WS_MAXIMIZE;
++}
++
+ static LRESULT handle_sys_command( HWND hwnd, WPARAM wparam, LPARAM lparam )
+ {
+     POINT pos;
+@@ -1000,6 +1016,7 @@
+         break;
+ 
+     case SC_MAXIMIZE:
++        if (is_hidden_maximized( hwnd )) break;
+         if (is_iconic(hwnd)) NtUserShowOwnedPopups( hwnd, TRUE );
+         NtUserShowWindow( hwnd, SW_MAXIMIZE );
+         break;

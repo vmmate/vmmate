@@ -1,0 +1,166 @@
+VMMate engine patch: the enlarged copy of a window leaves out the areas a composition swap chain draws directly.
+Licence: LGPL-2.1-or-later, as Wine.
+A program that isn't DPI aware draws into a small copy of its window; scaled_surface_flush stretches the bounds of all
+changes into the driver's surface, which is the frame file. A DirectComposition picture is only in the frame, so an ordinary
+repaint painted over it (Paint.NET: the canvas and the colour wheel went blank). vmmate-d3d now marks a window whose whole
+client area is drawn directly with the internal message WM_WINE_SETPIXELFORMAT and format -2, and takes the mark back with
+-3; Wine's clip region then leaves the client area out, and the stretch keeps to it. GDI drawing in such a window still goes
+to the small copy, not over the picture through the driver, and a window that loses its mark is repainted. All of it applies
+only in a process that has marked a window. VMMATE_COMP_AREA=0 in the program's environment: no marks, as before. Rust
+successor: vmmate's own user32/win32u code.
+
+diff -ruN a/dlls/win32u/dce.c b/dlls/win32u/dce.c
+--- a/dlls/win32u/dce.c	2026-12-27 19:57:13
++++ b/dlls/win32u/dce.c	2026-12-27 20:13:29
+@@ -186,6 +186,17 @@
+     /* FIXME: implement HALFTONE with alpha for layered surfaces */
+     if (!window_surface->alpha_mask) set_stretch_blt_mode( hdc_dst, STRETCH_HALFTONE );
+ 
++    /* the clip region leaves out client areas that are drawn directly into the target */
++    if (window_surface->clip_region && has_direct_areas())
++    {
++        HRGN hrgn = map_dpi_region( window_surface->clip_region, surface->dpi_from, surface->dpi_to );
++        if (hrgn)
++        {
++            NtGdiExtSelectClipRgn( hdc_dst, hrgn, RGN_COPY );
++            NtGdiDeleteObjectApp( hrgn );
++        }
++    }
++
+     NtGdiStretchBlt( hdc_dst, dst.left, dst.top, dst.right - dst.left, dst.bottom - dst.top,
+                      hdc_src, src.left, src.top, src.right - src.left, src.bottom - src.top,
+                      SRCCOPY, 0 );
+@@ -1069,8 +1080,10 @@
+     if (dce->clip_rgn) NtGdiCombineRgn( vis_rgn, vis_rgn, dce->clip_rgn,
+                                         (flags & DCX_INTERSECTRGN) ? RGN_AND : RGN_DIFF );
+ 
+-    /* don't use a surface to paint the client area of OpenGL windows */
+-    if (!(paint_flags & SET_WINPOS_PIXEL_FORMAT && user_driver->dc_funcs.pPutImage) || (flags & DCX_WINDOW))
++    /* don't use a surface to paint the client area of OpenGL windows; under a composition picture
++       the surface is right, the driver would put the drawing over the picture */
++    if (!(paint_flags & SET_WINPOS_PIXEL_FORMAT && user_driver->dc_funcs.pPutImage && !is_direct_area( dce->hwnd )) ||
++        (flags & DCX_WINDOW))
+     {
+         win = get_win_ptr( top_win );
+         if (win && win != WND_DESKTOP && win != WND_OTHER_PROCESS)
+diff -ruN a/dlls/win32u/ntuser_private.h b/dlls/win32u/ntuser_private.h
+--- a/dlls/win32u/ntuser_private.h	2026-12-27 20:13:29
++++ b/dlls/win32u/ntuser_private.h	2026-12-27 20:13:29
+@@ -74,6 +74,7 @@
+     int                swap_interval; /* OpenGL surface swap interval */
+     int                pixel_format;  /* Pixel format set by the graphics driver */
+     int                clip_clients;  /* Has client surfaces that needs to be clipped out */
++    int                direct_area;   /* A composition swap chain draws the whole client area */
+     int                cbWndExtra;    /* class cbWndExtra at window creation */
+     DWORD_PTR          userdata;      /* User private data */
+     int                private_off;   /* offset of private extra bytes range */
+diff -ruN a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
+--- a/dlls/win32u/win32u_private.h	2026-12-27 19:57:13
++++ b/dlls/win32u/win32u_private.h	2026-12-27 20:13:29
+@@ -283,6 +283,11 @@
+ extern BOOL is_window_visible( HWND hwnd );
+ extern BOOL is_zoomed( HWND hwnd );
+ extern BOOL set_window_pixel_format( HWND hwnd, int format, BOOL internal );
++/* internal formats: the whole client area is drawn directly by a composition swap chain, or no longer */
++#define DIRECT_AREA_MARK   (-2)
++#define DIRECT_AREA_UNMARK (-3)
++extern BOOL has_direct_areas(void);
++extern BOOL is_direct_area( HWND hwnd );
+ extern int get_window_pixel_format( HWND hwnd );
+ extern DWORD get_window_long( HWND hwnd, INT offset );
+ extern ULONG_PTR get_window_long_ptr( HWND hwnd, INT offset, BOOL ansi );
+diff -ruN a/dlls/win32u/window.c b/dlls/win32u/window.c
+--- a/dlls/win32u/window.c	2026-12-27 19:57:13
++++ b/dlls/win32u/window.c	2026-12-27 20:19:08
+@@ -1714,6 +1714,29 @@
+     return set_window_long( hwnd, offset, sizeof(LONG_PTR), newval, ansi );
+ }
+ 
++/* set once a window of this process was marked as drawn directly (composition swap chains) */
++static LONG direct_areas;
++
++BOOL has_direct_areas(void)
++{
++    return ReadNoFence( &direct_areas );
++}
++
++BOOL is_direct_area( HWND hwnd )
++{
++    WND *win;
++    BOOL ret;
++
++    if (!has_direct_areas()) return FALSE;
++    if (!(win = get_win_ptr( hwnd )) || win == WND_DESKTOP || win == WND_OTHER_PROCESS) return FALSE;
++    ret = win->direct_area;
++    release_win_ptr( win );
++    return ret;
++}
++
++/* crates/vmmate-d3d posts this message by number */
++C_ASSERT( WM_WINE_SETPIXELFORMAT == 0x8000000d );
++
+ BOOL set_window_pixel_format( HWND hwnd, int format, BOOL internal )
+ {
+     WND *win = get_win_ptr( hwnd );
+@@ -1725,10 +1748,18 @@
+         return FALSE;
+     }
+     if (!internal) win->pixel_format = format;
+-    if (format) win->clip_clients = TRUE;
++    if (internal && (format == DIRECT_AREA_MARK || format == DIRECT_AREA_UNMARK))
++    {
++        win->direct_area = format == DIRECT_AREA_MARK;
++        if (win->direct_area) InterlockedExchange( &direct_areas, TRUE );
++    }
++    else if (format) win->clip_clients = TRUE;
+     release_win_ptr( win );
+ 
+     update_window_state( hwnd );
++    /* the picture is gone: what the window draws itself has to show again */
++    if (internal && format == DIRECT_AREA_UNMARK)
++        NtUserRedrawWindow( hwnd, NULL, 0, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN );
+     return TRUE;
+ }
+ 
+@@ -2089,6 +2120,7 @@
+ static void update_surface_region( HWND hwnd )
+ {
+     WND *win = get_win_ptr( hwnd );
++    BOOL clip_first = has_direct_areas();
+     HRGN region, shape = 0;
+     RECT visible;
+ 
+@@ -2103,9 +2135,14 @@
+         if (win->dwExStyle & WS_EX_LAYOUTRTL) NtUserMirrorRgn( hwnd, shape );
+         NtGdiDeleteObjectApp( region );
+     }
+-    window_surface_set_shape( win->surface, shape );
++    /* setting the shape flushes: an area drawn directly has to be clipped out before */
++    if (!clip_first) window_surface_set_shape( win->surface, shape );
+ 
+-    if (get_window_region( hwnd, TRUE, &region, &visible )) goto done;
++    if (get_window_region( hwnd, TRUE, &region, &visible ))
++    {
++        if (clip_first) window_surface_set_shape( win->surface, shape );
++        goto done;
++    }
+     if (!region) window_surface_set_clip( win->surface, shape );
+     else
+     {
+@@ -2114,6 +2151,7 @@
+         window_surface_set_clip( win->surface, region );
+         NtGdiDeleteObjectApp( region );
+     }
++    if (clip_first) window_surface_set_shape( win->surface, shape );
+ 
+ done:
+     if (shape) NtGdiDeleteObjectApp( shape );
+@@ -2374,7 +2412,7 @@
+         }
+         if (new_surface) req->paint_flags |= SET_WINPOS_PAINT_SURFACE;
+         if (is_layered) req->paint_flags |= SET_WINPOS_LAYERED_WINDOW;
+-        if (win->clip_clients) req->paint_flags |= SET_WINPOS_PIXEL_FORMAT;
++        if (win->clip_clients || win->direct_area) req->paint_flags |= SET_WINPOS_PIXEL_FORMAT;
+         /* VMMate: patch 0054, ntdll predicts the reply of a thread's own window's move */
+         if (is_current_thread_window( hwnd )) __req.u.req.request_header.req |= VMM_REQ_DEFER;
+ 

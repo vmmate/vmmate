@@ -1346,7 +1346,7 @@
   },
   {
    "id": "iji",
-   "name": "Iji 1.7 (32-bit)",
+   "name": "Iji 1.8 (32-bit)",
    "engine": "Game Maker 7",
    "api": "Direct3D 8",
    "arch": "x86",

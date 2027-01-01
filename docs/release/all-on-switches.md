@@ -105,6 +105,7 @@ below are checked by automated tests.
 | VMMATE_CON_RING | off | on | =0 | crates/vmmate-nt/src/config.rs:344 | |
 | VMMATE_CPU_TOPO | pecores decides | 1 | =2 restores main's "pecores decides" (the bisect setting); =0 is off even over pecores | crates/vmmate-nt/src/config.rs:326 | |
 | VMMATE_MSIREF | off | on | =0 | crates/vmmate/src/comcompat.rs:55 | |
+| VMMATE_KBDLAYOUT | (new) | on | =0 | crates/vmmate/src/kbdlayout.rs (comcompat::wanted) | Install the keyboard layout file and its registry entry, which GTK programs need for letter shortcuts |
 | VMMATE_SPEECH | off | on | =0 | crates/vmmate/src/winclasses.rs:31 | |
 | VMMATE_EDGE_NO_APPCONTAINER | off | on | =0 | crates/vmmate/src/edgeac.rs:41 | Disable Edge renderer AppContainer inside the macOS sandbox |
 | VMMATE_CRASH_NOTICE | off | on | =0 | crates/vmmate/src/crashnotice.rs:41 | Disable winedbg crash dialogs for interactive launches |
@@ -159,6 +160,7 @@ below are checked by automated tests.
 | VMMATE_FRAME_LATENCY | off (adaptive since present-s1 cd90f82fdc) | on (adaptive) | =0 (depth 2) | crates/vmmate-gpucmd/src/latency.rs:22 | |
 | VMMATE_FEED_DRAWABLES | off (three drawables) | on (two drawables; three while VMMATE_PRESENT_INCB and VMMATE_PRESENT_ZEROCOPY are both on, their defaults, whatever this says) | =0 or =3 (three) | crates/vmmate-gpu/src/feed.rs:1857 | |
 | VMMATE_PRESENT_FEEDBACK | off (not on main) | on | =0 | crates/vmmate-gpu/src/feed.rs (present_feedback) | Use presented-handler feedback, feed thread QoS, and memory counters |
+| VMMATE_PRESENT_REPEAT | off | on | =0 | crates/vmmate-gpu/src/feed.rs (present_repeat) | Present the last image of a hosted layer once more when macOS did not show it |
 | VMMATE_PRESENT_EVENT_WAIT | off (not on main) | on | =0 (status polling) | crates/vmmate-gpu/src/present.rs (event_wait) | Wait on a kernel completion event instead of polling presents |
 | VMMATE_PRESENT_INPROC_SCALED | off | on | =0 | crates/vmmate-display/src/inproc.rs (scaled_on) | Present scaled windows on the hosted layer using Core Animation |
 | VMMATE_PRESENT_INPROC_CROP | off | on | =0 | crates/vmmate-display/src/inproc.rs (crop_on) | Present partially off-surface frames inside a clipped hosted layer |
@@ -306,6 +308,7 @@ Strict fixes that ship on, each with an exact =0 kill switch for bisecting.
 | VMMATE_X86_LOCK_INLINE | (not on main) | on | =0 | crates/vmmate-xtajit/src/lib.rs (lock_inline) | Inline LOCK bit-test, NEG, NOT, and misaligned intra-granule atomics |
 | VMMATE_X86_LOCK_FATAL | (new) | on | =0 | crates/vmmate-x86/src/jit/fault.rs (init_lock_fatal, fatal_with_lock), crates/vmmate-xtajit/src/suspend.rs (abrt_handler) | End the process with a stderr line and default host crash report on a fatal host signal (SIGABRT, SIGILL, SIGTRAP, unresolved SIGSEGV/SIGBUS) while holding the translation lock |
 | VMMATE_BASE_AUTOREFRESH | (not on main) | on for the engine bundled in vmmate.app (=1: any engine) | =0 | crates/vmmate/src/baserefresh.rs (enabled), runtime.rs (autorefresh_on) | Refresh stale bases in the background after an engine update |
+| VMMATE_SYSMAX | off | on | =0 | engine/patches/0290 (dlls/win32u/defwnd.c, is_hidden_maximized); forwarded by crates/vmmate/src/policy.rs (passes_through) | Ignore the system command "maximize" for a window that is hidden and already maximized, as Windows does (Chrome and Edge starting maximized) |
 
 ## KNOWN-BAD
 

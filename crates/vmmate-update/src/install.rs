@@ -23,7 +23,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -794,7 +794,7 @@ pub struct Timing {
     pub hang_after: Duration,
     pub startup_cap: Duration,
     /// How long rollback waits (without signalling) for bundle processes (including a registered
-    /// app exiting on `rollback = true` and the resident controller, idle 300 s) before postponing.
+    /// app exiting on `rollback = true` and the resident controller, asked to end) before postponing.
     pub settle: Duration,
 }
 
@@ -1590,6 +1590,109 @@ pub fn bundle_or_owner_busy(app: &Path, owner: (u32, u64)) -> Result<Option<Stri
     )
 }
 
+/// How often a leftover controller is asked to end while a rollback waits for it, and how long
+/// one such request may take.
+const ASK_CONTROLLER_EVERY: Duration = Duration::from_secs(5);
+
+/// Only the resident controller and its helpers are left of a version: no menu-bar app, which
+/// would start the controller again.
+pub(crate) fn only_controller_left(procs: &[(i32, PathBuf)]) -> bool {
+    let named = |n: &str| {
+        procs
+            .iter()
+            .any(|(_, p)| p.file_name().is_some_and(|f| f == n))
+    };
+    named(CONTROLLER_EXE) && !named(MAIN_EXE)
+}
+
+/// Start `vmmate controller stop` of the version in `app`, without `--force`: it refuses while a
+/// Windows program is open. In its own process group, so it outlives this program.
+fn ask_controller(app: &Path, home: &Path, stdout: Stdio) -> std::io::Result<Child> {
+    use std::os::unix::process::CommandExt;
+    Command::new(app.join("Contents/MacOS").join(CONTROLLER_EXE))
+        .args(["controller", "stop"])
+        .env_remove("DYLD_INSERT_LIBRARIES")
+        .env("VMMATE_HOME", home)
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+}
+
+/// End what is left of the version in `app` when that is only its idle controller, which would
+/// otherwise stay for 300 s, and wait up to `limit` for it. Never ends a Windows program.
+pub fn end_idle_controller(app: &Path, home: &Path, limit: Duration) {
+    end_idle_controller_with(app, limit, || {
+        let Ok(mut child) = ask_controller(app, home, Stdio::piped()) else {
+            return false;
+        };
+        let t0 = Instant::now();
+        while matches!(child.try_wait(), Ok(None)) {
+            if t0.elapsed() >= ASK_CONTROLLER_EVERY {
+                // our own child
+                let _ = child.kill();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // `{"running": false}` when there is no controller: nothing to wait for
+        child
+            .wait_with_output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("\"stopping\""))
+    });
+}
+
+pub(crate) fn end_idle_controller_with(app: &Path, limit: Duration, ask: impl FnOnce() -> bool) {
+    let left = || bundle_processes_checked(app).is_ok_and(|p| only_controller_left(&p));
+    if !left() || !ask() {
+        return;
+    }
+    let t0 = Instant::now();
+    while left() && t0.elapsed() < limit {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The requests a waiting rollback sends to a leftover controller. Never waits for one: a poll may
+/// hold `journal.lock`.
+#[derive(Default)]
+pub(crate) struct ControllerAsk {
+    at: Option<Instant>,
+    child: Option<Child>,
+}
+
+impl ControllerAsk {
+    /// [`bundle_or_owner_busy`]; what is left is asked to end, again every `every` (a Windows
+    /// program may have been closed meanwhile).
+    pub(crate) fn busy(
+        &mut self,
+        app: &Path,
+        owner: (u32, u64),
+        every: Duration,
+        ask: impl FnOnce() -> std::io::Result<Child>,
+    ) -> Result<Option<String>, String> {
+        let busy = bundle_or_owner_busy(app, owner)?;
+        let due = self.at.is_none_or(|t| t.elapsed() >= every);
+        if let Some(c) = &mut self.child {
+            if matches!(c.try_wait(), Ok(None)) {
+                if !due {
+                    return Ok(busy);
+                }
+                // our own child
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+            self.child = None;
+        }
+        if busy.is_some() && due && only_controller_left(&bundle_processes_checked(app)?) {
+            self.at = Some(Instant::now());
+            self.child = ask().ok();
+        }
+        Ok(busy)
+    }
+}
+
 /// Pure decision for one poll of `spawn_rollback_watcher`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WatchAction {
@@ -1660,7 +1763,14 @@ pub fn spawn_rollback_watcher(journal_path: PathBuf, app: PathBuf, txn: String) 
             loop {
                 let jf = Journal::read_file(&journal_path);
                 match watch_file_decision(&jf, &app, &txn, pid, start) {
-                    WatchAction::ExitRollback => std::process::exit(1),
+                    WatchAction::ExitRollback => {
+                        // the rollback waits until nothing runs from this version; the finisher
+                        // of 1.0.0 doesn't ask the controller itself
+                        if let Some(home) = home_from_journal(&journal_path) {
+                            let _ = ask_controller(&app, &home, Stdio::null());
+                        }
+                        std::process::exit(1)
+                    }
                     WatchAction::Stop => return,
                     WatchAction::Continue => {
                         if let JournalFile::Unreadable(e) = jf {
@@ -2233,6 +2343,8 @@ pub(crate) fn rollback_v2(
     how: Launch,
     t: &Timing,
 ) -> Result<State, String> {
+    let home = home_from_journal(journal_path).ok_or("no update home directory")?;
+    let mut asked = ControllerAsk::default();
     rollback_v2_with(
         journal_path,
         txn,
@@ -2243,7 +2355,11 @@ pub(crate) fn rollback_v2(
         Duration::from_millis(100),
         Journal::read_file,
         check_rollback_bundles,
-        bundle_or_owner_busy,
+        |app, owner| {
+            asked.busy(app, owner, ASK_CONTROLLER_EVERY, || {
+                ask_controller(app, &home, Stdio::null())
+            })
+        },
         swap,
         launch,
     )

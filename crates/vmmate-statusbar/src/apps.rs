@@ -1366,6 +1366,9 @@ const VMMATE_SETTINGS: &[&str] = &[
     // (crates/vmmate/src/winclasses.rs installs and registers vmmate_inputpane / vmmate_speech)
     "INPUTPANE",
     "SPEECH",
+    // the keyboard layout file (docs/designs/keyboard-layout-file.md, default on): read by the controller
+    // when it makes, resets or cold-starts an environment (crates/vmmate/src/kbdlayout.rs)
+    "KBDLAYOUT",
     // TOK1 (docs/designs/tok1-token-open.md, default off): read by every engine process (vmmate-nt
     // obj/tokopen.rs); the controller forwards it (policy.rs passes_through)
     "TOKEN_FAST",
@@ -1629,6 +1632,13 @@ const VMMATE_SETTINGS: &[&str] = &[
     // trains 81-82: present-s1's present feedback, wineserver-qos and AQ1 async compute,
     // default on: =0 is each one's kill switch
     "PRESENT_FEEDBACK",
+    // the last image drawn once more (crates/vmmate-gpu feed.rs) and the directly drawn client
+    // marks (crates/vmmate-d3d com/composition.rs), default on: =0 is each one's kill switch
+    "PRESENT_REPEAT",
+    "COMP_AREA",
+    // SC_MAXIMIZE on a hidden, already maximized window (engine patch 0290), default on: =0 is its
+    // kill switch; the controller passes it to every engine process (policy.rs passes_through)
+    "SYSMAX",
     "WINESERVER_QOS",
     "D3D12_ASYNC_COMPUTE",
     // COMPAT-FIX: the wineserver's shifted process ids (srvptid.rs), default on: =0 is its kill switch
@@ -2955,13 +2965,38 @@ mod tests {
     /// controller from the menu-bar app, which reads them when it makes an environment.
     #[test]
     fn winclasses_switches_pass_the_allowlist() {
-        for k in ["VMMATE_INPUTPANE", "VMMATE_SPEECH"] {
+        for k in ["VMMATE_INPUTPANE", "VMMATE_SPEECH", "VMMATE_KBDLAYOUT"] {
             assert!(controller_var(k), "{k}");
             let env = controller_env([(k.to_string(), "1".to_string())], Path::new("/h"));
             assert!(env.contains(&(k.to_string(), "1".to_string())), "{env:?}");
         }
         assert!(!controller_var("VMMATE_SPEECH_X"));
         assert!(!controller_var("INPUTPANE"));
+    }
+
+    /// `VMMATE_SYSMAX=0` (engine patch 0290) reaches the controller from the menu-bar app; a near
+    /// miss stays out.
+    #[test]
+    fn sysmax_switch_passes_the_allowlist() {
+        let k = "VMMATE_SYSMAX";
+        assert!(controller_var(k), "{k}");
+        let env = controller_env([(k.to_string(), "0".to_string())], Path::new("/h"));
+        assert!(env.contains(&(k.to_string(), "0".to_string())), "{env:?}");
+        assert!(!controller_var("SYSMAX"));
+        assert!(!controller_var("VMMATE_SYSMAX_X"));
+    }
+
+    /// The picture switches (`VMMATE_PRESENT_REPEAT` and `VMMATE_COMP_AREA`, default on) reach the
+    /// controller from the menu-bar app so their `=0` kill switches work; near misses stay out.
+    #[test]
+    fn picture_switches_pass_the_allowlist() {
+        for k in ["VMMATE_PRESENT_REPEAT", "VMMATE_COMP_AREA"] {
+            assert!(controller_var(k), "{k}");
+            let env = controller_env([(k.to_string(), "0".to_string())], Path::new("/h"));
+            assert!(env.contains(&(k.to_string(), "0".to_string())), "{env:?}");
+        }
+        assert!(!controller_var("VMMATE_PRESENT_REPEAT_X"));
+        assert!(!controller_var("COMP_AREA"));
     }
 
     /// BC2's bcrypt switch (default on for AES and hashes) reaches the controller, so its
@@ -3758,6 +3793,12 @@ impl ForwardGate {
         self.busy.insert(id.to_string());
         self.last.insert(id.to_string(), now);
         true
+    }
+
+    /// Whether an Open that waits may look for `id`'s window now. The wait sets the pace, so the
+    /// next click on Open is not held back by a look that has ended.
+    pub fn look(&mut self, id: &str) -> bool {
+        self.busy.insert(id.to_string())
     }
 
     /// The call for `id` ended.

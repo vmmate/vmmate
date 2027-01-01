@@ -984,7 +984,7 @@ fn presented_handlers_on_an_unhosted_feed_layer() {
         ctx.is_some()
     );
     assert!(
-        reports(t) <= feed.posted(),
+        reports(t) <= feed.draws(),
         "at most one report per drawn image: {t:?}"
     );
     // pending handlers live no longer than their drawables: once the feed and the layer are
@@ -1486,6 +1486,43 @@ fn drawing_feed(layer: &Arc<vmmate_metal::MetalLayer>) -> Arc<vmmate_gpu::LayerF
     let feed = vmmate_gpu::layer_feed(layer).expect("feed");
     feed.capture_draws(true);
     feed
+}
+
+/// The last image of a remote context's layer that macOS never reports as shown (nobody hosts this
+/// one) is drawn once more, unchanged and without a new image number, and then never again; a layer
+/// without the context's flush is drawn once.
+#[test]
+fn an_unshown_last_image_is_drawn_once_more() {
+    vmmate_gpulock::gpu_test_guard!();
+    let off = |k: &str| std::env::var(k).ok().as_deref() == Some("0");
+    if off("VMMATE_PRESENT_FEEDBACK") || off("VMMATE_PRESENT_REPEAT") {
+        eprintln!("skipped: VMMATE_PRESENT_FEEDBACK=0 or VMMATE_PRESENT_REPEAT=0");
+        return;
+    }
+    let cb = floats(&[0.4, 0.0, -0.3, 0.0]);
+    for (flush, want) in [(true, 2), (false, 1)] {
+        let (mut rig, layer, mut sink) = layer_rig();
+        rig.exec.set_present_zero_copy(0);
+        let feed = drawing_feed(&layer);
+        feed.set_flush(flush);
+        let mut cmds = flip_frame(&cb, vmmate_gpucmd::cmd::present_flags::FLIP_NONE);
+        cmds.push(Cmd::Fence { value: 1 });
+        run_and_read_layer(&mut rig, &mut sink, &layer, &cmds, 1);
+        let (n, first) = shown_image(&feed);
+        assert_intact(&first, "the image");
+        let end = Instant::now() + Duration::from_secs(5);
+        while feed.draws() < want && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(feed.draws(), want, "flush {flush}: draws of one image");
+        assert_eq!(feed.repeats(), want - 1, "flush {flush}: repeats counted");
+        assert_eq!((feed.posted(), feed.taken()), (n, n), "flush {flush}");
+        assert_eq!(shown_image(&feed), (n, first), "flush {flush}: same image");
+        assert_eq!(rig.take_errors(), vec![]);
+        drop(rig);
+        vmmate_gpu::release_layer_feed(&layer);
+    }
 }
 
 /// The image the feed's layer was last shown (`capture_draws` on): its number and BGRA pixels,

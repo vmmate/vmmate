@@ -681,6 +681,14 @@ fn bring_forward_coalesces_and_rate_limits_per_app() {
     assert!(!g.begin("a", t0 + FORWARD_EVERY * 3));
     g.end("a");
     assert!(g.begin("a", t0 + FORWARD_EVERY * 3));
+    // a waiting Open's look runs alone too, but the click after it is served at once
+    assert!(!g.look("a"));
+    g.end("a");
+    let t = t0 + FORWARD_EVERY * 5;
+    assert!(g.look("a"));
+    assert!(!g.begin("a", t));
+    g.end("a");
+    assert!(g.begin("a", t));
 }
 
 #[test]
@@ -5504,6 +5512,232 @@ fn open_refused_because_the_app_runs_brings_it_forward() {
             vec![Effect::ShowApp(rec(id, name))]
         );
     }
+}
+
+/// Finding 178, the list is some seconds old: Open right after the app was closed finds no
+/// window, reads the state again and opens the app.
+#[test]
+fn open_right_after_closing_opens_the_app_again() {
+    let mut a = ready();
+    let app = rec("e1-0", "Editor");
+    a.update(Msg::AppsLoaded(vec![app.clone()]));
+    a.update(Msg::Running(Some(vec!["e1".into()])));
+    let open = Msg::Act(Action::App(0, AppOp::Open));
+    assert_eq!(a.update(open.clone()), vec![Effect::ShowApp(app.clone())]);
+    let fx = a.update(Msg::AppShown("e1-0".into(), Shown::Nothing));
+    assert!(fx.contains(&Effect::PollRunning), "{fx:?}");
+    let fx = a.update(Msg::Running(Some(vec![])));
+    assert!(fx.contains(&Effect::OpenApp(app.clone())), "{fx:?}");
+    a.update(Msg::AppDone {
+        id: "e1-0".into(),
+        op: AppOp::Open,
+        result: Ok(AppOpDone::Opened(vec![])),
+    });
+    assert_eq!(a.reopen, None);
+}
+
+/// Finding 178, the other way: the start is refused because the old run is still ending. The
+/// app opens once it has ended, without an alert and without a second click.
+#[test]
+fn open_refused_by_an_ending_app_opens_it_afterwards() {
+    let mut a = ready();
+    let app = rec("e1-0", "Editor");
+    a.update(Msg::AppsLoaded(vec![app.clone()]));
+    a.update(Msg::Running(Some(vec![])));
+    a.update(Msg::Act(Action::App(0, AppOp::Open)));
+    let refused = || Msg::AppDone {
+        id: "e1-0".into(),
+        op: AppOp::Open,
+        result: Err(crate::backend::OPEN_ALREADY.into()),
+    };
+    a.update(refused());
+    a.update(Msg::AppShown("e1-0".into(), Shown::Nothing));
+    // still ending: looked at again about a second later
+    let fx = a.update(Msg::Running(Some(vec!["e1".into()])));
+    let find = |forward| Effect::FindApp {
+        app: app.clone(),
+        forward,
+    };
+    assert!(fx.contains(&find(true)), "{fx:?}");
+    assert!(a.next_wake().is_some_and(|w| w <= 1_100));
+    let fx = a.update(Msg::Running(Some(vec![])));
+    assert!(fx.contains(&Effect::OpenApp(app.clone())), "{fx:?}");
+    // refused for ever, also by an answer that comes after the wait: it ends, silently as before
+    let until = a.reopen.as_ref().unwrap().until_ms;
+    a.update(Msg::Tick(until));
+    a.update(Msg::Running(Some(vec![])));
+    a.update(refused());
+    a.update(Msg::AppShown("e1-0".into(), Shown::Nothing));
+    a.update(Msg::Tick(until));
+    let fx = a.update(Msg::Running(Some(vec![])));
+    assert!(
+        !fx.iter().any(|e| matches!(e, Effect::OpenApp(_))),
+        "{fx:?}"
+    );
+    assert_eq!(a.reopen, None);
+}
+
+/// Finding 174: a minimized window was brought back at the first look; later looks don't take the
+/// focus from what the person does meanwhile.
+#[test]
+fn a_minimized_app_comes_forward_once() {
+    let mut a = ready();
+    let app = rec("e1-0", "Editor");
+    a.update(Msg::AppsLoaded(vec![app.clone()]));
+    a.update(Msg::Running(Some(vec!["e1".into()])));
+    a.update(Msg::Act(Action::App(0, AppOp::Open)));
+    a.update(Msg::AppShown("e1-0".into(), Shown::Hidden));
+    let fx = a.update(Msg::Running(Some(vec!["e1".into()])));
+    let look = Effect::FindApp {
+        app,
+        forward: false,
+    };
+    assert!(fx.contains(&look), "{fx:?}");
+    a.update(Msg::AppShown("e1-0".into(), Shown::OnScreen));
+    assert_eq!(a.reopen, None);
+}
+
+/// A starting app makes its window before it shows it: the look in between asks nothing, so the
+/// window still comes forward once it is on screen.
+#[test]
+fn a_window_made_before_it_is_shown_still_comes_forward() {
+    let mut a = ready();
+    let app = rec("e1-0", "Editor");
+    a.update(Msg::AppsLoaded(vec![app.clone()]));
+    a.update(Msg::Running(Some(vec!["e1".into()])));
+    a.update(Msg::Act(Action::App(0, AppOp::Open)));
+    a.update(Msg::AppShown(
+        "e1-0".into(),
+        Shown::seen(None, true, false).0,
+    ));
+    let look = Effect::FindApp { app, forward: true };
+    for w in [None, Some((7, false)), Some((7, false))] {
+        let fx = a.update(Msg::Running(Some(vec!["e1".into()])));
+        assert!(fx.contains(&look), "{fx:?}");
+        let (shown, front) = Shown::seen(w, false, true);
+        assert_eq!(front, None);
+        a.update(Msg::AppShown("e1-0".into(), shown));
+    }
+    let fx = a.update(Msg::Running(Some(vec!["e1".into()])));
+    assert!(fx.contains(&look), "{fx:?}");
+    assert_eq!(
+        Shown::seen(Some((7, true)), false, true),
+        (Shown::OnScreen, Some(7))
+    );
+    // brought forward already, or not asked to: the focus stays where it is
+    assert_eq!(
+        Shown::seen(Some((7, true)), false, false),
+        (Shown::OnScreen, None)
+    );
+    assert_eq!(
+        Shown::seen(Some((7, false)), true, false),
+        (Shown::Hidden, Some(7))
+    );
+}
+
+/// The start it was waiting for fails: one alert, no further start by itself.
+#[test]
+fn a_failed_open_is_not_tried_again() {
+    let mut a = ready();
+    a.update(Msg::AppsLoaded(vec![rec("e1-0", "Editor")]));
+    a.update(Msg::Running(Some(vec!["e1".into()])));
+    a.update(Msg::Act(Action::App(0, AppOp::Open)));
+    a.update(Msg::AppShown("e1-0".into(), Shown::Nothing));
+    let fx = a.update(Msg::Running(Some(vec![])));
+    assert!(fx.iter().any(|e| matches!(e, Effect::OpenApp(_))), "{fx:?}");
+    let fx = a.update(Msg::AppDone {
+        id: "e1-0".into(),
+        op: AppOp::Open,
+        result: Err("io: broken".into()),
+    });
+    assert!(
+        fx.iter().any(|e| matches!(e, Effect::AlertDetails { .. })),
+        "{fx:?}"
+    );
+    a.update(Msg::AppShown("e1-0".into(), Shown::Nothing));
+    let fx = a.update(Msg::Running(Some(vec![])));
+    assert!(
+        !fx.iter()
+            .any(|e| matches!(e, Effect::OpenApp(_) | Effect::FindApp { .. })),
+        "{fx:?}"
+    );
+}
+
+/// Only an Open that waits starts an app: one whose window came forward, one the person quits,
+/// and a Quit that brings a question forward start nothing when the app ends.
+#[test]
+fn an_app_that_ends_later_is_not_opened_again() {
+    let app = rec("e1-0", "Editor");
+    let open = || Msg::Act(Action::App(0, AppOp::Open));
+    let quit = || Msg::Act(Action::App(0, AppOp::Stop));
+    let asked = || Msg::AppDone {
+        id: "e1-0".into(),
+        op: AppOp::Stop,
+        result: Ok(AppOpDone::Stopped(Stopped::Asking)),
+    };
+    let shown = |w| {
+        Msg::AppShown(
+            "e1-0".into(),
+            if w { Shown::OnScreen } else { Shown::Hidden },
+        )
+    };
+    for steps in [
+        vec![open(), shown(true)],
+        vec![open(), shown(false), quit(), asked()],
+        vec![
+            open(),
+            shown(false),
+            Msg::ForceQuitConfirmed("e1-0".into()),
+            Msg::AppDone {
+                id: "e1-0".into(),
+                op: AppOp::ForceStop,
+                result: Ok(AppOpDone::Stopped(Stopped::Stopped)),
+            },
+        ],
+        vec![quit(), asked(), shown(false)],
+    ] {
+        let mut a = ready();
+        a.update(Msg::AppsLoaded(vec![app.clone()]));
+        a.update(Msg::Running(Some(vec!["e1".into()])));
+        for m in steps {
+            a.update(m);
+        }
+        let fx = a.update(Msg::Running(Some(vec![])));
+        assert!(
+            !fx.iter().any(|e| matches!(e, Effect::OpenApp(_))),
+            "{fx:?}"
+        );
+    }
+}
+
+/// The Mac is too full for the controller to start anything: the alert says that, not advice about
+/// the program.
+#[test]
+fn open_without_enough_space_says_so() {
+    let mut a = ready();
+    a.update(Msg::AppsLoaded(vec![rec("e1-0", "Editor")]));
+    a.update(Msg::Act(Action::App(0, AppOp::Open)));
+    let fx = a.update(Msg::AppDone {
+        id: "e1-0".into(),
+        op: AppOp::Open,
+        result: Err("disk quota: Not enough free space: VMMate needs 1.1 GB, and this Mac has 0.6 GB. Free some space and try again.".into()),
+    });
+    let want = "Free up space\nVMMate needs 1.1 GB, and this Mac has 0.6 GB. Free some space and try again.";
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, Effect::AlertDetails { text, .. } if text == want)),
+        "{fx:?}"
+    );
+}
+
+/// "Use VMMate" while macOS's first question is open answers the person.
+#[test]
+fn use_vmmate_while_macos_still_asks_says_so() {
+    let mut a = ready();
+    assert_eq!(
+        a.update(Msg::OpenWithAsking),
+        vec![Effect::Alert(copy::OPEN_WITH_ASKING.into())]
+    );
 }
 
 fn asks_open_with(fx: &[Effect]) -> bool {

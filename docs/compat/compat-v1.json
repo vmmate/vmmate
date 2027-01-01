@@ -8,13 +8,13 @@
   "apps": 78,
   "runtimes": {
    "vmmate": {
-    "works": 39,
-    "works_with_gaps": 21,
-    "fails": 2,
+    "works": 42,
+    "works_with_gaps": 17,
+    "fails": 3,
     "not_known": 16,
-    "working": 60,
-    "works_pct": 50.0,
-    "working_pct": 76.9
+    "working": 59,
+    "works_pct": 53.8,
+    "working_pct": 75.6
    }
   }
  },
@@ -30,13 +30,13 @@
    "vmmate": {
     "verdict": "works",
     "note": "",
-    "checked": "installed with the maker's npp.8.9.8.1.Installer.x64.exe on a customer's setup, hidden display, window picture looked at, engine 148",
+    "checked": "added with Install Windows App... and seen in its real Mac window on a new VMMate setup, engine 148, VMMate 1.0.0",
     "gaps": [],
     "import_gaps": [
      "missing_import: comctl32.dll!#381",
      "missing_import: comctl32.dll!#345"
     ],
-    "updated": "2026-12-30T03:40:05",
+    "updated": "2026-12-31",
     "engine": "wine-arm64x-wow-r148"
    }
   },
@@ -66,7 +66,7 @@
    "toolkit": "Win32",
    "vmmate": {
     "verdict": "works_with_gaps",
-    "note": "Checked up to its settings window; no connection was made. Its window and text are very small on Retina displays.",
+    "note": "Checked up to its settings window; no connection was made. Its window and text are very small on Retina displays. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "opened from the maker's single .exe on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],
@@ -83,11 +83,11 @@
    "toolkit": "MFC",
    "vmmate": {
     "verdict": "works",
-    "note": "",
-    "checked": "installed with the maker's WinMerge-2.16.58.2-x64-Setup.exe on a customer's setup, hidden display, window picture looked at, engine 148",
+    "note": "Compared two text files. Comparing folders and saving changes weren't tried.",
+    "checked": "opened from VMMate's menu without options in its real Mac window, maximized, closed and opened again, on a customer's setup and a test engine of 1.0.1 with the repair",
     "gaps": [],
     "import_gaps": [],
-    "updated": "2026-12-30T04:10:01",
+    "updated": "2027-01-01",
     "engine": "wine-arm64x-wow-r148"
    }
   },
@@ -100,7 +100,7 @@
    "toolkit": "Delphi VCL",
    "vmmate": {
     "verdict": "works",
-    "note": "Checked up to its connection window; no database was connected.",
+    "note": "Checked up to its connection window; no database was connected. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed with the maker's HeidiSQL_12.21.0.7344_Setup.exe on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],
@@ -117,7 +117,7 @@
    "toolkit": "Qt",
    "vmmate": {
     "verdict": "works_with_gaps",
-    "note": "A red bar warns that KeePassXC could not hide its window from screenshots; everything else shows normally.",
+    "note": "A red bar warns that KeePassXC could not hide its window from screenshots; everything else shows normally. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed with the maker's KeePassXC-2.7.12-Win64.msi on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],
@@ -134,7 +134,7 @@
    "toolkit": "MFC/DirectShow",
    "vmmate": {
     "verdict": "works_with_gaps",
-    "note": "Its window opens, then it says that its video renderer failed to load and offers a basic one. Playing a film wasn't tried on a new VMMate setup. Its window and text are very small on Retina displays.",
+    "note": "Its window opens, then it says that its video renderer failed to load and offers a basic one. Playing a film wasn't tried on a new VMMate setup. Its window and text are very small on Retina displays. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed with the maker's MPC-HC.2.8.3.x64.exe on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [
@@ -261,12 +261,12 @@
    "arch": "x64",
    "toolkit": "Electron/Chromium",
    "vmmate": {
-    "verdict": "works",
-    "note": "",
-    "checked": "installed with the maker's VSCodiumSetup-x64-1.135.06055.exe on a customer's setup, hidden display, window picture looked at, engine 148",
+    "verdict": "works_with_gaps",
+    "note": "Typed a line and saved it as a file. The window can flash black or disappear for a moment while you resize it.",
+    "checked": "opened from VMMate's menu in its real Mac window on a customer's setup made by VMMate, engine 148, VMMate 1.0.1",
     "gaps": [],
     "import_gaps": [],
-    "updated": "2026-12-30T04:58:45",
+    "updated": "2027-01-01",
     "engine": "wine-arm64x-wow-r148"
    }
   },
@@ -295,12 +295,13 @@
    "arch": "x64",
    "toolkit": ".NET 9 WinForms + Direct2D/D3D11",
    "vmmate": {
-    "verdict": "not_known",
-    "note": "Not tried on a new VMMate setup. In our last test on a development setup: The opened picture often disappears from the canvas after a few seconds, and the colour wheel too. Minimize the window to the Dock and open it again to bring them back. Paint.NET may show a crash message when you close it.",
-    "checked": "not tried on a customer's setup",
+    "verdict": "fails",
+    "stage": "use",
+    "note": "Opens, but stops responding when you draw with the brush. It then uses more and more memory, which can slow down your Mac. Its canvas can be empty at times; in our tests, the picture came back when Paint.NET's window came to the front.",
+    "checked": "brush strokes sent by a script in its real Mac window, on customers' setups made by VMMate 1.0.0 and 1.0.1, engine 148",
     "gaps": [],
     "import_gaps": [],
-    "updated": "2026-12-27T19:55:00",
+    "updated": "2026-12-31",
     "engine": "wine-arm64x-wow-r148"
    }
   },
@@ -313,7 +314,7 @@
    "toolkit": "Win32 (hooks, SendInput, hotkeys)",
    "vmmate": {
     "verdict": "works",
-    "note": "",
+    "note": "Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed with the maker's AutoHotkey_2.0.30_setup.exe on a customer's setup, hidden display, window picture looked at, engine 148; our small test script sent keys and used a hotkey",
     "gaps": [],
     "import_gaps": [],
@@ -347,7 +348,7 @@
    "toolkit": ".NET WinForms (screen capture, hotkeys)",
    "vmmate": {
     "verdict": "works",
-    "note": "Tested with the maker's installer, not the portable version.",
+    "note": "Tested with the maker's installer, not the portable version. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed with the maker's ShareX-21.0.0-setup-x64.exe on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],
@@ -381,7 +382,7 @@
    "toolkit": "Irrlicht/OpenGL",
    "vmmate": {
     "verdict": "works_with_gaps",
-    "note": "Checked up to its main menu; no game was installed. Its menu is drawn too low, so most of it can't be seen.",
+    "note": "Checked up to its main menu; no game was installed. Its menu is drawn too low, so most of it can't be seen. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed with the maker's luanti-5.17.0.exe on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],
@@ -415,7 +416,7 @@
    "toolkit": "SDL2/OpenGL 3",
    "vmmate": {
     "verdict": "works",
-    "note": "Checked up to its main menu.",
+    "note": "Checked up to its main menu. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed with the maker's EndlessSky-v0.11.2-win64-setup.exe on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],
@@ -465,14 +466,14 @@
    "arch": "x64",
    "toolkit": "Chromium",
    "vmmate": {
-    "verdict": "works",
-    "note": "Starts and shows pages. In an earlier ten-minute test one of Chrome's page processes crashed; the browser stayed open and kept working.",
-    "checked": "installed from the maker's installer on a customer's setup, hidden display, window picture looked at, engine 148",
+    "verdict": "works_with_gaps",
+    "note": "Opened a web page. The picture can flash black for a moment while you resize the window. In an earlier ten-minute test, one of Chrome's page processes crashed; the browser stayed open and kept working.",
+    "checked": "opened from VMMate's menu without options in its real Mac window, maximized, closed and opened again, on a customer's setup and a test engine of 1.0.1 with the repair",
     "gaps": [],
     "import_gaps": [
      "missing_dll: chrome_elf.dll"
     ],
-    "updated": "2026-12-30T04:30:49",
+    "updated": "2027-01-01",
     "engine": "wine-arm64x-wow-r148"
    }
   },
@@ -485,13 +486,13 @@
    "toolkit": "Chromium",
    "vmmate": {
     "verdict": "works",
-    "note": "Starts and shows pages. In an earlier test it stayed open for ten minutes.",
-    "checked": "installed from the maker's installer on a customer's setup, hidden display, window picture looked at, engine 148",
+    "note": "Opened a web page.",
+    "checked": "opened from VMMate's menu without options in its real Mac window, maximized, closed and opened again, on a customer's setup and a test engine of 1.0.1 with the repair",
     "gaps": [],
     "import_gaps": [
      "missing_dll: msedge_elf.dll"
     ],
-    "updated": "2026-12-30T04:52:55",
+    "updated": "2027-01-01",
     "engine": "wine-arm64x-wow-r148"
    }
   },
@@ -521,7 +522,7 @@
    "toolkit": "Win32",
    "vmmate": {
     "verdict": "works",
-    "note": "",
+    "note": "Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed from the maker's installer on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [
@@ -559,7 +560,7 @@
    "toolkit": "Qt6",
    "vmmate": {
     "verdict": "works",
-    "note": "Checked up to its welcome page.",
+    "note": "Checked up to its welcome page. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed with the maker's td-setup-win-x64-7.3.3.exe on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],
@@ -610,13 +611,13 @@
    "toolkit": "Electron",
    "vmmate": {
     "verdict": "works",
-    "note": "Checked up to its start screen, where you create or open a vault.",
-    "checked": "installed from the maker's installer on a customer's setup, hidden display, window picture looked at, engine 148",
+    "note": "Made a vault and wrote a note in it.",
+    "checked": "opened from VMMate's menu in its real Mac window on a customer's setup made by VMMate, engine 148, VMMate 1.0.1",
     "gaps": [],
     "import_gaps": [
      "wrong_arch_dll: dcomp.dll"
     ],
-    "updated": "2026-12-30T04:35:41",
+    "updated": "2026-12-31",
     "engine": "wine-arm64x-wow-r148"
    }
   },
@@ -628,8 +629,8 @@
    "arch": "x64",
    "toolkit": "Electron",
    "vmmate": {
-    "verdict": "works",
-    "note": "Checked up to its first screen. Without internet it could not connect.",
+    "verdict": "not_known",
+    "note": "Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed from the maker's installer on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],
@@ -646,7 +647,7 @@
    "toolkit": "C++Builder VCL",
    "vmmate": {
     "verdict": "works_with_gaps",
-    "note": "The first start after installing shows no window. If VMMate still shows Installing, choose Cancel. Then quit WinSCP and open it again.",
+    "note": "The first start after installing shows no window. If VMMate still shows Installing, choose Cancel. Then quit WinSCP and open it again. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed from the maker's installer on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],
@@ -663,7 +664,7 @@
    "toolkit": "Win32/Scintilla",
    "vmmate": {
     "verdict": "works",
-    "note": "",
+    "note": "Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed from the maker's installer on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [
@@ -681,14 +682,14 @@
    "arch": "x64",
    "toolkit": "GTK3",
    "vmmate": {
-    "verdict": "works_with_gaps",
-    "note": "Keyboard shortcuts with letters, such as Ctrl+S or Ctrl+C, don't work. Use the menus or icons.",
-    "checked": "seen by hand in its real Mac window on a customer's setup made by VMMate, engine 148",
+    "verdict": "works",
+    "note": "",
+    "checked": "seen in its real Mac window on a customer's setup made by VMMate, engine 148, VMMate 1.0.1",
     "gaps": [],
     "import_gaps": [
      "import_cycle: libharfbuzz-0.dll <-> libfreetype-6.dll"
     ],
-    "updated": "2026-12-29T23:00:00",
+    "updated": "2026-12-31",
     "engine": "wine-arm64x-wow-r148"
    }
   },
@@ -701,14 +702,14 @@
    "toolkit": "GTK3 (gtkmm)",
    "vmmate": {
     "verdict": "works_with_gaps",
-    "note": "Keyboard shortcuts with letters, such as Ctrl+S, don't work. Use the menus or icons. The New Document button in the welcome window doesn't react to clicks; press Return.",
-    "checked": "seen by hand in its real Mac window on a customer's setup made by VMMate, engine 148",
+    "note": "The New Document button in the welcome window doesn't react to clicks; press Return.",
+    "checked": "seen in its real Mac window on a customer's setup made by VMMate, engine 148, VMMate 1.0.1",
     "gaps": [],
     "import_gaps": [
      "arm64_only_dll: usp10.dll",
      "import_cycle: libharfbuzz-0.dll <-> libfreetype-6.dll"
     ],
-    "updated": "2026-12-30T04:10:00",
+    "updated": "2026-12-31",
     "engine": "wine-arm64x-wow-r148"
    }
   },
@@ -721,7 +722,7 @@
    "toolkit": "Qt5 + OpenGL/ANGLE",
    "vmmate": {
     "verdict": "works",
-    "note": "",
+    "note": "Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed from the maker's installer on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],
@@ -738,7 +739,7 @@
    "toolkit": ".NET WinForms + Direct2D",
    "vmmate": {
     "verdict": "works",
-    "note": "Checked up to its first settings window.",
+    "note": "Checked up to its first settings window. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed from the maker's installer on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],
@@ -773,7 +774,7 @@
    "vmmate": {
     "verdict": "fails",
     "stage": "window",
-    "note": "Doesn't open its window: it asks for the .NET Desktop Runtime, which VMMate doesn't install.",
+    "note": "Doesn't open its window: it asks for the .NET Desktop Runtime, which VMMate doesn't install. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed from the maker's installer on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],
@@ -790,7 +791,7 @@
    "toolkit": "Qt6 + MLT/FFmpeg",
    "vmmate": {
     "verdict": "works",
-    "note": "",
+    "note": "Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed with the maker's shotcut-win64-26.9.27.exe on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [
@@ -867,7 +868,7 @@
    "toolkit": "OpenGL 4.3",
    "vmmate": {
     "verdict": "works_with_gaps",
-    "note": "Opens and shows its scene, but a test render wrote no picture within 3 minutes.",
+    "note": "Opens and shows its scene, but a test render wrote no picture within 3 minutes. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed with the maker's blender-5.2.3-windows-x64.msi on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [
@@ -894,12 +895,12 @@
    "arch": "x64",
    "toolkit": ".NET (self-contained) + GTK4",
    "vmmate": {
-    "verdict": "works_with_gaps",
-    "note": "Keyboard shortcuts with letters, such as Ctrl+S, don't work. Use the menus or icons.",
-    "checked": "seen by hand in its real Mac window on a customer's setup made by VMMate, engine 148",
+    "verdict": "works",
+    "note": "A wide black frame can surround its windows.",
+    "checked": "seen in its real Mac window on a customer's setup made by VMMate, engine 148, VMMate 1.0.1",
     "gaps": [],
     "import_gaps": [],
-    "updated": "2026-12-30T04:10:00",
+    "updated": "2026-12-31",
     "engine": "wine-arm64x-wow-r148"
    }
   },
@@ -952,7 +953,7 @@
    "toolkit": "Electron",
    "vmmate": {
     "verdict": "works_with_gaps",
-    "note": "Checked up to its welcome screen, which offers to sign in or to continue without signing in. Its window stays empty for about 10 seconds, longer on a busy Mac.",
+    "note": "Checked up to its welcome screen, which offers to sign in or to continue without signing in. Its window stays empty for about 10 seconds, longer on a busy Mac. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed from the maker's installer on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [
@@ -1025,7 +1026,7 @@
    "toolkit": "Lazarus LCL",
    "vmmate": {
     "verdict": "works",
-    "note": "",
+    "note": "Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed from the maker's installer on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [
@@ -1065,7 +1066,7 @@
    "vmmate": {
     "verdict": "fails",
     "stage": "launch",
-    "note": "Closes with an error when it starts, before its window opens.",
+    "note": "Closes with an error when it starts, before its window opens. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed with the maker's cpu-z_3.01-en.exe on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],
@@ -1082,7 +1083,7 @@
    "toolkit": "MFC",
    "vmmate": {
     "verdict": "works_with_gaps",
-    "note": "Opens, but says \"Disk Not Found\" and shows no disk.",
+    "note": "Opens, but says \"Disk Not Found\" and shows no disk. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed with the maker's CrystalDiskInfo9_9_3.exe on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],
@@ -1118,7 +1119,7 @@
    "toolkit": "Win32 + kernel driver",
    "vmmate": {
     "verdict": "works_with_gaps",
-    "note": "Lists the running programs, but shows 0 K of memory for each of them.",
+    "note": "Lists the running programs, but shows 0 K of memory for each of them. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "opened from the maker's single file procexp64.exe on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [
@@ -1136,12 +1137,12 @@
    "arch": "x64",
    "toolkit": "Python + GTK3",
    "vmmate": {
-    "verdict": "works_with_gaps",
-    "note": "Keyboard shortcuts with letters, such as Ctrl+Q, don't work. Use the menus or icons.",
-    "checked": "seen by hand in its real Mac window on a customer's setup made by VMMate, engine 148",
+    "verdict": "works",
+    "note": "Its Preview listed the right files. Cleaning wasn't tried.",
+    "checked": "seen in its real Mac window on a customer's setup made by VMMate, engine 148, VMMate 1.0.1",
     "gaps": [],
     "import_gaps": [],
-    "updated": "2026-12-29T23:00:00",
+    "updated": "2026-12-31",
     "engine": "wine-arm64x-wow-r148"
    }
   },
@@ -1188,7 +1189,7 @@
    "toolkit": "Win32",
    "vmmate": {
     "verdict": "not_known",
-    "note": "Opens normally, but no USB stick was connected, so writing one wasn't checked.",
+    "note": "No USB stick was connected, so writing one wasn't checked. Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "opened from the maker's single .exe on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],
@@ -1204,14 +1205,14 @@
    "arch": "x86",
    "toolkit": "GTK3 + WebKitGTK",
    "vmmate": {
-    "verdict": "works_with_gaps",
-    "note": "Keyboard shortcuts with letters, such as Ctrl+S or Ctrl+C, don't work. Use the menus or icons.",
-    "checked": "seen by hand in its real Mac window on a customer's setup made by VMMate, engine 148",
+    "verdict": "works",
+    "note": "Its Save window starts in a hidden folder. Choose Desktop or Documents before you save.",
+    "checked": "seen in its real Mac window on a customer's setup made by VMMate, engine 148, VMMate 1.0.1",
     "gaps": [],
     "import_gaps": [
      "import_cycle: libharfbuzz-0.dll <-> libfreetype-6.dll"
     ],
-    "updated": "2026-12-29T23:00:00",
+    "updated": "2026-12-31",
     "engine": "wine-arm64x-wow-r148"
    }
   },
@@ -1240,14 +1241,14 @@
    "arch": "x64",
    "toolkit": "GTK3",
    "vmmate": {
-    "verdict": "works_with_gaps",
-    "note": "Keyboard shortcuts with letters, such as Ctrl+S or Ctrl+C, don't work. Use the menus or icons.",
-    "checked": "seen by hand in its real Mac window on a customer's setup made by VMMate, engine 148",
+    "verdict": "works",
+    "note": "",
+    "checked": "seen in its real Mac window on a customer's setup made by VMMate, engine 148, VMMate 1.0.1",
     "gaps": [],
     "import_gaps": [
      "import_cycle: libharfbuzz-0.dll <-> libfreetype-6.dll"
     ],
-    "updated": "2026-12-29T23:00:00",
+    "updated": "2026-12-31",
     "engine": "wine-arm64x-wow-r148"
    }
   },
@@ -1279,7 +1280,7 @@
    "toolkit": "Qt6 + OpenGL 3.3",
    "vmmate": {
     "verdict": "works",
-    "note": "",
+    "note": "Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed from the maker's installer on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [
@@ -1318,15 +1319,15 @@
    "arch": "x64",
    "toolkit": "SDL2",
    "vmmate": {
-    "verdict": "works_with_gaps",
-    "note": "Its tool buttons and help line are often missing at the start. Minimize the window and open it again to make them appear.",
-    "checked": "installed from the maker's installer on a customer's setup, hidden display, window picture looked at, engine 148",
+    "verdict": "works",
+    "note": "Its installer ends with two error messages, because it can't open its help pages. Choose OK in both; Tux Paint is installed.",
+    "checked": "seen in its real Mac window on a customer's setup made by VMMate, engine 148, VMMate 1.0.1",
     "gaps": [],
     "import_gaps": [
      "arm64_only_dll: usp10.dll",
      "import_cycle: libharfbuzz-0.dll <-> libfreetype-6.dll"
     ],
-    "updated": "2026-12-30T05:38:48",
+    "updated": "2026-12-31",
     "engine": "wine-arm64x-wow-r148"
    }
   },
@@ -1356,7 +1357,7 @@
    "toolkit": "Win32",
    "vmmate": {
     "verdict": "works",
-    "note": "",
+    "note": "Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed from the maker's installer on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],
@@ -1390,7 +1391,7 @@
    "toolkit": "Win32/Scintilla",
    "vmmate": {
     "verdict": "works",
-    "note": "",
+    "note": "Tested by a script on a hidden screen, not opened from VMMate's menu.",
     "checked": "installed with the maker's npp.7.9.5.Installer.exe on a customer's setup, hidden display, window picture looked at, engine 148",
     "gaps": [],
     "import_gaps": [],

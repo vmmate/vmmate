@@ -52,6 +52,12 @@ pub(crate) const TAKE_WAIT: Duration = Duration::from_millis(250);
 const READY_WAIT: Duration = Duration::from_secs(2);
 /// A layer feed with present feedback and no new image this long reports what it has.
 const FEEDBACK_IDLE: Duration = Duration::from_secs(1);
+/// How long after the GPU finishes its last draw a remote-context layer feed waits for
+/// macOS to report it as shown before drawing the same image once more (`VMMATE_PRESENT_REPEAT`).
+const REPEAT_AFTER: Duration = Duration::from_millis(150);
+/// How often the feed thread polls whether the GPU finished a draw held for a possible
+/// repeat (nothing wakes the condvar on GPU completion).
+const GPU_POLL: Duration = Duration::from_millis(10);
 
 /// Image slots per feed: one posted, one being drawn, the rest for producers (several APIs
 /// or queues presenting into one layer at once).
@@ -82,6 +88,8 @@ struct Shared {
     /// interp.
     generated: std::sync::atomic::AtomicU64,
     gen_skipped: std::sync::atomic::AtomicU64,
+    /// Images drawn once more because macOS did not report them as shown ([`repeat_action`]).
+    repeats: std::sync::atomic::AtomicU64,
     /// A layer's feed (draws into drawables); false: a frame feed, which takes no external
     /// slots (its output copies images as they are, it cannot flip them).
     layer: bool,
@@ -354,6 +362,7 @@ impl LayerFeed {
             device: device.clone(),
             generated: std::sync::atomic::AtomicU64::new(0),
             gen_skipped: std::sync::atomic::AtomicU64::new(0),
+            repeats: std::sync::atomic::AtomicU64::new(0),
             layer,
             metal_layer,
             flush: std::sync::atomic::AtomicBool::new(false),
@@ -575,6 +584,14 @@ impl LayerFeed {
     pub fn gen_skipped(&self) -> u64 {
         self.shared
             .gen_skipped
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Images drawn once more because macOS did not report them as shown
+    /// (`VMMATE_PRESENT_REPEAT`).
+    pub fn repeats(&self) -> u64 {
+        self.shared
+            .repeats
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
@@ -1453,6 +1470,72 @@ pub(crate) fn capture_into(
     Some(t)
 }
 
+/// Inputs to [`repeat_action`]: whether a remote-context layer feed's last draw should be
+/// repeated, waited on, or dropped.
+#[derive(Clone, Copy, Debug)]
+struct RepeatCheck {
+    /// Image number of the draw.
+    n: u64,
+    /// Newest image number posted to the feed (`State::posted`).
+    posted: u64,
+    /// Newest image number macOS reported as shown (`presentedTime != 0`).
+    presented: u64,
+    /// Newest image number already repeated (at most once per image).
+    repeated: u64,
+    /// Remote-context layer flushing implicit transactions (`Shared::flush`).
+    flush: bool,
+    /// External producer texture (`Slot::external`).
+    external: bool,
+    /// Frame generation ran for this draw (`gen_in.is_some()`).
+    generated: bool,
+    /// Present feedback and `VMMATE_PRESENT_REPEAT` both on.
+    enabled: bool,
+    /// Time elapsed since the GPU finished the draw.
+    elapsed: Duration,
+}
+
+/// [`repeat_action`]'s answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RepeatAction {
+    /// Ineligible, already shown, superseded by a newer post, or already repeated.
+    Drop,
+    /// Eligible and not yet shown: wait at most this long until [`REPEAT_AFTER`].
+    Wait(Duration),
+    /// [`REPEAT_AFTER`] elapsed without a shown report: draw the image once more.
+    Repeat,
+}
+
+/// Whether a remote-context layer feed should repeat its last draw (at most once per image,
+/// when macOS has not reported it shown within [`REPEAT_AFTER`] and no newer image arrived).
+fn repeat_action(c: RepeatCheck) -> RepeatAction {
+    if !c.enabled
+        || !c.flush
+        || c.external
+        || c.generated
+        || c.n == 0
+        || c.posted != c.n
+        || c.presented >= c.n
+        || c.repeated >= c.n
+    {
+        return RepeatAction::Drop;
+    }
+    match REPEAT_AFTER.checked_sub(c.elapsed) {
+        Some(left) if !left.is_zero() => RepeatAction::Wait(left),
+        _ => RepeatAction::Repeat,
+    }
+}
+
+/// The last thread draw held for a possible one-shot repeat in [`Shared::run_layer`].
+struct PendingRepeat {
+    slot: usize,
+    n: u64,
+    tex: Arc<Texture>,
+    at: Instant,
+    /// The feed thread has seen the GPU finish the draw; `at` is from then, before that from the
+    /// commit.
+    gpu_done: bool,
+}
+
 impl Shared {
     fn run(&self, layer: &MetalLayer, queue: &vmmate_metal::Queue) {
         let mut color = LayerState::new();
@@ -1471,6 +1554,13 @@ impl Shared {
         // the image the last generated one was made for (a retake after a missing drawable shows
         // it without generating again)
         let mut gen_for = 0u64;
+        // the newest image macOS reported as shown (presentedTime != 0), updated by presented
+        // handlers without taking `state`
+        let presented = (self.feedback.is_some() && present_repeat())
+            .then(|| Arc::new(std::sync::atomic::AtomicU64::new(0)));
+        // the last eligible draw waiting for a shown report, and the newest image already repeated
+        let mut pending: Option<PendingRepeat> = None;
+        let mut repeated = 0u64;
         if let Some(f) = &self.feedback
             && let Ok(mut s) = f.lock()
         {
@@ -1481,6 +1571,7 @@ impl Shared {
             // the next image to show, or a spare drawable to take (in-CB presents)
             let (w, h, key, hdr) = {
                 let Ok(mut g) = self.state.lock() else { return };
+                let mut feedback_at = None;
                 loop {
                     if g.stop {
                         return;
@@ -1530,9 +1621,94 @@ impl Shared {
                         };
                         continue;
                     }
-                    // idle: what the display reported so far reaches the stats now
-                    g = match self.cv.wait_timeout(g, FEEDBACK_IDLE) {
-                        Ok((g, t)) if t.timed_out() => {
+                    // a remote-context layer's last draw can stay unshown until another present:
+                    // put it back once if macOS has not reported it shown within REPEAT_AFTER
+                    let now = Instant::now();
+                    // the wait counts from the GPU's end of the draw
+                    let mut hung = false;
+                    if let Some(p) = pending.as_mut()
+                        && !p.gpu_done
+                    {
+                        if self.drawn.signaled_value() >= g.committed {
+                            p.gpu_done = true;
+                            p.at = now;
+                        } else if now.saturating_duration_since(p.at) >= READY_WAIT {
+                            hung = true;
+                        }
+                    }
+                    if hung {
+                        pending = None;
+                    }
+                    let repeat_wait = match pending.as_ref().map(|p| {
+                        let slot_external = g.slots.get(p.slot).is_none_or(|s| s.external);
+                        repeat_action(RepeatCheck {
+                            n: p.n,
+                            posted: g.posted,
+                            presented: presented.as_ref().map_or(0, |a| a.load(Relaxed)),
+                            repeated,
+                            flush: self.flush.load(Relaxed),
+                            external: slot_external,
+                            generated: false,
+                            enabled: presented.is_some(),
+                            elapsed: if p.gpu_done {
+                                now.saturating_duration_since(p.at)
+                            } else {
+                                Duration::ZERO
+                            },
+                        })
+                    }) {
+                        None => None,
+                        Some(RepeatAction::Drop) => {
+                            pending = None;
+                            None
+                        }
+                        Some(RepeatAction::Wait(left)) => {
+                            if pending.as_ref().is_some_and(|p| !p.gpu_done) {
+                                Some(left.min(GPU_POLL))
+                            } else {
+                                Some(left)
+                            }
+                        }
+                        Some(RepeatAction::Repeat) => {
+                            if let Some(p) = pending.take()
+                                && !g.stop
+                                && !g.hold
+                                && g.frame.is_none()
+                                && g.posted == p.n
+                                && let Some(s) = g.slots.get_mut(p.slot)
+                                && s.usage == Use::Drawing
+                                && Arc::ptr_eq(&s.tex, &p.tex)
+                            {
+                                repeated = p.n;
+                                s.usage = Use::Posted;
+                                g.frame = Some((p.slot, p.n));
+                                shown = p.n.saturating_sub(1);
+                                let count = self.repeats.fetch_add(1, Relaxed) + 1;
+                                if count <= 16 || count.is_power_of_two() {
+                                    eprintln!(
+                                        "vmmate-gpu: present repeat: image {} not reported as shown, drawn once more ({count} so far)",
+                                        p.n
+                                    );
+                                }
+                                continue;
+                            }
+                            None
+                        }
+                    };
+                    // idle: what the display reported so far reaches the stats once FEEDBACK_IDLE
+                    // elapses (a shorter wake for a pending repeat must not report early)
+                    let feedback_at = *feedback_at.get_or_insert(now + FEEDBACK_IDLE);
+                    let feedback_left = feedback_at.saturating_duration_since(now);
+                    if feedback_left.is_zero() {
+                        drop(g);
+                        self.report_feedback(true);
+                        continue 'feed;
+                    }
+                    let wait = repeat_wait.map_or(feedback_left, |r| r.min(feedback_left));
+                    g = match self.cv.wait_timeout(g, wait) {
+                        Ok((g, t))
+                            if t.timed_out() && repeat_wait.is_none_or(|r| feedback_left <= r) =>
+                        {
                             drop(g);
                             self.report_feedback(true);
                             continue 'feed;
@@ -1576,6 +1752,8 @@ impl Shared {
             let shown_before = shown;
             let posted_ns;
             let failed;
+            let external;
+            pending = None;
             let (i, n, tex, key_now, flip, ready, value, before, mut draw, capture, gen_in) = {
                 let Ok(mut g) = self.state.lock() else { return };
                 if g.stop {
@@ -1598,6 +1776,7 @@ impl Shared {
                 let before = s.drawn;
                 s.drawn = draw;
                 let flip = s.flip_y;
+                external = s.external;
                 failed = s.failed.clone();
                 let (tex, key_now, ready, written) = (
                     s.tex.clone(),
@@ -1750,9 +1929,16 @@ impl Shared {
             cb.encode_signal(&self.drawn, draw);
             if let Some(f) = &self.feedback {
                 let f = f.clone();
+                let p = presented.clone();
                 drawable.on_presented(Box::new(move |at| {
+                    let shown_ns = Some(secs_to_ns(at)).filter(|&t| t != 0);
+                    if shown_ns.is_some()
+                        && let Some(p) = &p
+                    {
+                        p.fetch_max(n, Relaxed);
+                    }
                     if let Ok(mut s) = f.lock() {
-                        s.on_presented(posted_ns, Some(secs_to_ns(at)).filter(|&t| t != 0));
+                        s.on_presented(posted_ns, shown_ns);
                     }
                 }));
             }
@@ -1765,15 +1951,37 @@ impl Shared {
                 Some(Err(after)) => cb.present_drawable_after(&drawable, after.as_secs_f64()),
             }
             cb.commit();
-            if self.flush.load(std::sync::atomic::Ordering::Relaxed) {
+            if self.flush.load(Relaxed) {
                 vmmate_metal::remote::flush_transactions();
             }
-            if let Ok(mut g) = self.state.lock() {
+            let posted_now = if let Ok(mut g) = self.state.lock() {
                 g.committed = draw;
                 g.spare_for = hdr.is_sdr().then_some((w, h, key));
-            }
+                g.posted
+            } else {
+                0
+            };
+            let arm_repeat = repeat_action(RepeatCheck {
+                n,
+                posted: posted_now,
+                presented: presented.as_ref().map_or(0, |a| a.load(Relaxed)),
+                repeated,
+                flush: self.flush.load(Relaxed),
+                external,
+                generated: gen_in.is_some(),
+                enabled: presented.is_some(),
+                elapsed: Duration::ZERO,
+            }) != RepeatAction::Drop;
             if let Some((at, _)) = gen_in {
                 self.keep_prev(&mut stage, i, tex, at);
+            } else if arm_repeat {
+                pending = Some(PendingRepeat {
+                    slot: i,
+                    n,
+                    tex,
+                    at: Instant::now(),
+                    gpu_done: false,
+                });
             }
         }
     }
@@ -1876,6 +2084,14 @@ fn present_feedback() -> bool {
     })
 }
 
+/// One-shot repeat of an unshown remote-context draw (`VMMATE_PRESENT_REPEAT`): on unless
+/// exactly `"0"`. Needs present feedback (the drawables' presented handlers tell whether an
+/// image reached the screen).
+fn present_repeat() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| vmmate_brand::var("VMMATE_PRESENT_REPEAT").ok().as_deref() != Some("0"))
+}
+
 /// Now on the presented handlers' clock (CACurrentMediaTime, `mach_absolute_time`), in ns.
 fn host_now_ns() -> u64 {
     secs_to_ns(vmmate_metal::displaylink::host_now_seconds())
@@ -1972,4 +2188,108 @@ pub(crate) fn post(feed: &Arc<LayerFeed>, w: FeedWrite, sync_interval: u32) -> (
         FeedWait::none()
     };
     (n, wait)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repeat_check() -> RepeatCheck {
+        RepeatCheck {
+            n: 6,
+            posted: 6,
+            presented: 3,
+            repeated: 0,
+            flush: true,
+            external: false,
+            generated: false,
+            enabled: true,
+            elapsed: REPEAT_AFTER,
+        }
+    }
+
+    #[test]
+    fn repeat_when_not_shown_at_deadline() {
+        let mut c = repeat_check();
+        assert_eq!(repeat_action(c), RepeatAction::Repeat);
+
+        c.elapsed = REPEAT_AFTER + Duration::from_millis(25);
+        assert_eq!(repeat_action(c), RepeatAction::Repeat);
+
+        // handler never ran
+        c.elapsed = REPEAT_AFTER;
+        c.presented = 0;
+        assert_eq!(repeat_action(c), RepeatAction::Repeat);
+    }
+
+    #[test]
+    fn repeat_not_before_deadline() {
+        let mut c = repeat_check();
+        c.elapsed = Duration::ZERO;
+        assert_eq!(repeat_action(c), RepeatAction::Wait(REPEAT_AFTER));
+
+        c.elapsed = REPEAT_AFTER - Duration::from_millis(1);
+        assert_eq!(
+            repeat_action(c),
+            RepeatAction::Wait(Duration::from_millis(1)),
+        );
+    }
+
+    #[test]
+    fn repeat_not_when_shown() {
+        let mut c = repeat_check();
+        c.presented = c.n;
+        assert_eq!(repeat_action(c), RepeatAction::Drop);
+
+        c.presented = c.n + 1;
+        assert_eq!(repeat_action(c), RepeatAction::Drop);
+    }
+
+    #[test]
+    fn repeat_not_when_newer_image_posted() {
+        let mut c = repeat_check();
+        c.posted = c.n + 1;
+        assert_eq!(repeat_action(c), RepeatAction::Drop);
+    }
+
+    #[test]
+    fn repeat_not_twice() {
+        let mut c = repeat_check();
+        c.repeated = c.n;
+        assert_eq!(repeat_action(c), RepeatAction::Drop);
+
+        // a later image is still eligible once
+        c.n += 1;
+        c.posted = c.n;
+        assert_eq!(repeat_action(c), RepeatAction::Repeat);
+    }
+
+    #[test]
+    fn repeat_not_for_external_slot() {
+        let mut c = repeat_check();
+        c.external = true;
+        assert_eq!(repeat_action(c), RepeatAction::Drop);
+    }
+
+    #[test]
+    fn repeat_not_without_flush() {
+        let mut c = repeat_check();
+        c.flush = false;
+        assert_eq!(repeat_action(c), RepeatAction::Drop);
+    }
+
+    #[test]
+    fn repeat_not_when_generated_or_disabled() {
+        let mut c = repeat_check();
+        c.generated = true;
+        assert_eq!(repeat_action(c), RepeatAction::Drop);
+
+        let mut c = repeat_check();
+        c.enabled = false;
+        assert_eq!(repeat_action(c), RepeatAction::Drop);
+
+        let mut c = repeat_check();
+        c.n = 0;
+        assert_eq!(repeat_action(c), RepeatAction::Drop);
+    }
 }

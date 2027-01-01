@@ -24,10 +24,11 @@ use crate::backend::*;
 /// would allow 26.0 at best. Tested on macOS 27.2 only. scripts/package.sh writes it into both
 /// Info.plists and its verify step fails on any Mach-O whose minos is newer.
 pub const MACOS_FLOOR: &str = "27.0";
-/// Engine + one base, with the install-time peak (tarball and extracted tree).
-pub const DISK_FIRST_RUN: u64 = 2_500_000_000;
-/// Room for a run once installed.
-pub const DISK_RUN: u64 = 500_000_000;
+/// Free space a first setup needs: 2,506,440,704 bytes measured (30 December 2026, the reserve
+/// the controller keeps included), and room for what else writes on the Mac meanwhile.
+pub const DISK_FIRST_RUN: u64 = 2_600_000_000;
+/// Free space once installed: what the controller asks for before it opens a program.
+pub const DISK_RUN: u64 = vmmate_brand::DISK_RESERVE;
 const ROSETTA: &str = "/Library/Apple/usr/libexec/oah/libRosettaRuntime";
 
 pub struct Config {
@@ -87,6 +88,28 @@ pub struct CliBackend {
     /// rollback is owed (`Recover`).
     #[cfg(target_os = "macos")]
     update_txn: Mutex<Option<(PathBuf, String)>>,
+    /// True while an update waits for everything of VMMate to end and replaces the app: a tool
+    /// call would start the controller again.
+    replacing: std::sync::RwLock<bool>,
+}
+
+/// Keeps [`CliBackend::replacing`] set until dropped.
+#[cfg(target_os = "macos")]
+struct Replacing<'a>(&'a std::sync::RwLock<bool>);
+
+#[cfg(target_os = "macos")]
+impl<'a> Replacing<'a> {
+    fn new(l: &'a std::sync::RwLock<bool>) -> Self {
+        *l.write().unwrap_or_else(|e| e.into_inner()) = true;
+        Replacing(l)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Replacing<'_> {
+    fn drop(&mut self) {
+        *self.0.write().unwrap_or_else(|e| e.into_inner()) = false;
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -237,6 +260,7 @@ impl CliBackend {
             update: Mutex::new(UpdateState::default()),
             #[cfg(target_os = "macos")]
             update_txn: Mutex::new(None),
+            replacing: std::sync::RwLock::new(false),
         }
     }
 
@@ -253,11 +277,22 @@ impl CliBackend {
 
     /// `vmmate call <tool> <json>`: Ok(result) or Err(error object).
     fn call(&self, tool: &str, args: &Value) -> Result<Value, ToolError> {
-        let out = self
-            .cmd()
-            .args(["call", tool, &args.to_string()])
-            .stdout(Stdio::piped())
-            .output()
+        let child = {
+            // held until the call is a process, which the update's stop then waits for
+            let replacing = self.replacing.read().unwrap_or_else(|e| e.into_inner());
+            if *replacing {
+                return Err(ToolError {
+                    kind: "updating".into(),
+                    message: "VMMate is being updated. Try again when that has finished.".into(),
+                });
+            }
+            self.cmd()
+                .args(["call", tool, &args.to_string()])
+                .stdout(Stdio::piped())
+                .spawn()
+        };
+        let out = child
+            .and_then(std::process::Child::wait_with_output)
             .map_err(|e| ToolError::spawn(&self.cfg.bin, e))?;
         parse_call_output(&out.stdout, out.status.success())
     }
@@ -356,6 +391,16 @@ pub(crate) fn run_text(prog: &str, args: &[&str]) -> Option<String> {
     o.status
         .success()
         .then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+/// The free space VMMate needs now: all of it until setup has made its Windows base. (The app's
+/// own engine is never in `<home>/engines`.)
+fn disk_need(home: &Path, base: &str) -> u64 {
+    if home.join("bases").join(base).is_dir() {
+        DISK_RUN
+    } else {
+        DISK_FIRST_RUN
+    }
 }
 
 /// Free bytes on the volume holding `p` (or its nearest existing ancestor).
@@ -539,9 +584,7 @@ impl Backend for CliBackend {
                 need: MACOS_FLOOR.into(),
             });
         }
-        let installed =
-            std::fs::read_dir(self.cfg.home.join("engines")).is_ok_and(|mut d| d.next().is_some());
-        let need = if installed { DISK_RUN } else { DISK_FIRST_RUN };
+        let need = disk_need(&self.cfg.home, &self.cfg.windows_base);
         if let Some(have) = free_bytes(&self.cfg.home)
             && have < need
         {
@@ -720,6 +763,7 @@ impl Backend for CliBackend {
         dl.discard();
         let staged = staged.map_err(fail)?;
         sink(UpdateStep::Stopping);
+        let _replacing = Replacing::new(&self.replacing);
         if let Err(e) = self.stop_controller(force_stop, &app) {
             staged.discard();
             return Err(e);
@@ -820,22 +864,39 @@ impl Backend for CliBackend {
         let app = install::running_app().ok_or("VMMate isn't running from its app")?;
         let ucfg = UpConfig::release(&self.cfg.home);
         let log_dir = journal_path.parent().unwrap_or(self.cfg.home.as_path());
-        recover_update_with(
-            &journal_path,
-            &txn,
-            &app,
-            install::bundle_or_owner_busy,
-            |backup, from| install::check_app(backup, from, &ucfg.policy),
-            |backup| {
-                spawn_finisher(
-                    backup,
-                    &journal_path,
-                    log_dir,
-                    Some(txn.as_str()),
-                    "rollback finisher",
-                )
-            },
-        )
+        let busy = std::cell::Cell::new(false);
+        let recover = || {
+            recover_update_with(
+                &journal_path,
+                &txn,
+                &app,
+                |app, owner| {
+                    let why = install::bundle_or_owner_busy(app, owner);
+                    busy.set(matches!(why, Ok(Some(_))));
+                    why
+                },
+                |backup, from| install::check_app(backup, from, &ucfg.policy),
+                |backup| {
+                    spawn_finisher(
+                        backup,
+                        &journal_path,
+                        log_dir,
+                        Some(txn.as_str()),
+                        "rollback finisher",
+                    )
+                },
+            )
+        };
+        let r = recover();
+        if r.is_err()
+            && busy.get()
+            && let Some(home) = install::home_from_journal(&journal_path)
+        {
+            // short: this holds up the start of the app
+            install::end_idle_controller(&app, &home, std::time::Duration::from_secs(3));
+            return recover();
+        }
+        r
     }
 
     fn install_app(
@@ -1003,7 +1064,7 @@ impl Backend for CliBackend {
         self.explain_open(app).runtimes
     }
 
-    fn app_window_pid(&self, app: &AppRecord) -> Option<i32> {
+    fn app_window(&self, app: &AppRecord) -> Option<(i32, bool)> {
         // host windows only: no helper, no hold of the environment Open may want
         let v = self
             .call(
@@ -1011,7 +1072,7 @@ impl Backend for CliBackend {
                 &json!({"env": app.env, "host": true, "guest": false}),
             )
             .ok()?;
-        onscreen_pid(&v)
+        window_pid(&v)
     }
 
     fn stop_app(&self, app: &AppRecord, force: bool) -> Result<Stopped, String> {
@@ -1376,58 +1437,97 @@ impl CliBackend {
     /// wait until nothing else runs from the app (an agent's `vmmate mcp`, an engine process).
     #[cfg(target_os = "macos")]
     fn stop_controller(&self, force: bool, app: &Path) -> Result<(), UpdateError> {
-        let mut c = self.cmd();
-        c.args(["controller", "stop"]);
-        if force {
-            c.arg("--force");
-        }
-        if let Ok(o) = c.stdout(Stdio::piped()).output()
-            && let Ok(v) = serde_json::from_slice::<Value>(&o.stdout)
-            && v.get("refused").is_some()
-        {
-            return Err(UpdateError::AppsOpen);
-        }
-        let t0 = std::time::Instant::now();
-        loop {
-            let running = self
-                .controller("status")
-                .is_some_and(|v| v["running"] == true);
-            let others = vmmate_update::install::bundle_processes_checked(app);
-            if !running && matches!(&others, Ok(v) if v.is_empty()) {
-                return Ok(());
-            }
-            if t0.elapsed() > std::time::Duration::from_secs(30) {
-                let others = match others {
-                    Ok(v) => v,
-                    Err(e) => {
-                        return Err(UpdateError::Failed(format!(
-                            "could not check running VMMate processes ({e}); try again"
-                        )));
-                    }
-                };
-                let mut names: Vec<String> = others
-                    .iter()
-                    .map(|(pid, p)| {
-                        let n = p
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_default();
-                        format!("{n} (pid {pid})")
-                    })
-                    .collect();
-                names.truncate(5);
-                let what = if names.is_empty() {
-                    "its controller".to_string()
-                } else {
-                    names.join(", ")
-                };
-                return Err(UpdateError::Failed(format!(
-                    "VMMate is still in use by {what}. Close the AI agent sessions that use VMMate, then try again"
-                )));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(250));
-        }
+        stop_and_wait(
+            force,
+            std::time::Duration::from_secs(30),
+            |force| {
+                let mut c = self.cmd();
+                c.args(["controller", "stop"]);
+                if force {
+                    c.arg("--force");
+                }
+                c.stdout(Stdio::piped())
+                    .output()
+                    .ok()
+                    .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
+                    .is_some_and(|v| v.get("refused").is_some())
+            },
+            || self.controller("status"),
+            || vmmate_update::install::bundle_processes_checked(app),
+        )
     }
+}
+
+/// [`CliBackend::stop_controller`]: `stop` answers whether it was refused. A controller that
+/// somebody starts meanwhile is asked too, without force, as soon as it is idle.
+#[cfg(target_os = "macos")]
+fn stop_and_wait(
+    force: bool,
+    limit: std::time::Duration,
+    mut stop: impl FnMut(bool) -> bool,
+    mut status: impl FnMut() -> Option<Value>,
+    mut others: impl FnMut() -> Result<Vec<(i32, PathBuf)>, String>,
+) -> Result<(), UpdateError> {
+    use std::time::{Duration, Instant};
+    if stop(force) {
+        return Err(UpdateError::AppsOpen);
+    }
+    let t0 = Instant::now();
+    let mut asked = t0;
+    loop {
+        let running = status().filter(|v| v["running"] == true);
+        let left = others();
+        if running.is_none() && matches!(&left, Ok(v) if v.is_empty()) {
+            return Ok(());
+        }
+        if t0.elapsed() > limit {
+            return Err(UpdateError::Failed(match left {
+                Ok(v) => still_running(&v, is_agent),
+                Err(e) => format!("could not check running VMMate processes ({e}); try again"),
+            }));
+        }
+        if running.is_some_and(|v| v["idle"] == true) && asked.elapsed() >= Duration::from_secs(1) {
+            stop(false);
+            asked = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Why an update can't replace the app yet. The other `vmmate` processes are VMMate's own: the
+/// controller and the helpers of a Windows program.
+#[cfg(target_os = "macos")]
+fn still_running(left: &[(i32, PathBuf)], is_agent: impl Fn(i32) -> bool) -> String {
+    let mut agent = false;
+    for (pid, p) in left {
+        eprintln!(
+            "vmmate-statusbar: the update waited for {pid} {}",
+            p.display()
+        );
+        agent |= p
+            .file_name()
+            .is_some_and(|n| n == vmmate_update::install::CONTROLLER_EXE)
+            && is_agent(*pid);
+    }
+    if agent {
+        "An AI agent is still using VMMate. Close its session, then try again".into()
+    } else {
+        "VMMate hasn’t finished closing everything. Wait a moment, then try again".into()
+    }
+}
+
+/// Whether `pid` is an agent's `vmmate mcp`.
+#[cfg(target_os = "macos")]
+fn is_agent(pid: i32) -> bool {
+    Command::new("/bin/ps")
+        .args(["-ww", "-o", "args=", "-p", &pid.to_string()])
+        .stdin(Stdio::null())
+        .output()
+        .is_ok_and(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .split_whitespace()
+                .any(|w| w == "mcp")
+        })
 }
 
 /// Wait for our child after its output ended. The cancel hook (it signals the child's pid) is
@@ -1854,14 +1954,17 @@ fn already_running(e: &ToolError) -> bool {
     e.kind == "busy" && e.message.contains(" already has a running app (")
 }
 
-/// The process showing an on-screen Mac window (`windows` with host: true).
-pub fn onscreen_pid(v: &Value) -> Option<i32> {
-    v.get("host_windows")?
-        .as_array()?
-        .iter()
-        .find(|w| w.get("onscreen").and_then(Value::as_bool) == Some(true))
-        .and_then(|w| w.get("pid")?.as_i64())
-        .map(|p| p as i32)
+/// The process showing one of an environment's Mac windows (`windows` with host: true), and whether
+/// that window is on screen; else it is minimized, in another space or never shown.
+pub fn window_pid(v: &Value) -> Option<(i32, bool)> {
+    let ws = v.get("host_windows")?.as_array()?;
+    ws.iter()
+        .find(|w| w["onscreen"] == true)
+        .or_else(|| ws.first())
+        .and_then(|w| {
+            let pid = i32::try_from(w["pid"].as_i64()?).ok()?;
+            (pid > 0).then_some((pid, w["onscreen"] == true))
+        })
 }
 
 /// The install folder of an app's program (`C:\\Program Files\\7-Zip\\7zFM.exe` ->
@@ -2147,6 +2250,36 @@ mod tests {
     }
 
     #[test]
+    fn the_space_asked_for_covers_setup_and_what_the_controller_asks() {
+        const { assert!(DISK_FIRST_RUN >= 2_506_440_704 + 50_000_000) };
+        let home = std::env::temp_dir().join(format!("vmm-sb-need-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(disk_need(&home, "b"), DISK_FIRST_RUN);
+        // interrupted: a downloaded engine is there, the base is not made yet
+        std::fs::create_dir_all(home.join("engines/e")).unwrap();
+        assert_eq!(disk_need(&home, "b"), DISK_FIRST_RUN);
+        // set up, with the engine inside the app: nothing in `engines`
+        std::fs::remove_dir_all(home.join("engines")).unwrap();
+        std::fs::create_dir_all(home.join("bases/b")).unwrap();
+        assert_eq!(disk_need(&home, "b"), vmmate_brand::DISK_RESERVE);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Finding 174: a program whose only window is minimized is found too.
+    #[test]
+    fn a_minimized_window_is_found_when_none_is_on_screen() {
+        let w = |ws: Value| window_pid(&json!({"host_windows": ws}));
+        assert_eq!(
+            w(json!([{"pid": 5, "onscreen": false}, {"pid": 7, "onscreen": true}])),
+            Some((7, true))
+        );
+        assert_eq!(w(json!([{"pid": 5, "onscreen": false}])), Some((5, false)));
+        assert_eq!(w(json!([])), None);
+        assert_eq!(w(json!([{"pid": 0, "onscreen": false}])), None);
+        assert_eq!(window_pid(&json!({})), None);
+    }
+
+    #[test]
     fn call_output_ok_and_error() {
         assert_eq!(
             parse_call_output(br#"{"passed":true,"probes":[]}"#, true).unwrap()["passed"],
@@ -2385,7 +2518,7 @@ mod tests {
             {"hwnd": 12}
         ], "host_windows": [{"pid": 5, "onscreen": false}, {"pid": 7, "onscreen": true}]});
         assert_eq!(top_windows(&w), vec![10, 12]);
-        assert_eq!(onscreen_pid(&w), Some(7));
+        assert_eq!(window_pid(&w), Some((7, true)));
     }
 
     #[cfg(unix)]
@@ -2422,6 +2555,124 @@ mod tests {
         assert_eq!(calls.lines().collect::<Vec<_>>(), vec!["call status"]);
         assert_eq!(running, Some(vec!["a".to_string()]));
         assert_eq!(background, Some(vec!["bg".to_string()]));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn no_call_starts_the_controller_while_the_app_is_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!("vmm-sb-replacing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("home")).unwrap();
+        let (bin, log) = (root.join("fake-vmmate"), root.join("calls.log"));
+        let script = format!(
+            "#!/bin/sh\necho \"$1 $2\" >> '{}'\necho '{{\"status\":[]}}'\n",
+            log.display()
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let b = CliBackend::new(Config {
+            bin,
+            home: root.join("home"),
+            windows_base: "b".into(),
+        });
+        let calls = || std::fs::read_to_string(&log).unwrap_or_default();
+
+        let replacing = super::Replacing::new(&b.replacing);
+        assert_eq!(b.poll_envs(), (None, None));
+        assert_eq!(calls(), "");
+        drop(replacing);
+        assert_eq!(b.poll_envs(), (Some(vec![]), Some(vec![])));
+        assert_eq!(calls(), "call status\n");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_update_also_stops_a_controller_that_came_back() {
+        use std::cell::RefCell;
+        use std::time::Duration;
+
+        let vmmate = PathBuf::from("/A/vmmate.app/Contents/MacOS/vmmate");
+        // the first stop ends 10; somebody starts 11, which is idle
+        let up = RefCell::new(Some(10));
+        let stops = RefCell::new(vec![]);
+        let r = super::stop_and_wait(
+            true,
+            Duration::from_secs(5),
+            |force| {
+                stops.borrow_mut().push(force);
+                *up.borrow_mut() = (stops.borrow().len() == 1).then_some(11);
+                false
+            },
+            || {
+                up.borrow()
+                    .map(|pid| json!({"running": true, "idle": true, "pid": pid}))
+            },
+            || {
+                Ok(up
+                    .borrow()
+                    .map(|pid| (pid, vmmate.clone()))
+                    .into_iter()
+                    .collect())
+            },
+        );
+        assert_eq!(r, Ok(()));
+        assert_eq!(
+            *stops.borrow(),
+            [true, false],
+            "only the person's yes forces"
+        );
+
+        // one with a Windows program is never asked again, and a refusal asks the person
+        let mut stops = 0;
+        let r = super::stop_and_wait(
+            true,
+            Duration::from_millis(1500),
+            |_| {
+                stops += 1;
+                false
+            },
+            || Some(json!({"running": true, "idle": false, "pid": 12})),
+            || Ok(vec![(12, vmmate.clone())]),
+        );
+        assert!(matches!(r, Err(super::UpdateError::Failed(_))));
+        assert_eq!(stops, 1);
+        let r = super::stop_and_wait(false, Duration::ZERO, |_| true, || None, || Ok(vec![]));
+        assert_eq!(r, Err(super::UpdateError::AppsOpen));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_refused_update_names_ai_agents_only_when_one_is_there() {
+        let at = |pid, exe: &str| (pid, PathBuf::from(format!("/A/vmmate.app/Contents/{exe}")));
+        let text = |left: &[(i32, PathBuf)]| super::still_running(left, |pid| pid == 30);
+        // our controller, a Windows program's helper and its engine
+        let mut left = vec![
+            at(10, "MacOS/vmmate"),
+            at(11, "MacOS/vmmate"),
+            at(20, "SharedSupport/engine/bin/wineserver"),
+        ];
+        assert_eq!(
+            text(&left),
+            "VMMate hasn’t finished closing everything. Wait a moment, then try again"
+        );
+        left.push(at(30, "MacOS/vmmate"));
+        assert_eq!(
+            text(&left),
+            "An AI agent is still using VMMate. Close its session, then try again"
+        );
+        let mut c = std::process::Command::new("/bin/sh")
+            .args(["-c", "read x; :", "vmmate", "mcp"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let agent = super::is_agent(c.id() as i32);
+        let _ = c.kill();
+        let _ = c.wait();
+        assert!(agent);
+        assert!(!super::is_agent(std::process::id() as i32));
     }
 
     #[test]
