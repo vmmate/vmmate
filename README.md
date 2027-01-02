@@ -74,8 +74,8 @@ VMMate has its own x86 translator and its own Direct3D code for Metal, both writ
 
 | | Tested | Works | Works with a problem | Problem found | Not known |
 |---|---|---|---|---|---|
-| 78 Windows programs | December 2026 to January 2027 | 42 | 17 | 3 | 16 |
-| 23 games, started and watched | October to December 2026 | 17 | 3 | 2 | 1 |
+| 78 Windows programs | December 2026 to January 2027 | 41 | 17 | 4 | 16 |
+| 23 games, started and watched | October 2026 to January 2027 | 16 | 3 | 3 | 1 |
 
 "Works" means what we checked on our Mac was right, not that every feature works. We started each program and looked at its window, or at its output for command-line programs, unless its row in the full list says otherwise. In many we also opened a test file. "Works with a problem" means it ran, but something went wrong. "Problem found" means it failed: it didn't install, didn't start, stopped responding, closed by itself or gave a wrong result. "Not known" means we haven't tried it on a new VMMate setup, or couldn't check it fully. The game results are from the dates in the list, most of them on earlier versions of VMMate. The [full list](docs/compatibility.md) names all of them.
 

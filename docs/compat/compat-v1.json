@@ -341,18 +341,19 @@
   },
   {
    "id": "sharex",
-   "name": "ShareX 21.0.0 (portable)",
+   "name": "ShareX 22.5.0",
    "category": "graphics",
-   "installer": "zip",
+   "installer": "inno",
    "arch": "x64",
    "toolkit": ".NET WinForms (screen capture, hotkeys)",
    "vmmate": {
-    "verdict": "works",
-    "note": "Tested with the maker's installer, not the portable version. Tested by a script on a hidden screen, not opened from VMMate's menu.",
-    "checked": "installed with the maker's ShareX-21.0.0-setup-x64.exe on a customer's setup, hidden display, window picture looked at, engine 148",
+    "verdict": "fails",
+    "stage": "use",
+    "note": "Opens, but taking a screenshot of the full screen or a region fails, and no picture is saved.",
+    "checked": "installed with the maker's ShareX-22.5.0-setup-x64.exe and opened in its real Mac window, VMMate 1.0.0, engine 148; a full-screen and a region capture were tried",
     "gaps": [],
     "import_gaps": [],
-    "updated": "2026-12-30T04:26:09",
+    "updated": "2027-01-01",
     "engine": "wine-arm64x-wow-r148"
    }
   },

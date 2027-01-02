@@ -356,9 +356,24 @@
   },
   {
    "from": "sharex",
+   "name": "ShareX 22.5.0",
    "category": "graphics",
-   "installer": "zip",
+   "installer": "inno",
    "arch": "x64",
+   "url": "https://github.com/ShareX/ShareX/releases/download/v22.5.0/ShareX-22.5.0-setup-x64.exe",
+   "sha256": "0ac699fde6d29c53ec135864509a7b802fa2e9004484f34165095e5a744d4c0f",
+   "hash_source": "GitHub release asset digest",
+   "kind": "file",
+   "setup": {
+    "args": [
+     "/VERYSILENT",
+     "/SUPPRESSMSGBOXES",
+     "/NORESTART",
+     "/SP-"
+    ],
+    "timeout_ms": 300000
+   },
+   "prefer": "ShareX",
    "action": [
     {
      "do": "render",

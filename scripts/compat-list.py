@@ -207,7 +207,8 @@ def render(data):
             '"Problem found" means it failed. '
             "The newest result is from %s. "
             "Results come from the date in each row, and later versions of VMMate "
-            "or of the program may behave differently." % newest
+            "or of the program may behave differently. "
+            "The copy of this list inside VMMate 1.0.1 and earlier doesn't have the latest corrections." % newest
         ),
         "**Something not working?** [Report it](%s), and we look into it." % REPORT_URL,
     ]
