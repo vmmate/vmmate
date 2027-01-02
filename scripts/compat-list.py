@@ -49,11 +49,15 @@ AWACY_REPO = "https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet"
 AWACY_LICENCE = "MIT License"
 ISSUES_URL = "https://github.com/vmmate/vmmate/issues/new/choose"
 OFFLINE_MAP_NOTE = "Tested offline on a local map. Tested by a script on a hidden screen, not opened from VMMate's menu"
+MOUSE_LOOK_NOTE = "Looking around with the mouse hasn't been checked on VMMate 1.0 and may not work properly"
 TEST_NOTES = {
     "0ad": "Checked at its main menu and in a 5-minute match between computer players; sound not checked",
-    "css": OFFLINE_MAP_NOTE,
-    "dods": OFFLINE_MAP_NOTE,
-    "hl2dm": OFFLINE_MAP_NOTE,
+    "css": OFFLINE_MAP_NOTE + ". " + MOUSE_LOOK_NOTE,
+    "dods": OFFLINE_MAP_NOTE + ". " + MOUSE_LOOK_NOTE,
+    "hl2dm": OFFLINE_MAP_NOTE + ". " + MOUSE_LOOK_NOTE,
+    "redeclipse": MOUSE_LOOK_NOTE,
+    "woof": MOUSE_LOOK_NOTE,
+    "xonotic": MOUSE_LOOK_NOTE,
     "openttd": "After switching to fullscreen, click once in the picture before you use the keyboard",
     "vkquake": "Fills the screen when it starts. If the keys don't work, click once in the picture",
 }
@@ -112,7 +116,7 @@ def format_notes(notes):
 
 def search_name(name):
     """The program's name without its version, for a search in the issues."""
-    text = re.sub(r"\s*\([^)]*\)\s*$", "", " ".join(str(name).split()))
+    text = re.sub(r"\s*\([^)]*\)\s*$", "", " ".join(str(name).split()).split(" + ")[0])
     return re.sub(r"(?:\s+(?:v?\d+(?:\.\w+)*|LTS|Release))+$", "", text) or text
 
 
@@ -464,12 +468,12 @@ def selftest():
     # Escaping & formatting checks
     assert "| Alpha \\| &lt;Edit&gt; Now | editor | 32-bit | Works with a problem | First line second line; has \\| pipe & &lt;tag&gt; and DirectX | 2026-11-21 |" in md
     assert "| Beta App | - | - | Not known | Needs online check | - |" in md
-    assert "| arcade classic | 32-bit | - | Works | Tested offline on a local map. Tested by a script on a hidden screen, not opened from VMMate's menu | 2026-11-30 |" in md
+    assert "| arcade classic | 32-bit | - | Works | Tested offline on a local map. Tested by a script on a hidden screen, not opened from VMMate's menu. Looking around with the mouse hasn't been checked on VMMate 1.0 and may not work properly | 2026-11-30 |" in md
     assert "| Quest 3D | 64-bit | D3D11 | Problem found | Crashes on start. [Follow or report](https://github.com/vmmate/vmmate/issues?q=%22Quest+3D%22) | 2026-12-01 |" in md
     assert "<Edit>" not in md and "<tag>" not in md
 
-    assert [search_name(n) for n in ("Blender 5.2.3 LTS", "0 A.D. Release 28", "Paint.NET 5.1.12 (portable)", "7-Zip 26.04", "Quest 3D", "2048")] == [
-        "Blender", "0 A.D.", "Paint.NET", "7-Zip", "Quest 3D", "2048"]
+    assert [search_name(n) for n in ("Blender 5.2.3 LTS", "0 A.D. Release 28", "Paint.NET 5.1.12 (portable)", "7-Zip 26.04", "Quest 3D", "2048", "UZDoom 5.0.3 + Freedoom: Phase 2 0.13")] == [
+        "Blender", "0 A.D.", "Paint.NET", "7-Zip", "Quest 3D", "2048", "UZDoom"]
 
     # Backslash before pipe does not break GFM table escaping
     assert escape_cell(r"a\|b") == r"a\\\|b"

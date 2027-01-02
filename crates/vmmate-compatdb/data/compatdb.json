@@ -8067,20 +8067,10 @@
    "verdict": "works"
   },
   {
-   "api": "OpenGL",
+   "api": "Vulkan",
    "arch": "x64",
-   "card": {
-    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
-    "first_run": {
-     "runs": 1
-    },
-    "fps_median": 35.0,
-    "fps_slowest_second": 35.0,
-    "label": "Runs",
-    "settings": "1280x720 window, OpenGL backend, vsync off"
-   },
    "category": "game",
-   "engine": "wine-arm64x-wow-ref1",
+   "engine": "engine of VMMate 1.0.1",
    "exe": [
     "uzdoom.exe"
    ],
@@ -8092,20 +8082,24 @@
    "installer": null,
    "kind": "game",
    "name": "UZDoom 5.0.3 + Freedoom: Phase 2 0.13",
-   "notes": [],
-   "reasons": [],
+   "notes": [
+    "looking around with the mouse doesn't work properly: the view keeps turning or turns the wrong way. With the game's own settings, no key turns the view. Before the first level, the title and menu are all green, and the menu's text can hardly be seen"
+   ],
+   "reasons": [
+    "fails"
+   ],
    "sha256": [
     "3a41131845415bc4bb5474f8de301a77736bd858e2ab489926325a2675e8263f",
     "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59"
    ],
-   "tested": "2026-10-28",
-   "verdict": "works"
+   "tested": "2027-01-02",
+   "verdict": "doesnt_work_yet"
   },
   {
    "api": "Vulkan",
    "arch": "x64",
    "category": "game",
-   "engine": "engine 148",
+   "engine": "engine of VMMate 1.0.1",
    "exe": [
     "vkquake.exe"
    ],
@@ -8117,14 +8111,18 @@
    "installer": null,
    "kind": "game",
    "name": "vkQuake 1.37.0 + LibreQuake 0.09",
-   "notes": [],
-   "reasons": [],
+   "notes": [
+    "looking around with the mouse doesn't work properly: the view keeps turning or turns the wrong way. Moving and turning with the keys works"
+   ],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "428e736b2f01d953e09a08c60bee975bdc4a0ac2219e97fa095c8af41754da83",
     "c2f9a6c591c119681ada626aed029719871790bd8208bbae08b58185b62a7d83"
    ],
-   "tested": "2026-12-31",
-   "verdict": "works"
+   "tested": "2027-01-02",
+   "verdict": "works_with_notes"
   },
   {
    "api": "D3D11 (SDL3 renderer)",
@@ -8281,7 +8279,7 @@
    "tested": 28
   }
  },
- "newest_result": "2027-01-01",
+ "newest_result": "2027-01-02",
  "overrides": [
   {
    "exe": "epicgameslauncher.exe",
@@ -8441,5 +8439,5 @@
    "why": "VLC 3 compares its window's placement, which Windows gives relative to the work area, with its rectangle on the screen. Wine gives both in screen coordinates, so with the Mac's menu bar above the work area VLC takes its window for a tiled one and never makes room for the video: the window shrank to its menu and buttons with the video drawn over them"
   }
  ],
- "version": 2027010101
+ "version": 2027010201
 }

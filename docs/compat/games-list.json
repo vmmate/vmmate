@@ -1801,66 +1801,33 @@
    "name": "UZDoom 5.0.3 + Freedoom: Phase 2 0.13",
    "suite": "games-v1",
    "engine": "UZDoom (GZDoom)",
-   "api": "OpenGL",
+   "api": "Vulkan",
    "arch": "x64",
-   "settings": "1280x720 window, OpenGL backend, vsync off",
+   "settings": "the game's own settings",
    "licence": {
     "kind": "GPL-3.0 (UZDoom), BSD-3 (Freedoom)",
     "publish": "yes"
    },
    "native_mac": "yes (official macOS ARM64 dmg)",
    "variant_of": null,
-   "stability": {
-    "clocks": {
-     "ecpu_mhz": 1106,
-     "gpu_mhz": 444,
-     "pcpu_mhz": 1255,
-     "samples": 893,
-     "thermal_heavy_s": 0,
-     "thermal_pressure_max": 0
-    },
-    "crash": null,
-    "engine": "a9d9509fd2ef/1900e2bf456b/aba546eb50c9",
-    "error": null,
-    "fps_first_min_median": 35.0,
-    "fps_last_min_median": 35.0,
-    "frames_seen": true,
-    "label": "stability",
-    "load_end": 2.07,
-    "load_start": 1.91,
-    "longest_no_frame_s": 2.1,
-    "mb_end": 517,
-    "mb_max": 517,
-    "mb_per_10min": 0.0,
-    "mb_start": 517,
-    "minutes": 15.0,
-    "ok": true,
-    "stamp": "2026-10-28T01:19:22",
-    "start_ok": true,
-    "survived_s": 900.0
-   },
+   "stability": null,
    "vmmate": {
-    "label": "Runs",
-    "status": "runs",
+    "label": "Doesn't run yet",
+    "status": "fails (looking around with the mouse doesn't work properly: the view keeps turning or turns the wrong way. With the game's own settings, no key turns the view. Before the first level, the title and menu are all green, and the menu's text can hardly be seen)",
     "gaps": null,
     "failures": {},
     "steam_failure": null,
-    "game_failure": null,
-    "fps_median": 35.0,
-    "fps_slowest_second": 35.0,
-    "fps_ungated": true,
-    "load_median": 2.1,
-    "first_run": {
-     "runs": 1,
-     "first_frame_s": null,
-     "hitches_per_min": null,
-     "longest_hitch_ms": null
-    },
+    "game_failure": "looking around with the mouse doesn't work properly: the view keeps turning or turns the wrong way. With the game's own settings, no key turns the view. Before the first level, the title and menu are all green, and the menu's text can hardly be seen",
+    "fps_median": null,
+    "fps_slowest_second": null,
+    "fps_ungated": null,
+    "load_median": null,
+    "first_run": null,
     "cached_run": null,
-    "tested": "2026-10-28T23:23:22",
-    "engine": "wine-arm64x-wow-ref1",
-    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
-    "source": "20261029-vmmate-wine-arm64x-wow-ref1-pass1+pass-r17+pass-r17-cool.json"
+    "tested": "2027-01-02",
+    "engine": "engine of VMMate 1.0.1",
+    "engine_build": null,
+    "source": null
    }
   },
   {
@@ -1870,7 +1837,7 @@
    "engine": "UZDoom (GZDoom)",
    "api": "Vulkan",
    "arch": "x64",
-   "settings": "1280x720 window, Vulkan backend, vsync off",
+   "settings": "the game's own settings",
    "licence": {
     "kind": "GPL-3.0 (UZDoom), BSD-3 (Freedoom)",
     "publish": "yes"
@@ -1879,27 +1846,22 @@
    "variant_of": "uzdoom",
    "stability": null,
    "vmmate": {
-    "label": "Runs",
-    "status": "runs",
+    "label": "Doesn't run yet",
+    "status": "fails (looking around with the mouse doesn't work properly: the view keeps turning or turns the wrong way. With the game's own settings, no key turns the view. Before the first level, the title and menu are all green, and the menu's text can hardly be seen)",
     "gaps": null,
     "failures": {},
     "steam_failure": null,
-    "game_failure": null,
-    "fps_median": 35.03,
-    "fps_slowest_second": 34.65,
-    "fps_ungated": true,
-    "load_median": 3.1,
-    "first_run": {
-     "runs": 1,
-     "first_frame_s": null,
-     "hitches_per_min": null,
-     "longest_hitch_ms": null
-    },
+    "game_failure": "looking around with the mouse doesn't work properly: the view keeps turning or turns the wrong way. With the game's own settings, no key turns the view. Before the first level, the title and menu are all green, and the menu's text can hardly be seen",
+    "fps_median": null,
+    "fps_slowest_second": null,
+    "fps_ungated": null,
+    "load_median": null,
+    "first_run": null,
     "cached_run": null,
-    "tested": "2026-10-28T23:24:52",
-    "engine": "wine-arm64x-wow-ref1",
-    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
-    "source": "20261029-vmmate-wine-arm64x-wow-ref1-pass1+pass-r17+pass-r17-cool.json"
+    "tested": "2027-01-02",
+    "engine": "engine of VMMate 1.0.1",
+    "engine_build": null,
+    "source": null
    }
   },
   {
@@ -1909,7 +1871,7 @@
    "engine": "Quake (vkQuake, SDL3)",
    "api": "Vulkan",
    "arch": "x64",
-   "settings": "1280x720 window, vsync off, defaults",
+   "settings": "the game's own settings",
    "licence": {
     "kind": "GPL-2.0 (vkQuake), BSD-3 (LibreQuake data)",
     "publish": "yes"
@@ -1918,9 +1880,9 @@
    "variant_of": null,
    "stability": null,
    "vmmate": {
-    "label": "Runs",
+    "label": "Runs with gaps",
     "status": "runs",
-    "gaps": null,
+    "gaps": "looking around with the mouse doesn't work properly: the view keeps turning or turns the wrong way. Moving and turning with the keys works",
     "failures": {},
     "steam_failure": null,
     "game_failure": null,
@@ -1930,8 +1892,8 @@
     "load_median": null,
     "first_run": null,
     "cached_run": null,
-    "tested": "2026-12-31",
-    "engine": "engine 148",
+    "tested": "2027-01-02",
+    "engine": "engine of VMMate 1.0.1",
     "engine_build": null,
     "source": null
    }

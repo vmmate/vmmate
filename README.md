@@ -4,15 +4,15 @@
 
 **[vmmate.com](https://vmmate.com)** · **[Buy VMMate](https://vmmate.com/buy)**
 
-![A Mac desktop with two Windows programs in front: a horned monster attacking in the 3D shooter vkQuake, and Notepad++ showing code. Part of Audacity is behind them.](docs/images/readme.png)
+![The Windows version of Notepad++ in its own window on a Mac desktop, showing the code of a drawing. The drawing, a lake at sunset, is open behind it.](docs/images/readme.png)
 
-*vkQuake and Notepad++, the Windows versions, on a Mac with VMMate. In the corner: Audacity. We set up the game scene with free art from [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), BSD 3-Clause license.*
+*The Windows version of Notepad++, running in VMMate on a Mac. An independent project; its maker doesn't endorse VMMate.*
 
 **Yes, that's the Windows version of Notepad++ on a Mac.** You install an app or game made for Windows. If it runs in VMMate, it opens in its own window, next to your Mac apps. You don't need a copy of Windows, a virtual machine or Rosetta.
 
 VMMate isn't limited to a list of titles. Install any Windows game or app you own.
 
-- **Play Windows games.** The Windows versions of vkQuake and OpenTTD work in our tests.
+- **Play Windows games.** The Windows version of OpenTTD works in our tests.
 - **Open the app you left on your PC.** Notepad++ and WinMerge have no official Mac version. Both work in our tests.
 - **Give your AI agent a Windows app.** Claude Code installed Inkscape for Windows, exported a drawing and [brought the picture back](#for-ai-agents).
 - **Check before you download.** [Our list](docs/compatibility.md) shows the results for 78 programs and 23 games, failed ones included.
@@ -75,7 +75,7 @@ VMMate has its own x86 translator and its own Direct3D code for Metal, both writ
 | | Tested | Works | Works with a problem | Problem found | Not known |
 |---|---|---|---|---|---|
 | 78 Windows programs | December 2026 to January 2027 | 41 | 17 | 4 | 16 |
-| 23 games, started and watched | October 2026 to January 2027 | 16 | 3 | 3 | 1 |
+| 23 games, started and watched | October 2026 to January 2027 | 14 | 4 | 4 | 1 |
 
 "Works" means what we checked on our Mac was right, not that every feature works. We started each program and looked at its window, or at its output for command-line programs, unless its row in the full list says otherwise. In many we also opened a test file. "Works with a problem" means it ran, but something went wrong. "Problem found" means it failed: it didn't install, didn't start, stopped responding, closed by itself or gave a wrong result. "Not known" means we haven't tried it on a new VMMate setup, or couldn't check it fully. The game results are from the dates in the list, most of them on earlier versions of VMMate. The [full list](docs/compatibility.md) names all of them.
 
@@ -134,6 +134,7 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 - Pinta can show a wide black frame around its windows. Drawing and saving still work.
 - SuperTux keeps its large window after you leave fullscreen.
 - In some fullscreen programs, keys work only after you click in the picture once.
+- Looking around with the mouse doesn't work properly in some first-person games: the view keeps turning or turns the wrong way. We saw it in ULTRAKILL Prelude, vkQuake and UZDoom, on a test copy of 1.0.1, with mouse movements sent by a script. Other first-person games may have the same problem, including ones marked "Works" in our list.
 - Install Windows App… takes one .exe or .msi file. If an .exe has other program files or folders beside it, VMMate asks whether to copy its whole folder. Keep such a program in a folder of its own, for example inside Downloads: if it lies directly in Downloads or on the Desktop, or its folder is in an unusual place, VMMate takes only the file without asking. An .msi that needs other files beside it can't be added. Unpack ZIP files in the Finder first.
 - The [release page](https://github.com/vmmate/vmmate/releases) lists more known issues.
 
