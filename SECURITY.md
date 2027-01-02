@@ -9,7 +9,7 @@ Please don't open a public issue. Use one of these:
 
 Tell us the VMMate version, your macOS version, what an attacker could do, and the smallest steps that show it. Don't send a harmful program itself until we ask for it.
 
-VMMate is made by one person with AI agents. We'll answer as soon as we can, but can't promise a time. There is no reward programme. We'll credit you in the advisory if you want that.
+VMMate is made by one person with AI agents. We answer as soon as we can, but can't promise a time. There is no reward programme. We credit you in the advisory if you want that.
 
 ## Which versions get fixes
 

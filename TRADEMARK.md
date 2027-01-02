@@ -3,7 +3,7 @@
 The licences (LICENSING.md) cover code and data. They grant no right to the name **vmmate**, in any
 spelling or case, its logo or its icons ("the marks"). The marks identify the official VMMate builds
 that Oleg Kozynenko signs, notarizes and updates through the official feed. No trademark is
-registered yet.
+registered.
 
 ## You may, without asking
 

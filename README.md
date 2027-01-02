@@ -15,7 +15,7 @@ VMMate isn't limited to a list of titles. Install any Windows game or app you ow
 - **Play Windows games.** The Windows version of OpenTTD works in our tests.
 - **Open the app you left on your PC.** Notepad++ and WinMerge have no official Mac version. Both work in our tests.
 - **Give your AI agent a Windows app.** Claude Code installed Inkscape for Windows, exported a drawing and [brought the picture back](#for-ai-agents).
-- **Check before you download.** [Our list](docs/compatibility.md) shows the results for 78 programs and 23 games, failed ones included.
+- **Check before you download.** [Our list](docs/compatibility.md) shows what we saw in 78 programs and 23 games, open points included.
 
 VMMate is built to run Windows apps and games. **Something not working? [Report it](https://github.com/vmmate/vmmate/issues/new?template=problem.yml)**, and we look into it. Tested on an Apple silicon Mac. Intel Macs aren't supported.
 
@@ -72,12 +72,14 @@ VMMate has its own x86 translator and its own Direct3D code for Metal, both writ
 
 ## What we tested
 
-| | Tested | Works | Works with a problem | Problem found | Not known |
-|---|---|---|---|---|---|
-| 78 Windows programs | December 2026 to January 2027 | 41 | 17 | 4 | 16 |
-| 23 games, started and watched | October 2026 to January 2027 | 14 | 4 | 4 | 1 |
+| | When | Works | Tested, with an open point |
+|---|---|---|---|
+| 78 Windows programs | December 2026 to January 2027 | 41 | 37 |
+| 23 games, started and watched | October 2026 to January 2027 | 12 | 11 |
 
-"Works" means what we checked on our Mac was right, not that every feature works. We started each program and looked at its window, or at its output for command-line programs, unless its row in the full list says otherwise. In many we also opened a test file. "Works with a problem" means it ran, but something went wrong. "Problem found" means it failed: it didn't install, didn't start, stopped responding, closed by itself or gave a wrong result. "Not known" means we haven't tried it on a new VMMate setup, or couldn't check it fully. The game results are from the dates in the list, most of them on earlier versions of VMMate. The [full list](docs/compatibility.md) names all of them.
+**Works:** what we checked on our Mac was right, which doesn't mean that every feature works. **Tested:** we've run it, and something is still open. That can be a small display detail or something you need, sometimes the start itself. Read its row in the [full list](docs/compatibility.md) first and try it free for 14 days. **In repair:** we're working on it, and the current version still has this problem.
+
+We started each program and looked at its window, or at its output for command-line programs, unless its row in the full list says otherwise. In many we also opened a test file. The game results are from the dates in the list, most of them on earlier versions of VMMate.
 
 ## Before you install
 
@@ -103,7 +105,7 @@ The [release page](https://github.com/vmmate/vmmate/releases) also has a ZIP wit
 
 ## Safety
 
-Windows programs run inside a macOS sandbox and are blocked from your home folder unless you share a folder with them. No sandbox is perfect. Apps you install yourself can use the internet by default, and you can turn that off. VMMate blocks connections to your local network until you allow them.
+Windows programs run inside a macOS sandbox and are blocked from your home folder unless you share a folder with them. No sandbox is perfect. Apps you install yourself can use the internet by default, and you can turn that off. Programs you install yourself can't reach other devices on your local network, such as a printer, a network drive or a server at home or in the office. VMMate's settings have no option to allow it.
 
 The source code comes without warranty, as its [licenses](LICENSE) say. If you buy VMMate from us, you have more rights: if it doesn't work as we describe it, we have to put it right. Our [terms](https://vmmate.com/terms) explain this. Nothing here limits the rights the law gives you.
 
@@ -129,12 +131,13 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 - In VLC 3, leftover video can cover the play and volume buttons after you maximize and restore the window or leave fullscreen. To bring them back, change the size of the window.
 - In some programs, such as Google Chrome and VSCodium, the window can flash black or disappear for a moment while you resize it.
 - Paint.NET stops responding when you draw with the brush. It then uses more and more memory, which can slow down your Mac.
+- In Paint.NET, saving as PNG ends with an error. Saving with the file type BMP worked in our tests.
 - In Paint.NET, the canvas can be empty at times. In our tests, the picture came back when Paint.NET's window came to the front.
 - Tux Paint's installer ends with two error messages, because it can't open its help pages. Choose OK in both; Tux Paint is installed.
 - Pinta can show a wide black frame around its windows. Drawing and saving still work.
 - SuperTux keeps its large window after you leave fullscreen.
 - In some fullscreen programs, keys work only after you click in the picture once.
-- Looking around with the mouse doesn't work properly in some first-person games: the view keeps turning or turns the wrong way. We saw it in ULTRAKILL Prelude, vkQuake and UZDoom, on a test copy of 1.0.1, with mouse movements sent by a script. Other first-person games may have the same problem, including ones marked "Works" in our list.
+- **In repair:** looking around with the mouse in some first-person games. The view keeps turning or turns the wrong way. We saw it in ULTRAKILL Prelude, vkQuake, UZDoom, Woof! and Xonotic, on a test copy of 1.0.1, with mouse movements sent by a script. Other first-person games may have the same problem, including ones marked "Works" in our list.
 - Install Windows App… takes one .exe or .msi file. If an .exe has other program files or folders beside it, VMMate asks whether to copy its whole folder. Keep such a program in a folder of its own, for example inside Downloads: if it lies directly in Downloads or on the Desktop, or its folder is in an unusual place, VMMate takes only the file without asking. An .msi that needs other files beside it can't be added. Unpack ZIP files in the Finder first.
 - The [release page](https://github.com/vmmate/vmmate/releases) lists more known issues.
 

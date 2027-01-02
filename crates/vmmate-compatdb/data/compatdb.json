@@ -6139,9 +6139,9 @@
    "id": "git",
    "installer": "7z-sfx",
    "kind": "app",
-   "name": "Git for Windows 2.56.0.2 (portable)",
+   "name": "Git for Windows 2.56.0.2",
    "notes": [
-    "Run by command, and its answers were right. Whether VMMate's Open button starts it wasn't checked. Tested with the maker's installer, not the portable version"
+    "Run by command, and its answers were right. Whether VMMate's Open button starts it wasn't checked"
    ],
    "reasons": [],
    "sha256": [
@@ -8127,18 +8127,8 @@
   {
    "api": "D3D11 (SDL3 renderer)",
    "arch": "x86",
-   "card": {
-    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
-    "first_run": {
-     "runs": 1
-    },
-    "fps_median": 476.0,
-    "fps_slowest_second": 349.08,
-    "label": "Runs",
-    "settings": "default window, vsync off, uncapped (gv1-woof.cfg)"
-   },
    "category": "game",
-   "engine": "wine-arm64x-wow-ref1",
+   "engine": "engine of VMMate 1.0.1",
    "exe": [
     "woof.exe"
    ],
@@ -8150,30 +8140,24 @@
    "installer": null,
    "kind": "game",
    "name": "Woof! 16.0.0 + Freedoom: Phase 1 0.13 (32-bit)",
-   "notes": [],
-   "reasons": [],
+   "notes": [
+    "looking around with the mouse doesn't work properly: the view keeps turning or turns the wrong way. Walking and turning with the keys works"
+   ],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "23e16f63a0915f5fe8f49c2afbc13acaa4ba8e8bbaf5a3d2221c505c024c17bd",
     "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59"
    ],
-   "tested": "2026-10-29",
-   "verdict": "works"
+   "tested": "2027-01-02",
+   "verdict": "works_with_notes"
   },
   {
    "api": "OpenGL",
    "arch": "x64",
-   "card": {
-    "engine_build": "b6ee741ffed2/f29e06a30cd8/aba546eb50c9",
-    "first_run": {
-     "runs": 1
-    },
-    "fps_median": 239.5,
-    "fps_slowest_second": 154.64,
-    "label": "Runs",
-    "settings": "1280x720 window, vsync off, no frame cap, default quality"
-   },
    "category": "game",
-   "engine": "wine-arm64x-wow-ref1",
+   "engine": "engine of VMMate 1.0.1",
    "exe": [
     "xonotic.exe"
    ],
@@ -8184,13 +8168,17 @@
    "installer": null,
    "kind": "game",
    "name": "Xonotic 0.8.6",
-   "notes": [],
-   "reasons": [],
+   "notes": [
+    "looking around with the mouse doesn't work properly: the view keeps turning or turns the wrong way. Walking and turning with the keys works"
+   ],
+   "reasons": [
+    "gaps"
+   ],
    "sha256": [
     "50850f8d800e7499722f6ea61e478e96464a375494b5a24da93aa0598cbe964d"
    ],
-   "tested": "2026-10-29",
-   "verdict": "works"
+   "tested": "2027-01-02",
+   "verdict": "works_with_notes"
   },
   {
    "api": null,
@@ -8439,5 +8427,5 @@
    "why": "VLC 3 compares its window's placement, which Windows gives relative to the work area, with its rectangle on the screen. Wine gives both in screen coordinates, so with the Mac's menu bar above the work area VLC takes its window for a tiled one and never makes room for the video: the window shrank to its menu and buttons with the video drawn over them"
   }
  ],
- "version": 2027010201
+ "version": 2027010202
 }

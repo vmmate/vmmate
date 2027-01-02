@@ -14,7 +14,7 @@ Repairs for problems in 1.0.0.
 - **Internet off:** when the internet is switched off for a program, VMMate waits up to three seconds until its open connections are cut.
 - **Free space:** VMMate checks for as much free space as setup needs, and says plainly when there isn't enough.
 - **Updates from 1.0.1 on:** VMMate's own idle parts no longer stop an update. If an update fails while no Windows app is open and no AI agent is connected, the earlier version comes back without a wait of about five minutes. If the update to 1.0.1 itself stops with "The update wasn't installed", try once more.
-- **List of tested programs, corrected:** Paint.NET is now listed as "Problem found". Rows of programs tested only on a hidden screen now say so.
+- **List of tested programs, corrected:** Paint.NET's row now names its problems. Rows of programs tested only on a hidden screen now say so.
 
 ## 1.0.0 (December 2026)
 

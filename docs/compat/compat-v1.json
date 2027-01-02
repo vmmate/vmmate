@@ -237,14 +237,14 @@
   },
   {
    "id": "git",
-   "name": "Git for Windows 2.56.0.2 (portable)",
+   "name": "Git for Windows 2.56.0.2",
    "category": "dev",
    "installer": "7z-sfx",
    "arch": "x64",
    "toolkit": "MSYS2",
    "vmmate": {
     "verdict": "works",
-    "note": "Run by command, and its answers were right. Whether VMMate's Open button starts it wasn't checked. Tested with the maker's installer, not the portable version.",
+    "note": "Run by command, and its answers were right. Whether VMMate's Open button starts it wasn't checked.",
     "checked": "installed with the maker's Git-2.56.0.2-64-bit.exe on a customer's setup, started on the command line, output compared, engine 148",
     "run_s": 0.69,
     "gaps": [],

@@ -47,7 +47,7 @@ OUT = os.path.join(ROOT, "crates", "vmmate-compatdb", "data", "compatdb.json")
 LAUNCHERS = os.path.join(ROOT, "docs", "compat", "launcher-results.json")
 FORMAT = 2
 # The last two digits of the DB version (YYYYMMDDnn): raise it when the list changes but its newest date does not.
-REVISION = 1
+REVISION = 2
 PROFILES = os.path.join(ROOT, "apps", "compat", "profiles")
 # The first app build (CFBundleVersion, YYYYMMDDHHMM) whose controller has the per-profile reader (lane
 # compatdb-minbuild: Profile accepts min_app_build and keys). The lead sets it once that build exists.
