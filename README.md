@@ -2,7 +2,9 @@
 
 **The Windows games and apps you miss. On your Mac.**
 
-**[vmmate.com](https://vmmate.com)** · **[Buy VMMate](https://vmmate.com/buy)**
+**[Download for Mac](https://vmmate.com)** · [What we tested](docs/compatibility.md) · [Build it yourself](BUILDING.md)
+
+Open source. The ready-made app is free for 14 days, without an account or a card. Then $49 / €49, paid once. The first 100 licenses are free: [vmmate.com/buy](https://vmmate.com/buy) shows whether any are left. You can build the engine and the command-line tool yourself for free.
 
 ![The Windows version of Notepad++ in its own window on a Mac desktop, showing the code of a drawing. The drawing, a lake at sunset, is open behind it.](docs/images/readme.png)
 
@@ -21,7 +23,7 @@ VMMate is built to run Windows apps and games. **Something not working? [Report 
 
 Open source, built with a crew of AI agents. [How VMMate is made](CONTRIBUTING.md#how-vmmate-is-made)
 
-Read next: [Download for Mac](https://vmmate.com) · [Tested programs and games](docs/compatibility.md) · [For AI agents](#for-ai-agents) · [How it works](#how-it-works) · [Build it](BUILDING.md)
+Read next: [For AI agents](#for-ai-agents) · [How it works](#how-it-works) · [What we tested](#what-we-tested) · [Install](#install) · [License](#license)
 
 ## For AI agents
 
@@ -161,6 +163,16 @@ VMMate exists because of Wine and the people who have built it for more than 30 
 We also use MoltenVK, FFmpeg, GnuTLS, FreeType and others. [NOTICE](NOTICE) lists the code we include.
 
 ## License
+
+| | Build it yourself | Ready-made app |
+|---|---|---|
+| Price | Free | Free for 14 days, then $49 / €49, paid once |
+| What you get | The Windows engine and the `vmmate` command | The same engine, with the menu bar app and setup |
+| 32-bit Windows programs | Only with your own paid Apple developer account | Yes |
+| New versions | You build them | Included: at least 12 months |
+| Your rights to the code | Use, study, change and share it | The same |
+
+In the EU, €49 includes VAT. Elsewhere, tax may be added. You see the total before you pay.
 
 VMMate's own code is under GPL-3.0-or-later, the Windows engine under LGPL-2.1-or-later, and the app recipes and compatibility database under CC0. [LICENSING.md](LICENSING.md) says which part is which. You may use, change, share and sell it. If you give people a changed version, you must give them its source too. The licenses don't cover the VMMate name and logo: see [TRADEMARK.md](TRADEMARK.md).
 
